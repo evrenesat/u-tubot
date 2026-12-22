@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by scripts/happy_path.sh, scripts/happy_path_release.sh and scripts/happy_path/test_emulator_up.sh: the
 # two /tmp locks of this host (one emulator at a time, one suite or gate at a time) and the emulator that starts
 # under them.

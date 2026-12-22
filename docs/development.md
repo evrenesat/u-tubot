@@ -145,12 +145,11 @@ Run the emulator as a non-root user: it crashes (SIGSEGV) when started as root. 
 and start one in the background. One emulator runs at a time on a host: every start takes `/tmp/utubot-emulator.lock` with `flock -n` on a
 read-only fd, so a start that finds it held fails at once instead of racing the holder for memory. The happy-path suite and the release gate take the
 same lock; the gate used to wait for "no qemu process" (`pgrep`) and a worker's emulator could start inside that window, which is the
-20 Dec gate failure (UTB-1272). The lock is never opened for writing, by a run or by a command line: on a shared `/tmp` with
-`fs.protected_regular=2` an open with `O_CREAT` or for writing of a regular file owned by another, non-root uid is refused, so
-`flock PATH …` (it opens with `O_CREAT`) and `exec 9>PATH` answer "Permission denied" to whichever uid did not create the file — a
-worker's lock file locks the root gate out — while `flock(2)` on a read-only open needs no write permission and takes the same lock for
-every uid. A missing lock file is created world read-write (0666), so the uid that creates it first does not lock the others out of the one
-emulator of the host (UTB-1300, UTB-1302):
+20 Dec gate failure (UTB-1272). The lock is never opened for writing: with `fs.protected_regular=2` on a shared `/tmp`, an open with
+`O_CREAT` or for writing of a regular file another non-root uid owns is refused, so `flock PATH …` and `exec 9>PATH` answer
+"Permission denied" to whichever uid did not create the file — a worker's file locks the root gate out. `flock(2)` on a read-only fd
+needs no write permission and takes the same lock for every uid. A missing lock file is created world read-write (0666), so the uid
+that creates it first locks nobody out of the one emulator of the host (UTB-1300, UTB-1302):
 
 ```sh
 avdmanager create avd -n tv -k "system-images;android-34;android-tv;x86" -b x86
@@ -340,12 +339,14 @@ and with it the emulator lock, until that emulator is stopped.
 
 Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<versionName of the apk>.json` (version, result, apk SHA-256, commit,
 steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
-<version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
-published release: it takes both locks first (the Android lock, then the emulator lock, each waited for up to `HP_LOCK_WAIT_S`, exit 7 and 5 on a
-timeout, both with `hp_lock`: a read-only open of the lock file on an fd, never a write open — `fs.protected_regular=2` refuses an `O_CREAT` or
-write open of a regular file another, non-root uid owns), keeps them across the build of the tag's commit as a debug x86 APK under that version name
-(`UTUBOT_VERSION_NAME`) and the suite that follows, and hands both to the suite on their inherited fds (8 and 9, `HP_LOCKED=1` and `HP_EMU_LOCKED=1`), so no
-worker's emulator can start between the build and the suite (UTB-1300, UTB-1302). p100's merge helper runs both after the release workflow finishes. CI does not run the suite: the self-hosted runner (VM 108) has 2 cores and 1 GB and no Android SDK, too little
+ <version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
+published release: it fetches the tag and sources the lock helper from it — the watchdog runs the script extracted from the tag in a clone that may
+sit on an old checkout without `scripts/happy_path/` (UTB-1304) — then takes both locks (`LOCK`, `EMU_LOCK` and `OUT` override the paths), first
+the Android lock, then the emulator lock, each waited for up to `HP_LOCK_WAIT_S`, exit 7 and 5 on a timeout, both with `hp_lock`: a read-only
+open of the lock file on an fd, never a write open — `fs.protected_regular=2` refuses an `O_CREAT` or write open of a regular file another,
+non-root uid owns), keeps them across the build of the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and the
+suite that follows, and hands both to the suite on their inherited fds (8 and 9, `HP_LOCKED=1` and `HP_EMU_LOCKED=1`), so no worker's emulator
+can start between the build and the suite (UTB-1300, UTB-1302). p100's merge helper runs both after the release workflow finishes. CI does not run the suite: the self-hosted runner (VM 108) has 2 cores and 1 GB and no Android SDK, too little
 for an emulator.
 
 Proof it catches the failure it was written for (UTB-525, 0.3.118 where film details did not open): a build of 0.3.118 with an `Error` thrown in the Trailer
@@ -353,7 +354,8 @@ request of the details page, which `catch (Exception)` let through, fails step 2
 passes.
 
 The suite's own machinery is tested without an emulator, a network or root: `scripts/happy_path/test_emulator_up.sh` (the two locks and the boot retry, with a
-stub emulator and adb), `scripts/happy_path/test_backend_up.sh`, `scripts/happy_path/test_release_gate.sh` (the gate's two locks, with a stub `flock` and `git`)
+stub emulator and adb), `scripts/happy_path/test_backend_up.sh`, `scripts/happy_path/test_release_gate.sh` (the gate's two locks and its tag-sourced
+helper, with a stub `flock` and `git`, the locks in a scratch dir)
 and `scripts/watchdog/tests` (pytest, the probe's facts). Run each as `./scripts/happy_path/test_emulator_up.sh`; all of them take under a minute and none
 contacts a real service. They run as any uid, root included: as root the checks that need a file the run may not open are skipped, because root opens every file.
 

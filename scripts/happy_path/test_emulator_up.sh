@@ -105,8 +105,8 @@ check "the timeout says the lock stayed held" 1 "$(grep -c 'stayed held' "$T/hp-
 kill $HP_HOLDER 2>/dev/null; wait $HP_HOLDER 2>/dev/null
 
 # --- the lock file of another uid. fs.protected_regular=2 refuses a write open (and any O_CREAT open) of a regular
-# file in a sticky world-writable directory that this uid does not own — root included — so the lock has to be taken
-# with a read-only open. As root the file is given to another uid for real; otherwise a file this uid may not write
+# file in a sticky world-writable directory that this uid does not own, so the lock has to be taken with a read-only
+# open. As root the file is given to another uid for real; otherwise a file this uid may not write
 # stands in, and the open that fails is the same one.
 foreign_lock() { # PATH: a lock file this run may not write
   local path=$1 uid
