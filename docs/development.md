@@ -339,9 +339,9 @@ and with it the emulator lock, until that emulator is stopped.
 
 Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<versionName of the apk>.json` (version, result, apk SHA-256, commit,
 steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
- <version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
+`<version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
 published release: it fetches the tag and sources the lock helper from it — the watchdog runs the script extracted from the tag in a clone that may
-sit on an old checkout without `scripts/happy_path/` (UTB-1304) — then takes both locks (`LOCK`, `EMU_LOCK` and `OUT` override the paths), first
+sit on an old checkout without `scripts/happy_path/` (UTB-1304) — then takes both locks (`LOCK`, `EMU_LOCK`, `OUT` and `WT` override the paths), first
 the Android lock, then the emulator lock, each waited for up to `HP_LOCK_WAIT_S`, exit 7 and 5 on a timeout, both with `hp_lock`: a read-only
 open of the lock file on an fd, never a write open — `fs.protected_regular=2` refuses an `O_CREAT` or write open of a regular file another,
 non-root uid owns), keeps them across the build of the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and the
@@ -357,7 +357,8 @@ The suite's own machinery is tested without an emulator, a network or root: `scr
 stub emulator and adb), `scripts/happy_path/test_backend_up.sh`, `scripts/happy_path/test_release_gate.sh` (the gate's two locks and its tag-sourced
 helper, with a stub `flock` and `git`, the locks in a scratch dir)
 and `scripts/watchdog/tests` (pytest, the probe's facts). Run each as `./scripts/happy_path/test_emulator_up.sh`; all of them take under a minute and none
-contacts a real service. They run as any uid, root included: as root the checks that need a file the run may not open are skipped, because root opens every file.
+contacts a real service. They run as any uid, root included: `test_emulator_up.sh` gives the foreign lock file to another uid for real and
+runs the lock checks as root, so only the write-open check — root opens every file — is skipped as root.
 
 ### Checking a film's audio tracks
 
