@@ -263,7 +263,10 @@ def step_4_cut():
     # uiautomator (its progress and elapsed-time views keep posting, "ERROR: could not get idle state" playing or paused), so the
     # bar is captured here and not asserted: the button's states are pinned by UtubotCutControllerTest's cutOnButton_* tests and
     # the captures go to the pull request (docs/screenshots/cuts).
-    key("KEYCODE_INFO", pause=2)
+    # KEYCODE_INFO toggles the bar: it is sent only when the dump does not show the bar already up, so the key cannot hide the
+    # bar the capture is of (a dump that cannot read the busy player screen shows nothing, and the key goes as before)
+    if not any(n.rid.endswith("control_bar") for n in dump()):
+        key("KEYCODE_INFO", pause=2)
     droid.screenshot("cut-bar")
     log("the control bar over the playing cut is captured (the button's states are pinned by the unit tests)")
     key("BACK", pause=1.5)

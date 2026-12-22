@@ -565,9 +565,13 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             }
 
             // The video plays another length now: the remembered cut can never come back, so the button goes away instead of a
-            // press that does nothing, and the cut that waited for the length goes with it
+            // press that does nothing. The cut that waited for the length as this remembered one goes with it; a different cut
+            // that waits for its own apply stays pending
+            if (isQueued(mLastCut)) {
+                mPendingCut = null;
+            }
+
             mLastCut = null;
-            mPendingCut = null;
             updateCutOnButton();
             MessageHelpers.showLongMessage(getContext(), getContext().getString(R.string.utubot_cut_other_length));
         }
