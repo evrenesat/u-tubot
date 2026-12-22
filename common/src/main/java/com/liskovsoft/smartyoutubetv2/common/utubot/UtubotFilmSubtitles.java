@@ -25,7 +25,6 @@ public final class UtubotFilmSubtitles {
     public static final long DELAY_LIMIT_MS = 60_000;
     private static final String DIR = "utubot_film_subtitles";
     private static final String PREFS = "utubot_film_subtitles";
-    private static final String LAST_KEY = "_last"; // a title key never starts with an underscore
     private static final Pattern VTT_TIME = Pattern.compile("(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})");
 
     private UtubotFilmSubtitles() {
@@ -146,6 +145,22 @@ public final class UtubotFilmSubtitles {
         return String.format(java.util.Locale.US, "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
     }
 
+    /**
+     * The title's own pick when it is a subtitle from the internet: the film can carry it in its first source, so the player does not
+     * have to open the source again a moment later (UTB-1247). Null for off, for a track of the file, for nothing stored, and for a
+     * film that is null (the caller checks the file with {@link #file}).
+     */
+    @Nullable
+    public static Choice storedExternal(Context context, @Nullable UtubotFilmPlay film) {
+        if (context == null || film == null || film.progressId.isEmpty()) {
+            return null;
+        }
+
+        Choice choice = new Store(context).get(film.progressId);
+
+        return choice != null && Choice.EXTERNAL.equals(choice.kind) ? choice : null;
+    }
+
     /** Where a subtitle of a release is kept after it was downloaded, with its delay applied */
     public static File file(Context context, String releaseId, String subtitleId, long delayMs) {
         File dir = new File(new File(context.getCacheDir(), DIR), releaseId);
@@ -157,7 +172,7 @@ public final class UtubotFilmSubtitles {
         return text.replaceAll("[^A-Za-z0-9_.-]", "_");
     }
 
-    /** The choice per title, on this TV */
+    /** The choice per title, on this TV: the release's own key and, for an episode, the series' (see UtubotFilmSubtitlesController) */
     public static final class Store {
         private final SharedPreferences mPrefs;
 
@@ -172,16 +187,6 @@ public final class UtubotFilmSubtitles {
 
         public void set(String titleKey, Choice choice) {
             mPrefs.edit().putString(titleKey, choice.encode()).apply();
-        }
-
-        /** The last choice the viewer made for any film or episode: off, or on with its language and kind. A title's own choice wins over it. */
-        @Nullable
-        public Choice getLast() {
-            return Choice.decode(mPrefs.getString(LAST_KEY, null));
-        }
-
-        public void setLast(Choice choice) {
-            mPrefs.edit().putString(LAST_KEY, new Choice(choice.kind, "", choice.lang, 0).encode()).apply();
         }
     }
 }

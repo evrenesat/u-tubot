@@ -7,6 +7,10 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
+- Films show their scores: the IMDb rating and the Rotten Tomatoes one (the critics' score, and the audience score when the service has it)
+  on the poster cards of the Films rows and of the films search, and on the details screen (the IMDb score on the facts line, the Rotten
+  Tomatoes ones as chips). The server asks a ratings service by IMDb id and keeps the answer, so a title is asked once and a month; the
+  service's key is the environment variable `[films.ratings] api_key_env` names, and until it is set no score is shown.
 - Real-Debrid token and stream add-on address can be entered once on the web Settings page ("Accounts and services"); your TVs get them and the films developer entry uses them, no typing. A TV that already has a token asks once whether to keep it on your server.
 - Settings from the web reach the TV within seconds while the app is open (it keeps one request open at the server). The web Settings page now also sets the update check interval, development mode, browse refresh, text scroll speed and the keys that jump between cut parts for each TV, and "Check for u·tubot updates" (Settings, Updates) follows the server too. A TV keeps the values it already had.
 - Caption storage in Settings, u·tubot: the HQ captions kept on the TV now show their size, videos and tracks, with a warning past

@@ -1796,10 +1796,10 @@ All routes take a user token or browser session (a state-changing call from a se
   step says so, and the writer is told the picture is missing: its spoken answer must contain the sentence "I could not get the picture
   from the film." and must not name or guess the person shown (a reply without it gets one repair call). Frames are kept for
   `[research] frame_keep_days` (7): a daily job sets `research_tasks.frame` to NULL for tasks created before that; the answer stays.
-- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name, episode name and neighbours when the kept list knows them); resolve (the spoken question read against the screen, UTB-1239 addendum); vision (the frame from
   `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
-  write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
+  write (one model call returning `{"spoken","blocks"}`, and one more round when the answer gives up, UTB-1239 addendum). The answer is validated: known block types and keys only, every links `url` must be a
   source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
   call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
 - Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
@@ -1811,10 +1811,41 @@ All routes take a user token or browser session (a state-changing call from a se
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
 
+### Phone research: resolve the on-screen subject (addendum, 2026-12-19, UTB-1239)
+
+- A dictated question is often garbled and names nothing ("...the message eventually will be enough from the future..."), yet it is about the paused film. Whenever a screen state exists, one model call (`RESOLVE_SYSTEM`, `[research] resolve_model`/`resolve_max_tokens`, empty = `[llm.summary]`) reads the question against the screen lines, the subtitles, the episode fields and the earlier conversation and returns `{"about_screen","confidence","question","subject","related","asks_future"}`. The repaired `question` is used for the planner and the writer (the raw words stay in `research_tasks.raw_question`); `subject` goes to the planner, which must name it (title, season, episode, episode name) in every query, one for the plot or ending and one for related episodes; `asks_future` adds one line to the writer context. The `refers_to_screen`/`is_visual` regex stays only as a fast path to `about_screen=true`; unusable JSON takes the question to the screen when a film or video is on it; a model failure keeps the regex gate. A `context` step ("Resolved the question: ...") appears only when the resolver changed something.
+- A follow-up carries the thread (UTB-1240): the resolver runs whenever a screen state exists **or** the question follows an earlier one (`parent_id`, or the automatic follow-up link), and `RESOLVE_SYSTEM` merges the thread — a follow-up that only adds context or corrects the subject ("I mean this episode", "it continues the 2010 episode") is the earlier unanswered question restated with that context, a follow-up after a give-up answer re-asks that earlier question, and the repaired question is one self-contained question naming the title and the episode, never the follow-up alone. `about_screen` is inherited from the thread: true when a screen exists and a turn of the chain described the scene or gave up (`thread_about_screen`, the chain bounded by `followup_depth`). `PLAN_SYSTEM` builds the queries from the resolved question. No wire change.
+- The writer never asks the viewer to name the film or episode when the context names one (`WRITE_SYSTEM`); with thin evidence it gives the most likely answer and says what is uncertain. The accurate no-source prompt no longer says "answer from the context only and say so" (quick keeps it).
+- Accurate rounds: an answer that gives up (`is_giveup`: the sources do not tell, or the viewer is asked to name the film or episode) triggers one more round of wider queries (series + episode name, wiki, episode guide, related episodes), a read and a write, up to `[research] accurate_rounds` (2, live) in all. A give-up answer is marked `giveup` in the stored answer and is never served from the cache (like a fallback answer).
+- The cache key (`cache_key`) holds the screen (video or film and position bucket) whenever a screen exists; this supersedes UTB-1115's keying of a non-deictic question on no screen.
+- Settings: `[research] resolve_model`, `resolve_max_tokens`, `accurate_rounds` (all live, in the server settings schema).
+- Tests: `tests/test_research_resolve.py` (the UTB-1238 regression: SG-1 S05E10 "2001" paused at 848 s is searched under its own name; the bad-JSON fallback; the second round; the give-up answer never cached; the episode fields; the two-turn thread of UTB-1240: the earlier question and the screen reach the resolver and the planner and the writer get the resolved question, a follow-up with no deictic word inherits the screen of its thread, a follow-up with no screen still merges it, and the prompt rules).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
+### Phone research: short plain queries and plot pages first (addendum, 2026-12-19, UTB-1241)
+
+- The third checkpoint for owner bug UTB-1238 (the resolver names the episode but retrieval fails): generated queries were long, quoted and stuffed and SearXNG returned junk, the answer hedged, and a follow-up said the answer was "behind a spoiler" with no spoiler block.
+- Query style: `PLAN_SYSTEM` asks for short plain keyword queries (3 to 7 words, no quotes, no question words or abstract phrasing, an `S05E10`-style code only when it stands alone in one query). A canonical plot query (`plot_queries`, built from the screen's own fields — the series and the episode name from the resolver's subject or the screen title, never from the planner — `<series> <episode name> episode plot`, a film `<title> <year> film plot`) and one per related episode always join the planner's queries (`_plan_and_search`), so a bad planner cannot lose them; `wider_queries` (the round-2 and give-up set) carries them too.
+- Source quality: pages are read plot-first. `[research] preferred_source_hosts` (host suffixes: fandom.com, wikipedia.org, imdb.com, gateworld.net, tvtropes.org, reddit.com by default) are read before the rest; `low_quality_source_hosts` (facebook.com, instagram.com, tiktok.com, twitter.com, x.com, pinterest.com, t.me, telegram.me, podcasts.apple.com, spotify.com by default) only while no better result exists. `_read` ranks `found.sources` by these lists (a stable sort, each group keeping its search rank) before it reads the top `read_pages`, so the plot pages are the ones read and the ones the writer sees first. The lists are settings, not code paths.
+- Evidence judge: in accurate mode, after the first read, when no read page's text carries both the series and the episode name (`subject_terms`, `any_mentions_subject`), one more round runs the wider plot queries (`wider_queries`) and reads again before writing; `subject_first` then puts the pages that name the episode first for the writer.
+- Answer consistency: `consistency_problems` flags an answer whose text points at a spoiler block it does not carry (`BELOW_SPOILER_RE`: "behind a spoiler", "the answer is below", "hidden") or a spoken give-up while a read page names the episode. `_write` rewrites once with the problem named (`CONSISTENCY_NOTE`); the second answer is kept as is.
+- Settings: `[research] preferred_source_hosts`, `low_quality_source_hosts` (both live lists, in the server settings schema). No wire change: the task view, the steps and the answer shape are as UTB-1240 left them.
+- Tests: `tests/test_research_queries.py` (the canonical plot query is built from the fields and searched; the plot page is read and cited while the junk social page is not; the evidence round fires when no read page names the episode; `rank_sources`, `subject_first`, `consistency_problems`; an answer that points at a missing spoiler and a hedge that a read page contradicts are each rewritten once).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
+### Phone research: the review follow-ups of the spoiler repair (addendum, 2026-12-19, UTB-1243)
+
+- Two follow-ups of the UTB-1238 final review (PR 723), both server side, no wire change: the answer shape, the task view and the steps are as UTB-1241 left them.
+- Language: `GIVEUP_RE` and `BELOW_SPOILER_RE` were English only, so a Turkish give-up ("Kaynaklar ... bilgi vermiyor", "yeterli bilgi yok", "hangi film olduğunu bilemiyorum") was neither searched again nor kept out of the cache (`_reuse`, `thread_about_screen`), and a Turkish pointer at a spoiler the answer does not carry ("spoiler'ın arkasında") was not a consistency problem. Both regexes carry Turkish forms next to the English ones (as `DEICTIC_RE`, `VAGUE_RE` and `MULTI_CUE_RE` already do); the other answer languages keep the English shapes until a card names them. The Turkish give-up shapes read the common give-ups ("Kaynaklarda bu konuda bilgi yok", "Kaynaklar bunu söylemiyor", "bundan bahsetmiyor", "bilgi bulamadım", "yeterli bilgi bulunmuyor", "hangi bölümü kastettiğinizi", "dizinin adını söyler misiniz"); "bilinmiyor/bilmiyorum/bilemiyorum/söylemiyor" count only with a source or subject word near them (a bare one is a fact of a good answer) and the verbs the viewer is asked to act with reject their infinitive ("filmi söylemek gerekirse" is no give-up). The Turkish pointer shapes cover "spoiler içinde", "spoiler olarak aşağıda" and "spoiler bölümünde". The two lines a spoiler repair puts in are in the answer language: `SPOILER_WARNING_DEFAULTS` and `SPOILER_SPOKEN_DEFAULTS` (one per answer language, informal, the English as the fallback, the shape of `CHATTER_ANSWERS`), and `validate_answer`, `redact_spoiler_leaks`, `fallback_answer` and `_kept_spoilers` take the language.
+- The leak exemption reads the viewer's own words: a run of a spoiler that the viewer already said is not a leak, and the words meant are the `research_tasks.raw_question` of this turn and of the earlier turns it follows, never the resolver's rewrite, which names the subject and the topic and would exempt a real leak. `validate_answer` takes them as `known` and falls back to `question`.
+- The PR 725 review round, server side only: a give-up is searched again only for a question about the screen (never for a paused film the question is not about), each extra round searches queries no earlier round searched and stops when none are left, a YouTube video gets no plot/wiki/episode-guide wider queries, and the episode name drops a spelled-out "Season N, Episode N" and the quotes so the canonical plot query and the subject terms stay short.
+- Tests: `tests/test_research_final_review.py` (a Turkish give-up and a Turkish pointer; the review's Turkish give-ups read and the good Turkish answers not; the repair lines in every answer language and the English fallback; the exemption on the viewer's words of the thread and not on the rewrite; a Turkish give-up searched again and not cached; a leak the rewrite would hide is repaired end to end; the give-up round rules above), `tests/test_research_resolve.py` (the give-up answer is searched again and never cached).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
 ### Phone research: general questions (addendum, 2026-12-08, UTB-1115)
 
 - A research question is a general assistant question when the TV has no usable screen: no report, a report older than `[research] screen_max_age_s` (default 600 s), or screen `away`. The answer then comes from the question and the sources alone; the steps say `No screen is in use; answering from the question alone`. The writer is a research assistant; the screen context is optional and is given only to a question that points at the screen (`refers_to_screen` or a visual question).
-- The cache key (`cache_key`) includes the screen position bucket only for a question that points at the screen. A general question has the same key at any position, so it is answered from the cache at any position.
+- The cache key (`cache_key`) includes the screen position bucket only for a question that points at the screen. A general question has the same key at any position, so it is answered from the cache at any position. Superseded by UTB-1239: the key holds the screen whenever a screen exists; a question with no screen keys on no screen.
 - Sessions and follow-ups work with no screen: a general question joins the `other` session of its day; a vague follow-up with no screen links to the last general question of that session within `followup_window_min`, without a position check.
 - Settings: `[research] screen_max_age_s` (`research.screen_max_age_s` in the server settings, live).
 - Tests: `tests/test_research_general.py`.
@@ -2004,13 +2035,16 @@ All routes take a user token or browser session (a state-changing call from a se
 ### Film subtitles: remembered choice, request and every track (addendum, 2026-12-03, UTB-770)
 
 - `GET /v1/films/prefs/subtitles` -> `{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`. `last` is `null` or
-  `{"kind":"embedded"|"addon","lang","release"}` (`release` is a short label, never an address). A new user reads `{"on":true,"lang":"en","last":null}`.
+  `{"kind":"embedded"|"addon","lang","release"}` (`release` is a short label, never an address). A new user reads `{"on":true,"lang":"","last":null}`:
+  an empty `lang` is "no language of its own", so subtitles are on in the language of the TV that reads the document (UTB-1246).
   `PUT` the same document keeps the whole document (the newest wins); `400 {"error"}` for a value that is not valid (a bad code, kind, flag, size or
   more than 500 titles). Stored in `film_prefs.subtitle_json` (additive column, `''` until the first save). Signed-in users only.
 - `GET /v1/films/subtitles` takes `fresh=true` to ask the add-on again instead of its one-hour cache (the TV's "Request subtitles").
-- TV: the remembered choice is kept per series or film and as the account default (`on` default true, `lang` from the account's subtitle
-  language, else English). A film opens with its remembered track on as soon as the track exists; the TV reads the embedded text tracks of the
-  stream (all of them, forced and SDH flags, codec; PGS is listed as "image subtitles (not supported)") on track change and again at 5 s and 20 s.
+- TV: the remembered choice is kept per release, per series or film (an episode with no choice of its own takes the one of its series) and as the
+  account default, which is on until the viewer turns it off. Its language is the one the viewer chose; with none it is the player's subtitle
+  language of the settings (the device's), else English. A film opens with that track on as soon as the track exists (the file's own first, then
+  the internet's); the TV reads the embedded text tracks of the stream (all of them, forced and SDH flags, codec; PGS is listed as "image
+  subtitles (not supported)") on track change and again at 5 s and 20 s.
   The Subtitles menu entry of the u-tubot menu opens the list, "Request subtitles" asks with `fresh=true`, "Off" turns the track off. The film is
   not paused by any of it. Clients: TV only; the browser extension has no film player (see the parity matrix in `ai/BROWSER_EXTENSION_PLAN.md`).
 
@@ -2049,17 +2083,40 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
 
-- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms"}]}`.
-  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms)` with one row per
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still"}]}`.
+  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still)` with one row per
   series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`. Specials (season 0) are left out, as on the TV.
   A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
+- The per-episode details (`synopsis`, `imdb_id`, `runtime_min`, `still`, UTB-1255) come from the same catalogue answer: `meta.videos[]` `description` (or `overview`),
+  `imdb_id`, `runtime` ("45", 45, "45 min" or "1h 5min" are whole minutes) and `thumb`. A field the catalogue leaves empty is kept empty; `still` is kept only as an
+  https address with a host (a screen may load it on its own). `synopsis` is cut to `[films] episode_synopsis_chars` (500). The columns are additive (nullable); a list
+  refreshed without them keeps them empty.
 - Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
   the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
   `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at
   most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
 - A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
   `ok_ms` and the episodes.
-- Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).
+- Clients: the server half (the route) only. The TV's series screens show the same four details, but they read them from the catalogue answer
+  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads `synopsis`, `imdb_id`, `runtime_min` and `still`
+  from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
+
+### Episode details on the TV (addendum, 2026-12-20, UTB-1255)
+
+- The series details screen (`FilmDetailsActivity`) shows, for the selected episode, its name (the card's title without its own "Episode N:"), its air date
+  (`released_ms` as "Mar 1, 2020"), its runtime ("45 min"), a short synopsis (at most 4 lines) and a still, each shown only when the catalogue has it. The episode
+  picker cards carry the same air date and runtime under the title.
+- The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), which stays
+  `[[season,number,title,releasedMs],...]`: the episode details are not kept in the prefs (nothing reads them back and the list is never pruned); a list
+  an earlier build of this feature stored with details reads as well. The details come from
+  `UtubotFilmsCatalog.meta("series", id)` (`meta.videos[]` with `description`/`overview`, `released`, `runtime`, `thumb`), the same catalogue the server's
+  `GET /v1/films/episodes/{title_id}` reads; the server keeps the same details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`,
+  additive), and no client reads them from that route yet.
+- A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown, and an address that is not a readable web
+  address is dropped without costing the rest of the episode list. The air date is the catalogue's day (UTC), never the device's. No new endpoint and no new
+  request: the screen reads what the catalogue answer already carried.
+- Clients: TV only (films and series play in the TV app). Parity: not applicable to the browser extension (no film player, no series screen); the row is in the
+  plan's parity matrix (`ai/BROWSER_EXTENSION_PLAN.md`).
 
 ### Continue watching on the server (UTB-1055, checkpoint 3 of the watch-progress design)
 
@@ -2174,6 +2231,36 @@ Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9
 - R3 anchor: the started or finished live row with the largest `(updated_ms, seq)`; a row under the floor is never the anchor. R4 card: a started anchor is `resume`; a finished film leaves (`film_finished`); a finished series anchor gives `next` (the first aired, unfinished episode after the anchor in season and episode order), or leaves (`series_complete`, `waiting_for_air_date`); a missing list, or an anchor absent from it, or a season-0 anchor with no other, gives `finished_unknown` with reason `episodes_unknown` and is never dropped.
 - R5: a title-level removal (id equal to title_id) hides the title while no anchor is newer than it; dismissals (`dismissals`, title id to ms) hide it the same way. R6 order: `updated_ms` descending, then `seq`, then `title_id`. R8: every other title with a live row is in `hidden` with a reason from `HIDDEN_REASONS` (`dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`).
 - Tests: `tests/test_film_continue_table.py` on the synthetic fixtures in `tests/fixtures/film_continue/` (titles and names invented, times fixed by `now_ms`).
+
+### Scores of a title: IMDb and Rotten Tomatoes (addendum, 2026-12-20, UTB-1256)
+
+The score of a film or series (IMDb out of ten, Rotten Tomatoes in percent) is asked by IMDb id from one public ratings service
+(`[films.ratings] url`, OMDb by default) and kept on the server, so the films cards and the details screen only read it. The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (never the key itself, never in the tree, never in a
+log line and never in an answer); the key is read when a title is fetched and goes only to that host. Without the variable the feature is
+off and every answer says `enabled: false`.
+
+- `GET /v1/films/ratings?ids=<comma-separated IMDb ids>` (any signed-in user; at most `[films.ratings] max_ids` ids, a title asked twice
+  once, an id that is not an IMDb id `400 {"error":"unknown title"}`, more ids `400 {"error":"too many titles"}`) ->
+  `{"enabled","items":[{"id","type","imdb","imdb_votes","rt_critics","rt_audience","year","runtime","fetched_ms","ok_ms","error"}]}`.
+  `imdb` is the IMDb score out of ten and `rt_critics`/`rt_audience` whole percents; each is null when the service names none and `error`
+  says why a title has none. Only the IMDb id leaves the server: no user, no title name, nothing about the viewer.
+- Kept in `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per
+  title, additive. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
+  asked again after `retry_s` (a day), so a row is never fetched twice in a row. One call fetches at most `max_ids` titles, `max_parallel`
+  at a time; the rest are answered from what is stored. One call never waits longer than `timeout_s`: the fetches that
+  did not finish are asked again at the next open.
+- The service is asked at `[films.ratings] url` with `?apikey=<key>&i=<imdb id>&plot=no`, through the address guard like every other
+  outside call. The Rotten Tomatoes scores are the entries of the answer's `Ratings` list whose source names a tomato: the critics' one,
+  and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
+- TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
+  so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
+  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed; the details
+  screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it) and the Rotten
+  Tomatoes ones as chips.
+- Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
+  `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
+  it shows no score.
 
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 

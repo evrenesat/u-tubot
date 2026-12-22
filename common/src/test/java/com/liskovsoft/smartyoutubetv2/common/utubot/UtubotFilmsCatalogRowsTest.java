@@ -14,7 +14,9 @@ import org.robolectric.annotation.Config;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -92,6 +94,31 @@ public class UtubotFilmsCatalogRowsTest {
         assertEquals("series", card.filmCard.type);
         assertEquals("tt0", card.filmCard.id);
         assertEquals("http://p/tt0.jpg", card.cardImageUrl);
+    }
+
+    @Test
+    public void thePostersCarryTheScoresThisTvKnows() throws IOException {
+        Map<String, UtubotFilmRatings.Score> scores = new LinkedHashMap<>();
+        scores.put("tt0", new UtubotFilmRatings.Score(8.9, 91, 87, 0));
+
+        List<Loaded> loaded = UtubotFilmsCatalogRows.loadAll(source(), row -> { }, scores);
+
+        assertEquals("IMDb 8.9 · RT 91%", loaded.get(0).cards.get(0).badge);
+        assertNull("a title whose score is not known keeps its badge empty", loaded.get(0).cards.get(1).badge);
+    }
+
+    @Test
+    public void aRowDrawnBeforeTheScoresArrivedCarriesThemOnTheNextDraw() throws IOException {
+        Loaded first = UtubotFilmsCatalogRows.loadAll(source(), row -> { }).get(0);
+        assertNull(first.cards.get(0).badge);
+
+        Map<String, UtubotFilmRatings.Score> scores = new LinkedHashMap<>();
+        scores.put("tt0", new UtubotFilmRatings.Score(8.9, 91, 87, 0));
+
+        UtubotFilmsCatalogRows.restamp(first, scores);
+
+        assertEquals("IMDb 8.9 · RT 91%", first.cards.get(0).badge);
+        assertNull("a title whose score is not known keeps its badge empty", first.cards.get(1).badge);
     }
 
     @Test

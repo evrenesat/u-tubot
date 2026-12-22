@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -154,11 +156,23 @@ def _run_emitted_gate(monkeypatch, tmp_path, work, commit):
     monkeypatch.setattr(watchdog, "UTUBOT_REPO_DIR", str(work))
     monkeypatch.setattr(watchdog, "TV_INSTALL", "true")
     monkeypatch.setattr(watchdog, "GATE_LOG", str(tmp_path / "gate.log"))
+    # the extracted script goes where this test owns it, not into a fixed /tmp name another run may hold
+    script_dir = tmp_path / "gate-scripts"
+    script_dir.mkdir()
+    monkeypatch.setattr(watchdog, "GATE_SCRIPT_DIR", str(script_dir))
     facts = {"forge": {"releases": [{"tag": "utubot-v9.9.9", "commit": commit, "published_at": "x"}]},
              "gate": {"gate_or_install_running": [], "pass_versions": []}, "host": {"p100_free_gib": 1000}}
     assert watchdog.act({"action": "run_release_gate", "version": "9.9.9"}, facts, [], {}) == "started gate for 9.9.9"
     result = subprocess.run(["bash", "-c", emitted[0]], capture_output=True, text=True)
     return result.returncode, (tmp_path / "gate.log").read_text()
+
+
+def test_emitted_gate_writes_the_extracted_script_under_its_own_directory(monkeypatch, tmp_path):
+    """The gate script path is the watchdog's, so a run never writes over a file another run holds (UTB-1272)."""
+    _, work, sha = _repo_with_github_remote(tmp_path)
+    rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
+    assert rc == 0 and "GATE-RAN 9.9.9" in log
+    assert (tmp_path / "gate-scripts" / "happy_path_release.9.9.9.sh").is_file()
 
 
 def test_emitted_gate_runs_with_a_lightweight_tag_on_github(monkeypatch, tmp_path):
@@ -182,3 +196,84 @@ def test_emitted_gate_fails_when_the_tag_is_missing_and_the_commit_unknown(monke
     _git(work, "tag", "-d", "utubot-v9.9.9")
     rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, "main")
     assert rc != 0 and "GATE-RAN" not in log
+
+
+def test_gate_facts_reports_a_held_emulator_lock(monkeypatch, tmp_path):
+    """The emulator lock of scripts/happy_path/emulator_up.sh is a fact of its own: a worker's emulator holding it
+    is normal and must not block a gate or the owner's TV install (UTB-1272, UTB-1300)."""
+    real_run = subprocess.run
+    android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
+    monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "TV_INSTALL_LOG", str(tmp_path / "absent.log"))
+    monkeypatch.setattr(probe, "ANDROID_LOCK", str(android))
+    monkeypatch.setattr(probe, "EMULATOR_LOCK", str(emulator))
+
+    class FakeSubprocess:
+        @staticmethod
+        def run(cmd, **kw):
+            return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
+
+    monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
+    # the holder says so once it has the lock, so the check below is not a race against its start-up
+    marker = tmp_path / "held"
+    holder = subprocess.Popen(["flock", "-n", str(emulator), "-c", f"touch '{marker}'; sleep 5"])
+    try:
+        for _ in range(50):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert marker.exists(), "the holder never took the emulator lock"
+        facts = probe.gate_facts()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert facts["emulator_lock"] == "held", facts
+    assert facts["android_lock"] == "free", facts
+    assert not any("emulator lock" in line for line in facts["gate_or_install_running"]), facts
+    assert not any("android lock" in line for line in facts["gate_or_install_running"]), facts
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens every file")
+def test_gate_facts_tells_a_lock_it_cannot_open_from_a_held_one(monkeypatch, tmp_path):
+    """A lock file this probe cannot open (another uid's, or a mode that refuses us) is not a held lock: reporting
+    it as held made the watchdog refuse every gate forever (UTB-1300)."""
+    closed = tmp_path / "closed.lock"
+    closed.write_text("x")
+    closed.chmod(0o000)
+    missing = tmp_path / "missing.lock"
+    assert probe.lock_state(closed).startswith("cannot-open"), probe.lock_state(closed)
+    assert probe.lock_state(missing) == "free", "a lock nobody took is free"
+    assert not missing.exists(), "the probe must not create the lock file: under fs.protected_regular=2 a lock file " \
+                                "of another non-root uid cannot be opened with O_CREAT or for writing, so creating " \
+                                "one here would lock out the next uid that takes it with `flock FILE ...`"
+
+
+def test_gate_facts_reports_a_held_android_lock(monkeypatch, tmp_path):
+    """The android lock means a suite or a gate is running, so it still blocks one (UTB-1272)."""
+    real_run = subprocess.run
+    android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
+    monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "TV_INSTALL_LOG", str(tmp_path / "absent.log"))
+    monkeypatch.setattr(probe, "ANDROID_LOCK", str(android))
+    monkeypatch.setattr(probe, "EMULATOR_LOCK", str(emulator))
+
+    class FakeSubprocess:
+        @staticmethod
+        def run(cmd, **kw):
+            return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
+
+    monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
+    marker = tmp_path / "held"
+    holder = subprocess.Popen(["flock", "-n", str(android), "-c", f"touch '{marker}'; sleep 5"])
+    try:
+        for _ in range(50):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert marker.exists(), "the holder never took the android lock"
+        facts = probe.gate_facts()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert facts["android_lock"] == "held", facts
+    assert any(line.startswith(f"android lock {android}") for line in facts["gate_or_install_running"]), facts

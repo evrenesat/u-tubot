@@ -142,11 +142,19 @@ Unit tests cover the logic (`UtubotPanelModelTest`, `PanelCoordinatorTest`, `Utu
 they can't: the real skins, focus and the framework's own refocusing.
 
 Run the emulator as a non-root user: it crashes (SIGSEGV) when started as root. Create the AVDs once with the installed system image
-and start one in the background:
+and start one in the background. One emulator runs at a time on a host: every start takes `/tmp/utubot-emulator.lock` with `flock -n` on a
+read-only fd, so a start that finds it held fails at once instead of racing the holder for memory. The happy-path suite and the release gate take the
+same lock; the gate used to wait for "no qemu process" (`pgrep`) and a worker's emulator could start inside that window, which is the
+20 Dec gate failure (UTB-1272). The lock is never opened for writing: with `fs.protected_regular=2` on a shared `/tmp`, an open with
+`O_CREAT` or for writing of a regular file another non-root uid owns is refused, so `flock PATH …` and `exec 9>PATH` answer
+"Permission denied" to whichever uid did not create the file — a worker's file locks the root gate out. `flock(2)` on a read-only fd
+needs no write permission and takes the same lock for every uid. A missing lock file is created world read-write (0666), so the uid
+that creates it first locks nobody out of the one emulator of the host (UTB-1300, UTB-1302):
 
 ```sh
 avdmanager create avd -n tv -k "system-images;android-34;android-tv;x86" -b x86
-emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh    # hp_emu_lock: the lock file 0666 when missing, opened read-only on fd 9
+( hp_emu_lock && exec emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 ) &
 ```
 
 Wait for `Boot completed` in the emulator log and `adb -s emulator-5554 devices` to list `emulator-5554`; the first cold boot of a fresh
@@ -183,7 +191,8 @@ hw.screen = multi-touch
 Then start it on its own port and use `-s emulator-5556` on the `adb` calls above:
 
 ```sh
-emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh
+( hp_emu_lock && exec emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 ) &
 ```
 
 That is a 10.1" tablet (1920×1200 at 240 dpi, multi-touch).
@@ -204,6 +213,8 @@ extension's tests use these controls (all are local, no real service is contacte
 | `GET /__mock/set?panel=ok\|400\|404` | the status of a `prompt=panel` summary; `?reason=private` adds that reason to a `failed` answer |
 | `POST /v1/prompts/import {"url"}`, `POST /v1/prompts/refresh`, `PUT /v1/prompts/default {"key"}` | an imported set (id = the URL's last path part), `{"ok":true}`, the changed default (`404` for an unknown key) |
 | `GET /__mock/processed?state=items\|empty\|fail` | `GET /v1/processed?limit=N` answers two canned videos with loopback thumbnails, nothing, or an error |
+| `GET /v1/films/library`, `/v1/films/states`, `/v1/films/progress`, `/v1/films/catalogs`, `/v1/films/ratings?ids=` | the Films section: six made-up titles (posters from `--films`, `scripts/emulator_mock_films.py`), empty states and progress, no Stremio account (no catalog rows), and the made-up scores of a title — the ratings service is never contacted |
+| `GET /__mock/ratings?on=1\|0` | the scores on or off; off answers what a server without the ratings service's key answers (`{"enabled":false,"items":[]}`), so no score is shown anywhere |
 
 `OPTIONS` answers `405` and is logged. The tests of the controls are in `ai-backend/tests/test_emulator_mock.py`; the TV recipes above
 replay the same defaults.
@@ -285,7 +296,8 @@ ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -
 unshare -n sleep 14400 &  NS="nsenter -t $! -n"   # (pid of the sleep: pgrep -n -x sleep)
 $NS ip link set lo up
 $NS python3 scripts/emulator_mock_backend.py --port 18790 --vtt temp/captions.vtt --media temp/media &
-$NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh
+( hp_emu_lock && exec $NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 ) &
 ADB="$NS adb -P 5038 -s emulator-5554"      # never the shared adb server on 5037
 $ADB install -r smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<ver>_x86.apk       # prefs as above (url, token)
 $NS curl "localhost:18790/__mock/captions?video=harnessCapA&state=running&after=25"        # a job that finishes while it plays
@@ -305,10 +317,12 @@ each asserting something visible (uiautomator text, the activity on top, a pictu
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
 1. the app starts and shows the main screen (top bar, clock, the left rail);
-2. Films: OK on a film card opens the details page; the title and the streams show within 2 s;
-3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots;
+2. Films: OK on a film card opens the details page; the title and the streams show within 2 s, and the title's scores follow
+   (the IMDb score on the facts line, the Rotten Tomatoes ones as chips, from `fixtures.SCORES` of the stub);
+3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots; one Back from the player is the details page and
+   one Back from it is the browse screen the film was opened from, with its rows (UTB-1258);
 4. Cuts: pick the stream, the Director's cut menu opens, "Highlights in 5 min" builds with the stubbed editor model (real backend) until the row says
-   "N:NN of 5:00", the cut is applied and Play starts the player again;
+   "N:NN of 5:00", the cut is applied and Play starts the player again; one Back from the details page is the browse screen (as in step 3);
 5. a YouTube video opens from the search rows (the row data is the stub of `scripts/emulator_mock_films.py`), then the debug captions harness plays a
    local stream through the app's player and its position advances (the app cannot fetch YouTube video info offline, so the video itself is a local file);
 6. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
@@ -317,19 +331,33 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
 model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
 (byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
-missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock`. `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
-the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up.
+missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
+`/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
+`HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
+the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up,
+and with it the emulator lock, until that emulator is stopped.
 
 Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<versionName of the apk>.json` (version, result, apk SHA-256, commit,
 steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
-<version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
-published release: it builds the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and runs the suite. p100's merge helper
-runs both after the release workflow finishes. CI does not run the suite: the self-hosted runner (VM 108) has 2 cores and 1 GB and no Android SDK, too little
+ <version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
+published release: it fetches the tag and sources the lock helper from it — the watchdog runs the script extracted from the tag in a clone that may
+sit on an old checkout without `scripts/happy_path/` (UTB-1304) — then takes both locks (`LOCK`, `EMU_LOCK` and `OUT` override the paths), first
+the Android lock, then the emulator lock, each waited for up to `HP_LOCK_WAIT_S`, exit 7 and 5 on a timeout, both with `hp_lock`: a read-only
+open of the lock file on an fd, never a write open — `fs.protected_regular=2` refuses an `O_CREAT` or write open of a regular file another,
+non-root uid owns), keeps them across the build of the tag's commit as a debug x86 APK under that version name (`UTUBOT_VERSION_NAME`) and the
+suite that follows, and hands both to the suite on their inherited fds (8 and 9, `HP_LOCKED=1` and `HP_EMU_LOCKED=1`), so no worker's emulator
+can start between the build and the suite (UTB-1300, UTB-1302). p100's merge helper runs both after the release workflow finishes. CI does not run the suite: the self-hosted runner (VM 108) has 2 cores and 1 GB and no Android SDK, too little
 for an emulator.
 
 Proof it catches the failure it was written for (UTB-525, 0.3.118 where film details did not open): a build of 0.3.118 with an `Error` thrown in the Trailer
 request of the details page, which `catch (Exception)` let through, fails step 2 (the app dies and returns to the Films rows); the fix (#411) and every other build
 passes.
+
+The suite's own machinery is tested without an emulator, a network or root: `scripts/happy_path/test_emulator_up.sh` (the two locks and the boot retry, with a
+stub emulator and adb), `scripts/happy_path/test_backend_up.sh`, `scripts/happy_path/test_release_gate.sh` (the gate's two locks and its tag-sourced
+helper, with a stub `flock` and `git`, the locks in a scratch dir)
+and `scripts/watchdog/tests` (pytest, the probe's facts). Run each as `./scripts/happy_path/test_emulator_up.sh`; all of them take under a minute and none
+contacts a real service. They run as any uid, root included: as root the checks that need a file the run may not open are skipped, because root opens every file.
 
 ### Checking a film's audio tracks
 
@@ -349,6 +377,31 @@ $ADB logcat -d -s UtubotFilmAudioHarness
 `FilmOpenHarnessActivity` (same arguments) opens the file as a film in the app's own player screen: Center shows the controls, the HQ button opens
 "Advanced playback settings", and "Audio formats" there is the real audio list (use a long file, a 30 s one ends and leaves the screen).
 
+### Checking a film's subtitle switches
+
+`FilmSubtitleHarnessActivity` (debug builds, next to the other harnesses) opens a local file as a film of the app (the real `ExoPlayerController`,
+progressive source, track selector and subtitle view) and runs the picker's own script of switches: an internet subtitle, another one, the first
+again, a track of the file, the other one of the file, the first internet subtitle once more, off. Every step logs how long the player took to move
+on after it and whether it buffered, so a switch that opens the source again shows as a gap (tag `FilmSubtitleHarness`, one `summary` line at the
+end). `scripts/make_film_subtitle_fixtures.sh OUTDIR [SECONDS]` makes the files: an MKV with two subtitle tracks of its own and two WebVTT files as
+the subtitles from the internet are kept on the TV.
+
+```sh
+scripts/make_film_subtitle_fixtures.sh temp/subtitles 180
+$ADB push temp/subtitles/film_two_subtitles.mkv /data/local/tmp/; $ADB shell run-as dev.utubot.tv sh -c \
+    'cp /data/local/tmp/film_two_subtitles.mkv /data/local/tmp/en.vtt /data/local/tmp/fr.vtt /data/data/dev.utubot.tv/files/'
+$ADB logcat -c
+$ADB shell am start -n dev.utubot.tv/com.liskovsoft.smartyoutubetv2.tv.utubot.harness.FilmSubtitleHarnessActivity \
+    --es url file:///data/data/dev.utubot.tv/files/film_two_subtitles.mkv \
+    --es subs "en=/data/data/dev.utubot.tv/files/en.vtt,fr=/data/data/dev.utubot.tv/files/fr.vtt"
+$ADB logcat -d -s FilmSubtitleHarness        # step <name> took <n> ms; the summary line of the whole run
+```
+
+What the numbers mean (UTB-1247, 0.3.0 dev on an x86 TV emulator): a step that only selects a track costs the harness's floor (300 ms, the position
+has to move 300 ms on); a step that opens the source again costs 300 ms more and logs `onBuffering`. A subtitle whose file the source does not carry
+yet is merged in with one open of the source, so its step buffers in every build — the fetch itself stays in the background
+(`UtubotFilmSubtitlesController`). The rules themselves are unit-tested (`FilmSubtitleSwitchTest`); the harness shows the real player.
+
 ### Checking the director's cuts
 
 `CutsHarnessActivity` (debug builds, next to `CaptionsHarnessActivity`) plays a media file through the real engine AND the real playback
@@ -366,7 +419,8 @@ the mode-specific preset labels and states, and a failed Watched preset's Retry 
 ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 240 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart temp/media/test.mp4
 unshare -n sleep 14400 &  NS="nsenter -t $! -n"; $NS ip link set lo up     # no internet for the emulator
 $NS python3 scripts/emulator_mock_backend.py --port 18790 --cuts-delay 6 --media temp/media &
-$NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 &
+. scripts/happy_path/emulator_up.sh
+( hp_emu_lock && exec $NS emulator -avd tv -port 5554 -no-window -no-audio -memory 2048 -cores 2 ) &
 ADB="$NS adb -P 5038 -s emulator-5554"      # never the shared adb server on 5037
 $ADB install -r smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<ver>_x86.apk       # prefs as above (url, token)
 $ADB logcat -c
