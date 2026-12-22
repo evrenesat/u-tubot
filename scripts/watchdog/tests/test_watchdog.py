@@ -244,8 +244,8 @@ def test_gate_facts_tells_a_lock_it_cannot_open_from_a_held_one(monkeypatch, tmp
     assert probe.lock_state(closed).startswith("cannot-open"), probe.lock_state(closed)
     assert probe.lock_state(missing) == "free", "a lock nobody took is free"
     assert not missing.exists(), "the probe must not create the lock file: under fs.protected_regular=2 a lock file " \
-                                "of another uid cannot be opened for writing, so creating one here would lock out " \
-                                "the next uid that takes it with a write open"
+                                "of another non-root uid cannot be opened with O_CREAT or for writing, so creating " \
+                                "one here would lock out the next uid that takes it with `flock FILE ...`"
 
 
 def test_gate_facts_reports_a_held_android_lock(monkeypatch, tmp_path):

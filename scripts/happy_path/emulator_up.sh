@@ -26,11 +26,11 @@ HP_EMU_PID=
 # second lock description, which the first one already excludes.
 #
 # The file is created world read-write (0666) when it is missing and opened read-only otherwise, never for writing
-# and never truncated. On a shared /tmp with fs.protected_regular=2 a regular file this uid does not own cannot be
-# opened for writing at all, root included, so `flock PATH ...` and `exec 9>PATH` answer "Permission denied" (flock
-# exits 66) to whichever uid did not create the file — a worker suite that ran first, after a reboot or after the
-# 30-day /tmp cleanup — while flock(2) needs no write permission, so the read-only open takes the same lock for
-# every uid (UTB-1302).
+# and never truncated. On a shared /tmp with fs.protected_regular=2 an open with O_CREAT or for writing of a regular
+# file owned by another, non-root uid is refused, so `flock PATH ...` (it opens with O_CREAT) and `exec 9>PATH`
+# answer "Permission denied" (flock exits 66) to whichever uid did not create the file: a worker suite that ran
+# first, after a reboot or after the 30-day /tmp cleanup, locks the root gate out. flock(2) needs no write
+# permission, so the read-only open takes the same lock for every uid (UTB-1302).
 # Returns 0 when held, 3 when another run holds it (or it stayed held past WAIT_S), 4 when it cannot be opened.
 hp_lock() {
   local fd=$1 path=$2 wait_s=$3

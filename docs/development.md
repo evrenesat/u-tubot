@@ -146,9 +146,10 @@ and start one in the background. One emulator runs at a time on a host: every st
 so a start that finds it held fails at once instead of racing the holder for memory. The happy-path suite and the release gate take the
 same lock; the gate used to wait for "no qemu process" (`pgrep`) and a worker's emulator could start inside that window, which is the
 20 Dec gate failure (UTB-1272). The lock is never opened for writing, by a run or by a command line: on a shared `/tmp` with
-`fs.protected_regular=2` a regular file this uid does not own cannot be opened for writing at all — root included — so `flock PATH …`
-(which opens with `O_CREAT`) and `exec 9>PATH` answer "Permission denied" to whichever uid did not create the file, while `flock(2)` on a
-read-only open needs no write permission and takes the same lock for every uid. A missing lock file is created world read-write (0666), so
+`fs.protected_regular=2` an open with `O_CREAT` or for writing of a regular file owned by another, non-root uid is refused, so
+`flock PATH …` (it opens with `O_CREAT`) and `exec 9>PATH` answer "Permission denied" to whichever uid did not create the file — a
+worker's lock file locks the root gate out — while `flock(2)` on a read-only open needs no write permission and takes the same lock for
+every uid. A missing lock file is created world read-write (0666), so
 the uid that creates it first does not lock the others out of the one emulator of the host (UTB-1300, UTB-1302):
 
 ```sh
