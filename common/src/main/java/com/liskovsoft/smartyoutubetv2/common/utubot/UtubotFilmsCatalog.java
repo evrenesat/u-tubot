@@ -319,9 +319,10 @@ public class UtubotFilmsCatalog {
             return 0;
         }
 
-        // at most 9 digits per field, so a long digit string cannot overflow the parse and cost the whole episode list
-        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d{1,9})\\s*h").matcher(text);
-        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d{1,9})\\s*m(?:in)?").matcher(text);
+        // a field's digit run ends at the unit: a longer run ("10000000005 min", which would read as 5) and a
+        // fractional number ("1.5h", which would read as 5) match nothing and read as no runtime
+        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("((?<![.\\d])\\d{1,9})\\s*h(?![.\\d](?!\\s*m(?:in)?))").matcher(text);
+        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("((?<![.\\d])\\d{1,9})\\s*m(?:in)?(?!\\d)").matcher(text);
         boolean hasHours = hours.find();
         boolean hasMins = mins.find();
 

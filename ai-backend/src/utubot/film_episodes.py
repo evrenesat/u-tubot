@@ -45,14 +45,16 @@ def _released_ms(value: Any) -> int | None:
     return int(parsed.timestamp() * MS_PER_S)
 
 
-_RUNTIME_HOURS = re.compile(r"(\d{1,9})\s*h")
-_RUNTIME_MINS = re.compile(r"(\d{1,9})\s*m(?:in)?")
+_RUNTIME_HOURS = re.compile(r"((?<![\d.])\d{1,9})\s*h(?![\d.](?!\s*m(?:in)?))")
+_RUNTIME_MINS = re.compile(r"((?<![\d.])\d{1,9})\s*m(?:in)?(?!\d)")
 
 
 def _runtime_min(value: Any) -> int | None:
     """The catalogue's `runtime` as whole minutes: "45", 45, "45 min", "90 minutes", "1h 5min", "1 hr 5 min",
     "2 hours 5 minutes" and "1h 5min 30s" work; anything else is None. The TV's reader (`UtubotFilmsCatalog.runtimeMinutes`)
-    reads the same shapes; a runtime past MAX_RUNTIME_MIN minutes or not a number at all reads as nothing here and 0 there."""
+    reads the same shapes; a runtime past MAX_RUNTIME_MIN minutes or not a number at all reads as nothing here and 0
+    there. A digit run that does not end at the unit ("10000000005 min", which would read as 5) and a fractional
+    number ("1.5h", which would read as 5) match nothing and read as no runtime."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):

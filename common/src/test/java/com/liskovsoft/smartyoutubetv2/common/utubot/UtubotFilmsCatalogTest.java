@@ -90,6 +90,18 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void aRuntimeWhoseNumberDoesNotEndAtItsUnitReadsAsNothing() {
+        // the readers take the last 9 digits of a long run ("10000000005 min" read as 5) and the trailing
+        // digit of a fractional number ("1.5h" read as 5 h): both read as no runtime (UTB-1306)
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("10000000005 min"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("10000000005"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("10000000005min"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("1.5h"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("1.5 hr"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("1.5 min"));
+    }
+
+    @Test
     public void aRuntimeThatIsNotAMinuteCountReadsAsNothingAndNotAsAThrow() throws Exception {
         // an over-long digit string overflows the long parse, and that throw cost the whole episode list (UTB-1299)
         assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999"));

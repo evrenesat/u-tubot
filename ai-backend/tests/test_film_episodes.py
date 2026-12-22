@@ -452,6 +452,17 @@ def test_the_runtime_reader_and_the_tv_read_the_same_shapes():
     assert _runtime_min("soon") is None
 
 
+def test_a_runtime_whose_number_does_not_end_at_its_unit_is_nothing():
+    # the readers take the last 9 digits of a long run ("10000000005 min" read as 5) and the trailing
+    # digit of a fractional number ("1.5h" read as 5 h): both read as no runtime (UTB-1306)
+    assert _runtime_min("10000000005 min") is None
+    assert _runtime_min("10000000005") is None
+    assert _runtime_min("10000000005min") is None
+    assert _runtime_min("1.5h") is None
+    assert _runtime_min("1.5 hr") is None
+    assert _runtime_min("1.5 min") is None
+
+
 def test_a_runtime_that_is_not_a_number_of_minutes_is_nothing_and_raises_nothing():
     # json.loads("1e999") is float infinity: int(inf) raises OverflowError, and one bad runtime
     # cost the whole episode list (UTB-1299)
