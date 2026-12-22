@@ -2035,13 +2035,16 @@ All routes take a user token or browser session (a state-changing call from a se
 ### Film subtitles: remembered choice, request and every track (addendum, 2026-12-03, UTB-770)
 
 - `GET /v1/films/prefs/subtitles` -> `{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`. `last` is `null` or
-  `{"kind":"embedded"|"addon","lang","release"}` (`release` is a short label, never an address). A new user reads `{"on":true,"lang":"en","last":null}`.
+  `{"kind":"embedded"|"addon","lang","release"}` (`release` is a short label, never an address). A new user reads `{"on":true,"lang":"","last":null}`:
+  an empty `lang` is "no language of its own", so subtitles are on in the language of the TV that reads the document (UTB-1246).
   `PUT` the same document keeps the whole document (the newest wins); `400 {"error"}` for a value that is not valid (a bad code, kind, flag, size or
   more than 500 titles). Stored in `film_prefs.subtitle_json` (additive column, `''` until the first save). Signed-in users only.
 - `GET /v1/films/subtitles` takes `fresh=true` to ask the add-on again instead of its one-hour cache (the TV's "Request subtitles").
-- TV: the remembered choice is kept per series or film and as the account default (`on` default true, `lang` from the account's subtitle
-  language, else English). A film opens with its remembered track on as soon as the track exists; the TV reads the embedded text tracks of the
-  stream (all of them, forced and SDH flags, codec; PGS is listed as "image subtitles (not supported)") on track change and again at 5 s and 20 s.
+- TV: the remembered choice is kept per release, per series or film (an episode with no choice of its own takes the one of its series) and as the
+  account default, which is on until the viewer turns it off. Its language is the one the viewer chose; with none it is the player's subtitle
+  language of the settings (the device's), else English. A film opens with that track on as soon as the track exists (the file's own first, then
+  the internet's); the TV reads the embedded text tracks of the stream (all of them, forced and SDH flags, codec; PGS is listed as "image
+  subtitles (not supported)") on track change and again at 5 s and 20 s.
   The Subtitles menu entry of the u-tubot menu opens the list, "Request subtitles" asks with `fresh=true`, "Off" turns the track off. The film is
   not paused by any of it. Clients: TV only; the browser extension has no film player (see the parity matrix in `ai/BROWSER_EXTENSION_PLAN.md`).
 
