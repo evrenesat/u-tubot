@@ -71,6 +71,10 @@ public class FilmDetailsActivity extends Activity {
     private static final int BACKDROP_ALPHA = 90;
     private static final int PLOT_LINES = 4;
     private static final int EPISODE_W = 160;
+    private static final int EPISODE_DETAIL_W = 640;
+    private static final int EPISODE_STILL_W = 240;
+    private static final int EPISODE_STILL_H = 135;
+    private static final int EPISODE_SYNOPSIS_LINES = 4;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService mIo = Executors.newFixedThreadPool(2);
@@ -96,6 +100,7 @@ public class FilmDetailsActivity extends Activity {
     private LinearLayout mContent;
     private LinearLayout mEpisodeSlot;
     private LinearLayout mSeasonSlot;
+    private LinearLayout mEpisodeDetail;
     private LinearLayout mStreamList;
     private TextView mStreamStatus;
     private LinearLayout mUsualRow;
@@ -359,6 +364,10 @@ public class FilmDetailsActivity extends Activity {
         mEpisodeSlot = new LinearLayout(this);
         mEpisodeSlot.setOrientation(LinearLayout.VERTICAL);
         mContent.addView(mEpisodeSlot);
+        // The details of the selected episode sit under the episode pickers, as the docs say
+        mEpisodeDetail = new LinearLayout(this);
+        mEpisodeDetail.setOrientation(LinearLayout.VERTICAL);
+        mContent.addView(mEpisodeDetail);
 
         // A film has no pickers, so its streams sit beside the poster, under the Play button; a series lists them below the episodes
         LinearLayout streamHost = UtubotRealDebridClient.TYPE_SERIES.equals(mType) ? mContent : info;
@@ -389,10 +398,13 @@ public class FilmDetailsActivity extends Activity {
         List<Integer> seasons = UtubotFilmsCatalog.seasons(mItem.episodes);
 
         if (seasons.isEmpty()) {
+            mEpisodeDetail.setVisibility(View.GONE);
             return;
         }
 
-                LinearLayout seasonRow = new LinearLayout(this);
+        mEpisodeDetail.setVisibility(View.VISIBLE);
+
+        LinearLayout seasonRow = new LinearLayout(this);
         seasonRow.setClipChildren(false);
         seasonRow.setPadding(FilmsUi.dp(this, 4), FilmsUi.dp(this, 14), 0, 0);
 
@@ -434,6 +446,78 @@ public class FilmDetailsActivity extends Activity {
         episodeScroll.addView(row);
         mEpisodeSlot.addView(episodeScroll);
         showSelectedEpisode(episodeScroll);
+        buildEpisodeDetail();
+    }
+
+    /** What the selected episode is: its name, air date, runtime, a short synopsis and a still where the catalogue has them */
+    private void buildEpisodeDetail() {
+        mEpisodeDetail.removeAllViews();
+        Episode episode = mEpisode;
+
+        if (episode == null) {
+            mEpisodeDetail.setVisibility(View.GONE);
+            return;
+        }
+
+        mEpisodeDetail.setVisibility(View.VISIBLE);
+        mEpisodeDetail.addView(FilmsUi.text(this, "Episode details", FilmsUi.ROW_HEADER_SP, FilmsUi.TEXT, false));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, FilmsUi.dp(this, 4), 0, 0);
+        mEpisodeDetail.addView(row);
+
+        String still = Episode.httpsOnly(episode.still);
+
+        if (!still.isEmpty()) {
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(FilmsUi.rounded(this, FilmsUi.CARD, android.graphics.Color.TRANSPARENT, 0));
+            Glide.with(getApplicationContext()).load(still).into(image);
+            row.addView(image, new LinearLayout.LayoutParams(FilmsUi.dp(this, EPISODE_STILL_W), FilmsUi.dp(this, EPISODE_STILL_H)));
+        }
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        if (!still.isEmpty()) {
+            texts.setPadding(FilmsUi.dp(this, 16), 0, 0, 0);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        String name = episode.shortTitle();
+        TextView title = FilmsUi.text(this, name.isEmpty() ? "Episode " + episode.number : name, FilmsUi.TITLE_SP, FilmsUi.TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(title);
+
+        StringBuilder facts = new StringBuilder();
+        appendFact(facts, episode.airDate());
+        appendFact(facts, episode.runtime());
+        String line = facts.toString();
+
+        if (!line.isEmpty()) {
+            TextView date = FilmsUi.text(this, line, FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
+            date.setPadding(0, FilmsUi.dp(this, 2), 0, 0);
+            texts.addView(date);
+        }
+
+        String synopsis = episode.synopsis == null ? "" : episode.synopsis.trim();
+
+        if (!synopsis.isEmpty()) {
+            TextView plot = FilmsUi.text(this, synopsis, FilmsUi.BODY_SP, FilmsUi.TEXT, false);
+            plot.setMaxLines(EPISODE_SYNOPSIS_LINES);
+            plot.setEllipsize(TextUtils.TruncateAt.END);
+            plot.setLineSpacing(0, 1.1f);
+            plot.setPadding(0, FilmsUi.dp(this, 6), 0, 0);
+            texts.addView(plot, new LinearLayout.LayoutParams(FilmsUi.dp(this, still.isEmpty() ? EPISODE_DETAIL_W : EPISODE_DETAIL_W - EPISODE_STILL_W),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private static void appendFact(StringBuilder text, String part) {
+        if (part != null && !part.isEmpty()) {
+            text.append(text.length() > 0 ? "  |  " : "").append(part);
+        }
     }
 
     /** The selected episode is the first card in view; on the first view of the screen it also has the focus */
@@ -472,12 +556,27 @@ public class FilmDetailsActivity extends Activity {
         texts.setPadding(pad, pad, pad, pad);
         texts.addView(FilmsUi.text(this, "E" + episode.number + (watched ? "  \u2713" : ""), FilmsUi.BODY_SP, FilmsUi.TEXT, true));
         String shortTitle = episode.shortTitle();
+        String date = episode.airDate();
+        String runtime = episode.runtime();
+        StringBuilder facts = new StringBuilder();
+        appendFact(facts, date);
+        appendFact(facts, runtime);
 
         if (!shortTitle.isEmpty()) {
             TextView title = FilmsUi.text(this, shortTitle, FilmsUi.CHIP_SP, selected ? FilmsUi.TEXT : textColor, false);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             texts.addView(title);
+        }
+
+        String line = facts.toString();
+
+        if (!line.isEmpty()) {
+            TextView info = FilmsUi.text(this, line, FilmsUi.CHIP_SP - 2, FilmsUi.TEXT_DIM, false);
+            info.setMaxLines(1);
+            info.setEllipsize(TextUtils.TruncateAt.END);
+            info.setPadding(0, FilmsUi.dp(this, 2), 0, 0);
+            texts.addView(info);
         }
 
         card.addView(texts, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -489,7 +588,7 @@ public class FilmDetailsActivity extends Activity {
                     android.view.Gravity.BOTTOM | android.view.Gravity.START));
         }
 
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(FilmsUi.dp(this, EPISODE_W), FilmsUi.dp(this, 92));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(FilmsUi.dp(this, EPISODE_W), FilmsUi.dp(this, 112));
         params.setMargins(FilmsUi.dp(this, 4), FilmsUi.dp(this, 8), FilmsUi.dp(this, 8), FilmsUi.dp(this, 8));
         card.setLayoutParams(params);
         FilmsUi.clipRounded(card);

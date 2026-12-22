@@ -2083,17 +2083,40 @@ All routes take a user token or browser session (a state-changing call from a se
 
 ### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
 
-- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms"}]}`.
-  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms)` with one row per
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still"}]}`.
+  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still)` with one row per
   series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`. Specials (season 0) are left out, as on the TV.
   A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
+- The per-episode details (`synopsis`, `imdb_id`, `runtime_min`, `still`, UTB-1255) come from the same catalogue answer: `meta.videos[]` `description` (or `overview`),
+  `imdb_id`, `runtime` ("45", 45, "45 min" or "1h 5min" are whole minutes) and `thumb`. A field the catalogue leaves empty is kept empty; `still` is kept only as an
+  https address with a host (a screen may load it on its own). `synopsis` is cut to `[films] episode_synopsis_chars` (500). The columns are additive (nullable); a list
+  refreshed without them keeps them empty.
 - Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
   the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
   `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at
   most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
 - A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
   `ok_ms` and the episodes.
-- Clients: the server half only (the TV and the web read it in later checkpoints). Parity: not applicable to the browser extension (no Continue watching).
+- Clients: the server half (the route) only. The TV's series screens show the same four details, but they read them from the catalogue answer
+  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads `synopsis`, `imdb_id`, `runtime_min` and `still`
+  from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
+
+### Episode details on the TV (addendum, 2026-12-20, UTB-1255)
+
+- The series details screen (`FilmDetailsActivity`) shows, for the selected episode, its name (the card's title without its own "Episode N:"), its air date
+  (`released_ms` as "Mar 1, 2020"), its runtime ("45 min"), a short synopsis (at most 4 lines) and a still, each shown only when the catalogue has it. The episode
+  picker cards carry the same air date and runtime under the title.
+- The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), which stays
+  `[[season,number,title,releasedMs],...]`: the episode details are not kept in the prefs (nothing reads them back and the list is never pruned); a list
+  an earlier build of this feature stored with details reads as well. The details come from
+  `UtubotFilmsCatalog.meta("series", id)` (`meta.videos[]` with `description`/`overview`, `released`, `runtime`, `thumb`), the same catalogue the server's
+  `GET /v1/films/episodes/{title_id}` reads; the server keeps the same details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`,
+  additive), and no client reads them from that route yet.
+- A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown, and an address that is not a readable web
+  address is dropped without costing the rest of the episode list. The air date is the catalogue's day (UTC), never the device's. No new endpoint and no new
+  request: the screen reads what the catalogue answer already carried.
+- Clients: TV only (films and series play in the TV app). Parity: not applicable to the browser extension (no film player, no series screen); the row is in the
+  plan's parity matrix (`ai/BROWSER_EXTENSION_PLAN.md`).
 
 ### Continue watching on the server (UTB-1055, checkpoint 3 of the watch-progress design)
 

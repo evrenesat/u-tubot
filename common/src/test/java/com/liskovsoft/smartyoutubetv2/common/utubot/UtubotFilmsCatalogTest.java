@@ -76,6 +76,39 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void theRuntimeReaderReadsTheShapesTheServerReads() {
+        // the server's `_runtime_min` reads the same shapes (UTB-1299)
+        assertEquals(90, UtubotFilmsCatalog.runtimeMinutes("90 minutes"));
+        assertEquals(125, UtubotFilmsCatalog.runtimeMinutes("2 hours 5 minutes"));
+        assertEquals(65, UtubotFilmsCatalog.runtimeMinutes("1 hr 5 min"));
+        assertEquals(45, UtubotFilmsCatalog.runtimeMinutes("45 min"));
+        assertEquals(65, UtubotFilmsCatalog.runtimeMinutes("1h 5min"));
+        assertEquals(65, UtubotFilmsCatalog.runtimeMinutes("1h 5min 30s"));
+        assertEquals(45, UtubotFilmsCatalog.runtimeMinutes("45"));
+        assertEquals(52, UtubotFilmsCatalog.runtimeMinutes(52));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("soon"));
+    }
+
+    @Test
+    public void aRuntimeThatIsNotAMinuteCountReadsAsNothingAndNotAsAThrow() throws Exception {
+        // an over-long digit string overflows the long parse, and that throw cost the whole episode list (UTB-1299)
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999h"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes("99999999999999999999 min"));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes(Double.POSITIVE_INFINITY));
+        assertEquals(0, UtubotFilmsCatalog.runtimeMinutes(Double.NaN));
+
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"runtime\":\"99999999999999999999h\"},"
+                + "{\"season\":1,\"episode\":2,\"title\":\"Second\",\"runtime\":\"45 min\"}]}");
+        List<Episode> first = UtubotFilmsCatalog.episodesOf(UtubotFilmsCatalog.parseItem(meta, "series").episodes, 1);
+
+        assertEquals(2, first.size());
+        assertEquals(0, first.get(0).runtimeMin);
+        assertEquals(45, first.get(1).runtimeMin);
+    }
+
+    @Test
     public void detailsOpenOnTheFirstUnfinishedAiredEpisode() {
         java.util.List<UtubotFilmsCatalog.Episode> episodes = new java.util.ArrayList<>();
         for (int season = 1; season <= 2; season++) {
@@ -95,6 +128,83 @@ public class UtubotFilmsCatalogTest {
         UtubotFilmsCatalog.Episode all = UtubotFilmsCatalog.firstUnwatched(episodes, 1000, e -> true);
         org.junit.Assert.assertEquals(1, all.season);
         org.junit.Assert.assertEquals(1, all.number);
+    }
+
+    @Test
+    public void anEpisodeCarriesItsDetailsFromTheCatalogue() throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"released\":\"2020-03-01T00:00:00.000Z\","
+                + "\"description\":\"A made-up synopsis.\",\"imdb_id\":\"tt9000101\",\"runtime\":\"45 min\","
+                + "\"thumb\":\"https://images.example.com/still.jpg\"},"
+                + "{\"season\":1,\"episode\":2,\"name\":\"Second\",\"runtime\":\"1h 5min\","
+                + "\"thumb\":\"http://insecure.example.com/still.jpg\"},"
+                + "{\"season\":1,\"episode\":3,\"name\":\"Third\",\"overview\":\"An overview.\",\"runtime\":52}]}");
+
+        Item show = UtubotFilmsCatalog.parseItem(meta, "series");
+        List<Episode> first = UtubotFilmsCatalog.episodesOf(show.episodes, 1);
+
+        assertEquals("A made-up synopsis.", first.get(0).synopsis);
+        assertEquals("tt9000101", first.get(0).imdbId);
+        assertEquals(45, first.get(0).runtimeMin);
+        assertEquals("45 min", first.get(0).runtime());
+        assertEquals("Mar 1, 2020", first.get(0).airDate());
+        assertEquals("https://images.example.com/still.jpg", first.get(0).still);
+        assertEquals(65, first.get(1).runtimeMin);
+        assertEquals("", first.get(1).still);
+        assertEquals("", first.get(1).airDate());
+        assertEquals("An overview.", first.get(2).synopsis);
+        assertEquals(52, first.get(2).runtimeMin);
+        assertEquals("", UtubotFilmsCatalog.Episode.httpsOnly("http://x.example.com/a.jpg"));
+        assertEquals("", UtubotFilmsCatalog.Episode.httpsOnly("https:///no-host"));
+    }
+
+    @Test
+    public void theAirDateIsTheCatalogueDayOnADeviceWestOfUtc() throws Exception {
+        // "2020-03-01T00:00:00.000Z" is 29 Feb in every zone west of UTC; the screen must still read the catalogue's day
+        java.util.TimeZone previous = java.util.TimeZone.getDefault();
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"));
+
+        try {
+            assertEquals("Mar 1, 2020", episodeOf("{\"season\":1,\"episode\":1,\"released\":\"2020-03-01T00:00:00.000Z\"}").airDate());
+            assertEquals("", episodeOf("{\"season\":1,\"episode\":1}").airDate());
+        } finally {
+            java.util.TimeZone.setDefault(previous);
+        }
+    }
+
+    @Test
+    public void aStillThatIsNotAReadableWebAddressIsDroppedAndNotThrown() throws Exception {
+        // one address the catalogue cannot spell must not cost the whole episode list: URI.create throws on a space
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"thumb\":\"https://images.example.com/still 1.jpg\"},"
+                + "{\"season\":1,\"episode\":2,\"title\":\"Second\",\"thumb\":\"HTTPS://images.example.com/b.jpg\"},"
+                + "{\"season\":1,\"episode\":3,\"title\":\"Third\",\"thumb\":\"https://[broken/a.jpg\"}]}");
+
+        List<Episode> first = UtubotFilmsCatalog.episodesOf(UtubotFilmsCatalog.parseItem(meta, "series").episodes, 1);
+
+        assertEquals(3, first.size());
+        assertEquals("", first.get(0).still);
+        assertEquals("HTTPS://images.example.com/b.jpg", first.get(1).still);
+        assertEquals("", first.get(2).still);
+        assertEquals("", UtubotFilmsCatalog.Episode.httpsOnly("https://images.example.com/still 1.jpg"));
+        assertEquals("HTTPS://images.example.com/b.jpg", UtubotFilmsCatalog.Episode.httpsOnly("HTTPS://images.example.com/b.jpg"));
+    }
+
+    @Test
+    public void aFieldTheCatalogueLeavesNullIsMissingNotTheWordNull() throws Exception {
+        Episode episode = episodeOf("{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"description\":null,\"thumb\":null,\"imdb_id\":null}");
+
+        assertEquals("Pilot", episode.title);
+        assertEquals("", episode.synopsis);
+        assertEquals("", episode.still);
+        assertEquals("", episode.imdbId);
+    }
+
+    private static Episode episodeOf(String video) throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"videos\":["
+                + video + "]}");
+
+        return UtubotFilmsCatalog.episodesOf(UtubotFilmsCatalog.parseItem(meta, "series").episodes, 1).get(0);
     }
 
     @Test

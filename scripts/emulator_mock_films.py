@@ -98,7 +98,10 @@ def meta_of(kind, row, port, full):
     if full:
         meta.update({"background": f"http://10.0.2.2:{port}/img/b-{id_}.png", "runtime": runtime, "description": plot})
         if kind == "series":
-            meta["videos"] = [{"season": s, "episode": e, "title": f"Episode {e}: {t}"}
+            meta["videos"] = [{"season": s, "episode": e, "title": f"Episode {e}: {t}",
+                               "description": f"The {t.lower()} of season {s} episode {e}: what the harbour keeps that night.",
+                               "released": f"2020-0{((s + e) % 9) + 1}-1{e % 9}T00:00:00.000Z",
+                               "runtime": "45 min", "thumb": f"http://10.0.2.2:{port}/img/e-{id_}-{s}-{e}.png"}
                               for s in (1, 2, 3) for e, t in enumerate(["Arrival", "Low Light", "The Sealed Door", "Signal", "Tide Line", "Afterglow"], 1)]
     return meta
 
@@ -108,7 +111,7 @@ def image(name):
     rows = MOVIES + SERIES
     index = next((i for i, r in enumerate(rows) if r[0] == id_), 0)
     colour = COLOURS[index % len(COLOURS)]
-    width, height = (400, 600) if kind == "p" else (1280, 720)
+    width, height = {"p": (400, 600), "b": (1280, 720)}.get(kind, (640, 360))
     picture = Image.new("RGB", (width, height), colour)
     draw = ImageDraw.Draw(picture)
     for y in range(height):
@@ -116,6 +119,29 @@ def image(name):
         draw.line([(0, y), (width, y)], fill=(max(colour[0] - shade, 0), max(colour[1] - shade, 0), max(colour[2] - shade, 0)))
     draw.ellipse([width * 0.2, height * 0.15, width * 0.8, height * 0.55], outline=(255, 255, 255), width=6)
     draw.text((width * 0.08, height * 0.8), rows[index][1], fill=(255, 255, 255))
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return out.getvalue()
+
+
+def episode_image(name):
+    """A generated still of one episode: the series name and the episode's season and number. None when the name is not
+    "e-<series id>-<season>-<number>", so an address that is not a still gets no picture of the wrong shape."""
+    parts = name.removeprefix("e-").rsplit("-", 2)
+    id_, season, number = parts if len(parts) == 3 else ("", "", "")
+
+    if not season.isdigit() or not number.isdigit():
+        return None
+
+    row = next((r for r in SERIES if r[0] == id_), None)
+    index = next((i for i, r in enumerate(SERIES) if r[0] == id_), 0)
+    colour = COLOURS[index % len(COLOURS)]
+    picture = Image.new("RGB", (640, 360), colour)
+    draw = ImageDraw.Draw(picture)
+    for y in range(360):
+        shade = int(120 * y / 360)
+        draw.line([(0, y), (640, y)], fill=(max(colour[0] - shade, 0), max(colour[1] - shade, 0), max(colour[2] - shade, 0)))
+    draw.text((40, 280), f"{row[1] if row else id_}  S{season}E{number}", fill=(255, 255, 255))
     out = io.BytesIO()
     picture.save(out, "PNG")
     return out.getvalue()
@@ -222,10 +248,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(b"{}", code=503)
             time.sleep(Handler.youtube_delay_s)
             return self.send(json.dumps({"rows": yt_rows(text, port)}).encode())
-        if parts[0] == "img" and len(parts) == 2 and parts[1].startswith("yt-"):
-            return self.send(yt_thumb(parts[1].removeprefix("yt-").removesuffix(".png")), "image/png")
         if parts[0] == "img" and len(parts) == 2:
-            return self.send(image(parts[1]), "image/png")
+            name = parts[1]
+            kind = name.split("-", 1)[0] if "-" in name else ""
+
+            if name.startswith("yt-"):
+                return self.send(yt_thumb(name.removeprefix("yt-").removesuffix(".png")), "image/png")
+            if kind in ("p", "b"):
+                return self.send(image(name), "image/png")
+
+            # an episode still, or nothing at all: an address that is not one of the mock's answers 404, never a 500
+            picture = episode_image(name.removesuffix(".png")) if kind == "e" else None
+            return self.send(picture, "image/png") if picture else self.send(b"{}", code=404)
         if parts[0] == "__mock" and parts[-1] == "media":
             latency = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("latency", ["0"])[0]
             Handler.media_latency_s = float(latency)

@@ -24,6 +24,8 @@ public class UtubotFilmsCatalog {
     public static final String POPULAR = "top";
     public static final String TRENDING = "year";
     private static final int TIMEOUT_MS = 20_000;
+    /** A runtime past this is junk, not a long film: read as unknown (the same bound the server's `_runtime_min` uses) */
+    static final int MAX_RUNTIME_MIN = 100_000;
 
     private final String mBaseUrl;
 
@@ -96,16 +98,32 @@ public class UtubotFilmsCatalog {
         public final String title;
         /** When it first aired (epoch ms), 0 when the catalogue does not say */
         public final long releasedMs;
+        /** A short synopsis of this episode, "" when the catalogue has none */
+        public final String synopsis;
+        /** The episode's own IMDb id, "" when the catalogue has none */
+        public final String imdbId;
+        /** Its runtime in minutes, 0 when the catalogue does not say */
+        public final int runtimeMin;
+        /** A still image of this episode, "" when the catalogue has none */
+        public final String still;
 
         public Episode(int season, int number, String title) {
             this(season, number, title, 0);
         }
 
         public Episode(int season, int number, String title, long releasedMs) {
+            this(season, number, title, releasedMs, "", "", 0, "");
+        }
+
+        public Episode(int season, int number, String title, long releasedMs, String synopsis, String imdbId, int runtimeMin, String still) {
             this.season = season;
             this.number = number;
             this.title = title;
             this.releasedMs = releasedMs;
+            this.synopsis = synopsis == null ? "" : synopsis;
+            this.imdbId = imdbId == null ? "" : imdbId;
+            this.runtimeMin = runtimeMin;
+            this.still = still == null ? "" : still;
         }
 
         /** An episode with no known air date counts as aired */
@@ -123,6 +141,42 @@ public class UtubotFilmsCatalog {
         /** The Stremio id of the episode's streams, e.g. tt0944947:1:2 */
         public String videoId(String seriesId) {
             return seriesId + ":" + season + ":" + number;
+        }
+
+        /** A date as "Jan 3, 2026" (the screen shows it as is), "" when the date is missing or unreadable. The catalogue's dates are
+         * midnight UTC, so the format is UTC too: on a device west of it the day would otherwise read one day earlier. */
+        public String airDate() {
+            if (releasedMs <= 0) {
+                return "";
+            }
+
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US);
+            format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+
+            return format.format(new java.util.Date(releasedMs));
+        }
+
+        /** The runtime as "45 min", "" when unknown */
+        public String runtime() {
+            return runtimeMin > 0 ? runtimeMin + " min" : "";
+        }
+
+        /** An https address the screen may load on its own; "" for anything else (an http address is not loaded, and an address that
+         * is not a readable web address at all is dropped here rather than thrown: one bad still must not cost the episode list) */
+        public static String httpsOnly(@Nullable String address) {
+            if (address == null || !address.toLowerCase(java.util.Locale.US).startsWith("https://")) {
+                return "";
+            }
+
+            java.net.URI uri;
+
+            try {
+                uri = java.net.URI.create(address);
+            } catch (IllegalArgumentException e) {
+                return "";
+            }
+
+            return uri.getHost() != null && !uri.getHost().isEmpty() ? address : "";
         }
     }
 
@@ -192,10 +246,10 @@ public class UtubotFilmsCatalog {
     }
 
     static Item parseItem(JSONObject meta, String fallbackType) {
-        String year = meta.optString("year", "");
+        String year = text(meta, "year");
 
         if (year.isEmpty()) {
-            year = meta.optString("releaseInfo", "");
+            year = text(meta, "releaseInfo");
         }
 
         List<Episode> episodes = new ArrayList<>();
@@ -207,14 +261,30 @@ public class UtubotFilmsCatalog {
             int number = video == null ? 0 : video.optInt("episode", video.optInt("number", 0));
 
             if (season > 0 && number > 0) {
-                episodes.add(new Episode(season, number, video.optString("title", video.optString("name", "")),
-                        parseDate(video.optString("released", ""))));
+                episodes.add(new Episode(season, number, text(video, "title", "name"),
+                        parseDate(text(video, "released")), text(video, "description", "overview"),
+                        text(video, "imdb_id"), runtimeMinutes(video.opt("runtime")),
+                        Episode.httpsOnly(text(video, "thumb", "thumbnail"))));
             }
         }
 
-        return new Item(meta.optString("type", fallbackType), meta.optString("id", ""), meta.optString("name", ""), year,
-                meta.optString("poster", ""), meta.optString("background", ""), meta.optString("imdbRating", ""),
-                runtime(meta.optString("runtime", "")), meta.optString("description", ""), episodes);
+        String type = text(meta, "type");
+
+        return new Item(type.isEmpty() ? fallbackType : type, text(meta, "id"), text(meta, "name"), year,
+                text(meta, "poster"), text(meta, "background"), text(meta, "imdbRating"),
+                runtimeText(text(meta, "runtime")), text(meta, "description"), episodes);
+    }
+
+    /** The first of the given keys the object carries as a string, "" when it carries none of them. A key that is there with JSON
+     * `null` counts as missing: `optString` answers the word "null" for it and the screen would show that word. */
+    private static String text(JSONObject object, String... keys) {
+        for (String key : keys) {
+            if (object.has(key) && !object.isNull(key)) {
+                return object.optString(key, "");
+            }
+        }
+
+        return "";
     }
 
     /** An ISO date or date-time ("2026-03-01", "2026-03-01T00:00:00.000Z") in epoch ms, 0 when it is missing or unreadable */
@@ -233,12 +303,49 @@ public class UtubotFilmsCatalog {
         }
     }
 
+    /** The runtime of a catalogue video in whole minutes: "45", 45, "45 min", "90 minutes", "1h 5min", "1 hr 5 min",
+     * "2 hours 5 minutes" and "1h 5min 30s" work, 0 when it says nothing readable. The server's `_runtime_min` reads the same
+     * shapes; a runtime past {@link #MAX_RUNTIME_MIN} minutes is junk and reads as nothing (0) here and None there. */
+    static int runtimeMinutes(@Nullable Object value) {
+        if (value instanceof Number) {
+            double minutes = ((Number) value).doubleValue();
+
+            return minutes > 0 && minutes <= MAX_RUNTIME_MIN ? (int) minutes : 0;
+        }
+
+        String text = value == null ? "" : value.toString().trim().toLowerCase(java.util.Locale.US);
+
+        if (text.isEmpty()) {
+            return 0;
+        }
+
+        // at most 9 digits per field, so a long digit string cannot overflow the parse and cost the whole episode list
+        java.util.regex.Matcher hours = java.util.regex.Pattern.compile("(\\d{1,9})\\s*h").matcher(text);
+        java.util.regex.Matcher mins = java.util.regex.Pattern.compile("(\\d{1,9})\\s*m(?:in)?").matcher(text);
+        boolean hasHours = hours.find();
+        boolean hasMins = mins.find();
+
+        if (!hasHours && !hasMins) {
+            if (!text.matches("\\d{1,9}")) {
+                return 0;
+            }
+
+            int bare = Integer.parseInt(text);
+
+            return bare <= MAX_RUNTIME_MIN ? bare : 0;
+        }
+
+        long total = (hasHours ? Long.parseLong(hours.group(1)) : 0) * 60 + (hasMins ? Long.parseLong(mins.group(1)) : 0);
+
+        return total <= MAX_RUNTIME_MIN ? (int) total : 0;
+    }
+
     /** "148 min" or "2h 28min" as the catalogue gives it, kept as is; empty when unknown */
-    private static String runtime(String text) {
+    private static String runtimeText(String text) {
         return text == null ? "" : text.trim();
     }
 
-    /** The runtime of {@link #runtime} in milliseconds: "148 min", "2h 28min" and a bare "148" work, 0 when it says nothing readable */
+    /** The runtime of {@link #runtimeText} in milliseconds: "148 min", "2h 28min" and a bare "148" work, 0 when it says nothing readable */
     public static long runtimeMs(@Nullable String text) {
         if (text == null) {
             return 0;

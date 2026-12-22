@@ -411,6 +411,14 @@ FILM_PREFS_COLUMNS = {
     "subtitle_json": "TEXT NOT NULL DEFAULT ''",
     "progress_conflict": "TEXT NOT NULL DEFAULT 'ask'",
 }
+# The per-episode details a series screen shows (UTB-1255): a short synopsis, the episode's own IMDb id,
+# its runtime in minutes and a still image, all optional and read from the catalogue's `videos[]`.
+FILM_EPISODE_COLUMNS = {
+    "synopsis": "TEXT",
+    "imdb_id": "TEXT",
+    "runtime_min": "INTEGER",
+    "still": "TEXT",
+}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
@@ -509,6 +517,7 @@ class Database:
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
+        self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
