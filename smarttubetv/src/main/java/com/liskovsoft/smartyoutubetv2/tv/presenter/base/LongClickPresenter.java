@@ -1,9 +1,11 @@
 package com.liskovsoft.smartyoutubetv2.tv.presenter.base;
 
-import android.view.KeyEvent;
 import androidx.leanback.widget.Presenter;
-import com.liskovsoft.sharedutils.helpers.KeyHelpers;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.ContextKeys;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+
+import java.util.Set;
 
 public abstract class LongClickPresenter extends Presenter {
     private OnItemLongPressedListener mLongPressedListener;
@@ -33,11 +35,12 @@ public abstract class LongClickPresenter extends Presenter {
         });
 
         viewHolder.view.setOnKeyListener((v, keyCode, event) -> {
-            if (mLongPressedListener != null) {
-                if (KeyHelpers.isMenuKey(keyCode)) {
-                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                        mLongPressedListener.onItemLongPressed(viewHolder, item);
-                    }
+            if (mLongPressedListener != null && ContextKeys.mayBeContextKey(keyCode)) {
+                // Not the OK long press setting: the context menu keys open the menu of the card anyway
+                Set<Integer> keys = UtubotSettings.instance(v.getContext()).getContextMenuKeys();
+
+                if (ContextKeys.resolve(keyCode, event.getAction(), event.getRepeatCount(), keys) == ContextKeys.Result.OPEN) {
+                    mLongPressedListener.onItemLongPressed(viewHolder, item);
                 }
             }
 

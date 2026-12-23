@@ -39,6 +39,7 @@ DEVICE_ONLY = {
     "films_show_disliked",
     "film_cache",
     "film_cache_gb",
+    "context_menu_keys",
     "films_stream_prefs",  # the stream that worked per series on this TV, device only
     "cut_indicator",  # the "Cut: name" chip with the player controls, a choice of this TV like films_clock
 }

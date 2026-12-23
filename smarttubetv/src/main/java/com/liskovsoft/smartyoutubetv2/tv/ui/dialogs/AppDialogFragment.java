@@ -344,6 +344,18 @@ public class AppDialogFragment extends LeanbackSettingsFragment implements AppDi
         }
     }
 
+    /**
+     * The text of a long text row of the list on top, set in place: the list is not rebuilt, so its focus stays
+     */
+    @Override
+    public void updateLongText(OptionItem item, CharSequence text) {
+        Fragment top = getChildFragmentManager().findFragmentByTag(PREFERENCE_FRAGMENT_TAG);
+
+        if (top instanceof AppPreferenceFragment) {
+            ((AppPreferenceFragment) top).updateLongText(item, text);
+        }
+    }
+
     @Override
     public void goBack() {
         if (canGoBack()) {
@@ -489,6 +501,15 @@ public class AppDialogFragment extends LeanbackSettingsFragment implements AppDi
          */
         public void setFocusedItem(OptionItem item) {
             mFocusedItem = item;
+        }
+
+        /**
+         * The text of one of its long text rows, set in place (see AppDialogPresenter#updateLongText)
+         */
+        public void updateLongText(OptionItem item, CharSequence text) {
+            if (mManager != null) {
+                mManager.updateLongText(item, text);
+            }
         }
     }
 }

@@ -500,6 +500,14 @@
   (switch cancels the old request, old result never reaches a film), `tests/test_research_frames.py` (watch-along film takes no picture),
   `tests/test_wa_film.py` (no YouTube block on a film), `tests/js/watchalong.test.mjs` (film card shows title and sentence once).
 
+## 2026-12-02 (UTB-710: remote keys review fixes)
+
+- TV only: `context_menu_keys` now stores learned custom key codes too (validated on the TV; the backend still does not see them). Still a device preference, no server change.
+
+## 2026-12-02 (UTB-685: context menu key preference)
+
+- TV only: `context_menu_keys` (the TV's remote keys that open a card's menu) is a device preference, listed in `DEVICE_ONLY` in `tests/test_settings_schema.py`. No server change.
+
 ## 2026-12-02 (UTB-745: review fixes on PR 452, film guard)
 
 - `Playhead` carries `subject`; the transcript focus reads `ph.subject.media_id` (no AttributeError on seek).

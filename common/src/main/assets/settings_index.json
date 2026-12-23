@@ -20130,6 +20130,18 @@
       ]
     },
     {
+      "title": "Remote",
+      "help": "6 on",
+      "path": "AI features",
+      "dialog": "AI features",
+      "steps": [
+        [
+          7,
+          12
+        ]
+      ]
+    },
+    {
       "title": "Film disk cache",
       "help": "Downloads the film ahead to a USB stick (or the internal storage) while it plays, so a slow link or a big 4K file plays smoothly.",
       "path": "AI features",
