@@ -14,9 +14,21 @@ class EnrollLinkTest {
     }
 
     @Test
+    fun enrollLinkRefusesNonHttps() {
+        assertNull(enrollLink("http://utubot.example.com/enroll/etrk_abc"))
+        assertNull(enrollLink("ftp://utubot.example.com/enroll/etrk_abc"))
+    }
+
+    @Test
     fun serverOfKeepsAPathPrefixAndDropsTheToken() {
         assertEquals("https://utubot.example.com/", serverOf(enrollLink("https://utubot.example.com/enroll/etrk_abc")!!).toString())
         assertEquals("https://host.example.com/u/", serverOf(enrollLink("https://host.example.com/u/enroll/etrk_abc")!!).toString())
+    }
+
+    @Test
+    fun hostOfReturnsTheHost() {
+        assertEquals("utubot.example.com", hostOf(enrollLink("https://utubot.example.com/enroll/etrk_abc")!!))
+        assertEquals("host.example.com", hostOf(enrollLink("https://host.example.com/u/enroll/etrk_abc")!!))
     }
 
     @Test
