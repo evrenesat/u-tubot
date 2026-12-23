@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Iterable
 
 NON_APP = re.compile(
-    r"^(ai-backend/|ai/|docs/|updates/|fastlane/|images/|assets/|scripts/|\.github/|extension/|realtime/|phone/|[^/]+\.md$|LICENSE$|crowdin\.yml$)"
+    r"^(ai-backend/|ai/|docs/|updates/|fastlane/|images/|assets/|scripts/|\.github/|\.forgejo/|extension/|realtime/|phone/|[^/]+\.md$|LICENSE$|crowdin\.yml$)"
 )
 BACKEND = re.compile(
     r"^(ai-backend/|ai/|docs/|scripts/utubot_release\.py$|scripts/emulator_mock_backend\.py$|scripts/emulator_mock_films\.py$|scripts/utubot_ci_changes\.py$|scripts/dev_install\.py$)"
