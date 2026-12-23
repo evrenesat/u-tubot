@@ -15,7 +15,9 @@
   (`pyproject.toml`, `ruff.toml`, `uv.lock`) is gone — CI lints inside `ai-backend/`, which has its own config — and the root `.gitignore` ignores
   `.venv/`.
 - Verified: `uv run --extra research pytest -q` 3794 passed, 0 failed; `node --test tests/js/*.test.mjs` 229 passed (the three new page tests: the cancel
-  on the way, the refused cancel, the replace notice); `ruff check` and `ruff format --check` clean inside `ai-backend`. No emulator, no real service.
+  on the way, the refused cancel, the replace notice); `phone: ./gradlew :app:testDebugUnitTest` under `flock -w 1800 /tmp/utubot-android.lock` 416 run,
+  0 failed, 0 errors, 0 skipped (JDK 25, no Kotlin change in this round, run to confirm); `ruff check` and `ruff format --check` clean inside
+  `ai-backend`. No emulator, no real service.
 
 ## 2026-12-23 (UTB-1315: PR 679 brought up to date with main)
 
