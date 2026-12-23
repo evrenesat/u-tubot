@@ -6,6 +6,8 @@
 - `UtubotPanelController.isSummaryViewOpen` had landed between the javadoc of `dispatchKeyEvent` and the method: moved above it. `ai/APP_INTEGRATION.md` "Behaviour" now lists the Remote row with the other AI features rows.
 - Tests (Android lock held, no emulator, nothing contacting YouTube): `:common:testStutubotDebugUnitTest` in full, 2980 tests, no failure (7 skipped as before), which covers the touched classes and the settings index; `:smarttubetv:compileStutubotDebugJavaWithJavac`; `ai-backend` `uv run pytest tests/test_settings_schema.py` (15 pass).
 - Scope: the one thing the branch was missing was its `CHANGELOG.md` line under Unreleased (the rule for a user-facing app change); added here. Still not verified on a device, as before: the tester's in-place text update, it re-renders the dialog per key, which may flicker on the box.
+- `ai/APP_INTEGRATION.md`: the row now lists every upstream file the feature hooks (`LongClickPresenter`, `UtubotPanelController.isSummaryViewOpen`), not only the two activities.
+
 ## 2026-12-20 (UTB-1254: the active-cut indicator stayed over the video all the time; now only with the controls, and switchable off)
 
 - What the screen showed before (owner's TV, 19 Dec 2026): with a director's cut applied and its skipping on, the small "Cut: <name>" label at the top end of the picture stayed over the video while the controls were hidden and the video ran. `UtubotCutController.updateCutChip()` showed it whenever a cut played (`mCut != null && mSkipActive`) and hid it only when the cut went away; the controls overlay was not part of the condition, and no setting reached it.
