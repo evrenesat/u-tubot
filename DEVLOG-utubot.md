@@ -9,6 +9,7 @@
 - `ai/CONTRACT.md` addendum and the `film-link` parity row updated to these rules; `UtubotFilmDevice` passes the assumed 200 Mbit/s as the fallback so a measurement cannot lower the link below it without a stall.
 - Assumption: the margin below what the cap holds is 10% (`CAP_HOLD_SHARE_PERCENT = 90`), a "large load" is at least 1 MiB, and the "high percentile" is the 90th.
 - Delivery: commit `0f97cb6ef` on `conduktor/UTB-1127` (PR 673 head) and mirrored to `conduktor/UTB-1334`; the full `:common` suite ran green on that head (302 classes, 2966 tests, 0 failures, 0 errors, 7 skipped).
+- `origin/main` moved to 7ca129121 (phone TV selector, #444) after the fix; it is merged into the branch now. The only conflict is this file (both sides kept: the branch's fix-round entries first, main's UTB-1316 and phone entries after); `ai/CONTRACT.md`, `ai/BROWSER_EXTENSION_PLAN.md` and the phone files auto-merged additively, and main touches no Android film file. Tests re-run on the merged tree: `:common` 302 classes, 2966 tests, 0 failures, 0 errors, 7 skipped.
 
 ## 2026-12-23 (UTB-1314: PR 673 merged with the last of main, and the tests re-run on that tree)
 
@@ -25,6 +26,38 @@
 - Tests on the delivered code, all under the Android lock, no emulator (the commits after the run change docs only — `ai/BROWSER_EXTENSION_PLAN.md`, `ai/CONTRACT.md`, this file): `:common:testStutubotDebugUnitTest` whole module 300 classes, 2956 tests, 0 failures, 0 errors, 7 skipped — all `assumeTrue` and all pre-existing (`DiagnosticsContractTest` 6, it needs a sibling clone and the server's schema file; `UtubotBackendE2eTest` 1, it needs a backend); `:smarttubetv:testStutubotDebugUnitTest` whole module 32 classes, 189 tests, 0 failures. The touched classes on their own: `FilmBufferPlanTest` 4, `TimedLoadControlTest` 4, `UtubotLinkEstimateTest` 9, `UtubotStreamChoiceTest` 19, `ErrorFixerControllerTest` 29, `VideoLoaderControllerTest` 17, `FilmDetailsActivityTest` 6, `PlayerOverlayLayoutTest` 6. No Python file is touched, so no pytest run.
 - Parity: the branch changed AI code and `ai/CONTRACT.md` with no row for the feature in the extension plan's matrix, which `AGENTS.md` asks for in the same pull request. The row `film-link` is added (`ai/BROWSER_EXTENSION_PLAN.md`, section 3): "Not applicable" on both desktops — the extension has no film player, so it neither picks a film's stream nor sizes a film's buffer, as for `film-ratings` and `episode-details`. The contract's parity line names the row now. `test_parity_matrix_rows_have_unique_stable_ids` passes.
 - Assumption: "finished against its task" is read as the five parts of UTB-1120 that the review of PR 671 judged; the three items above are the ones that review and this branch's own DEVLOG and `ai/CONTRACT.md` both name as not built, so nothing is dropped here — the scope stays open and the title stays `WIP:`.
+## 2026-12-23 (UTB-1316: PR 444 brought up to date with main, and the stopped review round finished)
+
+- Merged `origin/main` into `feat/phone-tv-selector` (five conflicts: both DEVLOGs, `docs/server.md`, the phone `main.js`, `watchalong.js`); main's
+  behaviour kept, the feature added on top. No Android change, so no emulator and no Gradle run.
+- Semantic clashes in the files that auto-merged, all fixed: `chooseTv` still wrote `app.frameKey`, a field main removed with the frame cache;
+  main's `.strip.bare .eyebrow` would have hidden the picker's list title (and its `aria-labelledby`), so it is scoped to the picker's own eyebrow;
+  the research body goes through main's `askBody` (spoken detail, source, force, the held answer) with the branch's `device`; `playingVideo` keeps
+  main's `playingSubject` before a session and the branch's session check during one; and the page's new 20 s TV list timer held the `node --test`
+  process open (`tests/js/askanyway.test.mjs` imports the real page), so the DOM stub's intervals are unref'd.
+- `ScreenStore.latest()` is main's again (the most recent report) for every call that names no device; the Auto ranking moved to `followed()`, which
+  only the screen poll uses. Main's research session test caught it: with the ranking inside `latest()`, a browse report lost to an older playing TV
+  and two subjects shared one session.
+- The branch's last commit was "partial review fixes (not tested)": that round renamed `deviceField`/`offlineLine` to `askDevice`/`createTurnDevice`
+  and `quietLine`, and `offline` to `quiet`, and left `tests/js/tvselect.test.mjs` on the old names, so the file could not load. It is rewritten
+  (19 tests: the renames, the Auto ranking, the stale list, the away tier) and `ai/CONTRACT.md` now says what the page says (`No report for <age>`)
+  instead of `Offline`. Nothing else from that round was missing.
+- Tests: `uv run pytest -q` 3781 passed; `node --test tests/js/*.test.mjs` 202 passed; `ruff check` and `ruff format --check` clean.
+
+## 2026-12-02 (phone: choose which TV the phone follows)
+
+- Owner report (2 Dec): the phone page could not pick a TV, so a second TV or another room was not handled; the server picked the most recently active one.
+- Server: `GET /v1/me/screen/tvs` -> `{"tvs":[{device,name,age_s,active,screen,title}]}`, newest report first, only this user's devices that reported a screen
+  (`ScreenStore.tvs`, `tv_title`); `active` is a report within `ACTIVE_HEARTBEATS` (2) x `[screens] heartbeat_s`.
+- Page: the "Now on TV" eyebrow is a button with the TV's name and a chevron (`tvpicker.js`), a list of TVs with what each shows and how fresh it is, "Auto (most
+  recently active)" first and the default; one TV hides the chevron and the list. Pure logic in `tvlogic.js` (stored choice, labels, freshness, offline hint).
+- The choice (`localStorage` `utubot_phone_tv`, in a try/catch) restarts the screen loop and goes out as `device` on the poll, the frame, research and the watch-along
+  start; Auto sends none, so the server picks. A choice that is no longer listed falls back to Auto; a TV quiet for 15 min shows Offline with a one-tap
+  "Switch to <active TV>" (never switched silently); a running watch-along session keeps its TV.
+- Known edges: under Auto with two TVs reporting at once the server's "most recent" can alternate between them (pick one to pin); `GET /v1/me/screen/asks` takes no
+  `device` (it lists the user's asks of every TV) and the page does not call the ask routes.
+- Tests: `tests/test_screen_tvs.py`, `tests/js/tvselect.test.mjs`, the watch-along start test (`getDevice`). Checked in Chromium at 390 px, dark and light, with a stubbed API
+  (keyboard, aria, storage blocked, revoked TV, offline hint); no Android change. Contract: "Which TV the phone follows"; parity row `tv-selector` (not applicable).
 
 ## 2026-12-20 (UTB-1254: the active-cut indicator stayed over the video all the time; now only with the controls, and switchable off)
 
