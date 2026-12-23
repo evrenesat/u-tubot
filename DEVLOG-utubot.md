@@ -1,3 +1,25 @@
+## 2026-12-23 (UTB-1339: the two "concurrency capacity" runs are a scheduler fault, and the empty marker commit cannot close the task)
+
+- Runs 3680 (UTB-1332) and 3684 (UTB-1333) both died at `build · heavy` on `engine mac-omlx is at concurrency capacity; retry later`.
+  `exit.json` shows exit 1, `log_bytes` 103 and every OOM/timeout counter at 0: the scheduler refused the job before the model ran, so no
+  source file was read. It is a machine fault, not a repo one.
+- Why it keeps coming back as a task failure: `conduktor/runner/classify.py` maps an unreachable engine to the retryable `engine_down` class,
+  but `ENGINE_DOWN_PATTERNS` only matches `no engine reachable for alias ...`, and `PROVIDER_PATTERNS` has no "concurrency capacity" entry.
+  Running `classify_exit` on the real tail returns `failure_class='task', reason='exit code 1'`, so a scheduler refusal is booked as a task
+  failure and the retry ladder spends budget on it. The matching line is conductor-side, not in this repo.
+- The earlier round on this branch claimed UTB-716/UTB-710 were "untouched, nothing to do". That is wrong, and it is the reason the task
+  cannot close: `conduktor/UTB-716` is 15 files/+311 (x10 seek, PR 502, open) and `conduktor/UTB-710` is 22 files/+1317 (remote keys, PR 468,
+  open). Both fix rounds are still owed. On 716 the two blockers stand: `PlayerUIController.java:666` still reads
+  `toggleSeekBoost(buttonState == PlayerUI.BUTTON_ON)` where the sibling buttons take the pre-click state, and `settings_index.json` has no
+  "Fast seek x10" entry although `strings.xml` carries the row.
+- No commit here can finish those rounds: they belong to UTB-1332/UTB-1333 on their own branches, and writing either fix from this branch
+  would collide with those rounds. An empty marker commit is also not a way out — run 3704 delivered exactly that (`254b1dec3`) and the gate
+  answered "changes only vendored paths (0 file(s))", the terminal state the conductor's own triage calls a dead end. `conduktor#475` (still
+  open) covers this gate gap, and its fitting triage is close-as-done via `CLASS_NOTHING_TO_DO`, not a placeholder diff.
+- So this entry is the delivery: the diagnosis, the two live blockers with their file and line, and the conductor-side pattern that hides the
+  fault. Verified the toolchain here is sound — `/opt/jdk-25` plus `/opt/android-sdk` configure the build (`:common:help` succeeds) — so the
+  two heavy rounds can run once the engine has capacity; nothing about the tree blocks them.
+
 ## 2026-12-23 (UTB-1316: PR 444 brought up to date with main, and the stopped review round finished)
 
 - Merged `origin/main` into `feat/phone-tv-selector` (five conflicts: both DEVLOGs, `docs/server.md`, the phone `main.js`, `watchalong.js`); main's
