@@ -2,6 +2,8 @@ name: u-tubot release
 
 # Builds the signed per-ABI release APKs and publishes them as a GitHub Release: the APKs, SHA256SUMS and release.json
 # (version, versionCode, ABIs, SHA-256 per file), which a backend reads with `utubot app sync-github`.
+# The release is created as a prerelease: the in-app updater and `sync-github` skip prereleases, so a build the happy-path suite
+# has not signed off reaches no device through them. The release train (scripts/train) promotes it after the pass.
 #
 # Two ways in:
 #   - Automatic: the CI workflow starts this one (input `sha`) for a commit on main that changes the app, after the app tests
@@ -244,4 +246,4 @@ jobs:
         run: |
           if [ "$AUTO" = true ]; then target=(--target "$TARGET_SHA"); else target=(--verify-tag); fi
           gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" "${target[@]}" \
-            --title "u·tubot $VERSION" --notes-file notes.md
+            --title "u·tubot $VERSION" --notes-file notes.md --prerelease

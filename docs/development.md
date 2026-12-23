@@ -370,6 +370,9 @@ the next action comes out. `driver.py` collects the facts, does that one action 
   or `red`. `utubot-train status` prints it and exits 0, 75 or 1. `utubot-train await [DEPLOY_TAG]` waits while the status is `wait` and ends with the
   same exit codes; Conduktor's install step for the project is `utubot-train await`, so "installed on the devices" reads as live and a device that is off
   reads as a wait, not red.
+- The release workflow publishes a release as a prerelease and the train promotes it after the pass: the in-app updater and `utubot app sync-release`
+  skip prereleases, so a build the suite has not signed off never reaches a phone through the updater. The train must be running (`systemctl status
+  utubot-train.timer` on p100) or a release stays a prerelease.
 - Not in the train: the pass file is written by the suite; the old `utubot-watchdog` keeps its own gate and install duties until the train has done one
   full release.
 

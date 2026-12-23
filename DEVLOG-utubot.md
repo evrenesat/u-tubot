@@ -1,3 +1,10 @@
+## 2026-12-23 (ci: a release is created as a prerelease; the train promotes it after the pass)
+
+- Why: the in-app updater and `utubot app sync-release` already skip prereleases, so a prerelease is invisible to every phone and TV until the train has seen the
+  happy-path suite pass and promotes it (`gh release edit --prerelease=false --latest`). Before this a release was public the moment it was built.
+- `utubot-release.yml` passes `--prerelease` to `gh release create`. `utubot-train.timer` is enabled on p100 (10 minutes), so the release is promoted by its next tick after a pass.
+  If the timer is ever stopped, a release stays a prerelease: that is the safe direction.
+
 ## 2026-12-23 (ci: the release train, gate and install without a model)
 
 - Why: the watchdog's model failed 474 times, and its gate and install duties hung on it (U2, `fable-review-20261222/plans-utubot/u2-release-train-without-a-model.md`).
