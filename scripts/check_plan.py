@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Which check steps a set of changed files needs. Standard library only.
+
+The rules for which folder needs which tests are the ones in utubot_ci_changes.py (the GitHub workflow uses them
+too); this module adds what each area runs. `steps_for(root, files)` gives the steps in a fixed order; steps of
+one group run one after the other, groups run side by side (see check.py).
+"""
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from check_select import select_backend_tests  # noqa: E402
+from utubot_ci_changes import classify_or_everything  # noqa: E402
+
+PYTEST_JOBS_ENV = "CHECK_PYTEST_JOBS"
+DEFAULT_PYTEST_JOBS = 4
+LIST_ARGV_LIMIT = 12
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    group: str
+    cwd: str
+    argv: tuple[str, ...]
+    heavy: bool = False
+    gate: bool = False
+    why_not_run: str = ""
+    note: str = ""
+
+
+def pytest_jobs() -> int:
+    raw = os.environ.get(PYTEST_JOBS_ENV, "")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_PYTEST_JOBS
+
+
+SCRIPT_STEPS = (
+    Step("scripts", "scripts", ".", ("python3", "-m", "unittest", "discover", "-s", "scripts/tests", "-p", "test_*.py")),
+)
+HAPPY_PATH_STEPS = (
+    Step("happy-path-emulator", "scripts", ".", ("bash", "scripts/happy_path/test_emulator_up.sh")),
+    Step("happy-path-backend", "scripts", ".", ("bash", "scripts/happy_path/test_backend_up.sh")),
+    Step("happy-path-gate", "scripts", ".", ("bash", "scripts/happy_path/test_release_gate.sh")),
+)
+WATCHDOG_STEP = Step(
+    "watchdog", "backend", ".", ("uv", "run", "--project", "ai-backend", "pytest", "-q", "scripts/watchdog/tests")
+)
+EXTENSION_STEPS = (
+    Step("extension-install", "extension", "extension", ("npm", "ci"), gate=True),
+    Step("extension-lint", "extension", "extension", ("npm", "run", "lint")),
+    Step("extension-tests", "extension", "extension", ("npm", "test")),
+    Step(
+        "extension-build",
+        "extension",
+        "extension",
+        (
+            "sh",
+            "-c",
+            "npm run build:firefox-unlisted && npm run build:firefox-listed && npm run build:firefox-test"
+            " && npm run build:chromium && npm run build:chromium-test"
+            " && npx web-ext lint --source-dir dist/firefox-unlisted --self-hosted"
+            " && npx web-ext lint --source-dir dist/firefox-listed"
+            " && npx web-ext lint --source-dir dist/firefox-test --self-hosted",
+        ),
+    ),
+)
+REALTIME_STEPS = (Step("realtime-tests", "realtime", "realtime", ("go", "test", "-race", "-count=1", "./...")),)
+APP_STEPS = (
+    Step(
+        "app-unit-tests",
+        "app",
+        ".",
+        ("./gradlew", "--console=plain", ":common:testStutubotDebugUnitTest", ":smarttubetv:compileStutubotDebugJavaWithJavac"),
+        heavy=True,
+        why_not_run="needs the Android SDK and Gradle",
+    ),
+)
+PHONE_STEPS = (
+    Step(
+        "phone-unit-tests",
+        "phone",
+        "phone",
+        ("./gradlew", "--no-daemon", "testDebugUnitTest"),
+        heavy=True,
+        why_not_run="needs the Android SDK and Gradle",
+    ),
+)
+
+
+def backend_steps(root: Path, files: list[str] | None) -> tuple[Step, ...]:
+    selected = select_backend_tests(root, files)
+    jobs = str(pytest_jobs())
+    tests = ("uv", "run", "pytest", "-q", "--disable-warnings", "--tb=short", "--reruns", "1", "-r", "R", "-n", jobs, "-o", "tmp_path_retention_policy=failed")
+    if selected is not None:
+        tests = (*tests, *selected)
+    note = "" if selected is None else f"runs {len(selected)} of {_test_file_count(root)} test files: the rest cannot see this change"
+    steps = [
+        Step("backend-sync", "backend", "ai-backend", ("uv", "sync", "--frozen", "--extra", "watched", "--extra", "research"), gate=True),
+        Step("backend-lint", "backend", "ai-backend", ("uv", "run", "ruff", "check")),
+        Step("backend-format", "backend", "ai-backend", ("uv", "run", "ruff", "format", "--check")),
+    ]
+    if selected is None or selected:
+        steps.append(Step("backend-tests", "backend", "ai-backend", tests, note=note))
+    steps.append(Step("backend-js-tests", "backend", "ai-backend", ("sh", "-c", "node --test tests/js/*.test.mjs")))
+    return tuple(steps)
+
+
+def _test_file_count(root: Path) -> int:
+    return len(list((root / "ai-backend" / "tests").glob("test_*.py")))
+
+
+def android_static_step(files: list[str] | None) -> Step:
+    argv = ("python3", "scripts/check_android_static.py", *(["--all"] if files is None else files))
+    return Step("android-static", "android", ".", argv)
+
+
+def steps_for(root: Path, files: list[str] | None) -> list[Step]:
+    """The steps a change needs; `files` None means everything."""
+    result = classify_or_everything(files)
+
+    def touches(prefix: str) -> bool:
+        return files is None or any(name.startswith(prefix) for name in files)
+
+    steps: list[Step] = []
+    if touches("scripts/"):
+        steps += SCRIPT_STEPS
+    if touches("scripts/happy_path"):
+        steps += HAPPY_PATH_STEPS
+    if result.backend:
+        steps += backend_steps(root, files)
+    if touches("scripts/watchdog/"):
+        steps.append(WATCHDOG_STEP)
+    if result.extension:
+        steps += EXTENSION_STEPS
+    if result.realtime:
+        steps += REALTIME_STEPS
+    if result.app:
+        steps.append(android_static_step(files))
+        steps += APP_STEPS
+    if result.phone:
+        steps += PHONE_STEPS
+    return steps
+
+
+def describe(steps: list[Step]) -> list[str]:
+    lines = []
+    for step in steps:
+        suffix = " [heavy, not run without --heavy]" if step.heavy else ""
+        argv = step.argv if len(step.argv) <= LIST_ARGV_LIMIT else (*step.argv[:LIST_ARGV_LIMIT], f"... (+{len(step.argv) - LIST_ARGV_LIMIT} more)")
+        lines.append(f"{step.name}: ({step.cwd}) {' '.join(argv)}{suffix}")
+    return lines

@@ -3,3 +3,4 @@
       (Not an AI feature: tick and write "n/a".)
 - [ ] `ai/CONTRACT.md` changed together with the code that changes the wire.
 - [ ] No test or check contacts YouTube; no host, token or key in the tree.
+- [ ] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).

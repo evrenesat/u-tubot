@@ -1,3 +1,12 @@
+## 2026-12-23 (EVR-140: real checks on Forgejo pull requests)
+
+- Forgejo ignores `.github/workflows` once `.forgejo/workflows` exists, so the Android jobs (`runs-on: ubuntu-24.04`, no such runner) stop queueing. The one
+  workflow there, `check.yml`, runs `sh scripts/check.sh` on `prx-ci-light` for every pull request, and `--all` on `main` and nightly.
+- `scripts/check.sh` (`check.py`, `check_plan.py`, `check_select.py`, `check_android_static.py`, tests in `scripts/tests`): steps by changed path, areas in
+  parallel, the backend suite on `pytest-xdist` (`-n 4`, passing tests remove their temp files) and only the test files a change can reach. It names what
+  it did not run. Without the SDK it parses changed Java files and reads changed Android XML; the Gradle tests need `--heavy`.
+- Added `pytest-xdist` to the backend dev group (`uv.lock` regenerated).
+
 ## 2026-12-23 (UTB-1316: PR 444 brought up to date with main, and the stopped review round finished)
 
 - Merged `origin/main` into `feat/phone-tv-selector` (five conflicts: both DEVLOGs, `docs/server.md`, the phone `main.js`, `watchalong.js`); main's

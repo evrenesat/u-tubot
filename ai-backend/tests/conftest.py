@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -137,6 +138,33 @@ def block_youtube(violations: list[str] | None = None):
             setattr(socket, name, original)
 
     return restore
+
+
+class NoFsyncConnection(sqlite3.Connection):
+    """A test database that never waits for the disk: opening one (schema, WAL, close) was most of the suite's run
+    time, about 4000 databases at 0.5 s each on a slow disk. The Database class sets `synchronous=NORMAL`; here it
+    becomes OFF."""
+
+    def execute(self, sql, *args, **kwargs):
+        if isinstance(sql, str) and sql.replace(" ", "").lower() == "pragmasynchronous=normal":
+            sql = "PRAGMA synchronous=OFF"
+        return super().execute(sql, *args, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def no_database_fsync(request, monkeypatch):
+    """Databases opened by a test skip fsync, unless the test is marked `real_sync` (it checks the real setting)."""
+    if request.node.get_closest_marker("real_sync"):
+        return
+    connect = sqlite3.connect
+
+    def fast_connect(*args, **kwargs):
+        kwargs.setdefault("factory", NoFsyncConnection)
+        conn = connect(*args, **kwargs)
+        conn.execute("PRAGMA synchronous=OFF")
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", fast_connect)
 
 
 @pytest.fixture(autouse=True)

@@ -455,6 +455,7 @@ async def test_delivery_rows_per_job_are_capped_and_counted_into_the_newest(env)
     assert doc["delivery"]["count"] == 7 and doc["delivery"]["delivered"] is True
 
 
+@pytest.mark.real_sync
 def test_the_database_uses_wal_with_normal_synchronous(tmp_path):
     db = Database(tmp_path / "wal.sqlite")
     assert db.one("PRAGMA journal_mode")[0] == "wal"

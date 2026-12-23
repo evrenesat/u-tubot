@@ -1,0 +1,100 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SCRIPTS))
+
+import check_select  # noqa: E402
+
+
+def write(root: Path, rel: str, text: str = "") -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class SelectBackendTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        src = "ai-backend/src/utubot"
+        write(self.root, f"{src}/__init__.py")
+        write(self.root, f"{src}/config.py", "X = 1\n")
+        write(self.root, f"{src}/cuts.py", "from utubot import config\n")
+        write(self.root, f"{src}/pkg/__init__.py")
+        write(self.root, f"{src}/pkg/deep.py", "from . import sibling\n")
+        write(self.root, f"{src}/pkg/sibling.py", "Y = 2\n")
+        write(self.root, f"{src}/web/ui/a.css", "")
+        write(self.root, "ai-backend/tests/__init__.py")
+        write(self.root, "ai-backend/tests/conftest.py", "")
+        write(self.root, "ai-backend/tests/fakes.py", "")
+        write(self.root, "ai-backend/tests/test_cuts.py", "from utubot.cuts import run\n")
+        write(self.root, "ai-backend/tests/test_deep.py", "from utubot.pkg.deep import f\n")
+        write(self.root, "ai-backend/tests/test_helper.py", "from tests.fakes import F\n")
+        write(self.root, "ai-backend/tests/test_unrelated.py", "import json\n")
+        write(self.root, "ai-backend/tests/test_reads_file.py", "from pathlib import Path\nP = Path(__file__)\n")
+        write(self.root, "ai-backend/tests/test_reads_source.py", "import pathlib\npathlib.Path('.').rglob('*.py')\n")
+        write(self.root, "ai-backend/tests/test_web.py", "WEB = 'web/ui'\nimport pathlib\npathlib.Path(__file__)\n")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def select(self, files):
+        return check_select.select_backend_tests(self.root, files)
+
+    def test_unknown_file_list_means_everything(self):
+        self.assertIsNone(self.select(None))
+
+    def test_a_module_selects_the_tests_that_reach_it_through_other_modules(self):
+        got = self.select(["ai-backend/src/utubot/config.py"])
+        self.assertEqual(got, ["tests/test_cuts.py", "tests/test_reads_source.py"])
+
+    def test_a_leaf_module_selects_the_tests_of_its_importers(self):
+        got = self.select(["ai-backend/src/utubot/pkg/sibling.py"])
+        self.assertEqual(got, ["tests/test_deep.py", "tests/test_reads_source.py"])
+
+    def test_a_test_helper_selects_the_tests_that_import_it(self):
+        got = self.select(["ai-backend/tests/fakes.py"])
+        self.assertEqual(got, ["tests/test_helper.py", "tests/test_reads_source.py"])
+
+    def test_a_changed_test_selects_itself(self):
+        got = self.select(["ai-backend/tests/test_unrelated.py"])
+        self.assertEqual(got, ["tests/test_reads_source.py", "tests/test_unrelated.py"])
+
+    def test_the_test_setup_means_everything(self):
+        self.assertIsNone(self.select(["ai-backend/tests/conftest.py"]))
+
+    def test_dependency_and_unknown_backend_files_mean_everything(self):
+        for rel in ("ai-backend/pyproject.toml", "ai-backend/uv.lock", "ai-backend/prompts/a.txt", "ai-backend/fixtures/x.json"):
+            self.assertIsNone(self.select([rel]), rel)
+
+    def test_a_deleted_module_means_everything(self):
+        self.assertIsNone(self.select(["ai-backend/src/utubot/gone.py"]))
+
+    def test_the_settings_schema_means_everything(self):
+        self.assertIsNone(self.select(["ai/settings/schema.json"]))
+
+    def test_a_document_selects_only_the_tests_that_read_files(self):
+        got = self.select(["docs/captions.md"])
+        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py", "tests/test_web.py"])
+
+    def test_a_backend_markdown_file_is_a_document(self):
+        self.assertEqual(self.select(["ai-backend/DEVLOG.md"]), self.select(["docs/x.md"]))
+
+    def test_a_web_asset_selects_the_tests_that_name_the_web_folder(self):
+        got = self.select(["ai-backend/src/utubot/web/ui/a.css"])
+        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py", "tests/test_web.py"])
+
+    def test_no_backend_file_still_selects_the_source_readers(self):
+        self.assertEqual(self.select([]), ["tests/test_reads_source.py"])
+
+    def test_the_real_repository_graph_builds(self):
+        paths, graph = check_select.build_graph(SCRIPTS.parent)
+        self.assertIn("utubot.config", paths)
+        self.assertTrue(graph["utubot.app"])
+
+
+if __name__ == "__main__":
+    unittest.main()

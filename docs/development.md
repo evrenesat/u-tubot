@@ -310,6 +310,26 @@ After the first run the captions are in the app's storage (`files/utubot_caption
 without a backend. Screenshots of such a run: `docs/screenshots/captions/`. The harness is not the app's screens: the saved subtitle
 choice is applied by `VideoStateController`, which only the unit tests (`UtubotCaptionsRestoreTest`) run.
 
+### One check command
+
+`sh scripts/check.sh --base origin/main` looks at what the branch changed (committed, uncommitted and new files) and runs the checks those files need,
+areas side by side, then prints `check: pass` or `check: fail` as its last line. Forgejo runs it on every pull request
+(`.forgejo/workflows/check.yml`, runner `prx-ci-light` on VM 108); on `main` and every night it runs `--all`.
+
+- Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (also the Android Gradle
+  tests), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
+- Steps: scripts (`scripts/tests`, the happy-path shell tests, the watchdog tests); backend (`uv sync`, ruff check and format, `pytest -n`, the web
+  module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
+  changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests (`--heavy` only).
+- The backend step runs only the test files a change can reach, found from the Python import graph (`scripts/check_select.py`). A change to the test
+  setup, dependencies, prompts, fixtures or the settings schema runs all of them. The step prints how many files it ran. Test databases skip fsync
+  (`no_database_fsync` in `ai-backend/tests/conftest.py`; the suite opens about 4000 databases and fsync was most of its run time); a test that checks the real
+  setting is marked `real_sync`.
+- A step ends as `fail`, `timeout` or `missing-tool` (all fail the check), `pass`, or `skipped-heavy`. Skipped steps are named on `NOT RUN:` lines and
+  counted in the last line, so a partial pass is never read as a full one. What the Forgejo run does not check: the app and phone Gradle tests, Kotlin,
+  the emulator suite (it stays the release check) and the pull request parity box (`utubot-parity.yml` reads the GitHub API).
+- Which file needs which step: `scripts/utubot_ci_changes.py` (shared with the GitHub workflow) and `scripts/check_plan.py`.
+
 ### Happy-path suite (the gate before a release reaches a TV)
 
 `scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Seven steps,

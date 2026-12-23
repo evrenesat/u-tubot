@@ -1,0 +1,41 @@
+name: check
+
+# One check for every pull request: scripts/check.sh picks the checks by the changed paths and says plainly what it
+# did not run (the Android Gradle tests need the SDK, which this runner does not have; EVR-140, EVR-143).
+# Forgejo reads only this folder once it exists, so the .github workflows (release, upstream sync, parity) do not
+# start here; GitHub keeps running them on the mirror.
+'on':
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '30 2 * * *'
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: prx-ci-light
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run the checks
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          mkdir -p /tmp/utubot-check
+          if [ "$EVENT" = pull_request ]; then
+            sh scripts/check.sh --base "origin/$BASE" --result "/tmp/utubot-check/$SHA.json"
+          else
+            sh scripts/check.sh --all --result "/tmp/utubot-check/$SHA.json"
+          fi
+      - name: Remove the installed tools
+        if: always()
+        run: rm -rf extension/node_modules extension/dist ai-backend/.venv
