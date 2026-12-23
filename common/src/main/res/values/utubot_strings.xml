@@ -364,6 +364,8 @@
     <string name="utubot_cut_legend_jump_left_right">\u0020Double-press Left or Right to jump between kept parts.</string>
     <string name="utubot_cut_legend_jump_up_down">\u0020Double-press Up or Down to jump between kept parts.</string>
     <string name="utubot_cut_jump">Jump between kept parts</string>
+    <string name="utubot_cut_indicator">Cut indicator</string>
+    <string name="utubot_cut_indicator_desc">Shows the \"Cut: name\" label over the video while the controls are shown</string>
     <string name="utubot_cut_jump_value_left_right">Double-press Left / Right</string>
     <string name="utubot_cut_jump_value_up_down">Double-press Up / Down</string>
     <string name="utubot_cut_jump_value_off">Off</string>
@@ -448,6 +450,9 @@
     <string name="utubot_search_failed">Could not load</string>
     <string name="utubot_search_more">More</string>
     <string name="utubot_search_more_of">All %1$s</string>
+    <string name="utubot_search_no_results">No results</string>
+    <string name="utubot_search_no_results_signed_out">YouTube returned nothing</string>
+    <string name="utubot_search_no_results_signed_in">YouTube returned nothing for this account</string>
     <string name="utubot_films_no_addon">Set the stream addon in your u·tubot web settings (Accounts and services), or in Settings, Updates, Films developer entry</string>
     <string name="utubot_films_title">Films</string>
     <string name="utubot_films_turn_on">Turn on Settings, Updates, Films developer entry to use Films</string>

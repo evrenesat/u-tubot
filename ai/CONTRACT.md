@@ -678,7 +678,11 @@ unavailable still reports its rule but runs `quick`.
   or applies a cut by itself.
   `selection` is what the video opens with: the viewer's choice for this video (a preset, a typed
   request, or `off`), else the preset they used last when it has a ready cut here; `null` when
-  neither does, so a client offers the ready cuts instead of picking one. Fields:
+  neither does, so a client offers the ready cuts instead of picking one. A cut a request built by
+  the server itself is never a selection (UTB-1251): the video opens uncut and the cut is offered,
+  so it plays only when the viewer picks it; a choice the viewer made is theirs whatever built the
+  cut, and a viewer asking for an automatic cut takes it over, so both still open with it.
+  Fields:
   `{"source":"chosen"|"last"|"off","off":bool,"preset_id"?,"request_id"?,"state","cut"?}`;
   `cut` rides once the selection is ready.
 - `GET /v1/videos/{id}/cuts` also carries a strong ETag (`etag`, echoed in the body and the `ETag` header; a hash of the whole answer, so it changes when a preset's state, a ready cut, the selection or the modes change) and `Cache-Control: max-age` (the backend's `[cuts] cache_max_age_s`, 900 s). A client that serves the menu from a local cache re-validates it with `If-None-Match` and gets `304` (carrying the same `ETag`) when nothing changed, so the menu opens instantly from that cache while the backend is slow or down and refreshes in the background; the cut document on the wire is unchanged, so this is backward with earlier backends (offline-first, issue 146).
@@ -930,6 +934,10 @@ inbox. A viewer asking for the same cut while it waits takes it over (the reques
 any cut (building, ready, failed). Limits in `[cuts.auto]` (`enabled`, `max_age_h`, `max_duration_s`, `max_per_request`,
 `max_pending_per_user`, `trailer_story_frac`).
 
+- **Generated, not applied** (UTB-1251): a cut the server asked for itself is never what the video opens with. `GET /v1/videos/{id}/cuts`
+  returns no `selection` for it (also when the preset used last is that preset), the video starts uncut and the cut is offered — the picker
+  row and the ready-cut offer — so it plays only when the viewer picks it. The TV's "Apply ready cuts automatically" (`ai.auto_cuts`,
+  default off) stays the one switch that applies a ready cut on its own.
 - **Trailer** (`cut-trailer`, label "Trailer"): a built-in preset for films only (a YouTube video is not offered it, a request for it is
   `409`). About 3 minutes (`[cuts] preset_target_s`): a hook, the tone, the key characters, no ending, stop on a cliff. The model picks only
   from the first `trailer_story_frac` (0.7) of the film, so the ending cannot be shown whatever it picks. Like the other built-in presets it is

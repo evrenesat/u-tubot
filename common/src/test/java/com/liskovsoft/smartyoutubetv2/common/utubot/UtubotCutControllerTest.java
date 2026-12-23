@@ -653,6 +653,55 @@ public class UtubotCutControllerTest {
     }
 
     /**
+     * UTB-1251, the TV end of the fix: a film whose Trailer the server built by itself is answered with no selection, so the
+     * follower offers the ready cuts and the player stays uncut — the Trailer plays only when the viewer picks it.
+     */
+    @Test
+    public void aFilmWithAGeneratedTrailer_staysUncutAndOffersIt() {
+        mController.open(video(VIDEO), 240_000);
+        mController.onEngineInitialized();
+        CutList cuts = cutsWithSelection(
+                new String[]{"cut-trailer", "Trailer", "cut-no-filler", "No filler"}, null,
+                UtubotModels.CutState.NONE);
+        mCutsAnswers.add(cuts);
+
+        mController.onNewVideo(video(VIDEO));
+
+        assertNull(cuts.selection);
+        Cut trailer = cuts.presets.get(0).cut;
+        assertFalse(mController.isApplied(trailer)); // the film plays uncut: nothing chose the Trailer
+        assertFalse(mController.isApplied(cuts.presets.get(1).cut));
+        assertNull(getPendingCut());
+        assertEquals(155, readyOfferId()); // READY_DIALOG_ID: both ready cuts are there to be picked
+        assertEquals("Trailer · 4:00", readyApplyButtons().get(0).getTitle());
+
+        readyApplyButtons().get(0).onSelect(true); // one press is the viewer's pick
+
+        assertTrue(mController.isApplied(trailer));
+        assertFalse(mController.isApplied(cuts.presets.get(1).cut));
+        mController.onFinish();
+    }
+
+    /**
+     * The same Trailer with the selection the backend answered before UTB-1251 (and with a viewer's own pick): it is applied on
+     * its own. The two answers differ only in `selection`, so both shapes are pinned here.
+     */
+    @Test
+    public void aTrailerThatIsASelection_isAppliedOnItsOwn() {
+        mController.open(video(VIDEO), 240_000);
+        mController.onEngineInitialized();
+        CutList cuts = cutsWithSelection(
+                new String[]{"cut-trailer", "Trailer"}, "cut-trailer", UtubotModels.CutState.READY);
+        mCutsAnswers.add(cuts);
+
+        mController.onNewVideo(video(VIDEO));
+
+        assertTrue(mController.isApplied(cuts.selection.cut));
+        assertFalse(readyOfferId() == 155);
+        mController.onFinish();
+    }
+
+    /**
      * A chosen request that is still building when the video opens is applied when it becomes ready, from the current position,
      * rather than offered as an ordinary ready cut.
      */
