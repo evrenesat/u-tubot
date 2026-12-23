@@ -67,6 +67,7 @@ class Device:
     failures: int = 0
     last_error: str = ""
     wanted: str = ""
+    stale: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,13 +180,38 @@ def summarize(facts: Facts) -> tuple[str, str]:
         if state == "stuck":
             return RED, f"{newest.version}: the suite could not run: {why}"
         return WAIT, f"{newest.version} waits for the happy-path suite" + ("" if facts.lease_free else " (host busy)")
-    states = {device.name: device_state(device, target) for device in facts.devices}
-    red = sorted(name for name, state in states.items() if state == "red")
-    if red:
-        return RED, f"{newest.version} could not be installed on {', '.join(red)}"
+    return summarize_devices(newest, target, facts.devices)
+
+
+def summarize_devices(newest: Release, target: Release | None, devices: tuple[Device, ...]) -> tuple[str, str]:
+    """Live is: on at least one device of every kind that has a reachable device (or already has the build). Other devices are listed as
+    waiting without blocking, and a device that has been off for more than a day (`stale`) is not mentioned at all."""
     if newest.prerelease:
         return WAIT, f"{newest.version} passed and is not promoted yet"
-    waiting = sorted(name for name, state in states.items() if state in ("wait", "todo"))
-    if waiting:
-        return WAIT, f"{newest.version} passed; waiting for {', '.join(waiting)}"
-    return LIVE, f"{newest.version} is installed on {', '.join(sorted(states)) or 'no device'}"
+    states = {device.name: device_state(device, target) for device in devices}
+    kinds: dict[str, list[Device]] = {}
+    for device in devices:
+        kinds.setdefault(device.kind, []).append(device)
+    installed = sorted(name for name, state in states.items() if state == "done")
+    unmet, red = [], []
+    for kind, members in kinds.items():
+        if any(states[member.name] == "done" for member in members):
+            continue
+        reachable = [member for member in members if member.reachable]
+        if not reachable:
+            continue
+        if all(states[member.name] == "red" for member in reachable):
+            red.append(kind)
+        else:
+            unmet.append(kind)
+    waiting = sorted(member.name for member in devices if states[member.name] != "done" and not member.stale)
+    tail = f"; waiting for: {', '.join(waiting)}" if waiting else ""
+    if red:
+        return RED, f"{newest.version} could not be installed on any {' or '.join(red)} that is reachable"
+    if unmet:
+        return WAIT, f"{newest.version} passed; no {' or '.join(unmet)} has it yet{tail}"
+    if installed:
+        return LIVE, f"{newest.version} is installed on {', '.join(installed)}{tail}"
+    if all(member.stale for member in devices):
+        return LIVE, f"{newest.version} passed; no device has been reachable for a day, so none is waited for"
+    return WAIT, f"{newest.version} passed; every device is off{tail}"

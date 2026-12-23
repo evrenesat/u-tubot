@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 import os
 import subprocess
@@ -5,11 +6,13 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import deploy_check  # noqa: E402
 import driver  # noqa: E402
 import train  # noqa: E402
 
@@ -25,8 +28,8 @@ RELEASES = [
 class FakeHost:
     """Answers the commands the driver runs; records them."""
 
-    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0):
-        self.releases, self.tv_installed = releases, tv_installed
+    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns=""):
+        self.releases, self.tv_installed, self.mdns = releases, tv_installed, mdns
         self.gate_code, self.tv_code, self.lease_code, self.phone_code = gate_code, tv_code, lease_code, phone_code
         self.calls = []
         self.cwds = []
@@ -48,6 +51,8 @@ class FakeHost:
             out = "#!/bin/bash\n"
         elif program == "git":
             code = 0
+        elif program == "adb" and "mdns" in argv:
+            out = self.mdns
         elif program == "adb" and "get-state" in argv:
             out = "device"
         elif program == "adb" and "package" in argv:
@@ -75,6 +80,7 @@ class DriverTests(unittest.TestCase):
             (driver, "STATE_DIR", root / "state"),
             (driver, "PASS_DIR", root / "pass"),
             (driver, "PHONE_APK_DIRS", (root / "phones",)),
+            (driver, "MIRROR", root / "state" / "repo.git"),
             (driver, "ANDROID_LOCK", str(root / "android.lock")),
         ]
         self.saved = [(module, name, getattr(module, name)) for module, name, _ in self.patches]
@@ -204,7 +210,7 @@ class DriverTests(unittest.TestCase):
 
     def test_a_phone_installs_the_newest_apk_and_remembers_it(self):
         (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
-        host = FakeHost(releases=[])
+        host = FakeHost(releases=[], mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
         record = driver.tick(run=host)
         self.assertIn("phone-install", host.kinds())
         self.assertIn("on phone-xcover7: done", record["did"])
@@ -217,57 +223,79 @@ class DriverTests(unittest.TestCase):
 
     def test_await_returns_at_once_for_a_settled_state_and_times_out_on_a_wait(self):
         (self.root / "state" / "status.json").write_text(json.dumps({"state": train.RED, "line": "x"}))
-        self.assertEqual(driver.main(["await", "f9-abc"]), 1)
+        self.assertEqual(driver.main(["await", "abc"]), 1)
         (self.root / "state" / "status.json").write_text(json.dumps({"state": train.WAIT, "line": "x"}))
         self.assertEqual(driver.main(["await", "--timeout", "0"]), 75)
 
-    def deploy_host(self, files, commit_in_release=True, tag_known=True):
-        def run(argv, **kwargs):
-            out, code = "", 0
-            if "rev-parse" in argv:
-                ref = argv[-1]
-                if ref.startswith("f9-") and not tag_known:
-                    code = 1
-                else:
-                    out = "a" * 40
-            elif "diff" in argv:
-                out = "\n".join(files)
-            elif "merge-base" in argv:
-                code = 0 if commit_in_release else 1
-            return SimpleNamespace(returncode=code, stdout=out, stderr="")
+    def test_await_state_follows_the_deploy_check(self):
+        status = {"state": train.LIVE, "line": "0.3.170 is installed", "newest_commit": "b" * 40}
+        for verdict, expected in ((deploy_check.OK, train.LIVE), (deploy_check.WAIT, train.WAIT), (deploy_check.RED, train.RED)):
+            with unittest.mock.patch.object(deploy_check, "check", return_value=(verdict, "why")):
+                state, line = driver.await_state(status, "abc")
+            self.assertEqual(state, expected)
+        with unittest.mock.patch.object(deploy_check, "check", return_value=(deploy_check.OK, "why")):
+            self.assertEqual(driver.await_state(status, "abc")[1], "0.3.170 is installed (why)")
 
-        return run
+    def test_await_state_without_a_ref_or_when_red_does_not_look_at_git(self):
+        with unittest.mock.patch.object(deploy_check, "check", side_effect=AssertionError):
+            self.assertEqual(driver.await_state({"state": train.LIVE, "line": "x"}, ""), (train.LIVE, "x"))
+            self.assertEqual(driver.await_state({"state": train.RED, "line": "x"}, "abc"), (train.RED, "x"))
 
-    def deploy_status(self, state=train.LIVE):
-        return {"state": state, "line": "0.3.170 is installed", "newest": "0.3.170", "newest_commit": "b" * 40}
+    def test_the_waker_wins_over_the_adb_check_and_a_silent_waker_falls_back(self):
+        self.write_pass("0.3.171")
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed="0.3.170")
+        facts = driver.collect({}, host, waker=lambda name: True)
+        self.assertTrue(next(d for d in facts.devices if d.name == "tv-tcl").in_use)
+        facts = driver.collect({}, host, waker=lambda name: None)
+        self.assertFalse(next(d for d in facts.devices if d.name == "tv-tcl").in_use)
 
-    def test_a_merge_of_an_app_file_waits_until_a_release_contains_it(self):
-        run = self.deploy_host(["common/src/A.java"], commit_in_release=False)
-        self.assertEqual(driver.await_state(self.deploy_status(), "f9-1", run), (train.WAIT, "no release contains f9-1 yet"))
-        run = self.deploy_host(["common/src/A.java"], commit_in_release=True)
-        state, line = driver.await_state(self.deploy_status(), "f9-1", run)
-        self.assertEqual(state, train.LIVE)
-        self.assertIn("0.3.170 is installed", line)
+    def test_waker_busy_reads_the_state_and_needs_a_token(self):
+        class Reply:
+            def __init__(self, body):
+                self.body = body
 
-    def test_a_merge_with_no_app_file_makes_no_release_and_is_live_at_once(self):
-        state, line = driver.await_state(self.deploy_status(), "f9-1", self.deploy_host(["docs/a.md", "scripts/x.py"]))
-        self.assertEqual(state, train.LIVE)
-        self.assertIn("changes no app file", line)
+            def __enter__(self):
+                return self
 
-    def test_an_unknown_deploy_tag_falls_back_to_the_status_and_says_so(self):
-        state, line = driver.await_state(self.deploy_status(), "f9-1", self.deploy_host([], tag_known=False))
-        self.assertEqual(state, train.LIVE)
-        self.assertIn("was not checked", line)
+            def __exit__(self, *a):
+                return False
 
-    def test_red_stays_red_whatever_the_deploy_tag(self):
-        status = dict(self.deploy_status(train.RED), line="failed")
-        self.assertEqual(driver.await_state(status, "f9-1", self.deploy_host(["common/A.java"], commit_in_release=False)), (train.RED, "failed"))
+            def read(self, *a):
+                return self.body
 
-    def test_the_status_carries_the_commit_of_the_newest_release(self):
-        host = FakeHost()
-        record = driver.tick(run=host)
-        self.assertEqual(len(record["newest_commit"]), 0)  # the fake git has no tag
-        self.assertEqual(record["newest"], "0.3.171")
+        def opener(request, timeout):
+            self.assertIn("tv=tcl", request.full_url)
+            self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+            return Reply(b'{"busy": true, "reason": "x"}')
+
+        with unittest.mock.patch.dict(os.environ, {driver.WAKER_TOKEN_ENV: "secret"}):
+            self.assertIs(driver.waker_busy("tv-tcl", opener), True)
+            self.assertIsNone(driver.waker_busy("phone-s24", opener))
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(driver.waker_busy("tv-tcl", opener))
+
+        def broken(request, timeout):
+            raise OSError("down")
+
+        with unittest.mock.patch.dict(os.environ, {driver.WAKER_TOKEN_ENV: "secret"}):
+            self.assertIsNone(driver.waker_busy("tv-tcl", broken))
+
+    def test_a_device_seen_today_is_not_stale_and_one_never_seen_or_gone_for_a_day_is(self):
+        record = {}
+        self.assertFalse(driver.seen_state(record, True))
+        self.assertFalse(driver.seen_state(record, False))
+        record["last_seen"] = (driver.now() - dt.timedelta(hours=25)).isoformat()
+        self.assertTrue(driver.seen_state(record, False))
+        self.assertTrue(driver.seen_state({}, False))
+
+    def test_a_phone_is_reachable_when_it_is_in_the_mdns_list(self):
+        (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
+        host = FakeHost(releases=[], mdns="adb-R3CXB0G2CMP-x _adb-tls-connect._tcp 192.168.1.45:1\n")
+        facts = driver.collect({}, host)
+        phones = {d.name: d for d in facts.devices if d.kind == train.PHONE}
+        self.assertTrue(phones["phone-s24"].reachable)
+        self.assertFalse(phones["phone-xcover7"].reachable)
+        self.assertTrue(phones["phone-xcover7"].stale)
 
     def test_no_status_yet_is_a_wait(self):
         self.assertEqual(driver.read_status()["state"], train.WAIT)

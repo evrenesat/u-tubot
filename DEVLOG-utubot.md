@@ -1,3 +1,12 @@
+## 2026-12-23 (ci: the train says live per kind, asks the TV waker, and checks a commit on the backend too)
+
+- Why: a phone that is off must not hold a change at "wait" for days, and a merge is live only when it is where it runs: in a release on the devices (app) and in
+  the backend's `/v1/health` commit (server).
+- `train.summarize_devices`: live is installed on one device of every kind that has a reachable device; the rest are listed as waiting; a device off for more
+  than a day is dropped. `driver.collect` keeps `last_seen` per device, reads phones from `adb mdns services` and asks the TV waker whether a TV is busy.
+- `deploy_check.py`: `utubot-train await SHA` checks the release and the backend for that commit, from a readable mirror that the root tick refreshes.
+- Tests: `scripts/train/tests` (78).
+
 ## 2026-12-23 (ci: a release is created as a prerelease; the train promotes it after the pass)
 
 - Why: the in-app updater and `utubot app sync-release` already skip prereleases, so a prerelease is invisible to every phone and TV until the train has seen the
