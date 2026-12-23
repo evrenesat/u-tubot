@@ -15,7 +15,9 @@ import pytest
 from utubot import secretstore
 from utubot.config import WatchedCutsConfig
 from utubot.urlguard import (
+    RD_PROXY_INVALID,
     RD_PROXY_UNREACHABLE,
+    RdProxyInvalid,
     RdProxyUnreachable,
     guarded_get,
     is_rd_host,
@@ -210,3 +212,33 @@ def test_the_proxy_secrets_are_checked_and_never_hinted():
     assert secretstore.hint_of("films_rd_proxy_url", "socks5://home.example:1080") == "home.example"
     assert secretstore.hint_of("films_rd_proxy_user", "owner") == ""
     assert secretstore.hint_of("films_rd_proxy_password", "hunter22") == ""
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "home.example:3128",  # no scheme
+        "socks4://home.example:1080",  # a scheme httpx does not answer with
+        "socks4://u:p@home.example:1080",  # ... and it carries a login
+        "ftp://home.example:21",
+    ],
+)
+async def test_a_malformed_proxy_setting_is_refused_without_leaking_the_address(bad):
+    direct = DirectRoute()
+    with pytest.raises(RdProxyInvalid) as err:
+        await fetch("http://4.download.real-debrid.com/d/file.mkv", direct=direct, proxy_url=bad)
+    # the fixed message, and nothing of the address (host, user, password) in it
+    assert str(err.value) == RD_PROXY_INVALID
+    assert direct.requests == []  # nothing was sent, direct or through a proxy
+
+
+async def test_a_valid_proxy_setting_with_a_login_is_still_used(proxy):
+    direct = DirectRoute()
+    body = await fetch(
+        "http://4.download.real-debrid.com/d/file.mkv",
+        direct=direct,
+        proxy_url=f"http://u:p@127.0.0.1:{proxy.httpd.server_address[1]}",
+    )
+    assert body == b"through the proxy"
+    assert proxy.seen == ["http://4.download.real-debrid.com/d/file.mkv"]
+    assert direct.requests == []

@@ -11,8 +11,12 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.net.Authenticator;
+import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
 import java.net.Proxy;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -113,9 +117,22 @@ public class UtubotRdProxyTest {
         assertFalse(proxy.routes("https://www.youtube.com/watch?v=x", addon));
         assertFalse(proxy.routes("https://utubot.example.com/v1/films/states", addon));
         assertFalse(proxy.routes("https://media.example/f.mkv", addon));
-        assertFalse(proxy.routes("not an address", addon));
-        assertFalse(proxy.routes(null, addon));
+        // an address whose host cannot be read is routed too (fail closed): it must never turn into a direct connection
+        assertTrue(proxy.routes("not an address", addon));
+        assertTrue(proxy.routes(null, addon));
         assertFalse(UtubotRdProxy.Config.NONE.routes("https://4.download.real-debrid.com/d/f.mkv", addon));
+    }
+
+    @Test
+    public void theAddonHintFormatAndALinkWithASpaceOrBracketStillRoute() {
+        UtubotRdProxy.Config proxy = UtubotRdProxy.Config.of("http://home.example:3128", "", "");
+        // the app's own add-on hint (utubot_films_addon_hint): java.net.URI refused the pipe and the braces, so the
+        // add-on host read as null and a stream from the add-on went direct, following its redirect to Real-Debrid
+        String hint = "https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}";
+
+        assertTrue(proxy.routes("https://torrentio.strem.fun/stream/movie/tt123.json", hint));
+        assertTrue(proxy.routes("https://4.download.real-debrid.com/d/[RD] my film.mkv", hint));
+        assertTrue(proxy.routes("https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}", hint));
     }
 
     @Test
@@ -185,6 +202,61 @@ public class UtubotRdProxyTest {
 
         assertEquals(1, new UtubotRealDebridClient(addon(), SECRET, proxy).streams("tt1").size());
         assertEquals(1, asked.get());
+    }
+
+    @Test
+    public void aSocks5ProxyLoginIsAnsweredWhenTheProxyAsksForIt() throws Exception {
+        TinySocks5Server server = new TinySocks5Server();
+
+        try {
+            UtubotRdProxy.Config proxy = UtubotRdProxy.Config.of("socks5://127.0.0.1:" + server.getPort(), "owner", "pw");
+            proxy.apply(new OkHttpClient.Builder()).build(); // puts the platform login in place
+
+            connectThrough(server);
+
+            assertTrue(server.awaitLogin(3_000));
+            assertEquals("owner", server.user());
+            assertEquals("pw", server.password());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void aLoginForAnotherProxyChainsToTheAuthenticatorThatWasThere() throws Exception {
+        TinySocks5Server ours = new TinySocks5Server();
+        TinySocks5Server other = new TinySocks5Server();
+
+        try {
+            // ProxyManager publishes the web proxy's login; our SOCKS login chains to it for any other proxy
+            UtubotRdProxy.onWebProxyAuthenticator(new Authenticator() {
+                @Override
+                protected PasswordAuthentication getPasswordAuthentication() {
+                    return new PasswordAuthentication("standin", "x".toCharArray());
+                }
+            });
+            UtubotRdProxy.Config.of("socks5://127.0.0.1:" + ours.getPort(), "owner", "pw").apply(new OkHttpClient.Builder()).build();
+
+            connectThrough(other); // not ours: the login chains to the published web proxy login
+            connectThrough(ours); // ours: the Real-Debrid login answers
+
+            assertTrue(ours.awaitLogin(3_000));
+            assertTrue(other.awaitLogin(3_000));
+            assertEquals("owner", ours.user());
+            assertEquals("standin", other.user());
+        } finally {
+            ours.stop();
+            other.stop();
+            UtubotRdProxy.onWebProxyAuthenticator(null); // reset the chain target for the next test
+        }
+    }
+
+    /** Connects through the server's SOCKS5 proxy with an unresolved target, so no DNS is needed; the server never relays */
+    private static void connectThrough(TinySocks5Server server) {
+        try (Socket socket = new Socket(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", server.getPort())))) {
+            socket.connect(InetSocketAddress.createUnresolved("example.invalid", 80), 3_000);
+        } catch (IOException ignored) {
+        }
     }
 
     @Test

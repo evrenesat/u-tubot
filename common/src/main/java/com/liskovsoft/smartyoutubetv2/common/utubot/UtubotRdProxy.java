@@ -12,6 +12,7 @@ import java.net.URISyntaxException;
 import java.util.Locale;
 
 import okhttp3.Credentials;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 
 /**
@@ -37,6 +38,13 @@ public final class UtubotRdProxy {
     private static final int DEAD_PORT = 9;
 
     private static volatile Config sCurrent = Config.NONE;
+    /**
+     * The web proxy's {@link java.net.Authenticator}, published by {@code ProxyManager} when it installs one. The Real-Debrid SOCKS
+     * login chains to it, so setting a Real-Debrid proxy never drops the web proxy's login. Android has no {@code Authenticator.getDefault()},
+     * so the previous default cannot be read here; it is handed over instead.
+     */
+    @Nullable
+    private static volatile java.net.Authenticator sWebProxyAuth;
 
     private UtubotRdProxy() {
     }
@@ -48,6 +56,11 @@ public final class UtubotRdProxy {
 
     static void setCurrent(Config config) {
         sCurrent = config == null ? Config.NONE : config;
+    }
+
+    /** {@code ProxyManager} calls this with the Authenticator it installs for the web proxy's login; null clears it */
+    public static void onWebProxyAuthenticator(@Nullable java.net.Authenticator authenticator) {
+        sWebProxyAuth = authenticator;
     }
 
     /** What the diagnostics report says of the proxy: "off", "reachable" or "unreachable" (a TCP connect to the proxy, so not on the main thread) */
@@ -78,18 +91,20 @@ public final class UtubotRdProxy {
         return false;
     }
 
-    /** The host of an address, or null when it has none */
+    /**
+     * The host of an address, or null when it has none. Read with OkHttp's lenient parser: {@link java.net.URI}
+     * rejects the pipe, braces and spaces the add-on hint and release names carry, and an address it cannot read
+     * must not turn into a direct connection.
+     */
     @Nullable
     static String hostOf(@Nullable String url) {
         if (url == null) {
             return null;
         }
 
-        try {
-            return new URI(url.trim()).getHost();
-        } catch (URISyntaxException e) {
-            return null;
-        }
+        HttpUrl parsed = HttpUrl.parse(url.trim());
+
+        return parsed == null ? null : parsed.host();
     }
 
     /** The Real-Debrid request failed because of the proxy, not because of Real-Debrid; the message is fixed and holds no address */
@@ -224,7 +239,8 @@ public final class UtubotRdProxy {
 
         /**
          * Whether a stream address goes through the proxy: a Real-Debrid host, or the stream add-on's own host (its links redirect to
-         * Real-Debrid, and the redirect stays on the same client). False when no proxy is set.
+         * Real-Debrid, and the redirect stays on the same client). An address whose host cannot be read is routed too (fail closed:
+         * an unreadable address must never turn into a direct connection). False when no proxy is set.
          */
         public boolean routes(@Nullable String url, @Nullable String addonUrl) {
             if (!mSet) {
@@ -234,7 +250,7 @@ public final class UtubotRdProxy {
             String host = hostOf(url);
 
             if (host == null) {
-                return false;
+                return true;
             }
 
             String addonHost = hostOf(addonUrl);
@@ -276,28 +292,74 @@ public final class UtubotRdProxy {
         }
     }
 
-    /** SOCKS5 asks the platform's {@link java.net.Authenticator} for the proxy login; this one answers for the proxy only */
+    /**
+     * SOCKS5 asks the platform's {@link java.net.Authenticator} for the proxy login; this one answers for the proxy only. The JVM asks
+     * for a SOCKS5 login with requestor type SERVER and protocol SOCKS5 (never PROXY), so the match is on the protocol, the host and the
+     * port. One instance is installed for the whole process (never a new one per request) and chains to the web proxy's Authenticator
+     * ({@link #onWebProxyAuthenticator}), so setting a Real-Debrid proxy never drops the web proxy's login.
+     */
     private static final class SocksCredentials extends java.net.Authenticator {
-        private final String mHost;
-        private final int mPort;
-        private final PasswordAuthentication mLogin;
+        private static volatile SocksCredentials sInstalled;
+        /** The web proxy's Authenticator to chain to for a request that is not this proxy's; null when there is none */
+        @Nullable
+        private volatile java.net.Authenticator mNext;
+        private volatile String mHost = "";
+        private volatile int mPort = -1;
+        @Nullable
+        private volatile PasswordAuthentication mLogin;
 
-        private SocksCredentials(String host, int port, String user, String password) {
-            mHost = host;
-            mPort = port;
-            mLogin = new PasswordAuthentication(user, password.toCharArray());
+        private SocksCredentials() {
         }
 
-        static void install(java.net.SocketAddress proxy, String user, String password) {
+        /** Points the one process-wide Authenticator at this proxy's login; installs it once, then re-points it (never a new one per request) */
+        static synchronized void install(java.net.SocketAddress proxy, String user, String password) {
             InetSocketAddress address = (InetSocketAddress) proxy;
-            setDefault(new SocksCredentials(address.getHostString(), address.getPort(), user, password));
+            SocksCredentials installed = sInstalled;
+
+            if (installed == null) {
+                installed = new SocksCredentials();
+                sInstalled = installed;
+            }
+
+            installed.mHost = address.getHostString();
+            installed.mPort = address.getPort();
+            installed.mLogin = new PasswordAuthentication(user, password.toCharArray());
+            installed.mNext = sWebProxyAuth; // the web proxy may have published its login since the last request
+            java.net.Authenticator.setDefault(installed);
         }
 
         @Override
         protected PasswordAuthentication getPasswordAuthentication() {
-            boolean ours = getRequestingPort() == mPort && mHost.equalsIgnoreCase(getRequestingHost());
+            String protocol = getRequestingProtocol();
+            boolean socks = protocol != null && protocol.toUpperCase(Locale.US).startsWith("SOCKS");
+            boolean ours = socks && getRequestingPort() == mPort && mHost.equalsIgnoreCase(getRequestingHost());
 
-            return getRequestorType() == RequestorType.PROXY && ours ? mLogin : null;
+            if (ours) {
+                return mLogin;
+            }
+
+            java.net.Authenticator next = mNext;
+
+            return next == null ? null : askOf(next);
+        }
+
+        /** The answer of the Authenticator this one chains to; its method is protected in {@code java.net}, so reflection bridges the package */
+        @Nullable
+        private static PasswordAuthentication askOf(java.net.Authenticator next) {
+            for (Class<?> type = next.getClass(); type != null; type = type.getSuperclass()) {
+                try {
+                    java.lang.reflect.Method method = type.getDeclaredMethod("getPasswordAuthentication");
+                    method.setAccessible(true);
+
+                    return (PasswordAuthentication) method.invoke(next);
+                } catch (NoSuchMethodException e) {
+                    // not declared here: a superclass may be
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    return null;
+                }
+            }
+
+            return null;
         }
     }
 }

@@ -21,7 +21,14 @@ import httpx
 
 from ..browser_headers import browser_headers
 from ..config import Config
-from ..urlguard import RD_PROXY_UNREACHABLE, RdProxyUnreachable, UrlRejected, guarded_get
+from ..urlguard import (
+    RD_PROXY_INVALID,
+    RD_PROXY_UNREACHABLE,
+    RdProxyInvalid,
+    RdProxyUnreachable,
+    UrlRejected,
+    guarded_get,
+)
 
 log = logging.getLogger("utubot.watch")
 
@@ -153,6 +160,9 @@ async def download_film(
     except RdProxyUnreachable:
         part.unlink(missing_ok=True)
         raise FilmDownloadError(RD_PROXY_UNREACHABLE) from None
+    except RdProxyInvalid:
+        part.unlink(missing_ok=True)
+        raise FilmDownloadError(RD_PROXY_INVALID) from None
     except FilmDownloadError:
         part.unlink(missing_ok=True)
         raise

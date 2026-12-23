@@ -155,7 +155,7 @@ public final class ReportUploader {
         }
 
         try {
-            JSONObject report = build(mContext, unsent.failures, readLines(files), secretsOf(settings));
+            JSONObject report = build(mContext, unsent.failures, readLines(files), loginsOf(settings), secretsOf(settings));
             byte[] body = gzip(report.toString());
             String answer = new UtubotClient(settings.getUrl(), settings.getToken()).quiet().postDeviceReport(body, REQUEST_TIMEOUT_MS);
             String id = new JSONObject(answer).optString("id", "");
@@ -174,9 +174,14 @@ public final class ReportUploader {
         }
     }
 
+    /** The proxy login: masked at any length (see {@link ReportRedaction#redactWithLogins}), so it goes apart from the other secrets */
+    private static String[] loginsOf(UtubotSettings settings) {
+        return new String[]{settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword()};
+    }
+
     private static String[] secretsOf(UtubotSettings settings) {
-        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl(), settings.getFilmsRdProxyUrl(),
-                settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword()};
+        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl(),
+                settings.getFilmsRdProxyUrl()};
     }
 
     private static List<String> readLines(List<File> files) {
@@ -198,10 +203,11 @@ public final class ReportUploader {
     }
 
     /**
-     * The report as the server stores it: app, device, the failures and the events, all redacted with the secrets of this TV. Over
-     * the size the server takes, the oldest events go first, then the oldest failures.
+     * The report as the server stores it: app, device, the failures and the events, all redacted with the secrets of this TV and the proxy
+     * login (masked at any length). Over the size the server takes, the oldest events go first, then the oldest failures.
      */
-    public static JSONObject build(Context context, List<JSONObject> failures, List<String> events, String... secrets) {
+    public static JSONObject build(Context context, List<JSONObject> failures, List<String> events, String[] logins,
+                                   String... secrets) {
         JSONObject app = new JSONObject();
         JSONObject device = new JSONObject();
 
@@ -216,17 +222,18 @@ public final class ReportUploader {
             throw new IllegalStateException(e);
         }
 
-        return assemble(app, device, failures, events, secrets);
+        return assemble(app, device, failures, events, logins, secrets);
     }
 
     @VisibleForTesting
-    static JSONObject assemble(JSONObject app, JSONObject device, List<JSONObject> failures, List<String> events, String... secrets) {
+    static JSONObject assemble(JSONObject app, JSONObject device, List<JSONObject> failures, List<String> events, String[] logins,
+                               String... secrets) {
         List<JSONObject> safeFailures = new ArrayList<>();
         List<String> safeEvents = new ArrayList<>();
         int chars = 0;
 
         for (int i = failures.size() - 1; i >= 0; i--) {
-            JSONObject failure = redactFailure(failures.get(i), secrets);
+            JSONObject failure = redactFailure(failures.get(i), logins, secrets);
             int length = failure.toString().length();
 
             if (chars + length > MAX_REPORT_CHARS / 2) {
@@ -238,7 +245,7 @@ public final class ReportUploader {
         }
 
         for (int i = events.size() - 1; i >= 0; i--) {
-            String line = Scrubber.scrub(ReportRedaction.redact(events.get(i), secrets));
+            String line = Scrubber.scrub(ReportRedaction.redactWithLogins(events.get(i), logins, secrets));
 
             if (chars + line.length() + 4 > MAX_REPORT_CHARS) {
                 break;
@@ -263,8 +270,8 @@ public final class ReportUploader {
         return report;
     }
 
-    private static JSONObject redactFailure(JSONObject failure, String... secrets) {
-        String text = Scrubber.scrub(ReportRedaction.redact(failure.toString(), secrets));
+    private static JSONObject redactFailure(JSONObject failure, String[] logins, String... secrets) {
+        String text = Scrubber.scrub(ReportRedaction.redactWithLogins(failure.toString(), logins, secrets));
 
         try {
             return new JSONObject(text);

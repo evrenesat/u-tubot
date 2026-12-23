@@ -37,7 +37,9 @@ from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
 from .secretstore import SecretsUnavailable
 from .urlguard import (
+    RD_PROXY_INVALID,
     RD_PROXY_UNREACHABLE,
+    RdProxyInvalid,
     RdProxyUnreachable,
     UrlRejected,
     guarded_get,
@@ -891,7 +893,7 @@ class FilmSeekProxy:
                 if self.max_bytes is not None and self.sent >= self.max_bytes:
                     self._spent()
                 return data
-        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
+        except (UrlRejected, RdProxyInvalid, httpx.HTTPError, httpx.InvalidURL, OSError):
             return b""
 
     def _room(self) -> int | None:
@@ -958,6 +960,9 @@ class FilmSeekProxy:
             await self._respond(writer, 404, b"")
         except RdProxyUnreachable:
             self._refuse(RD_PROXY_UNREACHABLE)
+            await self._respond(writer, 404, b"")
+        except RdProxyInvalid:
+            self._refuse(RD_PROXY_INVALID)
             await self._respond(writer, 404, b"")
         except (httpx.HTTPError, httpx.InvalidURL, OSError):
             self._refuse(ORIGIN_REFUSED_HOST)

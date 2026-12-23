@@ -5,7 +5,7 @@ import ipaddress
 import socket
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -23,6 +23,9 @@ ULA = ipaddress.ip_network("fc00::/7")
 # because Real-Debrid bans an account that is used from more than one IP address.
 RD_HOST_SUFFIXES = ("real-debrid.com", "rdeb.io", "debrid.it")
 RD_PROXY_UNREACHABLE = "Real-Debrid proxy unreachable"
+RD_PROXY_INVALID = "Real-Debrid proxy setting is invalid"
+# The proxy schemes httpx answers with; anything else (no scheme, socks4, ...) is a broken setting.
+RD_PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
 
 
 class UrlRejected(ValueError):
@@ -34,6 +37,26 @@ class RdProxyUnreachable(ConnectionError):
 
     def __init__(self) -> None:
         super().__init__(RD_PROXY_UNREACHABLE)
+
+
+class RdProxyInvalid(ValueError):
+    """The Real-Debrid proxy setting cannot be read; the request was not sent. The message holds no address
+    (httpx's own error would quote it, host and user included)."""
+
+    def __init__(self) -> None:
+        super().__init__(RD_PROXY_INVALID)
+
+
+def check_rd_proxy_url(proxy_url: str) -> None:
+    """A proxy address without a scheme, with an unsupported one (socks4) or without a host is refused with
+    the fixed message; the address itself is a secret and never enters an error text."""
+    try:
+        split = urlsplit(proxy_url)
+        ok = split.scheme.lower() in RD_PROXY_SCHEMES and bool(split.hostname)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise RdProxyInvalid()
 
 
 def is_rd_host(host: str | None) -> bool:
@@ -182,14 +205,20 @@ class _GuardedGet:
         self.allow_hosts = list(allow_hosts)
         self.max_redirects = max_redirects
         self.resolver = resolver
+        if proxy_url:
+            check_rd_proxy_url(proxy_url)
         self.client = httpx.AsyncClient(
             follow_redirects=False, timeout=timeout_s, transport=transport
         )
-        self.rd_client = (
-            httpx.AsyncClient(follow_redirects=False, timeout=timeout_s, proxy=proxy_url)
-            if proxy_url
-            else None
-        )
+        self.rd_client = None
+        if proxy_url:
+            try:
+                self.rd_client = httpx.AsyncClient(
+                    follow_redirects=False, timeout=timeout_s, proxy=proxy_url
+                )
+            except ValueError:
+                # httpx quotes the address in its own error, and the address is a secret
+                raise RdProxyInvalid() from None
         self.resp: httpx.Response | None = None
 
     async def __aenter__(self) -> httpx.Response:
