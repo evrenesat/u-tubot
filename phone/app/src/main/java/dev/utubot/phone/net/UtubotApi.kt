@@ -32,13 +32,18 @@ const val NO_SPEECH_MESSAGE = "No speech heard"
 
 class ApiException(val status: Int?, message: String) : IOException(message)
 
+/** Shared OkHttp client for all API calls to reduce connection pool overhead. */
+val sharedHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+}
+
 class UtubotApi(
     server: HttpUrl,
     private val token: String?,
-    private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build(),
+    private val http: OkHttpClient = sharedHttpClient,
 ) : PhoneApi {
     private val json = Json { ignoreUnknownKeys = true }
     private val baseUrl = server.withTrailingSlash()
