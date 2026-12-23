@@ -31,6 +31,12 @@ fun sameOrigin(url: String?, server: HttpUrl): Boolean {
     return parsed.scheme == server.scheme && parsed.host == server.host && parsed.port == server.port
 }
 
+/** The shell's own page: its path is the one [phoneUrl] builds, so a server under a path prefix keeps working. */
+fun isPhonePage(url: String?, server: HttpUrl): Boolean {
+    val parsed = url?.toHttpUrlOrNull() ?: return false
+    return parsed.encodedPath == phoneUrl(server).encodedPath
+}
+
 /** A string literal safe to paste into JavaScript source. */
 fun jsString(text: String): String =
     JsonPrimitive(text).toString().replace(LINE_SEPARATOR, "\\u2028").replace(PARAGRAPH_SEPARATOR, "\\u2029")

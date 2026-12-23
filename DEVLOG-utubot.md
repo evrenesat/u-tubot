@@ -1,3 +1,12 @@
+## 2026-12-23 (UTB-1357: the phone app pauses the page in the background and destroys it on release)
+
+- Why: the server page's WebView was never paused and never destroyed — a page in the background kept its timers and renderer alive, and a screen that left the composition kept its WebView and JS bridge. A server under a path prefix (`https://host/utubot/`) also could not load the page: `onPageFinished` read every path that did not start with `/phone` as an expired session.
+- New `shell/ShellLifecycle.kt` (pure): `ShellEvent { Start, Stop, Release }`, `WebAction { Resume, Pause, Destroy, None }` and `webAction(event, listensInBackground)` — Start resumes, Release destroys, Stop pauses, but None when `listensInBackground`: with the wake word on the voice service keeps running in the background and the page must stay live to answer a question.
+- `PhoneWebScreen` takes `listensInBackground` (MainActivity passes `voiceSettings.wakeWordEnabled`); a lifecycle observer in a `DisposableEffect` maps ON_START/ON_STOP through `webAction`: Resume calls `onResume()` and `resumeTimers()`, Pause `onPause()` and `pauseTimers()`. The AndroidView's `onRelease` stops loading, removes the `UtubotNative` bridge, destroys the WebView and clears the holder.
+- New pure `isPhonePage(url, server)` in `shell/Shell.kt` compares the URL's path with the one `phoneUrl(server)` builds; `onPageFinished` uses it instead of the `/phone` prefix test, so a server under a prefix keeps its session.
+- Tests: `shell/ShellLifecycleTest` (every event with both flag values) and `PhonePageTest` in `ShellTest.kt` (with and without a prefix, with a query, a sign-in page). `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`: 385 tests, 0 failed; the APK builds. `sh scripts/check.sh --base origin/main --heavy`: `check: pass`.
+- Parity: n/a, phone app only.
+
 ## 2026-12-23 (UTB-1354: the phone build names its JDK, so a host with only a JRE builds it)
 
 - Why: the acceptance run (`cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`) failed on the runner with "Toolchain installation

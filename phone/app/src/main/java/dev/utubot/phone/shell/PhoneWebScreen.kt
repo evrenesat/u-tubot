@@ -48,6 +48,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.net.UtubotApi
@@ -84,6 +87,7 @@ fun PhoneWebScreen(
     voice: VoiceStatus,
     voiceError: VoiceError?,
     spokenDetail: SpokenDetail,
+    listensInBackground: Boolean,
     onMic: () -> Unit,
     themeMode: ThemeMode,
     onTranscript: () -> Unit,
@@ -145,6 +149,26 @@ fun PhoneWebScreen(
             VoiceHub.resume(PAUSE_REASON_PAGE)
         }
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, listensInBackground) {
+        val observer = LifecycleEventObserver { _, event ->
+            val shellEvent = when (event) {
+                Lifecycle.Event.ON_START -> ShellEvent.Start
+                Lifecycle.Event.ON_STOP -> ShellEvent.Stop
+                else -> null
+            }
+            val web = holder.webView
+            if (shellEvent != null && web != null) {
+                when (webAction(shellEvent, listensInBackground)) {
+                    WebAction.Resume -> { web.onResume(); web.resumeTimers() }
+                    WebAction.Pause -> { web.onPause(); web.pauseTimers() }
+                    else -> Unit
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(pairing) {
         VoiceHub.transcripts.collect {
             holder.port.transcript(it)
@@ -187,6 +211,14 @@ fun PhoneWebScreen(
                 }
                 signIn()
                 refresh
+            },
+            onRelease = {
+                holder.webView?.let { web ->
+                    web.stopLoading()
+                    web.removeJavascriptInterface(BRIDGE_NAME)
+                    web.destroy()
+                    holder.webView = null
+                }
             },
         )
         Row(
@@ -314,8 +346,7 @@ internal class ShellHolder {
             currentUrl = url
             refresh.isRefreshing = false
             setCanGoBack(view.canGoBack())
-            val path = url?.let { android.net.Uri.parse(it).path }.orEmpty()
-            if (sameOrigin(url, server) && !path.startsWith("/$PHONE_PATH".trimEnd('/'))) {
+            if (sameOrigin(url, server) && !isPhonePage(url, server)) {
                 expired()
                 return
             }

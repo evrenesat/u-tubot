@@ -81,6 +81,32 @@ class WebLoginTest {
     }
 }
 
+class PhonePageTest {
+    private val plain = UtubotApi.parseBaseUrl("https://u.example.com")!!
+    private val prefixed = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+
+    @Test
+    fun thePhonePageIsThePathPhoneUrlBuilds() {
+        assertTrue(isPhonePage("https://u.example.com/phone/?theme=auto", plain))
+        assertTrue(isPhonePage("https://u.example.com/phone/", plain))
+    }
+
+    @Test
+    fun aServerUnderAPrefixKeepsItsOwnPhonePath() {
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/?theme=dark", prefixed))
+        assertFalse(isPhonePage("https://u.example.com/phone/?theme=dark", prefixed))
+    }
+
+    @Test
+    fun otherPagesAndSignInsAreNotThePhonePage() {
+        assertFalse(isPhonePage("https://u.example.com/", plain))
+        assertFalse(isPhonePage("https://u.example.com/web-login/wtl_abc", plain))
+        assertFalse(isPhonePage("https://u.example.com/utubot/", prefixed))
+        assertFalse(isPhonePage("https://u.example.com/utubot/web-login/wtl_abc", prefixed))
+        assertFalse(isPhonePage(null, plain))
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class BridgeTest {
     private val server = UtubotApi.parseBaseUrl("https://u.example.com")!!
