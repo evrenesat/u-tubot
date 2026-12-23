@@ -21,19 +21,26 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import deploy_check  # noqa: E402
 import train  # noqa: E402
-import utubot_ci_changes  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("UTUBOT_TRAIN_DIR", "/var/lib/utubot-train"))
 REPO = "evrenesat/u-tubot"
 TAG_PREFIX = "utubot-v"
 CLONE = Path(os.environ.get("UTUBOT_CLONE", "/root/code/u-tubot/u-tubot"))
-CLONES = (CLONE, Path("/var/lib/conduktor/repos/u-tubot"))
+MIRROR = STATE_DIR / "repo.git"
+HEALTH_URL = os.environ.get("UTUBOT_HEALTH_URL", "http://127.0.0.1:8790/v1/health")
+WAKER_URL = os.environ.get("TV_WAKER_URL", "http://192.168.1.214:8942")
+WAKER_TOKEN_ENV = "TV_WAKER_TOKEN"
+WAKER_TIMEOUT_S = 8
+WAKER_NAMES = {"tv-tcl": "tcl", "tv-onn": "onn"}
+STALE_AFTER_S = 24 * 3600
 PASS_DIR = Path(os.environ.get("PASS_DIR", "/root/code/temp/happy-path"))
 FAIL_FILE = "last-fail-{version}.json"
 PASS_FILE = "pass-{version}.json"
@@ -185,33 +192,65 @@ def tv_in_use(address: str, run=subprocess.run) -> bool:
     return bool(re.search(rf"{re.escape(TV_PACKAGE)}/.*Playback", front))
 
 
-def probe_tv(address: str, run=subprocess.run) -> tuple[bool, str, bool]:
-    """(reachable, installed version, in use)."""
+def probe_tv(address: str, run=subprocess.run, waker_busy: bool | None = None) -> tuple[bool, str, bool]:
+    """(reachable, installed version, in use). The waker's answer about playback wins when there is one."""
     sh(["adb", "connect", address], run)
     code, _ = sh(["adb", "-s", address, "get-state"], run)
     if code != 0:
         return False, "", False
     _, package = sh(["adb", "-s", address, "shell", "dumpsys", "package", TV_PACKAGE], run)
     match = re.search(r"versionName=(\S+)", package)
-    return True, match.group(1) if match else "", tv_in_use(address, run)
+    return True, match.group(1) if match else "", tv_in_use(address, run) if waker_busy is None else waker_busy
 
 
-def collect(state: dict, run=subprocess.run) -> train.Facts:
+def waker_busy(name: str, opener=urllib.request.urlopen) -> bool | None:
+    """The TV waker's verdict (busy rules; paused counts as idle), or None when it does not answer or no token is set."""
+    token = os.environ.get(WAKER_TOKEN_ENV, "")
+    short = WAKER_NAMES.get(name)
+    if not token or not short:
+        return None
+    request = urllib.request.Request(f"{WAKER_URL}/state?tv={short}", headers={"Authorization": f"Bearer {token}"})
+    try:
+        with opener(request, timeout=WAKER_TIMEOUT_S) as reply:
+            return bool(json.load(reply)["busy"])
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def phones_in_mdns(run=subprocess.run) -> str:
+    return sh(["adb", "mdns", "services"], run)[1]
+
+
+def seen_state(record: dict, reachable: bool) -> bool:
+    """Remember when a device was last reachable; True when it has been off for more than a day (or never seen)."""
+    if reachable:
+        record["last_seen"] = stamp()
+        return False
+    last = record.get("last_seen")
+    return not last or (now() - dt.datetime.fromisoformat(last)).total_seconds() > STALE_AFTER_S
+
+
+def collect(state: dict, run=subprocess.run, waker=waker_busy) -> train.Facts:
     records = state.setdefault("devices", {})
     phone_wanted = newest_phone_apk()
+    mdns = phones_in_mdns(run)
     devices = []
     for name, kind, address in DEVICES:
         record = records.setdefault(name, {})
         failures, error = int(record.get("failures", 0)), str(record.get("last_error", ""))
         if kind == train.TV:
-            reachable, installed, busy = probe_tv(address, run)
+            reachable, installed, busy = probe_tv(address, run, waker_busy=waker(name))
             if not reachable:
                 error = error or "not reachable over adb"
-            devices.append(train.Device(name, kind, reachable, busy, installed, failures, error))
+            stale = seen_state(record, reachable)
+            devices.append(train.Device(name, kind, reachable, busy, installed, failures, error, stale=stale))
         else:
+            on_network = address in mdns
             parked = (record.get("off_until") or "") > stamp()
+            reachable = on_network and not parked
+            stale = seen_state(record, on_network)
             record["wanted"] = phone_wanted
-            devices.append(train.Device(name, kind, not parked, False, str(record.get("installed", "")), failures, error, phone_wanted))
+            devices.append(train.Device(name, kind, reachable, False, str(record.get("installed", "")), failures, error, phone_wanted, stale))
     runs = {version: tuple(train.GateRun(**item) for item in items) for version, items in state.get("gate_runs", {}).items()}
     return train.Facts(read_releases(run), pass_versions(), runs, lease_free(run), gate_running(), tuple(devices))
 
@@ -314,7 +353,7 @@ def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run)
     }
     newest = train.candidate(facts)
     version = newest.version if newest else ""
-    commit = commit_of(f"{TAG_PREFIX}{version}", CLONE, run) if version else ""
+    commit = deploy_check.resolve(MIRROR, f"{TAG_PREFIX}{version}", run) if version else ""
     return {"at": stamp(), "state": verdict, "line": line, "did": did, "newest": version, "newest_commit": commit, "devices": devices}
 
 
@@ -338,6 +377,8 @@ def tick(dry_run: bool = False, run=subprocess.run) -> dict:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.chmod(0o755)
     state = read_json(STATE_DIR / "state.json")
+    if not dry_run:
+        refresh_mirror(run)
     facts = collect(state, run)
     action = train.next_action(facts)
     did = f"would {action.kind} {action.version} {action.device}".strip() if dry_run else apply(action, facts, state, run)
@@ -357,44 +398,27 @@ def read_status() -> dict:
     return read_json(STATE_DIR / "status.json") or {"state": train.WAIT, "line": "the train has not run yet"}
 
 
-def git_in(repo: Path, *args: str) -> list[str]:
-    return ["git", "-c", "safe.directory=*", "-C", str(repo), *args]
+def refresh_mirror(run=subprocess.run) -> None:
+    """Keep a world-readable mirror of main and the release tags, fetched anonymously from the public copy, for `await`."""
+    git = ["git", "-c", "safe.directory=*"]
+    sh([*git, "-C", str(CLONE), "fetch", "-q", "github", "+refs/heads/main:refs/remotes/github/main", "+refs/tags/utubot-v*:refs/tags/utubot-v*"], run, timeout=180)
+    if not MIRROR.exists():
+        sh([*git, "init", "-q", "--bare", str(MIRROR)], run)
+    sh([*git, "-C", str(MIRROR), "fetch", "-q", "--force", str(CLONE), "+refs/remotes/github/main:refs/heads/main", "+refs/tags/utubot-v*:refs/tags/utubot-v*"], run, timeout=180)
+    sh(["chmod", "-R", "a+rX", str(MIRROR)], run)
 
 
-def commit_of(ref: str, repo: Path = CLONE, run=subprocess.run) -> str:
-    code, out = sh(git_in(repo, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"), run)
-    return out.strip() if code == 0 else ""
-
-
-def deploy_check(deploy_tag: str, newest_commit: str, run=subprocess.run) -> tuple[str, str]:
-    """Is the deployed commit in the release the status speaks of? ('ok' | 'wait' | 'unknown', why).
-    A merge that changes no app file starts no release: nothing to wait for. Runs as any user: it reads the first of the clones
-    it can open that knows the deploy tag, and the release commit that the root tick wrote into the status."""
-    for repo in CLONES:
-        commit = commit_of(deploy_tag, repo, run)
-        if commit:
-            break
-    else:
-        return "unknown", f"deploy tag {deploy_tag} is not in a clone this user can read, so it was not checked against the release"
-    code, names = sh(git_in(repo, "diff", "--name-only", f"{commit}^", commit), run)
-    if code != 0:
-        return "unknown", f"cannot list the files of {deploy_tag}"
-    if not utubot_ci_changes.release_decision(True, names.splitlines(), True):
-        return "ok", f"{deploy_tag} changes no app file; no release is made for it"
-    if newest_commit and sh(git_in(repo, "merge-base", "--is-ancestor", commit, newest_commit), run)[0] == 0:
-        return "ok", f"the newest release contains {deploy_tag}"
-    return "wait", f"no release contains {deploy_tag} yet"
-
-
-def await_state(status: dict, deploy_tag: str, run=subprocess.run) -> tuple[str, str]:
-    """(state, line) as the install step reports it."""
+def await_state(status: dict, ref: str, first_seen: float | None = None, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
+    """(state, line) as the install step reports it: the train's own verdict, and with a commit also that this commit is live."""
     state, line = status["state"], status["line"]
-    if not deploy_tag or state == train.RED:
+    if not ref or state == train.RED:
         return state, line
-    verdict, why = deploy_check(deploy_tag, str(status.get("newest_commit", "")), run)
-    if verdict == "wait":
+    verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), HEALTH_URL, time.time(), first_seen, run, opener)
+    if verdict == deploy_check.RED:
+        return train.RED, why
+    if verdict == deploy_check.WAIT:
         return train.WAIT, why
-    return state, line if verdict == "ok" and state != train.LIVE else f"{line} ({why})"
+    return state, f"{line} ({why})"
 
 
 def main(argv: list[str]) -> int:
@@ -404,7 +428,8 @@ def main(argv: list[str]) -> int:
     tick_parser.add_argument("--dry-run", action="store_true")
     sub.add_parser("status")
     wait_parser = sub.add_parser("await")
-    wait_parser.add_argument("deploy_tag", nargs="?", default="")
+    wait_parser.add_argument("ref", nargs="?", default="")
+    wait_parser.add_argument("--first-seen", type=float, default=None)
     wait_parser.add_argument("--timeout", type=int, default=AWAIT_TIMEOUT_S)
     args = parser.parse_args(argv)
     if args.command == "tick":
@@ -417,7 +442,7 @@ def main(argv: list[str]) -> int:
         return STATUS_EXIT.get(status["state"], EXIT_WAIT)
     deadline = time.monotonic() + args.timeout
     while True:
-        state, line = await_state(read_status(), args.deploy_tag)
+        state, line = await_state(read_status(), args.ref, args.first_seen)
         if state != train.WAIT or time.monotonic() >= deadline:
             print(f"train: {state}: {line}")
             return STATUS_EXIT.get(state, EXIT_WAIT)

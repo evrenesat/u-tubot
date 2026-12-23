@@ -147,10 +147,42 @@ class SummarizeTests(unittest.TestCase):
     def test_live_when_the_newest_release_passed_and_every_device_has_it(self):
         self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv("a", installed="1.0.1")]), t.LIVE)
 
-    def test_wait_while_a_device_is_off(self):
+    def test_one_installed_device_per_kind_is_live_and_an_off_device_is_listed_not_waited_on(self):
         state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=[tv("a", installed="1.0.1"), tv("b", reachable=False)]))
+        self.assertEqual(state, t.LIVE)
+        self.assertIn("installed on a", line)
+        self.assertIn("waiting for: b", line)
+
+    def test_a_kind_with_a_reachable_device_that_lacks_the_build_blocks(self):
+        phone = t.Device("phone", t.PHONE, installed="old", wanted="new")
+        state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=[tv("a", installed="1.0.1"), phone]))
         self.assertEqual(state, t.WAIT)
-        self.assertIn("waiting for b", line)
+        self.assertIn("no phone has it yet", line)
+
+    def test_a_kind_whose_devices_are_all_off_does_not_block(self):
+        phones = [t.Device(f"phone{n}", t.PHONE, reachable=False, installed="old", wanted="new") for n in (1, 2)]
+        state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=[tv("a", installed="1.0.1"), *phones]))
+        self.assertEqual(state, t.LIVE)
+        self.assertIn("waiting for: phone1, phone2", line)
+
+    def test_a_device_off_for_a_day_is_not_mentioned(self):
+        stale = t.Device("tv-old", t.TV, reachable=False, installed="0.9", stale=True)
+        state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=[tv("a", installed="1.0.1"), stale]))
+        self.assertEqual(state, t.LIVE)
+        self.assertNotIn("tv-old", line)
+
+    def test_nothing_installed_and_everything_off_waits_for_a_day_and_then_stops_waiting(self):
+        fresh = [t.Device("tv", t.TV, reachable=False, installed="0.9")]
+        self.assertEqual(t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=fresh))[0], t.WAIT)
+        old = [t.Device("tv", t.TV, reachable=False, installed="0.9", stale=True)]
+        state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=old))
+        self.assertEqual(state, t.LIVE)
+        self.assertIn("none is waited for", line)
+
+    def test_a_second_device_that_is_behind_does_not_block_a_kind_that_has_it(self):
+        state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=[tv("a", installed="1.0.1"), tv("b", installed="0.9")]))
+        self.assertEqual(state, t.LIVE)
+        self.assertIn("waiting for: b", line)
 
     def test_wait_while_the_suite_has_not_run(self):
         self.assertEqual(self.state(releases=[rel("1.0.1", True)]), t.WAIT)
@@ -166,11 +198,13 @@ class SummarizeTests(unittest.TestCase):
     def test_red_when_the_suite_cannot_run_three_times(self):
         self.assertEqual(self.state(releases=[rel("1.0.1", True)], runs={"1.0.1": (UNSURE,) * 3}), t.RED)
 
-    def test_red_when_an_install_keeps_failing(self):
+    def test_red_when_every_reachable_device_of_a_kind_keeps_failing(self):
         self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(failures=3)]), t.RED)
+        self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv("a", failures=3), tv("b")]), t.WAIT)
 
     def test_an_off_device_never_makes_it_red(self):
         self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(reachable=False, failures=0)]), t.WAIT)
+        self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(reachable=False, failures=5)]), t.WAIT)
 
     def test_a_newer_unvetted_release_is_not_live_even_if_devices_have_the_older_pass(self):
         self.assertEqual(self.state(releases=[rel("1.0.1"), rel("1.0.2", True)], passes=["1.0.1"], devices=[tv(installed="1.0.1")]), t.WAIT)

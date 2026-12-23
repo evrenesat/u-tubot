@@ -366,10 +366,19 @@ the next action comes out. `driver.py` collects the facts, does that one action 
   tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the newest phone
   APK. A device that is off or in use is not a failure: it is parked for 20 minutes and the next device is tried. Three real install failures in a row
   turn that device red. `/var/lib/utubot-train/state.json` holds one record per device (wanted, installed, last error) next to the gate runs.
-- The status is one of `live` (the newest release is signed off, promoted and on every device), `wait` (the suite has not run or a device is off or in use)
-  or `red`. `utubot-train status` prints it and exits 0, 75 or 1. `utubot-train await [DEPLOY_TAG]` waits while the status is `wait` and ends with the
-  same exit codes; Conduktor's install step for the project is `utubot-train await`, so "installed on the devices" reads as live and a device that is off
-  reads as a wait, not red.
+- The status is one of `live`, `wait` or `red`. Live: the newest release is signed off, promoted and installed on at least one device of every kind
+  (TV, phone) that has a reachable device; the other devices are listed as `waiting for: ...` without blocking, and a device that has been off for more than
+  a day is not mentioned at all. Wait: the suite has not run, a kind with a reachable device lacks the build, or everything is off. Red: the suite failed,
+  or every reachable device of a kind keeps failing. `utubot-train status` prints it and exits 0, 75 or 1.
+- Whether a TV is playing comes from the TV waker (`GET /state?tv=tcl|onn` on LXC 314, token in the vault item `tv-waker-token`, which the service gets
+  through `vault-run`; paused counts as idle). If the waker does not answer, the train uses `tv-install`'s own adb check. A phone counts as reachable
+  when `adb mdns services` lists it.
+- `utubot-train await [SHA] [--timeout S] [--first-seen EPOCH]` is the live check for one merged commit, for Conduktor's install step. It waits while
+  the status is `wait` and ends with the same exit codes. With a commit it also needs (`deploy_check.py`): the app, when the merge changed an app file
+  since the newest release, a release that contains the commit (red after 4 h: the build did not run); the backend, when `ai-backend/` changed since the
+  commit `/v1/health` reports, that `/v1/health` reports a commit that contains it (`utubot-cd` deploys main to the server; red after 3 h: CI red or a
+  rollback). A commit with neither kind of change is live at once. The commits are read from a world-readable mirror of main and the release tags that
+  each tick refreshes (`/var/lib/utubot-train/repo.git`, fetched from the public copy, so a commit may need a few minutes to appear).
 - The release workflow publishes a release as a prerelease and the train promotes it after the pass: the in-app updater and `utubot app sync-release`
   skip prereleases, so a build the suite has not signed off never reaches a phone through the updater. The train must be running (`systemctl status
   utubot-train.timer` on p100) or a release stays a prerelease.

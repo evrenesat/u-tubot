@@ -7,7 +7,7 @@ set -euo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 DEST=/usr/local/lib/utubot-train
 install -d -m 0755 "$DEST" /var/lib/utubot-train
-install -m 0644 "$SRC/train.py" "$SRC/driver.py" "$SRC/../utubot_ci_changes.py" "$DEST/"
+install -m 0644 "$SRC/train.py" "$SRC/driver.py" "$SRC/deploy_check.py" "$SRC/../utubot_ci_changes.py" "$DEST/"
 cat > /usr/local/bin/utubot-train <<'WRAP'
 #!/bin/sh
 exec python3 -I /usr/local/lib/utubot-train/driver.py "$@"
