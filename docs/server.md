@@ -587,12 +587,14 @@ the cut is offered until the viewer picks it.
 - Your cuts: `GET /v1/own-cuts[?video_id=]` lists the described cuts, one entry per description (`cuts`, and with a video also `elsewhere`, the descriptions of other titles to use on it); `PUT /v1/own-cuts/{key}` renames one; `POST /v1/videos/{id}/own-cuts` with `{"keys": [...]}` queues several at once, each with its own request.
 - The viewer's choice is kept per `(user, video)` in `cut_choices` (a preset, a typed request, or
   `off`); the preset used last is kept per user in `cut_last_presets`. A video opens with the
-  choice, else with the last-used preset when it has a ready cut here; otherwise
-  `GET /v1/videos/{id}/cuts` returns no `selection` and the TV offers the ready cuts. Only a cut
-  request **the viewer made** remembers its preset/request as the choice (and a preset as the preset
-  used last); a background (automatic) request remembers neither, so a cut it built is never a
-  selection: the video opens uncut and the cut is offered until the viewer picks it (UTB-1251). The
-  TV records a cut applied from its player or picker with `PUT /v1/videos/{id}/cut-choice`.
+  choice, else with the last-used preset when it has a ready cut here this viewer asked for (or
+  chose); otherwise `GET /v1/videos/{id}/cuts` returns no `selection` and the TV offers the ready
+  cuts. Only a cut request **the viewer made** remembers its preset/request as the choice (and a
+  preset as the preset used last); a background (automatic) request remembers neither, so a cut it
+  built is never a selection: the video opens uncut and the cut is offered until the viewer picks
+  it (UTB-1251). A ready cut is shared, so the last-used preset alone never applies a cut another
+  viewer had the server build for the same film (UTB-1322). The TV records a cut applied from its
+  player or picker with `PUT /v1/videos/{id}/cut-choice`.
 - Builds are their own async tasks (never the caption worker's queue) with a per-user cap
   (`[cuts] max_active_per_user`). A missing timed transcript queues a transcript job and the
   build shows `needs_transcript` until it lands (10 min, then it fails with a plain reason).

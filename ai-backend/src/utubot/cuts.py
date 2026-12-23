@@ -2702,9 +2702,11 @@ class CutService:
         used only when it is ready; otherwise nothing is selected and the ready cuts are offered.
 
         A cut the server asked for itself is never what the video opens with (UTB-1251): the video
-        starts uncut and the cut is offered, so it plays only when the viewer picks it. A choice the
-        viewer made is theirs whatever built the cut, and a viewer asking for an automatic cut takes
-        it over (its request is no longer automatic), so both still open with it.
+        starts uncut and the cut is offered, so it plays only when the viewer picks it. "Last" needs
+        a request or a choice this viewer made for that cut: a ready cut another viewer asked the
+        server to build is only offered. A choice the viewer made is theirs whatever built the cut,
+        and a viewer asking for an automatic cut takes it over (its request is no longer automatic),
+        so both still open with it.
         """
         choice = self._choice(user, video_id)
 
@@ -2743,7 +2745,7 @@ class CutService:
         if (
             entry is not None
             and entry["state"] == "ready"
-            and not self._built_by_the_server(user, video_id, last)
+            and self._viewer_made_this_cut(user, video_id, last)
         ):
             return {
                 "source": "last",
@@ -2756,21 +2758,27 @@ class CutService:
 
         return None
 
-    def _built_by_the_server(self, user: str, video_id: str, preset_id: str) -> bool:
-        """True when the ready cut of this preset for this video is one the server asked for itself.
+    def _viewer_made_this_cut(self, user: str, video_id: str, preset_id: str) -> bool:
+        """True when this viewer asked for (or chose) the ready cut of this preset for this video.
 
-        Such a cut is offered, never applied on its own (UTB-1251): a cut the server builds by itself
-        plays only when the viewer picks it. The request row is the record of who asked, so the mode
-        is not read from the cut document (a document's own `mode` need not name the request's mode):
-        any ready background request of this preset and video makes the cut the server's. A viewer
-        asking for the same cut promotes it, so it stops being automatic and stays theirs.
+        Ready cuts are shared, so the last-used preset alone does not apply a cut the server built
+        for another viewer (UTB-1322, after UTB-1251). Only a viewer-made request or their choice
+        for that cut opens the video with it.
         """
         row = self.db.one(
             "SELECT 1 FROM cut_requests WHERE user=? AND video_id=? AND preset_id=?"
-            " AND background=1 AND state='ready' LIMIT 1",
+            " AND background=0 AND state='ready' LIMIT 1",
             [user, video_id, preset_id],
         )
-        return row is not None
+        if row is not None:
+            return True
+        return bool(
+            self.db.one(
+                "SELECT 1 FROM cut_choices WHERE user=? AND video_id=? AND preset_id=?"
+                " AND off=0 LIMIT 1",
+                [user, video_id, preset_id],
+            )
+        )
 
     def _preset_state(
         self, user: str, video_id: str, prompt: Prompt, mode: str, model: str | None = None

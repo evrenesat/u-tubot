@@ -679,11 +679,13 @@ unavailable still reports its rule but runs `quick`.
   30 min by default) or is `null`. A suggestion only changes order and marking; it never builds
   or applies a cut by itself.
   `selection` is what the video opens with: the viewer's choice for this video (a preset, a typed
-  request, or `off`), else the preset they used last when it has a ready cut here; `null` when
-  neither does, so a client offers the ready cuts instead of picking one. A cut a request built by
-  the server itself is never a selection (UTB-1251): the video opens uncut and the cut is offered,
-  so it plays only when the viewer picks it; a choice the viewer made is theirs whatever built the
-  cut, and a viewer asking for an automatic cut takes it over, so both still open with it.
+  request, or `off`), else the preset they used last when it has a ready cut here that this viewer
+  made or chose; `null` when neither does, so a client offers the ready cuts instead of picking one.
+  A cut a request built by the server itself is never a selection (UTB-1251): the video opens uncut
+  and the cut is offered, so it plays only when the viewer picks it. Ready cuts are shared, so the
+  last-used preset alone never applies a cut another viewer had the server build (UTB-1322); a
+  choice the viewer made is theirs whatever built the cut, and a viewer asking for an automatic cut
+  takes it over, so both still open with it.
   Fields:
   `{"source":"chosen"|"last"|"off","off":bool,"preset_id"?,"request_id"?,"state","cut"?}`;
   `cut` rides once the selection is ready.

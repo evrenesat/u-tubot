@@ -252,6 +252,36 @@ class TestTheTrailerIsGeneratedButNotApplied:
         assert state["selection"] is None
         assert next(p for p in state["presets"] if p["id"] == TRAILER)["state"] == "ready"
 
+    async def test_another_viewer_generated_cut_is_not_applied_on_last(self, film_env):
+        """A ready cut is shared: the last preset alone never applies a cut another viewer had built."""
+        from tests.conftest import OTHER_TOKEN
+        from tests.test_cuts_api import httpx_client
+
+        film_env.svc.cuts._remember_preset("owner", TRAILER)
+        assert film_env.svc.cuts._choice("owner", FID) is None
+
+        partner = httpx_client(film_env, OTHER_TOKEN)
+        r = await partner.post(f"/v1/videos/{FID}/auto-cuts", params=film_params())
+        assert r.status_code == 200, r.text
+        rid = r.json()["requested"][0]["request_id"]
+        row = film_env.svc.cuts._row(rid)
+        assert row["user"] == "partner" and row["background"] == 1
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            row = film_env.svc.cuts._row(rid)
+            if row["state"] in ("ready", "failed"):
+                break
+            await asyncio.sleep(0.02)
+        assert row["state"] == "ready", row["error"]
+        await partner.aclose()
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"] is None
+        assert film_env.svc.cuts._last_preset("owner") == TRAILER
+        trailer = next(p for p in state["presets"] if p["id"] == TRAILER)
+        assert trailer["state"] == "ready" and trailer["cut"]
+
     async def test_a_channel_rule_cut_is_not_applied_on_its_own(self, cut_env):
         set_transcript(cut_env.fetcher)
         cut_env.llm.cut_answer = ANSWER
