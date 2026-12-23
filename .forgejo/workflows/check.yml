@@ -1,19 +1,17 @@
 name: check
 
-# One check for every pull request: scripts/check.sh picks the checks by the changed paths and says plainly what it
-# did not run (the Android Gradle tests need the SDK, which this runner does not have; EVR-140, EVR-143).
+# The nightly check of main: everything, with no diff to select by (the Android Gradle tests need the SDK, which
+# this runner does not have; EVR-140, EVR-143). Pull requests are not checked here: Conduktor's gate runs
+# `sh scripts/check.sh --base origin/main --gate` on p100 before it merges one (the light steps and the Gradle steps).
 # Forgejo reads only this folder once it exists, so the .github workflows (release, upstream sync, parity) do not
 # start here; GitHub keeps running them on the mirror.
 'on':
-  pull_request:
-  push:
-    branches: [main]
   schedule:
     - cron: '30 2 * * *'
+  workflow_dispatch:
 
 concurrency:
-  # One run per pull request and one for main: a newer push replaces the older run (a full run on main takes a long time on the shared runner).
-  group: check-${{ github.event.pull_request.number || github.ref }}
+  group: check-nightly
   cancel-in-progress: true
 
 jobs:
@@ -27,21 +25,10 @@ jobs:
           persist-credentials: false
       - name: Run the checks
         env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
           mkdir -p /tmp/utubot-check
-          RESULT="/tmp/utubot-check/$SHA.json"
-          if [ "$EVENT" = pull_request ]; then
-            sh scripts/check.sh --base "origin/$BASE" --result "$RESULT"
-          elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            # A push to main checks what the push changed; the whole suite runs nightly.
-            sh scripts/check.sh --base "$BEFORE" --result "$RESULT"
-          else
-            sh scripts/check.sh --all --result "$RESULT"
-          fi
+          sh scripts/check.sh --all --result "/tmp/utubot-check/$SHA.json"
       - name: Remove the installed tools
         if: always()
         run: rm -rf extension/node_modules extension/dist ai-backend/.venv

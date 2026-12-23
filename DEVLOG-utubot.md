@@ -1,3 +1,12 @@
+## 2026-12-23 (ci: the pull request gate runs on p100, Forgejo checks main only at night)
+
+- Why: a pull request waited 15 minutes or more for VM 108 (load 21, main pushes competing) while p100 runs the backend suite in 3 minutes.
+- `scripts/check.sh --gate`: the light steps and the Gradle steps in one call. Light areas side by side without the lease; Gradle one after the other under the
+  `android-build` lease; `nice 10`; `CHECK_PROCESS_BUDGET` (4) shared by the backend tests and the Gradle workers; a light failure stops Gradle steps not yet started;
+  failed steps repeated last; a failure beats exit 75.
+- `.forgejo/workflows/check.yml`: no `pull_request` and no `push`; nightly `--all` and `workflow_dispatch` only.
+- Conduktor: `[gate.repos."evrenesat/u-tubot"] ci = false timeout_seconds = 3300`; the commands come from the project record.
+
 ## 2026-12-23 (ci: the train reads the backend's commit from svc)
 
 - The backend runs on VM `svc` (CD timer on the ops VM), not on p100: `UTUBOT_HEALTH_URL` now defaults to `https://svc.tail0fad23.ts.net/v1/health`.

@@ -85,6 +85,40 @@ class StepsForTests(unittest.TestCase):
         step = next(s for s in check_plan.steps_for(ROOT, None) if s.name == "backend-tests")
         self.assertIn("-n", step.argv)
 
+    def test_the_gate_budget_is_shared_by_the_backend_tests_and_the_gradle_workers(self):
+        steps = {s.name: s for s in check_plan.steps_for(ROOT, ["ai-backend/ai/x.py", "common/A.java", "phone/A.kt"], 4)}
+        self.assertEqual(steps["backend-tests"].argv[steps["backend-tests"].argv.index("-n") + 1], "2")
+        self.assertIn("--max-workers=2", steps["app-unit-tests"].argv)
+        self.assertIn("--max-workers=2", steps["phone-unit-tests"].argv)
+
+    def test_without_a_gradle_step_the_backend_tests_get_the_whole_budget(self):
+        steps = {s.name: s for s in check_plan.steps_for(ROOT, ["ai-backend/ai/x.py"], 4)}
+        self.assertEqual(steps["backend-tests"].argv[steps["backend-tests"].argv.index("-n") + 1], "4")
+
+    def test_split_budget_never_gives_less_than_one(self):
+        self.assertEqual(check_plan.split_budget(4, True), (2, 2))
+        self.assertEqual(check_plan.split_budget(1, True), (1, 1))
+        self.assertEqual(check_plan.split_budget(3, False), (3, 0))
+
+    def test_the_go_tests_run_that_many_packages_at_once(self):
+        steps = {s.name: s for s in check_plan.steps_for(ROOT, ["realtime/a.go"], 4)}
+        self.assertEqual(steps["realtime-tests"].argv[-3:], ("-p", "4", "./..."))
+
+    def test_the_budget_comes_from_the_environment_and_defaults_to_four(self):
+        import unittest.mock
+
+        self.assertEqual(check_plan.process_budget(), 4)
+        with unittest.mock.patch.dict("os.environ", {"CHECK_PROCESS_BUDGET": "2"}):
+            self.assertEqual(check_plan.process_budget(), 2)
+        with unittest.mock.patch.dict("os.environ", {"CHECK_PROCESS_BUDGET": "0"}):
+            self.assertEqual(check_plan.process_budget(), 4)
+
+    def test_pr_gate_steps_put_only_the_gradle_steps_in_one_row(self):
+        steps = check_plan.pr_gate_steps(check_plan.steps_for(ROOT, ["ai-backend/ai/x.py", "common/A.java", "phone/A.kt"]))
+        groups = {s.name: s.group for s in steps}
+        self.assertEqual(groups["backend-tests"], "backend")
+        self.assertEqual({groups["app-unit-tests"], groups["phone-unit-tests"]}, {check_plan.GATE_GROUP})
+
 
 if __name__ == "__main__":
     unittest.main()
