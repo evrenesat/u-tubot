@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class VoiceState { Idle, Listening, Recording, Transcribing, Asking, Speaking }
+enum class VoiceState { Idle, Listening, Recording, Transcribing, Speaking }
 
 /** What a tap is told when the microphone is given up and the recording therefore does not start. */
 const val DEFAULT_PAUSED_TEXT = "Microphone released. Recording did not start."
@@ -306,7 +306,7 @@ class VoiceLoop(
             }
             VoiceState.Speaking -> stopAndPrompt()
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
-            VoiceState.Transcribing, VoiceState.Asking -> Unit
+            VoiceState.Transcribing -> Unit
         }
     }
 
@@ -501,7 +501,7 @@ class VoiceLoop(
     @Synchronized
     private fun backToListening() {
         val s = status.value.state
-        if (s == VoiceState.Transcribing || s == VoiceState.Asking) rest()
+        if (s == VoiceState.Transcribing) rest()
     }
 
     private fun triggerName(kind: Trigger?): String = when (kind) {

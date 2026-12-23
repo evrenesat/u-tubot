@@ -1,3 +1,28 @@
+## 2026-12-23 (UTB-1354: the phone build names its JDK, so a host with only a JRE builds it)
+
+- Why: the acceptance run (`cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`) failed on the runner with "Toolchain installation
+  '/usr/lib/jvm/java-21-openjdk-amd64' does not provide the required capabilities: [JAVA_COMPILER]". The module named no Java toolchain, so Gradle
+  compiled with the JVM that runs the build; on that host `java` is a JRE with no `javac`, and `JAVA_HOME` was unset, so nothing pointed Gradle at a JDK
+  either. Every compile task then failed before a single test ran.
+- `phone/app/build.gradle.kts` pins the toolchain to JDK 17: the level its `compileOptions` already ask for and the one the CI phone job sets up. Gradle
+  takes a real JDK from the installations it detects, so the build no longer depends on the JVM in front of it — the same commit compiles to the same
+  Java 17 bytecode whether the host runs JDK 25 or only a JRE 21.
+- New test `BuildToolchainTest`: the module names a toolchain, and its level can produce the bytecode `compileOptions` ask for. Neither the CI phone job
+  (JDK 17) nor `scripts/check.sh --heavy` (`JAVA_HOME=/opt/jdk-25`) notices a lost pin, so the test does.
+- Tests: the acceptance command with `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_SDK_ROOT` removed (the acceptance environment): BUILD SUCCESSFUL, 379
+  tests, 0 failed; the same command with the SDK environment present: BUILD SUCCESSFUL. Take the pin away again and the JRE-only host fails the build
+  while a host with a JDK fails `BuildToolchainTest`. `sh scripts/check.sh --base origin/main`: `check: pass` (the phone step is heavy and skipped; the
+  emulator suite does not apply to a build-file change).
+- Docs: `docs/development.md` ("CI") names the phone job and the pin.
+
+## 2026-12-23 (UTB-1328: the phone's leftover native screen model is deleted; nothing on screen changes)
+
+- Why: the phone app still carried the first native model — a poll of `GET /v1/me/screen`, a picture download every 5 s and an ask queue — that no screen ever drew, since the WebView page took over. It cost a background poll and a per-tick image on every paired phone for nothing.
+- Gone: `state/PhoneModel.kt`, `data/AskStore.kt`, both `Markdown.kt` (parser and composable) and their tests (`PhoneModelTest`, `PhoneFlowTest`, `MarkdownTest`, `StateTextTest`). `PhoneApi` keeps `uploadReport` and `speech` only; `UtubotApi` loses `screen`, `frame`, `ask`, `asks`, `frameUrl` and its `bytes` helper; `Models.kt` keeps `PairRequest`, `PairResponse`, `EnrollResponse`; `Reducers.kt` keeps `backoffMs` and `errorLine`.
+- `PhoneViewModel` loses `model`, `ui`, `ask`, `resume`, `pause` and `askStore`; `MainActivity` loses `vm.resume()`, both `vm.pause()` calls and the `ON_PAUSE` branch (the page pauses itself now, checkpoint c2). `ui/Screens.kt` loses `stateText` and the `clockText` it was the only caller of. `VoiceState.Asking` is gone everywhere (`VoiceLoop`, `VoiceService`, `UpdatePolicy`, `Screens`, `UpdatePolicyTest`); the server page keeps its own name `asking`. `VoiceSettings.wakeWordConfigured` was an alias of `wakeWordEnabled` and is gone; `VoiceHub.isPaused` stays (MicPauseTest reads it).
+- New test `net/NoLegacyScreenClientTest`, in the style of `voice/NoPicovoiceTest`: it walks `phone/app/src/main` and fails on `v1/me/screen`, `PhoneModel` or `AskStore`.
+- Tests: `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug` — 378 tests, 0 failed; the app builds. The `UtubotApiTest` error and prefix cases that used the deleted calls now drive `pair` and `uploadReport`.
+- Parity: n/a, phone app only.
 ## 2026-12-23 (EVR-140: real checks on Forgejo pull requests)
 
 - Forgejo ignores `.github/workflows` once `.forgejo/workflows` exists, so the Android jobs (`runs-on: ubuntu-24.04`, no such runner) stop queueing. The one

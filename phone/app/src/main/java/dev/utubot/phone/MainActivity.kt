@@ -191,12 +191,10 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    vm.resume()
                     vm.openListening(ask = false)
                     context.showUpdatePrompt(lifecycle, vm.voice.value)
                     vm.continuePendingInstall()
                 }
-                Lifecycle.Event.ON_PAUSE -> vm.pause()
                 Lifecycle.Event.ON_START -> vm.foregrounded()
                 Lifecycle.Event.ON_STOP -> vm.backgrounded()
                 else -> Unit
@@ -205,7 +203,6 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            vm.pause()
         }
     }
 

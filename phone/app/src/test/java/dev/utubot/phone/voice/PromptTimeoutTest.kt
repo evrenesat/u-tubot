@@ -1,7 +1,6 @@
 package dev.utubot.phone.voice
 
 import androidx.datastore.core.DataStore
-import dev.utubot.phone.ui.clockText
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
@@ -100,13 +99,5 @@ class PromptTimeoutTest {
         assertEquals(SpokenDetail.Medium, s.settings.first().spokenDetail)
         s.save(VoiceSettings(spokenDetail = SpokenDetail.Short))
         assertEquals(SpokenDetail.Short, s.settings.first().spokenDetail)
-    }
-
-    @Test
-    fun theClockTextIsMinutesAndSeconds() {
-        assertEquals("00:00", clockText(0))
-        assertEquals("00:09", clockText(9))
-        assertEquals("01:05", clockText(65))
-        assertEquals("04:00", clockText(240))
     }
 }

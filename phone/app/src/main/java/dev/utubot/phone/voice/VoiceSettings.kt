@@ -88,9 +88,7 @@ data class VoiceSettings(
     val autoUpdate: Boolean = true,
     val wifiOnly: Boolean = true,
     val releaseMicForOtherApps: Boolean = true,
-) {
-    val wakeWordConfigured: Boolean get() = wakeWordEnabled
-}
+)
 
 fun clampMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_MAX_RECORD_S, MAX_MAX_RECORD_S)
 

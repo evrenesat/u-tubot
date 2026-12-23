@@ -1,13 +1,8 @@
 package dev.utubot.phone.net
 
-import dev.utubot.phone.model.Ask
-import dev.utubot.phone.model.AskCreated
-import dev.utubot.phone.model.AskList
-import dev.utubot.phone.model.AskRequest
 import dev.utubot.phone.model.EnrollResponse
 import dev.utubot.phone.model.PairRequest
 import dev.utubot.phone.model.PairResponse
-import dev.utubot.phone.model.ScreenView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -72,36 +67,6 @@ class UtubotApi(
         }
     }
 
-    override suspend fun screen(waitMs: Int?, have: Int?): ScreenView = withContext(Dispatchers.IO) {
-        val query = buildList {
-            if (waitMs != null) add("wait_ms=$waitMs")
-            if (have != null) add("have=$have")
-        }
-        val path = if (query.isEmpty()) "v1/me/screen" else "v1/me/screen?${query.joinToString("&")}"
-        val timeoutHttp = http.newBuilder()
-            .readTimeout(((waitMs ?: 0) / 1000L + 15L), TimeUnit.SECONDS)
-            .build()
-        call(request(path).build(), timeoutHttp) { json.decodeFromString<ScreenView>(it) }
-    }
-
-    override suspend fun frame(): ByteArray? = withContext(Dispatchers.IO) {
-        bytes(request("v1/me/screen/frame").build())
-    }
-
-    override suspend fun ask(question: String): AskCreated = withContext(Dispatchers.IO) {
-        val body = json.encodeToString(AskRequest(question)).toRequestBody(JSON)
-        call(request("v1/me/screen/ask").post(body).build()) { json.decodeFromString(it) }
-    }
-
-    override suspend fun asks(): List<Ask> = withContext(Dispatchers.IO) {
-        call(request("v1/me/screen/asks").build()) { json.decodeFromString<AskList>(it).asks }
-    }
-
-    override suspend fun frameUrl(path: String): ByteArray? = withContext(Dispatchers.IO) {
-        bytes(request(path.removePrefix("/")).build())
-    }
-
-    /** `POST /v1/device/reports` with a JSON report (a paired device only). */
     override suspend fun uploadReport(json: String): Unit = withContext(Dispatchers.IO) {
         call(request("v1/device/reports").post(json.toRequestBody(JSON)).build()) { }
     }
@@ -137,8 +102,8 @@ class UtubotApi(
         return builder
     }
 
-    private fun <T> call(request: Request, client: OkHttpClient = http, parse: (String) -> T): T {
-        client.newCall(request).execute().use { response ->
+    private fun <T> call(request: Request, parse: (String) -> T): T {
+        http.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw ApiException(response.code, errorText(response.code, text))
             return try {
@@ -146,16 +111,6 @@ class UtubotApi(
             } catch (e: SerializationException) {
                 throw ApiException(response.code, "Unexpected answer from the server")
             }
-        }
-    }
-
-    private fun bytes(request: Request): ByteArray? {
-        http.newCall(request).execute().use { response ->
-            if (response.code == 404 || response.code == 204) return null
-            if (!response.isSuccessful) {
-                throw ApiException(response.code, errorText(response.code, response.body?.string().orEmpty()))
-            }
-            return response.body?.bytes()?.takeIf { it.isNotEmpty() }
         }
     }
 

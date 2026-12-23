@@ -1,8 +1,5 @@
 package dev.utubot.phone.voice
 
-import dev.utubot.phone.model.Ask
-import dev.utubot.phone.model.AskCreated
-import dev.utubot.phone.model.ScreenView
 import dev.utubot.phone.net.PhoneApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,18 +19,10 @@ internal val QUIET = ShortArray(TEST_FRAME_SAMPLES)
 /** Room tone of a real phone (rms about 9): the noise floor a recording is measured against. */
 internal val ROOM = ShortArray(TEST_FRAME_SAMPLES) { if (it % 2 == 0) 9 else -9 }
 
-internal class FakeApi(private val answers: MutableList<String> = mutableListOf("working", "done")) : PhoneApi {
+internal class FakeApi : PhoneApi {
     var speechCalls = 0
     var lastWav = ByteArray(0)
     var speechText = "what is this"
-    override suspend fun screen(waitMs: Int?, have: Int?) = ScreenView()
-    override suspend fun frame(): ByteArray? = null
-    override suspend fun ask(question: String): AskCreated = error("the loop no longer asks natively")
-    override suspend fun asks(): List<Ask> {
-        val status = if (answers.size > 1) answers.removeAt(0) else answers[0]
-        return listOf(Ask("a1", "q", status, if (status == "done") "It is a **film**." else null))
-    }
-    override suspend fun frameUrl(path: String): ByteArray? = null
     override suspend fun speech(wav: ByteArray, language: String?): String {
         speechCalls++
         lastWav = wav

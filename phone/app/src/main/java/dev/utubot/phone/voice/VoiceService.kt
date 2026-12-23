@@ -40,7 +40,7 @@ private const val CHANNEL_ID = "voice"
 
 /** A capture the user started (by tap or wake word) and that the service must keep alive until it ends. */
 fun isCapture(state: VoiceState): Boolean =
-    state == VoiceState.Recording || state == VoiceState.Transcribing || state == VoiceState.Asking
+    state == VoiceState.Recording || state == VoiceState.Transcribing
 private const val NOTIFICATION_ID = 1
 
 /** The voice notification's open PendingIntent request code; the update notifications use their own (see UpdateNotifier). */
@@ -184,7 +184,7 @@ class VoiceService : Service() {
             return
         }
         val levels = WakeMeter()
-        val loaded = if (settings.wakeWordConfigured) {
+        val loaded = if (settings.wakeWordEnabled) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
                 .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
                 .onFailure {

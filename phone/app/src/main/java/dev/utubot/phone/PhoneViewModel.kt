@@ -6,15 +6,12 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import dev.utubot.phone.data.AskStore
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.enrollLink
 import dev.utubot.phone.net.serverOf
 import dev.utubot.phone.qr.readQrFromImage
-import dev.utubot.phone.state.PhoneModel
-import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.update.NO_CONNECTION_TEXT
 import dev.utubot.phone.update.NotificationAction
@@ -42,23 +39,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
-    private val askStore = AskStore(application)
     private val voiceStore = VoiceSettingsStore(application)
-    private val model = PhoneModel(viewModelScope, { UtubotApi(it.baseUrl(), it.token) })
-
-    val ui: StateFlow<PhoneUi> = model.ui
 
     private val pairingError = MutableStateFlow<String?>(null)
     val pairErrorText: StateFlow<String?> = pairingError.asStateFlow()
@@ -77,10 +68,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val askMic: StateFlow<Boolean> = micRequest.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            model.setAsks(askStore.asks.first())
-            model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
-        }
         UpdateHub.attach(application)
         viewModelScope.launch {
             UpdateScheduler.schedulePeriodic(getApplication())
@@ -89,7 +76,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
             paired.value = saved
-            saved?.let { model.connect(it) }
             loaded.value = true
             openListening(ask = true)
         }
@@ -140,8 +126,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun finishPairing(value: Pairing) {
         pairingStore.save(value)
         paired.value = value
-        model.connect(value)
-        model.resume()
         openListening(ask = true)
     }
 
@@ -150,7 +134,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             pairingStore.clear()
             paired.value = null
-            model.disconnect()
         }
     }
 
@@ -287,13 +270,5 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun micTap() = VoiceService.tap(getApplication())
-
-    fun resume() = model.resume()
-
-    fun pause() = model.pause()
-
-    fun ask(question: String, onSent: () -> Unit = {}) = model.ask(question, onSent)
 }
-
-private fun Pairing.baseUrl() = UtubotApi.parseBaseUrl(server)!!
 

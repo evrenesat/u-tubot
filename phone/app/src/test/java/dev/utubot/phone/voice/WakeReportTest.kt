@@ -1,8 +1,5 @@
 package dev.utubot.phone.voice
 
-import dev.utubot.phone.model.Ask
-import dev.utubot.phone.model.AskCreated
-import dev.utubot.phone.model.ScreenView
 import dev.utubot.phone.net.PhoneApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.int
@@ -33,11 +30,6 @@ private class MemoryStore : WakeCountStore {
 
 private class ReportApi(private val fail: Boolean = false) : PhoneApi {
     val bodies = mutableListOf<String>()
-    override suspend fun screen(waitMs: Int?, have: Int?) = ScreenView()
-    override suspend fun frame(): ByteArray? = null
-    override suspend fun ask(question: String): AskCreated = error("unused")
-    override suspend fun asks(): List<Ask> = emptyList()
-    override suspend fun frameUrl(path: String): ByteArray? = null
     override suspend fun uploadReport(json: String) {
         if (fail) throw java.io.IOException("offline")
         bodies += json

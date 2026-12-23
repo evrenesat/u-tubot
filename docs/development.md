@@ -527,6 +527,10 @@ deployment can wait for the green commit). A first job lists the changed files t
   app job or a release;
 - the **app** job (`:common:testStutubotDebugUnitTest` and a compile of the TV module, with the pinned sibling checkouts, JDK 25
   and the Gradle cache) runs when anything outside the documentation, backend, scripts and `.github/` changed;
+- the **phone** job (`cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`, JDK 17 from `actions/setup-java` and the Gradle cache) runs
+  when anything under `phone/` changed. The module pins JDK 17 as its Gradle toolchain, the level its `compileOptions` ask for, so the build takes a
+  real JDK from the installations Gradle detects instead of the JVM that runs it: a host whose `java` is only a JRE (no `javac`) still builds.
+  `BuildToolchainTest` keeps the pin.
 - skipped jobs count as passed.
 
 The sibling commits are pinned in `.github/actions/android-env/action.yml`, shared by CI and the release workflow.

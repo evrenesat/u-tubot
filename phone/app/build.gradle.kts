@@ -2,6 +2,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins {
     alias(libs.plugins.android.application)
@@ -44,6 +45,16 @@ android {
         buildConfig = true
     }
 
+}
+
+// Gradle compiles with the JVM that runs the build unless the module names a toolchain, and on a runner whose PATH carries
+// only a JRE that JVM has no javac: every compile task then fails with "does not provide the required capabilities:
+// [JAVA_COMPILER]". JDK 17 is the level this module compiles to and the one the CI phone job sets up, so naming it lets
+// Gradle take a real JDK from the installations it detects instead of the JRE in front of it.
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
 }
 
 dependencies {
