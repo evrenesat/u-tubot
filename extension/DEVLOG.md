@@ -22,6 +22,39 @@
   nine error codes, the permission check only after a network failure, the Retry flow (retry call first, outcome ignored),
   `summary.cached` (cached answer, null, no request) and `options.open`. Assumption: the Error's fields keep the answer
   object's names (`code`, `status`, `retry_after_s`). No test or check contacts YouTube.
+## 2026-12-23 (checkpoint e02: the TV's state wording and countdown, and the strings file)
+
+- `src/shared/strings.js` (new): `t(key, ...args)` is the one path to the extension's words. It reads the bundled copy of
+  `_locales/en/messages.json`, imported as JSON (`with { type: "json" }`, inlined by esbuild), so the content script, the pages
+  and the unit tests all say the same thing. A key the file does not hold comes back as itself; `$1`, `$2` take the arguments
+  in order and a placeholder with no argument stays, so a missing argument is visible instead of empty.
+- `_locales/en/messages.json`: 35 strings copied word for word from `common/src/main/res/values/utubot_strings.xml` (the
+  Android format `%1$d`/`%1$s` becomes `$1`, `%%` becomes `%`, the escaped quote is unescaped), which is every string the
+  checkpoint names: the panel's loading, pending and empty lines, Retry, the no-captions and transcribe lines with their
+  estimate and hint, Transcribing… with its percent, estimate and both forms, the two retry countdowns, Prompts, the session
+  prompt, the source line, Summary, the four connection errors, pairing and test connection. Six strings are new and
+  browser-only, for the failure paths a browser has and the TV does not: "Permission was not given", "u·tubot is not allowed to
+  run on YouTube" and its "Allow on YouTube" button (decision 9), the plain-http hint (decision 10), "u·tubot was updated:
+  reload this page" (an orphaned content script, decision 15) and the cache-only summary read of checkpoint e01. The run's plan
+  section "Failure paths" is not in this checkout, so those six are the browser-only failure texts `ai/BROWSER_EXTENSION_PLAN.md`
+  already names; a later checkpoint adds or rewords them where the plan says otherwise.
+- `src/shared/statetext.js` (new): the port of `UtubotStateText` — `noCaptionsShort`, `noCaptionsLong`, `delayed`, `retryIn`,
+  `delayedWithCountdown`, `transcribing` and `transcribeAction` over the panel model's state. What the backend wrote wins: a
+  non-blank `message`, else a non-blank `error`, before any of the client's words. No DOM, no extension API.
+- `src/shared/countdown.js` (new): the port of `UtubotCountdown` — `createCountdown(listener, { now, setTimer, clearTimer })`
+  with `start(seconds)`, `cancel()` and `isRunning()`; the seconds left come from the injected clock against the deadline, so a
+  timer that fires late in a background tab reports the truth instead of a drifted count. The real `setTimeout`/`clearTimeout`
+  and `Date.now` are the defaults.
+- `tests/unit/{strings,statetext,countdown}.test.js` (new): the strings test fails on any `t("…")` key in `src/` that the file
+  does not hold and checks every message comes back as the file holds it; the state text test is the port of
+  `UtubotStateTextTest` (the server's words first, the blank-message cases, the countdown in seconds then minutes, the estimate
+  forms); the countdown test drives a fake clock and timer (ticks, done, cancel, a restart dropping the running one, a late
+  timer).
+- `eslint.config.js`: `ecmaVersion` 2024 → 2025, so the JSON import attribute parses.
+- Evidence: `sh extension/scripts/check.sh` passes — `npm run lint` clean, `npm test` 108 pass (24 new), the three release
+  builds and `web-ext lint` with 0 errors, `check: ok`. The bundled modules were also built with esbuild on their own and run:
+  the JSON is inlined, no Node builtin is pulled in, and `t("utubot_panel_retry_in_seconds", 42)` gives "Retrying in 42 s". No
+  test contacted YouTube or any other service.
 
 ## 2026-12-23 (checkpoint e00: the baseline — one check script, one e2e script, the R1 description)
 
