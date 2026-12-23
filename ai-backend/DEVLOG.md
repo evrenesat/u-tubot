@@ -6,6 +6,36 @@
 - The first merge left `tests/test_settings_schema.py::test_every_tv_preference_is_classified` red on main's own account (`cut_indicator`, added by #746 with no schema entry and no device-only listing; reproduced on a clean `origin/main` checkout). Main fixed it afterwards with #767, which is the second merge above; the suite is green with it.
 - The pull request is no longer WIP: the work its title asks for is finished (the review file `/var/tmp/utubot-plans/reviews/652.txt` is empty — the reviewer gave no verdict — and the self-review fixes of the cancel and grace pass are the UTB-1091 and UTB-1098 entries below).
 
+## 2026-12-23 (UTB-1316: PR 444 up to date with main; the stopped review round finished)
+
+- Merged `origin/main` into `feat/phone-tv-selector`; the backend conflicts were the two DEVLOGs and `docs/server.md` (main's film-frame paragraph
+  plus the new `GET /v1/me/screen/tvs` sentence). `screens.py`, `auth.py`, `phone.css`, the contract and the parity row auto-merged.
+- `ScreenStore.latest()` is main's again (the most recent report) for every call that names no device (research, the frame, an ask, the intent gate,
+  the agent tools); the Auto ranking moved to `ScreenStore.followed()`, which only the screen poll uses. Main's research session test caught it:
+  inside `latest()` a browse report lost to an older playing TV and two subjects shared one session.
+- The review round the stopped worker left unfinished: it renamed `deviceField`/`offlineLine` to `askDevice`/`createTurnDevice`/`quietLine` and
+  `offline` to `quiet`, and left `tests/js/tvselect.test.mjs` on the old names, so the file could not load. Rewritten (19 tests: the renames, the
+  Auto ranking, the stale list, the away tier). `ai/CONTRACT.md` now says what the page says (`No report for <age>`), the ranking and the `active`
+  window instead of `Offline`. Nothing else from that round was missing.
+- The phone page's new 20 s TV list timer held the `node --test` process open (`tests/js/askanyway.test.mjs` imports the real page), so the DOM
+  stub's intervals are unref'd; `chooseTv` no longer writes `app.frameKey`, a field main removed with the frame cache.
+- Tests: `uv run pytest -q` 3781 passed; `node --test tests/js/*.test.mjs` 202 passed; `ruff check` and `ruff format --check` clean.
+
+## 2026-12-02 (phone: choose which TV the phone follows)
+
+- Owner report (2 Dec): the phone page could not pick a TV, so a second TV or another room was not handled; the server picked the most recently active one.
+- Server: `GET /v1/me/screen/tvs` -> `{"tvs":[{device,name,age_s,active,screen,title}]}`, newest report first, only this user's devices that reported a screen
+  (`ScreenStore.tvs`, `tv_title`); `active` is a report within `ACTIVE_HEARTBEATS` (2) x `[screens] heartbeat_s`.
+- Page: the "Now on TV" eyebrow is a button with the TV's name and a chevron (`tvpicker.js`), a list of TVs with what each shows and how fresh it is, "Auto (most
+  recently active)" first and the default; one TV hides the chevron and the list. Pure logic in `tvlogic.js` (stored choice, labels, freshness, offline hint).
+- The choice (`localStorage` `utubot_phone_tv`, in a try/catch) restarts the screen loop and goes out as `device` on the poll, the frame, research and the watch-along
+  start; Auto sends none, so the server picks. A choice that is no longer listed falls back to Auto; a TV quiet for 15 min shows Offline with a one-tap
+  "Switch to <active TV>" (never switched silently); a running watch-along session keeps its TV.
+- Known edges: under Auto with two TVs reporting at once the server's "most recent" can alternate between them (pick one to pin); `GET /v1/me/screen/asks` takes no
+  `device` (it lists the user's asks of every TV) and the page does not call the ask routes.
+- Tests: `tests/test_screen_tvs.py`, `tests/js/tvselect.test.mjs`, the watch-along start test (`getDevice`). Checked in Chromium at 390 px, dark and light, with a stubbed API
+  (keyboard, aria, storage blocked, revoked TV, offline hint); no Android change. Contract: "Which TV the phone follows"; parity row `tv-selector` (not applicable).
+
 ## 2026-12-20 (a cut the server built by itself is generated, not applied, UTB-1251)
 
 - Owner (19 Dec): "By default, for movies, it applies trailer cut. It shouldn't be applied by default. It should be by default generated but not applied." Cause: `CutService._selection` answers what a video opens with — the viewer's choice for it, else the preset used last when it has a ready cut — and a ready cut built by a background request counted as that one. Once the Trailer had been picked once, `cut_last_presets` named it, so every film whose Trailer the server built by itself opened with the cut applied: no pick, and past the TV's "Apply ready cuts automatically" (`ai.auto_cuts`, default off) entirely.
