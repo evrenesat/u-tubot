@@ -564,7 +564,7 @@ class VoiceService : Service() {
         private const val MESSAGE_HOLD_MS = 5_000L
         private const val SILENT_TEXT = "Microphone in use by another app"
         private const val COUNT_INTERVAL_MS = 60_000L
-        private const val LEVEL_LOG_INTERVAL_MS = 5_000L
+        private const val LEVEL_LOG_INTERVAL_MS = 60_000L
         private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L
         private const val SELF_CHECK_DELAY_MS = 15_000L
         private const val SELF_CHECK_WINDOW_MS = 60_000L
