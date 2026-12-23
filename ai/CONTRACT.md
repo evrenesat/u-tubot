@@ -2616,4 +2616,3 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A film's stall record carries `linkMeasuredKbps`, `linkWifiMbps`, `linkWifiBandGhz` and `linkWifiRssi` in `detail`. Its `throughputKbps` and `hosts` remain NULL until the film's source is a timed load.
 - The film's buffer time target comes from its bitrate and the byte cap (`FilmBufferPlan`). Not yet: the 'Film buffer' setting, the on-screen indicator and the 'Slow network' notice (UTB-1120 follow-up).
 - Parity: TV only — the browser extension has no film player, so it neither picks a film's stream nor sizes a film's buffer. The row is `film-link` in `ai/BROWSER_EXTENSION_PLAN.md` (section 3): "Not applicable" on both desktops.
-
