@@ -743,6 +743,9 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["progress"][vid] = 0.0
             return self.send_json({"video_id": vid, "status": "queued", "job_id": "job1", "transcript_status": "transcribing",
                                    "progress": 0.0, "estimate_s": STATE["estimate"]})
+        m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/retry$", url.path)
+        if m:
+            return self.send_json({"ok": True, "cleared": {"fetch": 0, "tasks": 0, "analysis": 0}})
         m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/cuts$", url.path)
         if m:
             return self.post_cut(m.group(1), parse_qs(url.query), json.loads(body or b"{}"))

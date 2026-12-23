@@ -21,7 +21,11 @@ export function sendMessage(message) {
       if (error) {
         reject(new Error(error.message ?? String(error)));
       } else if (answer && answer.error) {
-        reject(new Error(answer.error));
+        const failure = new Error(answer.error);
+        if (typeof answer.code === "number") {
+          failure.code = answer.code;
+        }
+        reject(failure);
       } else {
         resolve(answer);
       }
@@ -39,7 +43,7 @@ export function onMessage(handler) {
       .then(() => handler(message, sender))
       .then(
         (answer) => sendResponse(answer ?? null),
-        (error) => sendResponse({ error: error?.message ?? String(error) }),
+        (error) => sendResponse({ error: error?.message ?? String(error), code: typeof error?.code === "number" ? error.code : null }),
       );
 
     return true;
@@ -92,6 +96,28 @@ export function openOptionsPage() {
 
 export function onInstalled(listener) {
   api.runtime.onInstalled.addListener(listener);
+}
+
+export function activeTab() {
+  return api.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0] ?? null);
+}
+
+export function sendTabMessage(tabId, message) {
+  return new Promise((resolve, reject) => {
+    api.tabs.sendMessage(tabId, message, (answer) => {
+      const error = api.runtime.lastError;
+
+      if (error) {
+        reject(new Error(error.message ?? String(error)));
+      } else {
+        resolve(answer);
+      }
+    });
+  });
+}
+
+export function platformOs() {
+  return api.runtime.getPlatformInfo().then((info) => info?.os ?? "unknown");
 }
 
 export function setBadgeText(text) {

@@ -39,6 +39,9 @@ export const CONTENT = new Set([
   "settings.read",
   "open.take",
   "diagnostics.report",
+  "sessionPrompt.get",
+  "sessionPrompt.set",
+  "retry",
 ]);
 
 export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;

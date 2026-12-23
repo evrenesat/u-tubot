@@ -94,6 +94,12 @@ test("every endpoint has its method, path and query", async () => {
   assert.equal(call.url.pathname, `/v1/videos/${VIDEO}/transcript`);
   assert.equal(authOf(call), `Bearer ${TOKEN}`);
 
+  call = await one((client) => client.retry(VIDEO), { ok: true });
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.url.pathname, `/v1/videos/${VIDEO}/retry`);
+  assert.deepEqual(bodyOf(call), {});
+  assert.equal(authOf(call), `Bearer ${TOKEN}`);
+
   call = await one((client) => client.prompts());
   assert.equal(call.url.pathname, "/v1/prompts");
   assert.equal(authOf(call), `Bearer ${TOKEN}`);

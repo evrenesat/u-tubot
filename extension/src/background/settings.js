@@ -8,6 +8,8 @@ export const MAX_WAIT_MS = 3000;
 export const NETWORK_SLACK_MS = 500;
 export const DEFAULT_PANEL_DELAY_MS = 1800;
 export const PANEL_DELAY_CHOICES_MS = [1000, 1800, 3000, 5000];
+export const AUTO_SCROLL_SPEEDS = [30, 45, 60];
+export const DEFAULT_AUTO_SCROLL_SPEED = 45;
 
 export const DEFAULT_SETTINGS = {
   assess: true,
@@ -19,6 +21,7 @@ export const DEFAULT_SETTINGS = {
   cuts_model: null,
   wait_ms: DEFAULT_WAIT_MS,
   panel_delay_ms: DEFAULT_PANEL_DELAY_MS,
+  auto_scroll_speed: DEFAULT_AUTO_SCROLL_SPEED,
 };
 
 export function readSettings(storage) {
@@ -42,6 +45,10 @@ export async function writeSettings(storage, values) {
       const wait = Number(value);
       if (Number.isFinite(wait)) {
         next[key] = Math.max(0, Math.min(MAX_WAIT_MS, wait));
+      }
+    } else if (key === "auto_scroll_speed") {
+      if (AUTO_SCROLL_SPEEDS.includes(Number(value))) {
+        next[key] = Number(value);
       }
     } else if (key === "cuts_model") {
       // A model alias, or null to follow the server. An unknown alias is refused by the server (400).

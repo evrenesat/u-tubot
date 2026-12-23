@@ -8,7 +8,7 @@ import { clearSessionCaches, createCache, cutSessionId, MAX_CAPTIONS, MAX_SUMMAR
 import { readSettings, writeSettings, applySetupDefaults, NETWORK_SLACK_MS, MAX_WAIT_MS } from "./settings.js";
 import { SetupError, MAX_SETUP_BYTES, parseSetup, requireUrl, originOf } from "./setup.js";
 import { checkMessage } from "../shared/messages.js";
-import { isReadySummary } from "../shared/models.js";
+import { isReadySummary, isTransientSummary } from "../shared/models.js";
 
 const KEYS = {
   backend: "utubot.backend",
@@ -22,6 +22,7 @@ const KEYS = {
 const SUMMARY_WAIT_MS = 20000;
 const CUT_WAIT_MS = 10000;
 const SETTINGS_CHECK_MS = 60000;
+const MAX_POLLS = 6;
 
 function connectionFrom(values) {
   return {
@@ -74,6 +75,16 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
   async function clientFor(connectionValues) {
     return createClient(connectionValues.backend, connectionValues.token, fetchImpl, { reportFailures: true });
+  }
+
+  async function pollPending(call, waitMs) {
+    let answer = await call();
+
+    for (let poll = 1; answer.status === "pending" && !isTransientSummary(answer) && poll < MAX_POLLS; poll += 1) {
+      answer = await call();
+    }
+
+    return answer;
   }
 
   async function setConnection(backend, token, user) {
@@ -149,8 +160,22 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
       case "pair": {
         const current = await connection();
-        const result = await (await clientFor(current)).pair(payload.code, payload.device);
+        const client = await clientFor(current);
+        const result = await client.pair(payload.code, payload.device);
         await setConnection(current.backend, result.token, result.user);
+        const stored = await storage.local.get([KEYS.pending]);
+        const pending = Array.isArray(stored?.[KEYS.pending]) ? stored[KEYS.pending] : [];
+        await storage.local.set({ [KEYS.pending]: [] });
+        const pairedClient = await clientFor(await connection());
+
+        for (const url of pending) {
+          try {
+            await pairedClient.importPrompts(url);
+          } catch {
+            // A failing pending set does not stop the rest, as on the TV.
+          }
+        }
+
         return result;
       }
 
@@ -222,9 +247,14 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
         const key = `${payload.video_id}|${payload.prompt ?? ""}`;
 
-        // The user's Retry: the summaries of the video are asked again, not answered from the cache
+        // The user's Retry: forget what the backend remembers about failures first, whatever it answers, then ask again.
         if (payload.retry === true) {
           await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
+          try {
+            await client.retry(payload.video_id);
+          } catch {
+            // A failed Retry call does not stop asking the summary again.
+          }
         }
 
         // The user's settings changed on the server (the summary model, language or a prompt): a summary kept under the old
@@ -238,7 +268,11 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
           return cached;
         }
 
-        const answer = await client.summary(payload.video_id, payload.prompt, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
+        const waitMs = payload.wait_ms ?? SUMMARY_WAIT_MS;
+        const answer = await pollPending(
+          () => client.summary(payload.video_id, payload.prompt, payload.meta, waitMs),
+          waitMs,
+        );
 
         // Store only what the TV keeps: a ready answer that is not a transcript state. The TV's SummaryCache rejects a ready
         // answer that carries a transient transcript_status, so both clients cache the same set.
@@ -249,8 +283,23 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return answer;
       }
 
-      case "insight":
-        return (await clientFor(await connection())).insight(payload.video_id, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
+      case "insight": {
+        const client = await clientFor(await connection());
+        const waitMs = payload.wait_ms ?? SUMMARY_WAIT_MS;
+        return pollPending(() => client.insight(payload.video_id, payload.meta, waitMs), waitMs);
+      }
+
+      case "retry":
+        return (await clientFor(await connection())).retry(payload.video_id);
+
+      case "sessionPrompt.get": {
+        const stored = await storage.local.get([KEYS.sessionPrompt]);
+        return { key: stored?.[KEYS.sessionPrompt] ?? null };
+      }
+
+      case "sessionPrompt.set":
+        await storage.local.set({ [KEYS.sessionPrompt]: payload.key ?? null });
+        return { key: payload.key ?? null };
 
       case "transcribe":
         return (await clientFor(await connection())).transcribe(payload.video_id, payload.meta);

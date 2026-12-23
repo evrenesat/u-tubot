@@ -261,6 +261,10 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       return parseTranscript(await json(backendUrl(base, `/videos/${videoId}/transcript`)));
     },
 
+    async retry(videoId) {
+      return json(backendUrl(base, `/videos/${videoId}/retry`), { method: "POST", body: {} });
+    },
+
     async prompts() {
       return parsePrompts(await json(backendUrl(base, "/prompts")));
     },

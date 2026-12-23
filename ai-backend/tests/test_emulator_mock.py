@@ -320,6 +320,25 @@ def test_a_post_body_is_read_only_by_its_own_route(mock):
     }
 
 
+def test_retry_forgets_failures_and_is_logged(mock):
+    video = "iiiiiiiiiii"
+    mock.get("/__mock/requests?clear=1")
+    answer = mock.post(f"/v1/videos/{video}/retry", json={})
+    assert answer.status_code == 200
+    assert answer.json()["ok"] is True
+    entries = mock.get("/__mock/requests").json()["requests"]
+    assert entries == [
+        {
+            "method": "POST",
+            "path": f"/v1/videos/{video}/retry",
+            "query": "",
+            "authorization": False,
+            "cookie": False,
+            "origin": False,
+        }
+    ]
+
+
 def test_defaults_still_answer_as_before(mock):
     setup = mock.get("/setup.json").json()
     assert setup["utubot_setup"] == 1

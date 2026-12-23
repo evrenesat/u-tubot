@@ -13,7 +13,7 @@ test("the two sets keep the page messages apart from the content ones", () => {
     assert.equal(PAGE_ONLY.has(type), true, type);
   }
   for (const type of ["assess", "summary", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
-    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "open.take", "diagnostics.report"]) {
+    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "open.take", "diagnostics.report", "sessionPrompt.get", "sessionPrompt.set", "retry"]) {
     assert.equal(CONTENT.has(type), true, type);
   }
 });

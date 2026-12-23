@@ -147,7 +147,7 @@ test("a second summary request for the same video and prompt makes no backend ca
   assert.equal(summaryCalls(fake), 1);
 });
 
-test("a Retry asks the backend again and drops the summaries of its video only", async () => {
+test("a Retry forgets failures first and asks the backend again, dropping its video's summaries only", async () => {
   const storage = memory();
   prepared(storage);
   const fake = fakeFetch({ status: "ready", text: "T" });
@@ -159,9 +159,88 @@ test("a Retry asks the backend again and drops the summaries of its video only",
 
   await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel", retry: true } }, CONTENT);
   assert.equal(summaryCalls(fake), 4);
+  const retryCall = fake.calls.find((call) => call.url.pathname === `/v1/videos/${VIDEO}/retry`);
+  assert.equal(retryCall.options.method, "POST");
+  assert.equal(fake.calls.indexOf(retryCall) < fake.calls.filter((call) => call.url.pathname.endsWith("/summary")).length + 2, true);
 
   await router.handleMessage({ type: "summary", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
   assert.equal(summaryCalls(fake), 4);
+});
+
+test("a Retry asks the summary again even when the failure-forgetting call fails", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  fake.fetchImpl = async (url, options) => {
+    if (new URL(url).pathname.endsWith("/retry")) {
+      throw new TypeError("network down");
+    }
+    return fakeFetch({ status: "ready", text: "T" }).fetchImpl(url, options);
+  };
+  const calls = [];
+  const wrapped = async (url, options) => {
+    calls.push(url);
+    if (new URL(url).pathname.endsWith("/retry")) {
+      throw new TypeError("network down");
+    }
+    const payload = JSON.stringify({ status: "ready", text: "T" });
+    return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+  };
+  const router = createRouter({ storage, fetchImpl: wrapped, extensionBase: "moz-extension://test/", isTest: false });
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel", retry: true } }, CONTENT);
+  assert.equal(answer.status, "ready");
+  assert.equal(calls.some((url) => new URL(url).pathname.endsWith("/retry")), true);
+  assert.equal(calls.filter((url) => new URL(url).pathname.endsWith("/summary")).length, 1);
+});
+
+test("a pending summary is long-polled at most six times, a transcript state is not", async () => {
+  const storage = memory();
+  prepared(storage);
+  let summaryCount = 0;
+  let answer = { status: "pending", transcript_status: null };
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/v1/me")) {
+      const payload = JSON.stringify({ user: "emu", features: {}, settings_version: 1 });
+      return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+    }
+    summaryCount += 1;
+    const payload = JSON.stringify(answer);
+    return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+  };
+  const router = createRouter({ storage, fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  const pending = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(pending.status, "pending");
+  assert.equal(summaryCount, 6);
+
+  answer = { status: "pending", transcript_status: "transcribing", progress: 0.2 };
+  const transcribing = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(transcribing.transcriptStatus, "transcribing");
+  assert.equal(summaryCount, 7);
+});
+
+test("the session prompt is stored in local storage and read back", async () => {
+  const storage = memory();
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  assert.deepEqual(await router.handleMessage({ type: "sessionPrompt.get", payload: {} }, CONTENT), { key: null });
+  assert.deepEqual(await router.handleMessage({ type: "sessionPrompt.set", payload: { key: "builtin/takeaways" } }, CONTENT), { key: "builtin/takeaways" });
+  assert.deepEqual(await router.handleMessage({ type: "sessionPrompt.get", payload: {} }, CONTENT), { key: "builtin/takeaways" });
+  assert.deepEqual(await router.handleMessage({ type: "sessionPrompt.set", payload: { key: null } }, CONTENT), { key: null });
+});
+
+test("pairing imports the setup's pending prompt sets and clears them", async () => {
+  const storage = memory();
+  storage.areas.local["utubot.backend"] = BASE;
+  storage.areas.local["utubot.pendingPromptSets"] = ["https://example.com/a.json", "https://example.com/b.json"];
+  const fake = fakeFetch({ token: "secret-token", user: "emu" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const result = await router.handleMessage({ type: "pair", payload: { code: "123456", device: "Firefox (desktop)" } }, PAGE);
+  assert.equal(result.user, "emu");
+  assert.equal(storage.areas.local["utubot.pendingPromptSets"].length, 0);
+  const imports = fake.calls.filter((call) => call.url.pathname === "/v1/prompts/import");
+  assert.equal(imports.length, 2);
+  assert.equal(imports[0].options.headers.Authorization, "Bearer secret-token");
 });
 
 test("a settings version change on the server asks the summaries again", async (t) => {
