@@ -5,7 +5,7 @@
   `android-build` lease; `nice 10`; `CHECK_PROCESS_BUDGET` (4) shared by the backend tests and the Gradle workers; a light failure stops Gradle steps not yet started;
   failed steps repeated last; a failure beats exit 75.
 - `.forgejo/workflows/check.yml`: no `pull_request` and no `push`; nightly `--all` and `workflow_dispatch` only.
-- Conduktor: `[gate.repos."evrenesat/u-tubot"] ci = false timeout_seconds = 3300`; the commands come from the project record.
+- Conduktor: `[gate.repos."evrenesat/u-tubot"] ci = false timeout_seconds = 2400`; the commands come from the project record.
 
 ## 2026-12-23 (ci: the train reads the backend's commit from svc)
 
