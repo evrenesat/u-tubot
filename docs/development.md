@@ -376,7 +376,7 @@ the next action comes out. `driver.py` collects the facts, does that one action 
 - `utubot-train await [SHA] [--timeout S] [--first-seen EPOCH]` is the live check for one merged commit, for Conduktor's install step. It waits while
   the status is `wait` and ends with the same exit codes. With a commit it also needs (`deploy_check.py`): the app, when the merge changed an app file
   since the newest release, a release that contains the commit (red after 4 h: the build did not run); the backend, when `ai-backend/` changed since the
-  commit `/v1/health` reports, that `/v1/health` reports a commit that contains it (`utubot-cd` deploys main to the server; red after 3 h: CI red or a
+  commit `/v1/health` reports, that `/v1/health` reports a commit that contains it (`utubot-cd` on the ops VM deploys main to `svc`, whose `/v1/health` the train reads; red after 3 h: CI red or a
   rollback). A commit with neither kind of change is live at once. The commits are read from a world-readable mirror of main and the release tags that
   each tick refreshes (`/var/lib/utubot-train/repo.git`, fetched from the public copy, so a commit may need a few minutes to appear).
 - The release workflow publishes a release as a prerelease and the train promotes it after the pass: the in-app updater and `utubot app sync-release`

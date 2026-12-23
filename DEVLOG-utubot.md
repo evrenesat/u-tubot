@@ -1,3 +1,8 @@
+## 2026-12-23 (ci: the train reads the backend's commit from svc)
+
+- The backend runs on VM `svc` (CD timer on the ops VM), not on p100: `UTUBOT_HEALTH_URL` now defaults to `https://svc.tail0fad23.ts.net/v1/health`.
+  With the old `127.0.0.1:8790` every `await` waited forever.
+
 ## 2026-12-23 (ci: the train says live per kind, asks the TV waker, and checks a commit on the backend too)
 
 - Why: a phone that is off must not hold a change at "wait" for days, and a merge is live only when it is where it runs: in a release on the devices (app) and in
