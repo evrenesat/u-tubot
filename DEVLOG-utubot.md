@@ -1,3 +1,10 @@
+## 2026-12-23 (UTB-1317: PR 502, the temporary x10 fast seek, merged up to the current main)
+
+- Merged origin/main (85 commits since the branch point) into conduktor/UTB-716. Two conflicts, both top-of-file docs: this DEVLOG (the branch's UTB-716 entry re-inserted at its date, next to the other 2026-12-03 entries) and `ai/APP_INTEGRATION.md` (the branch's three seek-boost rows kept, main's `UtubotCutOnAction` row and the updated `ids.xml` row kept).
+- No semantic clash found: main never touched `PlayerData`, `PlayerTweaksData`, `PlayerKeyTranslator`, `PlayerUIController`, `PlayerSettingsPresenter` or `PlaybackTransportRowPresenter`; `VideoPlayerGlue` auto-merged with main's one-press cut button (UTB-1252) away from the seek-boost jumps; the green key stays free (UTB-710's configurable keys are not on main); the `1 << 29` button bit is unused elsewhere.
+- The feature is complete as built (button, green key, settings row, clear on new video and destroy, tests); what is left is the owner's TV check, already noted in the UTB-716 entry below. No WIP prefix on the PR title.
+- Tests on the merged tree: `:common:testStutubotDebugUnitTest` filtered to the touched classes (`PlayerDataSeekBoostTest`, `PlayerDataSeekBoostClearTest`, `PlayerDataSoundOffTest`, `PlayerKeyTranslatorSeekBoostTest`) — 17 run, 0 failed; `:smarttubetv` compiles (no unit tests for its touched classes). No Python touched. The PR body was rewritten as a short what/why with the details collapsed.
+
 ## 2026-12-20 (UTB-1254: the active-cut indicator stayed over the video all the time; now only with the controls, and switchable off)
 
 - What the screen showed before (owner's TV, 19 Dec 2026): with a director's cut applied and its skipping on, the small "Cut: <name>" label at the top end of the picture stayed over the video while the controls were hidden and the video ran. `UtubotCutController.updateCutChip()` showed it whenever a cut played (`mCut != null && mSkipActive`) and hid it only when the cut went away; the controls overlay was not part of the condition, and no setting reached it.
@@ -559,6 +566,15 @@
 - `phone/scripts/voice-e2e.sh <serial> <wav> <expected>` (or `--all`): pushes the WAV, selects the source, force-stops and launches, finds the mic with `uiautomator dump`, taps start and stop, then checks the `UtubotVoice` log, the page's `Heard:` line and the new research task. Cases: tap speech, wake phrase (a wake-started recording ends only by the user's tap; SKIPPED with the reason while no synthetic wake fixture exists in `/var/tmp/utubot-voice-fixtures`), room noise, 12 s of generated silence inside a tap (the capture stays open; no silence endpoint). Log and notices match main: `recording end ... -> sending|dropped`, `Heard: <text>`, "I didn't hear words".
 - Tests: `MicSourceTest.theInjectedFileSourceIsRejectedInANonDebuggableBuild`, `testDebug/InjectedMicTest` (WAV parsing, raw PCM fallback).
 - Not run on a device (the coordinator owns the XCover7): the script is syntax- and shellcheck-clean only.
+
+## 2026-12-03 (UTB-716: temporary x10 fast seek in the player)
+
+- Cause (owner's Philips TV + onn box): the remote's fast forward and rewind jumps feel slow at 10 s. A temporary toggle multiplies the jump by 10 while the player is open.
+- `PlayerData`: transient `seekBoost` (never saved), `SEEK_BOOST_FACTOR` 10, `SEEK_BOOST_IDLE_MS` 10 min; `nextSeekJumpMs()` is the one jump used by the remote L2/R2 and the on-screen rewind/forward (`VideoPlayerGlue`, which hardcoded 10 s); the d-pad progress seek (`PlaybackTransportRowPresenter`) starts from the boosted step.
+- Toggle: `PLAYER_BUTTON_SEEK_BOOST` (1 << 29, on by default, in the player settings list), a two-state button, and the green remote key (`KEYCODE_PROG_GREEN`, 184; UTB-710's configurable keys are not on this branch, so green only). One on-screen message: "Fast seek x10: 100 s per jump" / "Fast seek off: 10 s".
+- Cleared on a new video (`onNewVideo`) and when the player view is destroyed. Never persisted, so the next video starts with the normal step.
+- Tests: `PlayerDataSeekBoostTest` (effective step, expiry rule), `PlayerDataSeekBoostClearTest` (jump, clear, not saved), `PlayerKeyTranslatorSeekBoostTest` (green key mapping). Common suite: 2557 tests, 0 failures.
+- Not verified on a device: the d-pad seek with the boost and the on-screen button look, the message text on the TV. Not touched: the double-tap overlay's seek step (set once at init, its own seconds).
 
 ## 2026-12-03 (UTB-769: playable-first stream choice and a sticky stream per series)
 

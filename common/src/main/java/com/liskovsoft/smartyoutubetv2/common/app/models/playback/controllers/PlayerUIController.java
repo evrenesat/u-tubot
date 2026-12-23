@@ -117,6 +117,7 @@ public class PlayerUIController extends BasePlayerController {
 
         if (item != null && !item.equals(getVideo())) {
             mIsMetadataLoaded = false; // metadata isn't loaded yet at this point
+            getPlayerData().clearSeekBoost();
             resetButtonStates();
         }
     }
@@ -141,7 +142,7 @@ public class PlayerUIController extends BasePlayerController {
 
         boolean isHandled = handleBackKey(keyCode) || handleMenuKey(keyCode) ||
                 handleConfirmKey(keyCode) || handleStopKey(keyCode) || handleNumKeys(keyCode) ||
-                handlePlayPauseKey(keyCode) || handleNextFrameKey(keyCode) || handleLeftRightSkip(keyCode) || handleUpDownSkip(keyCode);
+                handlePlayPauseKey(keyCode) || handleNextFrameKey(keyCode) || handleSeekBoostKey(keyCode) || handleLeftRightSkip(keyCode) || handleUpDownSkip(keyCode);
 
         if (isHandled) {
             // A key consumed here never reaches the cut's double-press gesture: it must break the pair there too
@@ -369,6 +370,11 @@ public class PlayerUIController extends BasePlayerController {
     }
 
     @Override
+    public void onViewDestroyed() {
+        getPlayerData().clearSeekBoost();
+    }
+
+    @Override
     public void onViewPaused() {
         if (getPlayer() != null && getPlayer().isInPIPMode()) {
             // UI couldn't be properly displayed in PIP mode
@@ -390,6 +396,7 @@ public class PlayerUIController extends BasePlayerController {
         getPlayer().setButtonState(R.id.action_playlist_add, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.lb_control_closed_captioning, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_video_speed, PlayerUI.BUTTON_OFF);
+        getPlayer().setButtonState(R.id.action_seek_boost, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_chat, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_subscribe, PlayerUI.BUTTON_OFF);
     }
@@ -655,6 +662,8 @@ public class PlayerUIController extends BasePlayerController {
             onVideoZoom();
         } else if (buttonId == R.id.action_seek_interval) {
             onSeekInterval();
+        } else if (buttonId == R.id.action_seek_boost) {
+            toggleSeekBoost(buttonState == PlayerUI.BUTTON_ON);
         } else if (buttonId == R.id.action_next_frame) {
             getPlayer().nextFrame();
         } else if (buttonId == R.id.action_share) {
@@ -840,6 +849,27 @@ public class PlayerUIController extends BasePlayerController {
         }
 
         return false;
+    }
+
+    private boolean handleSeekBoostKey(int keyCode) {
+        if (PlayerKeyTranslator.isSeekBoostKey(keyCode) && getPlayer() != null) {
+            toggleSeekBoost(!getPlayerData().isSeekBoostEnabled());
+            enableUiAutoHideTimeout();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void toggleSeekBoost(boolean enabled) {
+        PlayerData playerData = getPlayerData();
+        playerData.setSeekBoostEnabled(enabled);
+        getPlayer().setButtonState(R.id.action_seek_boost, enabled ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
+
+        int stepSec = playerData.getSeekIncrementMs() / 1_000;
+        MessageHelpers.showMessage(getContext(), enabled ?
+                getContext().getString(R.string.seek_boost_on_msg, String.valueOf(PlayerData.effectiveSeekJumpMs(playerData.getSeekIncrementMs(), true) / 1_000)) :
+                getContext().getString(R.string.seek_boost_off_msg, String.valueOf(stepSec)));
     }
 
     private boolean handleNextFrameKey(int keyCode) {
