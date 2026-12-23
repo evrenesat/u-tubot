@@ -105,6 +105,16 @@ export function originOf(address) {
   return `${url.protocol}//${host.includes(":") ? `[${host}]` : host}${url.port ? `:${url.port}` : ""}`;
 }
 
+/**
+ * The host permission match pattern of an address: scheme and host without the port, since WebExtension match
+ * patterns do not carry a port (`http://127.0.0.2/*`), and the `/*` path.
+ */
+export function permissionOriginOf(address) {
+  const url = parseAddress((address ?? "").trim());
+  const host = url.hostname.toLowerCase();
+  return `${url.protocol}//${host}/*`;
+}
+
 export function requireUrl(value, what) {
   const typed = (value ?? "").trim();
 

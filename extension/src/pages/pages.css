@@ -1,0 +1,30 @@
+body.utubot-popup-body {
+  margin: 0;
+  min-width: 340px;
+  max-width: 420px;
+  padding: 12px;
+  background: #ffffff;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #111827;
+}
+
+body.utubot-popup-body .utubot-header {
+  margin-bottom: 10px;
+}
+
+.utubot-popup-note {
+  margin: 8px 0;
+  font-size: 13px;
+}
+
+.utubot-popup-details {
+  margin-top: 12px;
+  font-size: 12px;
+}
+
+.utubot-popup-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

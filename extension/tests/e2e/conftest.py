@@ -91,8 +91,24 @@ class Suite:
 
         from threading import Thread
 
-        self.fixture_server = serve(HERE.parent / "fixtures" / "site", "127.0.0.1", self.port)
+        self.fixture_media = self._make_fixture_media()
+        self.fixture_server = serve(HERE.parent / "fixtures" / "site", "127.0.0.1", self.port, self.fixture_media)
         Thread(target=self.fixture_server.serve_forever, daemon=True).start()
+
+    def _make_fixture_media(self) -> Path:
+        directory = Path(tempfile.mkdtemp(prefix="utubot-e2e-media-"))
+        media = directory / "fixture.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10",
+                "-t", "240", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-preset", "ultrafast", "-crf", "51", str(media),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return media
 
     def _start_proxy(self) -> None:
         import sys

@@ -430,6 +430,22 @@ test("setup.fetch parses the setup from the given address without a token", asyn
   assert.equal(fake.calls[0].options.headers?.Authorization ?? undefined, undefined);
 });
 
+test("connection.read tells a page whether a backend is set and paired, without a token", async () => {
+  const storage = memory();
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  assert.deepEqual(await router.handleMessage({ type: "connection.read", payload: {} }, PAGE), {
+    backendUrl: "",
+    tokenSet: false,
+    user: "",
+  });
+  prepared(storage);
+  assert.deepEqual(await router.handleMessage({ type: "connection.read", payload: {} }, PAGE), {
+    backendUrl: BASE,
+    tokenSet: true,
+    user: "emu",
+  });
+});
+
 test("settings.read returns the TV's defaults and settings.write keeps the switches", async () => {
   const storage = memory();
   const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });

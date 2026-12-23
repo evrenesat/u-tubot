@@ -110,6 +110,7 @@ async function bundle(variant, outDir) {
     sourcemap: false,
     legalComments: "none",
     logLevel: "warning",
+    loader: { ".css": "text" },
     define: { __UTUBOT_TEST__: isTest ? "true" : "false" },
   };
 

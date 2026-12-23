@@ -229,6 +229,11 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return stored?.[KEYS.diagnostics] ?? null;
       }
 
+      case "connection.read": {
+        const current = await connection();
+        return { backendUrl: current.backend, tokenSet: Boolean(current.token), user: current.user || "" };
+      }
+
       default:
         throw new Error(`Unknown page message: ${type}`);
     }
@@ -378,7 +383,7 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       const type = message.type;
 
       if (["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.import", "prompts.refresh",
-        "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
+        "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read", "connection.read"].includes(type)) {
         return dispatchPage(type, payload);
       }
 

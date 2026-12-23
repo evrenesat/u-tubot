@@ -21,6 +21,7 @@ export const PAGE_ONLY = new Set([
   "processed",
   "open.set",
   "diagnostics.read",
+  "connection.read",
 ]);
 
 export const CONTENT = new Set([

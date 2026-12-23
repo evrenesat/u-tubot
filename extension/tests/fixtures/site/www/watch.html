@@ -4,14 +4,35 @@
   <meta charset="utf-8">
   <meta name="utubot-fixture-site" content="www">
   <title>Fixture video - YouTube</title>
+  <style>
+    video { width: 320px; height: 180px; background: #000; }
+    #secondary { width: 320px; }
+  </style>
 </head>
 <body>
   <main>
     <div id="movie_player" class="html5-video-player">
       <div class="html5-video-container">
-        <video id="fixture-video" muted playsinline></video>
+        <video id="fixture-video" src="/fixture.mp4" muted playsinline preload="metadata"></video>
       </div>
     </div>
+    <div id="owner">
+      <div id="channel-name"><a href="/channel/UCfixture">Fixture Channel</a></div>
+    </div>
+    <aside id="secondary">
+      <ytd-watch-next-secondary-results-renderer>Up next</ytd-watch-next-secondary-results-renderer>
+    </aside>
   </main>
+  <div id="inline-preview-player">
+    <video id="preview-video" muted playsinline></video>
+  </div>
+  <script>
+    window.__fixtureAd = (on) => document.getElementById("movie_player").classList.toggle("ad-showing", on);
+    window.__fixtureNavigateTo = (id) => {
+      history.pushState({}, "", "/www/watch?v=" + id);
+      document.dispatchEvent(new CustomEvent("yt-navigate-start"));
+      document.dispatchEvent(new CustomEvent("yt-navigate-finish"));
+    };
+  </script>
 </body>
 </html>

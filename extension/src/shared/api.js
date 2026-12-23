@@ -5,6 +5,14 @@
 
 export const api = globalThis.browser ?? globalThis.chrome;
 
+export function isExtensionContextAlive() {
+  try {
+    return Boolean(api.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
 export function extensionBaseUrl() {
   return api.runtime.getURL("");
 }
@@ -20,7 +28,8 @@ export function sendMessage(message) {
 
       if (error) {
         reject(new Error(error.message ?? String(error)));
-      } else if (answer && answer.error) {
+      } else if (answer && (answer.utubotError === true
+        || (typeof answer.error === "string" && Object.keys(answer).every((key) => key === "error" || key === "code")))) {
         const failure = new Error(answer.error);
         if (typeof answer.code === "number") {
           failure.code = answer.code;
@@ -43,7 +52,11 @@ export function onMessage(handler) {
       .then(() => handler(message, sender))
       .then(
         (answer) => sendResponse(answer ?? null),
-        (error) => sendResponse({ error: error?.message ?? String(error), code: typeof error?.code === "number" ? error.code : null }),
+        (error) => sendResponse({
+          error: error?.message ?? String(error),
+          code: typeof error?.code === "number" ? error.code : null,
+          utubotError: true,
+        }),
       );
 
     return true;

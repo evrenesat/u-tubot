@@ -1,0 +1,212 @@
+:host { display: block; }
+
+.utubot-panel {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #f3f4f6;
+  background: #18181b;
+  border: 1px solid #3f3f46;
+  border-radius: 12px;
+  padding: 12px;
+  box-sizing: border-box;
+  line-height: 1.45;
+  font-size: 13px;
+}
+
+.utubot-panel.utubot-popup-panel {
+  color: #111827;
+  background: #ffffff;
+  border-color: #d1d5db;
+}
+
+.utubot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.utubot-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.utubot-mark {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: #4b3fe0;
+  position: relative;
+}
+
+.utubot-mark::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  top: 5px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #c8f23a;
+}
+
+.utubot-title {
+  font-weight: 600;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.utubot-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 300px;
+  overflow-y: auto;
+  outline: none;
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.utubot-text:focus {
+  box-shadow: 0 0 0 2px #4b3fe0;
+}
+
+.utubot-muted {
+  color: #a1a1aa;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.utubot-popup-panel .utubot-muted {
+  color: #6b7280;
+}
+
+.utubot-dots {
+  display: inline-block;
+  margin-left: 6px;
+  color: #c8f23a;
+  animation: utubot-dots 1.2s ease-in-out infinite;
+}
+
+.utubot-popup-panel .utubot-dots {
+  color: #4b3fe0;
+}
+
+@keyframes utubot-dots {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.utubot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.utubot-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.utubot-button {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+  border: 1px solid #52525b;
+  background: #27272a;
+  color: #f4f4f5;
+  padding: 5px 9px;
+}
+
+.utubot-button:hover { background: #3f3f46; }
+
+.utubot-button.utubot-active {
+  border-color: #c8f23a;
+  background: #4b3fe0;
+  color: #ffffff;
+}
+
+.utubot-popup-panel .utubot-button {
+  border-color: #d1d5db;
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.utubot-popup-panel .utubot-button:hover { background: #e5e7eb; }
+
+.utubot-popup-panel .utubot-button.utubot-active {
+  border-color: #4b3fe0;
+  background: #4b3fe0;
+  color: #ffffff;
+}
+
+.utubot-page {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #111827;
+  background: #f9fafb;
+  margin: 0;
+  padding: 16px;
+  line-height: 1.5;
+}
+
+.utubot-section {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+  max-width: 760px;
+}
+
+.utubot-section h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.utubot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.utubot-input {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  min-width: 240px;
+}
+
+.utubot-note {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #374151;
+}
+
+.utubot-warn {
+  color: #b91c1c;
+}
+
+.utubot-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+
+.utubot-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.utubot-link {
+  color: #4b3fe0;
+  text-decoration: underline;
+}
