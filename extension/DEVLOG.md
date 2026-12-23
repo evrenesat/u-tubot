@@ -29,6 +29,39 @@
   https-only address, the environment-only keys, the update link, the updates.json shape, the dry run's three files, the
   refusal without the address, the exit-code-2 line without keys, the sign call with the environment keys, the lint
   refusal, and publish (order, temporary names, newest five). No test or check contacts any real service.
+## 2026-12-23 (checkpoint e03: the summary state machine, the port of `UtubotPanelModel`)
+
+- `src/shared/panelmodel.js` (new): `createPanelModel({ source, slot, videoId, prompt, onState, timer })` — one model
+  per video and per slot, no DOM and no extension API. The source is five promise-returning calls
+  (`summary(videoId, promptKey, { retry })`, `summaryCached(videoId, promptKey)`, `prompts()`, `transcribe(videoId)`,
+  `transcript(videoId)`) in the parsed shapes of `models.js`; the clock and the timer are `{ now, setTimer, clearTimer }`
+  as `countdown.js` takes them, and the delay counts down with that module's `createCountdown`. `slot: "glance"` asks
+  `panel` and, on an HTTP 400 or 404, the first prompt of the list (kept for the rest of the model); `slot: "long"` asks
+  the prompt kept for the session, else the backend's `default` from its list. The states are `idle`, `loading`,
+  `ready {text, source, promptLabel}`, `pending`, `needs_transcript {message, canTranscribe, estimateMinutes}`,
+  `transcribing {progressPercent, estimateMinutes}`, `delayed {error, retryInSec}`,
+  `failed {error, reason, canRetry, canTranscribe}` and `problem {code, status, retryInSec}` for the typed errors of
+  e01 — the last one also counts a `rate_limited` down and asks once more before it waits for the viewer.
+- The rules of `ai/CONTRACT.md` "App behaviour summary": a `pending` answer is asked again (one long poll per ask) at
+  most `MAX_POLLS` 6 times per request and then stays `pending` with a Retry; `delayed` counts `retry_after_s` down
+  inside 1 s..10 min (`DEFAULT_RETRY_MS` 10 when the backend said nothing) and asks once at zero; a running
+  transcription is followed every `TRANSCRIPT_POLL_VIEW_MS` 4 s until it is ok and the summary is asked again; a
+  `failed` answer with a `reason` offers no Retry; the viewer's Retry asks with `retry: true` (the background calls the
+  backend's retry route first and ignores its outcome); a cached answer is drawn only when it is ready
+  (`isReadySummary`), so nothing that is not ready is kept. `dispose()` cancels every timer, and a request generation
+  makes every late answer of a dropped request a no-op — after `dispose()` the listener is never called again.
+- `tests/unit/panelmodel.test.js` (new): 26 cases on a fake source and a fake clock — the two slots' prompt choice, the
+  404/400 fallback and no fallback on another status, the cached ready answer and a cached non-ready one, the six-poll
+  cap and the Retry flag, the failed answer with and without a reason, the countdown's bounds and its one ask at zero,
+  the transcription follow-up (progress, ok, failed, forgotten), the rate-limit count-down and its one ask, the problem
+  state's code and status, and the three drop cases (dispose, a card the viewer left, no video).
+- Evidence: `sh extension/scripts/check.sh` passes — `npm run lint` clean, `npm test` 152 pass (26 new), the three
+  release builds and `web-ext lint` with 0 errors, `check: ok`. No test contacted YouTube or any other service.
+- Assumptions: the transcript follow-up uses the one `TRANSCRIPT_POLL_VIEW_MS` 4 s for both slots (the checkpoint names
+  that constant only, the TV's separate 20 s panel poll is not carried); the prompt list is read only when the model
+  needs it (the glance's fallback, the long slot's default), so a glance with a held summary makes no request at all;
+  the model exposes `start`, `retry`, `transcribe`, `dispose`, `getState` and `getPromptKey` — prompt switching of the
+  Summary view comes with the panel of a later checkpoint.
 
 ## 2026-12-23 (checkpoint e01: typed errors, the Retry call, Retry-After, a cache-only summary read)
 
