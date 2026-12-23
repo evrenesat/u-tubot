@@ -6,7 +6,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 
@@ -16,9 +18,11 @@ import java.util.Set;
 
 /**
  * Settings → u·tubot → Remote → Test remote keys: shows the last key events the app receives, so the owner can see which keys
- * reach it from any remote. The D-pad and OK go on to the dialog (so its button can be pressed); every other key is used here.
- * BACK pressed three times within {@link #BACK_TRIPLE_MS} or held for {@link #CLOSE_HOLD_MS} closes it, and so does a
- * stretch of {@link #IDLE_CLOSE_MS} without a key.
+ * reach it from any remote. Its list is built once and the text of its rows is then set in place, so a key never rebuilds the
+ * dialog: the D-pad and OK keep working and the focus stays where it is. UP, DOWN and OK go on to the dialog (so its button can
+ * be pressed); every other key is used here, LEFT and RIGHT included, because the dialog closes on them. BACK pressed three
+ * times within {@link #BACK_TRIPLE_MS} or held for {@link #CLOSE_HOLD_MS} closes it, and so does a stretch of
+ * {@link #IDLE_CLOSE_MS} without a key; it then goes back into Settings → Remote, the list it was opened from.
  */
 public final class UtubotRemoteTester {
     /** How long BACK is held before the tester closes */
@@ -33,16 +37,14 @@ public final class UtubotRemoteTester {
     private static final Handler sHandler = new Handler(Looper.getMainLooper());
     private static Context sContext;
     private static RemoteKeyLog sLog;
+    /** The row of the dialog that holds the keys, its text set in place as they come */
+    private static OptionItem sLogItem;
     private static boolean sBackHeld;
     private static int sBackCount;
     private static long sFirstBackMs;
     private static int sLearnKeyCode = KeyEvent.KEYCODE_UNKNOWN;
 
-    private static final Runnable sRefresh = () -> {
-        if (sLog != null) {
-            show();
-        }
-    };
+    private static final Runnable sRefresh = UtubotRemoteTester::refresh;
 
     private static final Runnable sCloseOnHold = () -> {
         if (sBackHeld) {
@@ -81,8 +83,8 @@ public final class UtubotRemoteTester {
     }
 
     /**
-     * Gets every key event before the dialog does while the tester is open. The D-pad and OK go on to the dialog; the other
-     * keys are logged and used here.
+     * Gets every key event before the dialog does while the tester is open. UP, DOWN and OK go on to the dialog; the other keys
+     * are logged and used here. No key rebuilds the dialog: the keys are set in place (see {@link #refresh()}).
      *
      * @return true when the tester is open and the key is used by it
      */
@@ -119,21 +121,21 @@ public final class UtubotRemoteTester {
 
         if (action == KeyEvent.ACTION_DOWN) {
             sHandler.removeCallbacks(sRefresh);
-            show();
+            refresh();
             sHandler.postDelayed(sRefresh, LONG_MARK_MS);
         } else {
-            show();
+            refresh();
         }
 
         return !passToDialog;
     }
 
     /**
-     * The keys the dialog takes: the D-pad and OK, so its button can be pressed
+     * The keys the dialog takes: UP, DOWN and OK, so its button can be pressed. LEFT and RIGHT are not: the dialog closes on
+     * them (AppDialogActivity), so the tester uses them and logs them.
      */
     static boolean isPassedToDialog(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
-                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
                 || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER;
     }
 
@@ -194,31 +196,64 @@ public final class UtubotRemoteTester {
         return sContext != null && AppDialogPresenter.instance(sContext).isDialogShown();
     }
 
+    /**
+     * The dialog is built once, over the list it was opened from: closing it goes back into that list (Settings → Remote)
+     */
     private static void show() {
         if (sContext == null || sLog == null) {
             return;
         }
 
+        sLogItem = UiOptionItem.from(logText());
         AppDialogPresenter dialog = AppDialogPresenter.instance(sContext);
-        dialog.enableReplace(true);
-        dialog.appendLongTextCategory(sContext.getString(R.string.utubot_remote_test_hint), UiOptionItem.from(
-                String.join("\n", lines(sLog, sContext, SystemClock.uptimeMillis()))), false);
+        dialog.appendLongTextCategory(sContext.getString(R.string.utubot_remote_test_hint), sLogItem, false);
         dialog.appendSingleButton(UiOptionItem.from(sContext.getString(R.string.utubot_remote_learn), option -> learnKey()));
         dialog.showDialog(sContext.getString(R.string.utubot_remote_test_title));
     }
 
     /**
-     * Makes the last learnable key pressed a context menu key (Settings → Remote lists it and removes it)
+     * The keys as they come, set in place: the dialog is not rebuilt, so its rows and its focus stay (a rebuild on every key
+     * would put the focus back on the first row and "Use this key for the menu" could never be pressed)
      */
-    private static void learnKey() {
-        if (sContext == null || !ContextKeys.isLearnableKey(sLearnKeyCode)) {
+    private static void refresh() {
+        if (sContext == null || sLog == null || sLogItem == null || !isDialogOpen()) {
             return;
         }
 
-        UtubotSettings settings = UtubotSettings.instance(sContext);
+        AppDialogPresenter.instance(sContext).updateLongText(sLogItem, logText());
+    }
+
+    private static String logText() {
+        return String.join("\n", lines(sLog, sContext, SystemClock.uptimeMillis()));
+    }
+
+    /**
+     * Makes the last learnable key pressed a context menu key: it is announced, and Settings → Remote takes the place of the
+     * tester and lists it (with Remove). A key the app or the TV needs for itself is refused with a message.
+     */
+    private static void learnKey() {
+        Context context = sContext;
+
+        if (context == null) {
+            return;
+        }
+
+        if (!ContextKeys.isLearnableKey(sLearnKeyCode)) {
+            MessageHelpers.showMessage(context, R.string.utubot_remote_key_invalid);
+            return;
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(context);
         Set<Integer> keys = settings.getContextMenuKeys();
         keys.add(sLearnKeyCode);
         settings.setContextMenuKeys(keys);
+        MessageHelpers.showMessage(context, context.getString(R.string.utubot_remote_learned_done,
+                UtubotSettingsPresenter.contextKeyName(context, sLearnKeyCode)));
+        // After the press that clicked the button: the tester goes with the list it is replaced by
+        sHandler.post(() -> {
+            stop();
+            UtubotSettingsPresenter.instance(context).showRemote(true);
+        });
     }
 
     private static void restartIdle() {
@@ -231,9 +266,12 @@ public final class UtubotRemoteTester {
         sFirstBackMs = 0;
     }
 
+    /**
+     * Closes back into Settings → Remote, the list the tester was opened from, and not out of Settings
+     */
     private static void close() {
         if (sContext != null) {
-            AppDialogPresenter.instance(sContext).closeDialog();
+            AppDialogPresenter.instance(sContext).goBack();
         }
         stop();
     }
@@ -243,6 +281,7 @@ public final class UtubotRemoteTester {
         sHandler.removeCallbacks(sCloseOnHold);
         sHandler.removeCallbacks(sCloseOnIdle);
         sLog = null;
+        sLogItem = null;
         sBackHeld = false;
         resetBack();
         sLearnKeyCode = KeyEvent.KEYCODE_UNKNOWN;

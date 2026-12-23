@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.view.KeyEvent;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -12,8 +14,11 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -130,5 +135,42 @@ public class UtubotContextKeySettingsTest {
         String name = UtubotSettingsPresenter.contextKeyName(mActivity, KeyEvent.KEYCODE_BUTTON_1);
 
         assertTrue(name.contains(String.valueOf(KeyEvent.KEYCODE_BUTTON_1)));
+    }
+
+    /**
+     * Settings → u·tubot → Remote: the toggled keys, the always-on ones, what the keys do in the player, the learned keys and
+     * the tester. The player row says the green key is the fast seek there and not the menu (the menu is outside the player).
+     */
+    @Test
+    public void theRemoteListSaysWhatTheKeysDoInThePlayer() {
+        List<OptionCategory> rows = walkRemote();
+
+        assertEquals(5, rows.size());
+        assertEquals(mActivity.getString(R.string.utubot_context_keys), rows.get(0).title);
+        assertEquals(mActivity.getString(R.string.utubot_context_keys_always), rows.get(1).title);
+        assertEquals(mActivity.getString(R.string.utubot_context_keys_player), rows.get(2).title);
+        assertEquals(mActivity.getString(R.string.utubot_context_keys_player_desc), rows.get(2).options.get(0).getTitle().toString());
+        assertEquals(mActivity.getString(R.string.utubot_remote_learned), rows.get(3).title);
+        assertEquals(mActivity.getString(R.string.utubot_remote_test_title), rows.get(4).options.get(0).getTitle().toString());
+
+        String player = mActivity.getString(R.string.utubot_context_keys_player_desc);
+
+        assertTrue(player.contains("Green"));
+        assertTrue(player.toLowerCase(Locale.ROOT).contains("player"));
+    }
+
+    private List<OptionCategory> walkRemote() {
+        AppDialogPresenter dialogs = AppDialogPresenter.instance(mActivity);
+        List<OptionCategory> rows = new ArrayList<>();
+
+        dialogs.setRecorder((title, categories, isNestedTitlesEnabled, titlePrefix) -> rows.addAll(categories));
+
+        try {
+            UtubotSettingsPresenter.instance(mActivity).showRemote(false);
+        } finally {
+            dialogs.setRecorder(null);
+        }
+
+        return rows;
     }
 }

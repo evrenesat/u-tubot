@@ -65,13 +65,23 @@ public class UtubotRemoteTesterTest {
     }
 
     @Test
-    public void theDPadAndOkGoOnToTheDialogAndOtherKeysAreUsedByTheTester() {
+    public void theUpDownAndOkGoOnToTheDialogAndTheOtherKeysAreUsedByTheTester() {
+        assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_UP));
         assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_DOWN));
         assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_CENTER));
         assertTrue(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_ENTER));
         assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_BUTTON_1));
         assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_PROG_YELLOW));
         assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_BACK));
+    }
+
+    /**
+     * LEFT and RIGHT close the dialog (AppDialogActivity), so the tester uses them and logs them instead of passing them on
+     */
+    @Test
+    public void leftAndRightAreUsedByTheTesterAndDoNotCloseTheDialog() {
+        assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_LEFT));
+        assertFalse(UtubotRemoteTester.isPassedToDialog(KeyEvent.KEYCODE_DPAD_RIGHT));
     }
 
     @Test

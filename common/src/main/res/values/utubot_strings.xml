@@ -473,7 +473,7 @@
     <string name="utubot_later_ready">Ready</string>
     <string name="utubot_remote">Remote</string>
     <string name="utubot_context_keys">Context menu keys</string>
-    <string name="utubot_context_keys_desc">Keys that open the context menu of the focused card, as a long OK press does</string>
+    <string name="utubot_context_keys_on">%1$d on</string>
     <string name="utubot_context_key_list">LIST (three lines)</string>
     <string name="utubot_context_key_menu">Menu</string>
     <string name="utubot_context_key_yellow">Yellow</string>
@@ -481,7 +481,8 @@
     <string name="utubot_context_key_tv_menu">TV menu</string>
     <string name="utubot_context_key_info">INFO (always on)</string>
     <string name="utubot_context_keys_always">Always on: LIST, Menu, TV menu and INFO open the menu of the focused card</string>
-    <string name="utubot_remote_test">Remote keys</string>
+    <string name="utubot_context_keys_player">In the player</string>
+    <string name="utubot_context_keys_player_desc">Yellow opens the menu of the card of the suggestion row. Green opens the menu outside the player; in the player it is the fast seek.</string>
     <string name="utubot_remote_test_hint">Press keys on your remote. BACK held for 1 second closes this.</string>
     <string name="utubot_remote_test_waiting">No key yet</string>
     <string name="utubot_remote_test_title">Test remote keys</string>
@@ -489,6 +490,7 @@
     <string name="utubot_remote_learned">Learned keys</string>
     <string name="utubot_remote_learned_remove">Remove</string>
     <string name="utubot_remote_learned_none">None yet</string>
+    <string name="utubot_remote_learned_done">%1$s opens the menu now</string>
     <string name="utubot_remote_key_invalid">This key cannot open the menu</string>
     <string name="utubot_settings_search">Search settings</string>
     <string name="utubot_settings_search_title">Search settings</string>

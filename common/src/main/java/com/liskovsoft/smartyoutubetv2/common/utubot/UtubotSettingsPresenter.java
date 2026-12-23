@@ -158,7 +158,7 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 formatCaptionStorage(context, UtubotCaptionStore.instance(context).usage()), option -> showCaptionStorage())));
 
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_remote),
-                formatContextKeys(context, mSettings.getContextMenuKeys()), option -> showRemote())));
+                formatContextKeys(context, mSettings.getContextMenuKeys()), option -> showRemote(false))));
 
         if (UtubotSettings.isBuiltIn()) {
             categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_film_cache),
@@ -304,8 +304,12 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         return String.format(Locale.ROOT, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
     }
 
-    /** Settings → u·tubot → Remote: the keys that open the context menu, the learned keys, and the remote key tester */
-    private void showRemote() {
+    /**
+     * Settings → u·tubot → Remote: the keys that open the context menu, the learned keys, and the remote key tester
+     *
+     * @param replace the list takes the place of the list shown (the remote key tester learned a key: the tester goes away)
+     */
+    void showRemote(boolean replace) {
         Context context = getContext();
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
         List<OptionItem> keys = new ArrayList<>();
@@ -316,9 +320,12 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                     enabled.contains(keyCode)));
         }
 
+        dialog.enableReplace(replace);
         dialog.appendCategory(OptionCategory.checkedList(context.getString(R.string.utubot_context_keys), keys));
         dialog.appendLongTextCategory(context.getString(R.string.utubot_context_keys_always), UiOptionItem.from(
                 String.join("\n", alwaysOnNames(context))), false);
+        dialog.appendLongTextCategory(context.getString(R.string.utubot_context_keys_player), UiOptionItem.from(
+                context.getString(R.string.utubot_context_keys_player_desc)), false);
 
         List<Integer> learned = ContextKeys.learned(enabled);
 
@@ -352,7 +359,7 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         Set<Integer> keys = mSettings.getContextMenuKeys();
         keys.remove(keyCode);
         mSettings.setContextMenuKeys(keys);
-        showRemote();
+        showRemote(false);
     }
 
     private static List<String> alwaysOnNames(Context context) {
@@ -384,9 +391,10 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         }
     }
 
+    /** "6 on": the toggled and learned keys plus the always-on ones */
     static String formatContextKeys(Context context, Set<Integer> enabled) {
         int on = ContextKeys.ordered(enabled).size() + ContextKeys.learned(enabled).size() + ContextKeys.ALWAYS_ON.size();
-        return on + " on";
+        return context.getString(R.string.utubot_context_keys_on, on);
     }
 
     private void showPanelDelays() {
