@@ -33,6 +33,7 @@ STATE_DIR = Path(os.environ.get("UTUBOT_TRAIN_DIR", "/var/lib/utubot-train"))
 REPO = "evrenesat/u-tubot"
 TAG_PREFIX = "utubot-v"
 CLONE = Path(os.environ.get("UTUBOT_CLONE", "/root/code/u-tubot/u-tubot"))
+CLONES = (CLONE, Path("/var/lib/conduktor/repos/u-tubot"))
 PASS_DIR = Path(os.environ.get("PASS_DIR", "/root/code/temp/happy-path"))
 FAIL_FILE = "last-fail-{version}.json"
 PASS_FILE = "pass-{version}.json"
@@ -299,7 +300,7 @@ def apply(action: train.Action, facts: train.Facts, state: dict, run=subprocess.
     return "nothing to do"
 
 
-def status_record(facts: train.Facts, state: dict, did: str) -> dict:
+def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run) -> dict:
     verdict, line = train.summarize(facts)
     target = train.wanted(facts)
     devices = {
@@ -312,7 +313,9 @@ def status_record(facts: train.Facts, state: dict, did: str) -> dict:
         for device in facts.devices
     }
     newest = train.candidate(facts)
-    return {"at": stamp(), "state": verdict, "line": line, "did": did, "newest": newest.version if newest else "", "devices": devices}
+    version = newest.version if newest else ""
+    commit = commit_of(f"{TAG_PREFIX}{version}", CLONE, run) if version else ""
+    return {"at": stamp(), "state": verdict, "line": line, "did": did, "newest": version, "newest_commit": commit, "devices": devices}
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -340,7 +343,7 @@ def tick(dry_run: bool = False, run=subprocess.run) -> dict:
     did = f"would {action.kind} {action.version} {action.device}".strip() if dry_run else apply(action, facts, state, run)
     if not dry_run and action.kind != train.IDLE:
         facts = collect(state, run)
-    record = status_record(facts, state, did if action.kind != train.IDLE else "idle")
+    record = status_record(facts, state, did if action.kind != train.IDLE else "idle", run)
     if not dry_run:
         write_json(STATE_DIR / "state.json", state)
         write_json(STATE_DIR / "status.json", record)
@@ -354,28 +357,32 @@ def read_status() -> dict:
     return read_json(STATE_DIR / "status.json") or {"state": train.WAIT, "line": "the train has not run yet"}
 
 
-def commit_of(ref: str, run=subprocess.run) -> str:
-    code, out = sh(["git", "-C", str(CLONE), "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"], run)
+def git_in(repo: Path, *args: str) -> list[str]:
+    return ["git", "-c", "safe.directory=*", "-C", str(repo), *args]
+
+
+def commit_of(ref: str, repo: Path = CLONE, run=subprocess.run) -> str:
+    code, out = sh(git_in(repo, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"), run)
     return out.strip() if code == 0 else ""
 
 
-def deploy_check(deploy_tag: str, newest: str, run=subprocess.run) -> tuple[str, str]:
+def deploy_check(deploy_tag: str, newest_commit: str, run=subprocess.run) -> tuple[str, str]:
     """Is the deployed commit in the release the status speaks of? ('ok' | 'wait' | 'unknown', why).
-    A merge that changes no app file starts no release: nothing to wait for."""
-    commit = commit_of(deploy_tag, run)
-    if not commit:
-        sh(["git", "-C", str(CLONE), "fetch", "-q", "origin", f"refs/tags/{deploy_tag}:refs/tags/{deploy_tag}"], run, timeout=120)
-        commit = commit_of(deploy_tag, run)
-    if not commit:
-        return "unknown", f"deploy tag {deploy_tag} is not in the clone, so it was not checked against the release"
-    code, names = sh(["git", "-C", str(CLONE), "diff", "--name-only", f"{commit}^", commit], run)
+    A merge that changes no app file starts no release: nothing to wait for. Runs as any user: it reads the first of the clones
+    it can open that knows the deploy tag, and the release commit that the root tick wrote into the status."""
+    for repo in CLONES:
+        commit = commit_of(deploy_tag, repo, run)
+        if commit:
+            break
+    else:
+        return "unknown", f"deploy tag {deploy_tag} is not in a clone this user can read, so it was not checked against the release"
+    code, names = sh(git_in(repo, "diff", "--name-only", f"{commit}^", commit), run)
     if code != 0:
         return "unknown", f"cannot list the files of {deploy_tag}"
     if not utubot_ci_changes.release_decision(True, names.splitlines(), True):
         return "ok", f"{deploy_tag} changes no app file; no release is made for it"
-    release = commit_of(f"{TAG_PREFIX}{newest}", run) if newest else ""
-    if release and sh(["git", "-C", str(CLONE), "merge-base", "--is-ancestor", commit, release], run)[0] == 0:
-        return "ok", f"{TAG_PREFIX}{newest} contains {deploy_tag}"
+    if newest_commit and sh(git_in(repo, "merge-base", "--is-ancestor", commit, newest_commit), run)[0] == 0:
+        return "ok", f"the newest release contains {deploy_tag}"
     return "wait", f"no release contains {deploy_tag} yet"
 
 
@@ -384,7 +391,7 @@ def await_state(status: dict, deploy_tag: str, run=subprocess.run) -> tuple[str,
     state, line = status["state"], status["line"]
     if not deploy_tag or state == train.RED:
         return state, line
-    verdict, why = deploy_check(deploy_tag, str(status.get("newest", "")), run)
+    verdict, why = deploy_check(deploy_tag, str(status.get("newest_commit", "")), run)
     if verdict == "wait":
         return train.WAIT, why
     return state, line if verdict == "ok" and state != train.LIVE else f"{line} ({why})"

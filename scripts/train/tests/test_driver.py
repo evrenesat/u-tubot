@@ -221,17 +221,15 @@ class DriverTests(unittest.TestCase):
         (self.root / "state" / "status.json").write_text(json.dumps({"state": train.WAIT, "line": "x"}))
         self.assertEqual(driver.main(["await", "--timeout", "0"]), 75)
 
-    def deploy_host(self, files, commit_in_release=True, tag_known=True, release_known=True):
+    def deploy_host(self, files, commit_in_release=True, tag_known=True):
         def run(argv, **kwargs):
             out, code = "", 0
             if "rev-parse" in argv:
                 ref = argv[-1]
                 if ref.startswith("f9-") and not tag_known:
                     code = 1
-                elif ref.startswith("utubot-v") and not release_known:
-                    code = 1
                 else:
-                    out = "a" * 40 if ref.startswith("f9-") else "b" * 40
+                    out = "a" * 40
             elif "diff" in argv:
                 out = "\n".join(files)
             elif "merge-base" in argv:
@@ -240,30 +238,36 @@ class DriverTests(unittest.TestCase):
 
         return run
 
+    def deploy_status(self, state=train.LIVE):
+        return {"state": state, "line": "0.3.170 is installed", "newest": "0.3.170", "newest_commit": "b" * 40}
+
     def test_a_merge_of_an_app_file_waits_until_a_release_contains_it(self):
-        status = {"state": train.LIVE, "line": "0.3.170 is installed", "newest": "0.3.170"}
         run = self.deploy_host(["common/src/A.java"], commit_in_release=False)
-        self.assertEqual(driver.await_state(status, "f9-1", run), (train.WAIT, "no release contains f9-1 yet"))
+        self.assertEqual(driver.await_state(self.deploy_status(), "f9-1", run), (train.WAIT, "no release contains f9-1 yet"))
         run = self.deploy_host(["common/src/A.java"], commit_in_release=True)
-        state, line = driver.await_state(status, "f9-1", run)
+        state, line = driver.await_state(self.deploy_status(), "f9-1", run)
         self.assertEqual(state, train.LIVE)
         self.assertIn("0.3.170 is installed", line)
 
     def test_a_merge_with_no_app_file_makes_no_release_and_is_live_at_once(self):
-        status = {"state": train.LIVE, "line": "0.3.170 is installed", "newest": "0.3.170"}
-        state, line = driver.await_state(status, "f9-1", self.deploy_host(["docs/a.md", "scripts/x.py"]))
+        state, line = driver.await_state(self.deploy_status(), "f9-1", self.deploy_host(["docs/a.md", "scripts/x.py"]))
         self.assertEqual(state, train.LIVE)
         self.assertIn("changes no app file", line)
 
     def test_an_unknown_deploy_tag_falls_back_to_the_status_and_says_so(self):
-        status = {"state": train.LIVE, "line": "0.3.170 is installed", "newest": "0.3.170"}
-        state, line = driver.await_state(status, "f9-1", self.deploy_host([], tag_known=False))
+        state, line = driver.await_state(self.deploy_status(), "f9-1", self.deploy_host([], tag_known=False))
         self.assertEqual(state, train.LIVE)
         self.assertIn("was not checked", line)
 
     def test_red_stays_red_whatever_the_deploy_tag(self):
-        status = {"state": train.RED, "line": "failed", "newest": "0.3.171"}
+        status = dict(self.deploy_status(train.RED), line="failed")
         self.assertEqual(driver.await_state(status, "f9-1", self.deploy_host(["common/A.java"], commit_in_release=False)), (train.RED, "failed"))
+
+    def test_the_status_carries_the_commit_of_the_newest_release(self):
+        host = FakeHost()
+        record = driver.tick(run=host)
+        self.assertEqual(len(record["newest_commit"]), 0)  # the fake git has no tag
+        self.assertEqual(record["newest"], "0.3.171")
 
     def test_no_status_yet_is_a_wait(self):
         self.assertEqual(driver.read_status()["state"], train.WAIT)
