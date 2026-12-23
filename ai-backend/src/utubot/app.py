@@ -172,6 +172,7 @@ log = logging.getLogger("utubot.app")
 CACHE_SCHEMA = 1
 APK_RE = appchannel.APK_RE
 APK_MIME = "application/vnd.android.package-archive"
+EXT_XPI_RE = re.compile(r"^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$")
 LANG_RE = LANG_CODE_RE
 TRANSLATE_OFF = TRANSLATE_OFF_VALUES
 
@@ -1361,6 +1362,25 @@ def create_app(
         if not path.is_file():
             raise HTTPException(404, "not found")
         return FileResponse(path, media_type=APK_MIME)
+
+    @app.get("/ext/updates.json")
+    async def ext_updates():
+        """The Firefox update manifest of the extension; a missing file is "no update published"."""
+        path = cfg.app_dir / "ext" / "updates.json"
+        if not path.is_file():
+            raise HTTPException(404, "no update published")
+        return FileResponse(
+            path, media_type="application/json", headers={"Cache-Control": "no-cache"}
+        )
+
+    @app.get("/ext/{filename}")
+    async def ext_file(filename: str):
+        if not EXT_XPI_RE.match(filename):
+            raise HTTPException(404, "not found")
+        path = cfg.app_dir / "ext" / filename
+        if not path.is_file():
+            raise HTTPException(404, "not found")
+        return FileResponse(path, media_type="application/x-xpinstall")
 
     @app.post("/v1/assess")
     async def assess(body: AssessRequest, user: UserConfig = Depends(current_user)):

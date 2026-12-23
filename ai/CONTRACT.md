@@ -560,6 +560,8 @@ contract is built for both. Exceptions, each with its reason:
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
   The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
+- `GET /ext/updates.json`: extension only; the TV uses `/app/update.json`. Firefox only updates a self-distributed
+  add-on from an update manifest we host: see "Extension updates" below.
 - Phone updates: see "Phone updates" below (the phone is not the TV; `GET /app/phone.json` is its feed).
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
@@ -632,6 +634,17 @@ The extension sends the bearer token from its background context only, to the ba
   win over `downloadUrlList` for the device's primary ABI. `GET /app/latest/<abi>.apk` answers
   `302` to the versioned APK of the latest release. `GET /app/info.json` returns the latest version,
   per-ABI file names, sizes, sha256 and the configured Downloader codes, for the landing page.
+
+## Extension updates
+
+Firefox updates a self-distributed add-on only from an update manifest on an https address we host, so the backend serves two
+public routes next to the `/app` routes (no token, no cookie, rate limited like `/app/update.json`), reading the files from
+`<app_dir>/ext/`:
+
+- `GET /ext/updates.json`: the manifest, as `application/json` with `Cache-Control: no-cache`; `404 {"error":"no update published"}` when the file is absent.
+- `GET /ext/<filename>`: the signed package, as `application/x-xpinstall`, only when the name matches `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$` and the file exists; otherwise `404`. No listing, no upload route, nothing outside that directory.
+
+The release script of checkpoint e07 writes both files.
 
 ## Director's cuts (addendum, 2026-11-20)
 

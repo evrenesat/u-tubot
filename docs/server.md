@@ -1182,6 +1182,15 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).
 
+### Extension updates
+
+Firefox updates the browser extension only from an update manifest on an https address you host. Two files live in
+`app_dir/ext/`: `updates.json` (the manifest) and the signed package `u-tubot-<version>.xpi`. The backend serves them at
+`GET /ext/updates.json` (with `Cache-Control: no-cache`, 404 `{"error":"no update published"}` when the manifest is absent)
+and `GET /ext/<filename>` (`application/x-xpinstall`, only names matching `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$`); no
+listing, no upload, nothing outside that directory (see "Extension updates" in `ai/CONTRACT.md`). The extension's release
+script (checkpoint e07 of the browser-extension plan) writes both files.
+
 ## Backups
 
 Back up `data_dir`: `utubot.sqlite` (caches, jobs, prompt sets, device token hashes, password hashes, web sessions, per-user settings) and `users.toml`; plus

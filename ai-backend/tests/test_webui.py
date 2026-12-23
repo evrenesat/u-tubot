@@ -28,6 +28,8 @@ PUBLIC = {
     ("GET", "/app/info.json"),
     ("GET", "/app/latest/{abi}.apk"),
     ("GET", "/app/{filename}"),
+    ("GET", "/ext/updates.json"),
+    ("GET", "/ext/{filename}"),
     ("POST", "/v1/auth/login"),
     ("POST", "/v1/auth/logout"),
     ("GET", "/v1/bootstrap"),

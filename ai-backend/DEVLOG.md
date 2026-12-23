@@ -1208,3 +1208,9 @@
 - Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
 - Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
 
+
+## 2026-12-23 (UTB-1395: serve the extension's update file and signed package)
+
+- Two public routes next to the `/app` ones, reading `<app_dir>/ext/`: `GET /ext/updates.json` (the Firefox update manifest, `application/json`, `Cache-Control: no-cache`, else 404 `{"error":"no update published"}`) and `GET /ext/<filename>` (`application/x-xpinstall`, only `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$` and only when the file exists). No listing, no upload, nothing outside that directory; both are rate limited like `/app/update.json` and set no cookie. The e07 release script writes the files.
+- Tests: `tests/test_ext_updates.py`; `tests/test_webui.py`'s PUBLIC set lists both routes. Contract: `ai/CONTRACT.md` ("Extension updates" + a Clients line). Docs: `docs/server.md` ("Extension updates").
+- Assumption: the ext directory is `app_dir/ext` (next to `update.json` and the APKs), as the checkpoint text says.
