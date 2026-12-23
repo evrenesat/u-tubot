@@ -529,6 +529,8 @@ contract is built for both. Exceptions, each with its reason:
   in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
   extension's tab is a later step.
 - Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
+- Which TV the phone follows (`GET /v1/me/screen/tvs`, the TV button of the phone page): the phone page only. The extension has no TV screen to
+  choose and the TV app is the screen itself: not applicable (row `tv-selector` in the plan's parity matrix).
 - The browse cache: TV only. YouTube's site owns its own loading.
   A refreshed row takes the id of its cached row by title and position, then by title and first video, and by title alone only
   when the title is not empty; a cached row is taken by one new row only, so rows sharing a title keep their own cards.
@@ -1764,6 +1766,38 @@ between devices: each device sends elapsed offsets and the server uses its own c
   the answer and the watch-along audio (1 restores); `UtubotNative.spoke(text)` is called with the spoken text when the page starts audio
   (the shell's echo filter).
 - Clients: the phone and the TV app. The browser extension has no TV screen and no phone microphone: not applicable.
+
+### Which TV the phone follows (addendum, 2026-12-02)
+
+A user can have several paired TVs (another room, a second TV). The server keeps one screen state per device; without a `device` it answers for
+the TV it ranks first: one that is active and in the app, then one playing and not paused, then the newest report (heartbeats refresh every
+report, so the report time alone would let two TVs take turns). The phone page lets the owner pick one. Screens are per user: another person's
+TV is never in this user's list, and a device of another user is 404 on every call that takes `device`.
+
+- `GET /v1/me/screen/tvs` (user token or browser session) -> `{"tvs":[{"device","name","age_s","active","screen","title"}]}`, newest report first
+  (`no-store`). Only this user's devices that reported a screen are listed (a paired TV that never reported, or a revoked one, is not).
+  - `device`: the device id to send as `device`. `name`: the device's pairing name.
+  - `age_s`: seconds since its last report, on the server clock (one decimal).
+  - `active`: `age_s <= 2 x [screens] heartbeat_s` (120 s with the default 60) and the screen is not `away`.
+  - `screen`: the screen kind of its latest state. `title`: one short line of what it shows, at most 80 characters: the video title, the film name,
+    `Search: <query>`, the channel title, else `Menu` (browse), `Search`, `Channel`, `Settings`, `In the app` (other), `Not in the app` (away).
+- Calls that take a device: `GET /v1/me/screen?device=`, `GET /v1/me/screen/frame?device=`, `POST /v1/me/screen/ask {"device"}`,
+  `POST /v1/me/research {"device"}` and `POST /v1/me/watch {"device"}`. With no `device` the screen poll answers for the TV Auto follows (the
+  ranking above, re-read on every answer of the long poll); the other calls answer for the most recent report. `GET /v1/me/screen/asks` lists the
+  user's asks of every TV (each names its `device`) and takes none.
+- Phone page (`phone/`): the "Now on TV" strip shows a button with the followed TV's name and a chevron; it opens a list (`aria-expanded`, `ul`/`li`,
+  Escape and arrow keys) with "Auto (most recently active)" and each TV with what it shows and how fresh it is (`playing now`, `on now`, `idle 5 min`,
+  `off for 2 h`). One TV (or none) hides the chevron and the list. The choice is a device id in `localStorage` (`utubot_phone_tv`; a missing or
+  throwing storage means the choice lasts for the visit); Auto removes it and is the default. A choice applies at once: the screen poll restarts for
+  the new device and every call above sends it. Under Auto the page sends no `device` at all (the poll, the frame, research and the watch-along
+  start) and the strip names the TV the server answered for.
+- The list is read at start, every 20 s, when the list is opened, and when a poll answers for a device the page does not know. A stored choice
+  that is no longer listed (revoked) falls back to Auto with a short message. The Auto row says `Following <name>` under Auto and `Currently <name>`
+  under a choice, with the TV the ranking above picks. A TV with no report for 15 minutes (`age_s >= 900`, a page constant) is `off` in the list and
+  the strip says `No report for <age>` (an older TV app reports only while it plays, so the words say what is known, not that the TV is off) and
+  offers "Switch to <name>" for the TV Auto would follow; a list older than 60 s shows no notice (the phone may have lost its network). The page
+  never switches by itself. A watch-along session keeps the TV it started on; a new choice applies to the next session.
+- Clients: the phone page. Not applicable to the TV app (it is the screen) and to the extension (row `tv-selector` in the parity matrix).
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 
