@@ -324,10 +324,10 @@ choice is applied by `VideoStateController`, which only the unit tests (`UtubotC
 ### One check command
 
 `sh scripts/check.sh --base origin/main` looks at what the branch changed (committed, uncommitted and new files) and runs the checks those files need,
-areas side by side, then prints `check: pass` or `check: fail` as its last line. Forgejo runs it on every pull request
-(`.forgejo/workflows/check.yml`, runner `prx-ci-light` on VM 108); a push to `main` checks what the push changed and every night it runs `--all`.
+areas side by side, then prints `check: pass` or `check: fail` as its last line. Pull requests are checked by Conduktor's gate on p100
+(`--gate`, below), not by Forgejo: `.forgejo/workflows/check.yml` runs only every night (`--all` on `main`, runner `prx-ci-light` on VM 108) and by hand.
 
-- Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (the Android gate, below), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
+- Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (the Android gate, below), `--gate` (the pull request gate, below), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
 - Steps: scripts (`scripts/tests`, the happy-path shell tests, the watchdog tests); backend (`uv sync`, ruff check and format, `pytest -n`, the web
   module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
   changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests (`--heavy` only).
@@ -344,6 +344,13 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
   (default 300). Exit 75 and `check: no verdict` mean the lease was not free in time: run it again, nothing was judged. Exit 3 means `settings.gradle`
   cannot find `SharedModules` or `MediaServiceCore` next to the checkout. `JAVA_HOME` and `ANDROID_HOME` default to `/opt/jdk-25` and `/opt/android-sdk`.
   Conduktor's gate on the worker runs this command. Forgejo does not: `prx-ci-light` has no SDK.
+- The pull request gate, `sh scripts/check.sh --base origin/main --gate`: every step the change needs in one call. The light areas run side by side
+  without the lease; the Gradle steps run one after the other under the `android-build` lease beside them. It runs at `nice 10` and inside a budget of
+  `CHECK_PROCESS_BUDGET` test processes (default 4): the backend tests and the Gradle workers share it (2 and 2; the backend alone gets 4), Go runs that many
+  packages at once. A failed light step stops the Gradle steps that have not started. The failed steps are printed again just before the last line
+  (`FAILED: name` and their last 40 lines), because the end of the output is what Conduktor passes to the fix round. A failure beats "no verdict":
+  exit 75 only when nothing failed and the lease was busy; exit 3 and 1 as for `--heavy`. Conduktor's gate on the worker runs this command
+  (`[gate.repos."evrenesat/u-tubot"] ci = false`), so a pull request waits for no Forgejo run.
 - Which file needs which step: `scripts/utubot_ci_changes.py` (shared with the GitHub workflow) and `scripts/check_plan.py`.
 
 ### Release train (a release reaches the owner's devices without a model)

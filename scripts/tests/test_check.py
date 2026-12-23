@@ -278,5 +278,137 @@ class MainTests(unittest.TestCase):
         self.assertIn("cannot read the changes against no-such-ref-anywhere", buffer.getvalue())
 
 
+class GateModeTests(unittest.TestCase):
+    """`--gate`: the light steps and the Gradle steps in one call (the pull request gate)."""
+
+    def main(self, names, *args):
+        return MainTests.main(self, names, *args)
+
+    def result(self, status, name="x", tail=""):
+        return {"name": name, "group": "g", "status": status, "seconds": 0.0, "tail": tail, "note": ""}
+
+    def test_outcome_a_failure_beats_a_busy_lease_and_a_busy_lease_alone_is_no_verdict(self):
+        self.assertEqual(check.outcome([self.result("pass"), self.result("lease-busy")]), "no-verdict")
+        self.assertEqual(check.outcome([self.result("fail"), self.result("lease-busy")]), "fail")
+        self.assertEqual(check.outcome([self.result("timeout"), self.result("not-run")]), "fail")
+        self.assertEqual(check.outcome([self.result("pass"), self.result("skipped-heavy")]), "pass")
+
+    def test_the_failed_steps_come_last_with_their_output(self):
+        lines = check.failure_summary([self.result("pass", "a"), self.result("fail", "b", "boom\nat line 3")])
+        self.assertEqual(lines, ["FAILED: b (fail)", "  | boom", "  | at line 3"])
+        self.assertEqual(check.failure_summary([self.result("lease-busy")]), [])
+
+    def test_a_failed_light_step_stops_the_gradle_steps_that_have_not_started(self):
+        import threading
+
+        gradle_started = threading.Event()
+        light_failed = threading.Event()
+
+        def run(argv, **kwargs):
+            if argv[0] == "light":
+                gradle_started.wait(5)
+                light_failed.set()
+                return SimpleNamespace(returncode=1, stdout="bad\n")
+            gradle_started.set()
+            light_failed.wait(5)
+            return SimpleNamespace(returncode=0, stdout="")
+
+        steps = [
+            step("light", group="a", argv=("light",)),
+            step("gradle1", group=check_plan.GATE_GROUP, argv=("gradle",), heavy=True, gate=True),
+            step("gradle2", group=check_plan.GATE_GROUP, argv=("gradle",), heavy=True, gate=True),
+        ]
+        results = check.run_steps(".", steps, True, run=run, which=found, out=lambda _t: None, fail_fast_heavy=True)
+        self.assertEqual([r["status"] for r in results], ["fail", "pass", "not-run"])
+        self.assertIn("another step failed first", results[2]["tail"])
+
+    def test_the_list_has_the_light_steps_and_the_gradle_steps_with_bounded_processes(self):
+        code, lines = self.main(["ai-backend/ai/x.py", "common/A.java"], "--gate", "--list")
+        self.assertEqual(code, 0)
+        names = [line.split(":")[0] for line in lines]
+        self.assertIn("backend-tests", names)
+        self.assertIn("app-unit-tests", names)
+        self.assertTrue(any(line.startswith("app-unit-tests:") and "--max-workers=2" in line for line in lines))
+
+    def test_the_gate_runs_niced_light_areas_apart_and_gradle_in_one_row(self):
+        seen = {}
+
+        def fake_run_steps(root, steps, heavy, **kwargs):
+            seen["steps"] = [(s.name, s.group, s.heavy) for s in steps]
+            seen["heavy"] = heavy
+            seen["fail_fast_heavy"] = kwargs.get("fail_fast_heavy")
+            return [self.result("pass", s.name) for s in steps]
+
+        with unittest.mock.patch.object(check, "missing_siblings", return_value=[]), unittest.mock.patch.object(
+            check, "run_steps", fake_run_steps
+        ), unittest.mock.patch.object(check, "lower_priority") as niced:
+            code, lines = self.main(["scripts/check.py", "common/A.java", "phone/src/A.kt"], "--gate")
+        self.assertEqual(code, 0)
+        niced.assert_called_once()
+        self.assertTrue(seen["heavy"] and seen["fail_fast_heavy"])
+        groups = {name: group for name, group, _ in seen["steps"]}
+        self.assertEqual(groups["scripts"], "scripts")
+        self.assertEqual(groups["app-unit-tests"], check_plan.GATE_GROUP)
+        self.assertEqual(groups["phone-unit-tests"], check_plan.GATE_GROUP)
+        self.assertEqual(lines[-1], "check: pass")
+
+    def test_a_failure_and_a_busy_lease_is_exit_1_with_the_failure_last(self):
+        def fake_run_steps(root, steps, heavy, **kwargs):
+            return [self.result("fail", "backend-tests", "1 failed"), self.result("lease-busy", "app-unit-tests")]
+
+        with unittest.mock.patch.object(check, "missing_siblings", return_value=[]), unittest.mock.patch.object(
+            check, "run_steps", fake_run_steps
+        ), unittest.mock.patch.object(check, "lower_priority"):
+            code, lines = self.main(["ai-backend/ai/x.py", "common/A.java"], "--gate")
+        self.assertEqual(code, check.EXIT_FAIL)
+        self.assertEqual(lines[-1], "check: fail")
+        self.assertIn("FAILED: backend-tests (fail)", lines)
+
+    def test_a_busy_lease_with_nothing_failed_is_exit_75(self):
+        def fake_run_steps(root, steps, heavy, **kwargs):
+            return [self.result("pass", "backend-tests"), self.result("lease-busy", "app-unit-tests")]
+
+        with unittest.mock.patch.object(check, "missing_siblings", return_value=[]), unittest.mock.patch.object(
+            check, "run_steps", fake_run_steps
+        ), unittest.mock.patch.object(check, "lower_priority"):
+            code, lines = self.main(["ai-backend/ai/x.py", "common/A.java"], "--gate")
+        self.assertEqual(code, check.EXIT_LEASE_BUSY)
+        self.assertIn("no verdict", lines[-1])
+
+    def test_a_change_without_gradle_needs_no_siblings_or_lease(self):
+        with unittest.mock.patch.object(check, "missing_siblings", side_effect=AssertionError("looked")), unittest.mock.patch.object(
+            check, "lower_priority"
+        ), unittest.mock.patch.object(check, "run_steps", lambda *a, **k: []):
+            code, _ = self.main(["docs/a.md"], "--gate")
+        self.assertEqual(code, 0)
+
+    def test_root_checks_another_checkout_with_this_script(self):
+        with tempfile.TemporaryDirectory() as other:
+            seen = {}
+
+            def fake_steps_for(root, files, budget=None):
+                seen["root"] = str(root)
+                return []
+
+            with unittest.mock.patch.object(check_plan, "steps_for", fake_steps_for), unittest.mock.patch.object(check, "lower_priority"):
+                code, _ = self.main(["docs/a.md"], "--gate", "--root", other)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen["root"], str(Path(other).resolve()))
+
+    def test_gate_and_heavy_together_are_refused(self):
+        code, lines = self.main(["docs/a.md"], "--gate", "--heavy")
+        self.assertEqual(code, check.EXIT_USAGE)
+
+    def test_the_priority_is_lowered_by_ten_and_a_refusal_is_ignored(self):
+        seen = []
+        check.lower_priority(nice=seen.append)
+        self.assertEqual(seen, [10])
+
+        def refuse(_n):
+            raise OSError("no")
+
+        check.lower_priority(nice=refuse)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,10 +5,19 @@
     sh scripts/check.sh --all                     # everything (nightly, main)
     sh scripts/check.sh --list                    # only list the steps
     sh scripts/check.sh --base origin/main --heavy   # the Android gate: only the Gradle tests, under the host lease
+    sh scripts/check.sh --base origin/main --gate    # the pull request gate: the light steps and the Gradle steps in one call
 
 `--heavy` is the gate Conduktor runs on the worker for a change that touches the app: it runs only the Gradle steps
 the changed files need (and ends `check: pass (no heavy step needed)` at once when none), one after the other, each
 holding the `android-build` host lease. Exit 75 means the lease was not free in time: no verdict, run it again.
+
+`--root DIR` checks that checkout instead of the one the script lives in, so Conduktor can run main's copy of this script on any
+branch (see "One check command" in docs/development.md).
+
+`--gate` is what Conduktor runs on the worker for a pull request (no CI runs on pull requests): every step the change
+needs. The light areas run side by side without the lease, the Gradle steps run one after the other under the lease
+beside them, all at `nice 10` and inside a budget of `CHECK_PROCESS_BUDGET` (4) test processes. A light failure stops
+the Gradle steps that have not started. A failure beats "no verdict": exit 75 only when nothing failed and a lease was busy.
 
 Steps of one area run one after the other, areas run side by side. Standard library only.
 """
@@ -47,7 +56,9 @@ DEFAULT_LEASE_WAIT_S = 300
 SIBLING_REPOS = ("SharedModules", "MediaServiceCore")
 RERUN_LINE = re.compile(r"^RERUN (\S+)", re.MULTILINE)
 RERUN_NAMES_SHOWN = 5
+NICE_LEVEL = 10
 FAILING = ("fail", "timeout", "missing-tool", "lease-busy")
+PRODUCT_FAILING = ("fail", "timeout", "missing-tool")
 NOT_RUN = ("skipped-heavy", "not-run")
 
 
@@ -73,6 +84,14 @@ def _env() -> dict[str, str]:
         if key not in env and Path(default).exists():
             env[key] = default
     return env
+
+
+def lower_priority(nice=os.nice) -> None:
+    """The gate runs on a shared host: it and every process it starts run at `nice 10`."""
+    try:
+        nice(NICE_LEVEL)
+    except OSError:
+        pass
 
 
 def lease_wait_seconds() -> int:
@@ -136,9 +155,16 @@ def run_step(root: str, step, heavy: bool, run=subprocess.run, which=shutil.whic
     return result
 
 
-def run_steps(root: str, steps, heavy: bool, run=subprocess.run, which=shutil.which, out=print) -> list[dict]:
-    """Run every step; one group runs in order, groups run side by side. Results come back in plan order."""
+def run_steps(
+    root: str, steps, heavy: bool, run=subprocess.run, which=shutil.which, out=print, fail_fast_heavy: bool = False
+) -> list[dict]:
+    """Run every step; one group runs in order, groups run side by side. Results come back in plan order.
+
+    With `fail_fast_heavy` a failed step stops the heavy steps that have not started: a build is not worth its
+    minutes when the change already fails.
+    """
     lock = threading.Lock()
+    failed = threading.Event()
     groups: dict[str, list] = {}
     for step in steps:
         groups.setdefault(step.group, []).append(step)
@@ -154,6 +180,9 @@ def run_steps(root: str, steps, heavy: bool, run=subprocess.run, which=shutil.wh
             if blocked and not (step.heavy and not heavy):
                 result = {"name": step.name, "group": step.group, "status": "not-run", "seconds": 0.0, "note": step.note,
                           "tail": "an earlier step of this area failed"}
+            elif fail_fast_heavy and step.heavy and failed.is_set():
+                result = {"name": step.name, "group": step.group, "status": "not-run", "seconds": 0.0, "note": step.note,
+                          "tail": "another step failed first, so this build was not started"}
             else:
                 result = run_step(root, step, heavy, run=run, which=which)
             results.append(result)
@@ -162,6 +191,8 @@ def run_steps(root: str, steps, heavy: bool, run=subprocess.run, which=shutil.wh
                 say(f"  {result['name']} {result['note']}")
             if result["status"] not in ("pass", "skipped-heavy") and result["tail"]:
                 say("\n".join(f"  | {line}" for line in result["tail"].splitlines()))
+            if result["status"] in PRODUCT_FAILING:
+                failed.set()
             if result["status"] in FAILING and step.gate:
                 blocked = True
         return results
@@ -176,6 +207,25 @@ def verdict(results: list[dict]) -> str:
     return "fail" if any(result["status"] in FAILING or result["status"] == "not-run" for result in results) else "pass"
 
 
+def outcome(results: list[dict]) -> str:
+    """pass, fail, or no-verdict: a busy lease decides nothing while no step failed on its own."""
+    if any(result["status"] in PRODUCT_FAILING for result in results):
+        return "fail"
+    if any(result["status"] == "lease-busy" for result in results):
+        return "no-verdict"
+    return verdict(results)
+
+
+def failure_summary(results: list[dict]) -> list[str]:
+    """The failed steps again, last: the end of the output is what a fix round reads."""
+    lines: list[str] = []
+    for item in results:
+        if item["status"] in PRODUCT_FAILING:
+            lines.append(f"FAILED: {item['name']} ({item['status']})")
+            lines.extend(f"  | {line}" for line in (item["tail"] or "").splitlines())
+    return lines
+
+
 def read_files(path: str) -> list[str]:
     return [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -184,13 +234,15 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="check.sh", description="Run the checks the changed files need.")
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--heavy", action="store_true", help="the Android gate: only the Gradle tests the change needs, under the host lease")
+    parser.add_argument("--gate", action="store_true", help="the pull request gate: the light steps and the Gradle steps, niced and bounded")
     parser.add_argument("--list", action="store_true", help="list the steps and exit")
     parser.add_argument("--all", action="store_true", help="check everything, ignore the diff")
     parser.add_argument("--result", help="write a JSON result file")
     parser.add_argument("--files", help="read the changed file names from this file instead of git")
+    parser.add_argument("--root", help="the checkout to check (default: the one this script is in); lets a run use main's script on a branch")
     args = parser.parse_args(argv)
 
-    root = Path(__file__).resolve().parent.parent
+    root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
     if args.all:
         files = None
     elif args.files:
@@ -201,7 +253,13 @@ def main(argv: list[str]) -> int:
             print(f"check: cannot read the changes against {args.base}")
             return EXIT_USAGE
 
-    steps = check_plan.steps_for(root, files)
+    if args.gate and args.heavy:
+        print("check: --gate already includes --heavy")
+        return EXIT_USAGE
+    budget = check_plan.process_budget() if args.gate else None
+    steps = check_plan.steps_for(root, files, budget)
+    if args.gate:
+        steps = check_plan.pr_gate_steps(steps)
     if args.heavy:
         steps = check_plan.gate_steps(steps)
         if not steps and not args.list:
@@ -210,7 +268,8 @@ def main(argv: list[str]) -> int:
     if args.list:
         print("\n".join(check_plan.describe(steps)))
         return EXIT_PASS
-    if args.heavy and steps:
+    wants_gradle = any(step.heavy for step in steps)
+    if (args.heavy or args.gate) and wants_gradle:
         missing = missing_siblings(str(root))
         if missing:
             print(f"check: fail (settings.gradle needs {', '.join(missing)} next to {root}; nothing was built)")
@@ -219,10 +278,12 @@ def main(argv: list[str]) -> int:
         print("check: pass (nothing to check)")
         return EXIT_PASS
 
+    if args.gate or args.heavy:
+        lower_priority()
     started = time.monotonic()
     print(f"check: {'everything' if files is None else f'{len(files)} changed files'}, {len(steps)} steps")
-    results = run_steps(str(root), steps, args.heavy)
-    result = verdict(results)
+    results = run_steps(str(root), steps, args.heavy or args.gate, fail_fast_heavy=args.gate)
+    result = outcome(results)
     skipped = [r for r in results if r["status"] == "skipped-heavy"]
     for item in skipped:
         print(f"NOT RUN: {item['name']} ({item['tail'] or 'heavy step'}); use --heavy on a host that can")
@@ -230,6 +291,8 @@ def main(argv: list[str]) -> int:
         if item["status"] in ("pass",) and item["note"]:
             print(f"PARTIAL: {item['name']} {item['note']}")
     print(f"check: took {round(time.monotonic() - started)} s")
+    for line in failure_summary(results):
+        print(line)
     if args.result:
         Path(args.result).write_text(
             json.dumps(
@@ -240,8 +303,7 @@ def main(argv: list[str]) -> int:
             encoding="utf-8",
         )
     suffix = f" ({len(skipped)} heavy steps skipped)" if skipped and result == "pass" else ""
-    busy = [r for r in results if r["status"] == "lease-busy"]
-    if busy:
+    if result == "no-verdict":
         print(f"check: no verdict, the {LEASE_NAME} lease was not free in {lease_wait_seconds()} s; run it again")
         return EXIT_LEASE_BUSY
     print(f"check: {result}{suffix}")

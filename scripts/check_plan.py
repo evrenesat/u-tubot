@@ -19,6 +19,8 @@ from utubot_ci_changes import classify_or_everything  # noqa: E402
 
 PYTEST_JOBS_ENV = "CHECK_PYTEST_JOBS"
 DEFAULT_PYTEST_JOBS = 4
+PROCESS_BUDGET_ENV = "CHECK_PROCESS_BUDGET"
+DEFAULT_PROCESS_BUDGET = 4
 LIST_ARGV_LIMIT = 12
 
 
@@ -37,6 +39,20 @@ class Step:
 def pytest_jobs() -> int:
     raw = os.environ.get(PYTEST_JOBS_ENV, "")
     return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_PYTEST_JOBS
+
+
+def process_budget() -> int:
+    """Test processes one gate run may use at once (`CHECK_PROCESS_BUDGET`, default 4): p100 is shared."""
+    raw = os.environ.get(PROCESS_BUDGET_ENV, "")
+    return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_PROCESS_BUDGET
+
+
+def split_budget(budget: int, has_heavy: bool) -> tuple[int, int]:
+    """(light, heavy) processes: the Gradle steps run beside the light ones, so they share the budget."""
+    if not has_heavy:
+        return budget, 0
+    light = max(1, budget // 2)
+    return light, max(1, budget - light)
 
 
 SCRIPT_STEPS = (
@@ -70,32 +86,52 @@ EXTENSION_STEPS = (
         ),
     ),
 )
-REALTIME_STEPS = (Step("realtime-tests", "realtime", "realtime", ("go", "test", "-race", "-count=1", "./...")),)
-APP_STEPS = (
-    Step(
-        "app-unit-tests",
-        "app",
-        ".",
-        ("./gradlew", "--no-daemon", "--console=plain", ":common:testStutubotDebugUnitTest", ":smarttubetv:compileStutubotDebugJavaWithJavac"),
-        heavy=True,
-        why_not_run="needs the Android SDK and Gradle",
-    ),
-)
-PHONE_STEPS = (
-    Step(
-        "phone-unit-tests",
-        "phone",
-        "phone",
-        ("./gradlew", "--no-daemon", "testDebugUnitTest"),
-        heavy=True,
-        why_not_run="needs the Android SDK and Gradle",
-    ),
-)
+def realtime_steps(jobs: int | None) -> tuple[Step, ...]:
+    packages = ("-p", str(jobs)) if jobs else ()
+    return (Step("realtime-tests", "realtime", "realtime", ("go", "test", "-race", "-count=1", *packages, "./...")),)
 
 
-def backend_steps(root: Path, files: list[str] | None) -> tuple[Step, ...]:
+def gradle_workers(workers: int | None) -> tuple[str, ...]:
+    return (f"--max-workers={workers}",) if workers else ()
+
+
+def app_steps(workers: int | None) -> tuple[Step, ...]:
+    return (
+        Step(
+            "app-unit-tests",
+            "app",
+            ".",
+            (
+                "./gradlew", "--no-daemon", "--console=plain", *gradle_workers(workers),
+                ":common:testStutubotDebugUnitTest", ":smarttubetv:compileStutubotDebugJavaWithJavac",
+            ),
+            heavy=True,
+            why_not_run="needs the Android SDK and Gradle",
+        ),
+    )
+
+
+def phone_steps(workers: int | None) -> tuple[Step, ...]:
+    return (
+        Step(
+            "phone-unit-tests",
+            "phone",
+            "phone",
+            ("./gradlew", "--no-daemon", *gradle_workers(workers), "testDebugUnitTest"),
+            heavy=True,
+            why_not_run="needs the Android SDK and Gradle",
+        ),
+    )
+
+
+REALTIME_STEPS = realtime_steps(None)
+APP_STEPS = app_steps(None)
+PHONE_STEPS = phone_steps(None)
+
+
+def backend_steps(root: Path, files: list[str] | None, jobs: int | None = None) -> tuple[Step, ...]:
     selected = select_backend_tests(root, files)
-    jobs = str(pytest_jobs())
+    jobs = str(jobs or pytest_jobs())
     tests = ("uv", "run", "pytest", "-q", "--disable-warnings", "--tb=short", "--reruns", "1", "-r", "R", "-n", jobs, "-o", "tmp_path_retention_policy=failed")
     if selected is not None:
         tests = (*tests, *selected)
@@ -120,20 +156,27 @@ def android_static_step(files: list[str] | None) -> Step:
     return Step("android-static", "android", ".", argv)
 
 
-def steps_for(root: Path, files: list[str] | None) -> list[Step]:
-    """The steps a change needs; `files` None means everything."""
+def steps_for(root: Path, files: list[str] | None, budget: int | None = None) -> list[Step]:
+    """The steps a change needs; `files` None means everything.
+
+    With a `budget` (the PR gate) the test processes are bounded: the backend tests, the Go packages and the
+    Gradle workers share it, see `split_budget`.
+    """
     result = classify_or_everything(files)
 
     def touches(prefix: str) -> bool:
         return files is None or any(name.startswith(prefix) for name in files)
 
+    light = heavy = None
+    if budget is not None:
+        light, heavy = split_budget(budget, bool(result.app or result.phone))
     steps: list[Step] = []
     if touches("scripts/"):
         steps += SCRIPT_STEPS
     if touches("scripts/happy_path"):
         steps += HAPPY_PATH_STEPS
     if result.backend:
-        steps += backend_steps(root, files)
+        steps += backend_steps(root, files, light)
     if touches("scripts/train/"):
         steps.append(TRAIN_STEP)
     if touches("scripts/watchdog/"):
@@ -141,12 +184,12 @@ def steps_for(root: Path, files: list[str] | None) -> list[Step]:
     if result.extension:
         steps += EXTENSION_STEPS
     if result.realtime:
-        steps += REALTIME_STEPS
+        steps += realtime_steps(light) if light else REALTIME_STEPS
     if result.app:
         steps.append(android_static_step(files))
-        steps += APP_STEPS
+        steps += app_steps(heavy or None)
     if result.phone:
-        steps += PHONE_STEPS
+        steps += phone_steps(heavy or None)
     return steps
 
 
@@ -156,6 +199,11 @@ GATE_GROUP = "android-gate"
 def gate_steps(steps: list[Step]) -> list[Step]:
     """Only the heavy steps, one after the other in a single group; the first failure stops the rest."""
     return [replace(step, group=GATE_GROUP, gate=True) for step in steps if step.heavy]
+
+
+def pr_gate_steps(steps: list[Step]) -> list[Step]:
+    """Every step a pull request needs: the light areas keep their groups (side by side), the Gradle steps share one group."""
+    return [replace(step, group=GATE_GROUP, gate=True) if step.heavy else step for step in steps]
 
 
 def describe(steps: list[Step]) -> list[str]:
