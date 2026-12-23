@@ -1,3 +1,10 @@
+## 2026-12-23 (UTB-1317: PR 502, the temporary x10 fast seek, merged up to the current main)
+
+- Merged origin/main (85 commits since the branch point) into conduktor/UTB-716. Two conflicts, both top-of-file docs: this DEVLOG (the branch's UTB-716 entry re-inserted at its date, next to the other 2026-12-03 entries) and `ai/APP_INTEGRATION.md` (the branch's three seek-boost rows kept, main's `UtubotCutOnAction` row and the updated `ids.xml` row kept).
+- No semantic clash found: main never touched `PlayerData`, `PlayerTweaksData`, `PlayerKeyTranslator`, `PlayerUIController`, `PlayerSettingsPresenter` or `PlaybackTransportRowPresenter`; `VideoPlayerGlue` auto-merged with main's one-press cut button (UTB-1252) away from the seek-boost jumps; the green key stays free (UTB-710's configurable keys are not on main); the `1 << 29` button bit is unused elsewhere.
+- The feature is complete as built (button, green key, settings row, clear on new video and destroy, tests); what is left is the owner's TV check, already noted in the UTB-716 entry below. No WIP prefix on the PR title.
+- Tests on the merged tree: `:common:testStutubotDebugUnitTest` filtered to the touched classes (`PlayerDataSeekBoostTest`, `PlayerDataSeekBoostClearTest`, `PlayerDataSoundOffTest`, `PlayerKeyTranslatorSeekBoostTest`) — 17 run, 0 failed; `:smarttubetv` compiles (no unit tests for its touched classes). No Python touched. The PR body was rewritten as a short what/why with the details collapsed.
+
 ## 2026-12-20 (UTB-1254: the active-cut indicator stayed over the video all the time; now only with the controls, and switchable off)
 
 - What the screen showed before (owner's TV, 19 Dec 2026): with a director's cut applied and its skipping on, the small "Cut: <name>" label at the top end of the picture stayed over the video while the controls were hidden and the video ran. `UtubotCutController.updateCutChip()` showed it whenever a cut played (`mCut != null && mSkipActive`) and hid it only when the cut went away; the controls overlay was not part of the condition, and no setting reached it.
