@@ -34,9 +34,10 @@ class SelectBackendTests(unittest.TestCase):
         write(self.root, "ai-backend/tests/test_deep.py", "from utubot.pkg.deep import f\n")
         write(self.root, "ai-backend/tests/test_helper.py", "from tests.fakes import F\n")
         write(self.root, "ai-backend/tests/test_unrelated.py", "import json\n")
-        write(self.root, "ai-backend/tests/test_reads_file.py", "from pathlib import Path\nP = Path(__file__)\n")
+        write(self.root, "ai-backend/tests/test_reads_file.py", "from pathlib import Path\nP = Path(__file__).parent / 'docs' / 'captions.md'\n")
         write(self.root, "ai-backend/tests/test_reads_source.py", "import pathlib\npathlib.Path('.').rglob('*.py')\n")
         write(self.root, "ai-backend/tests/test_web.py", "WEB = 'web/ui'\nimport pathlib\npathlib.Path(__file__)\n")
+        write(self.root, "ai-backend/tests/test_script.py", "import tool_script\n")
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -81,23 +82,31 @@ class SelectBackendTests(unittest.TestCase):
     def test_a_js_test_needs_no_pytest_file(self):
         self.assertEqual(self.select(["ai-backend/tests/js/a.test.mjs"]), ["tests/test_reads_source.py"])
 
-    def test_a_script_of_the_backend_selects_the_tests_that_read_files(self):
+    def test_a_script_of_the_backend_is_found_by_its_name(self):
+        write(self.root, "ai-backend/tests/test_probe.py", "SCRIPT = 'probe_tools.py'\n")
         got = self.select(["ai-backend/scripts/probe_tools.py"])
-        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py", "tests/test_web.py"])
+        self.assertEqual(got, ["tests/test_probe.py", "tests/test_reads_source.py"])
 
     def test_the_settings_schema_means_everything(self):
         self.assertIsNone(self.select(["ai/settings/schema.json"]))
 
-    def test_a_document_selects_only_the_tests_that_read_files(self):
+    def test_a_document_selects_the_tests_that_name_it(self):
         got = self.select(["docs/captions.md"])
-        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py", "tests/test_web.py"])
+        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py"])
+
+    def test_a_document_nobody_names_selects_only_the_source_readers(self):
+        self.assertEqual(self.select(["docs/unknown.md"]), ["tests/test_reads_source.py"])
+
+    def test_a_script_is_found_by_its_import_name(self):
+        write(self.root, "scripts/tool_script.py")
+        self.assertEqual(self.select(["scripts/tool_script.py"]), ["tests/test_reads_source.py", "tests/test_script.py"])
 
     def test_a_backend_markdown_file_is_a_document(self):
-        self.assertEqual(self.select(["ai-backend/DEVLOG.md"]), self.select(["docs/x.md"]))
+        self.assertEqual(self.select(["ai-backend/DEVLOG.md"]), ["tests/test_reads_source.py"])
 
     def test_a_web_asset_selects_the_tests_that_name_the_web_folder(self):
         got = self.select(["ai-backend/src/utubot/web/ui/a.css"])
-        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py", "tests/test_web.py"])
+        self.assertEqual(got, ["tests/test_reads_source.py", "tests/test_web.py"])
 
     def test_no_backend_file_still_selects_the_source_readers(self):
         self.assertEqual(self.select([]), ["tests/test_reads_source.py"])

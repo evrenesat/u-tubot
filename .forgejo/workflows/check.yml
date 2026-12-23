@@ -29,13 +29,18 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
           mkdir -p /tmp/utubot-check
+          RESULT="/tmp/utubot-check/$SHA.json"
           if [ "$EVENT" = pull_request ]; then
-            sh scripts/check.sh --base "origin/$BASE" --result "/tmp/utubot-check/$SHA.json"
+            sh scripts/check.sh --base "origin/$BASE" --result "$RESULT"
+          elif [ "$EVENT" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            # A push to main checks what the push changed; the whole suite runs nightly.
+            sh scripts/check.sh --base "$BEFORE" --result "$RESULT"
           else
-            sh scripts/check.sh --all --result "/tmp/utubot-check/$SHA.json"
+            sh scripts/check.sh --all --result "$RESULT"
           fi
       - name: Remove the installed tools
         if: always()

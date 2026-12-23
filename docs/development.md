@@ -314,7 +314,7 @@ choice is applied by `VideoStateController`, which only the unit tests (`UtubotC
 
 `sh scripts/check.sh --base origin/main` looks at what the branch changed (committed, uncommitted and new files) and runs the checks those files need,
 areas side by side, then prints `check: pass` or `check: fail` as its last line. Forgejo runs it on every pull request
-(`.forgejo/workflows/check.yml`, runner `prx-ci-light` on VM 108); on `main` and every night it runs `--all`.
+(`.forgejo/workflows/check.yml`, runner `prx-ci-light` on VM 108); a push to `main` checks what the push changed and every night it runs `--all`.
 
 - Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (also the Android Gradle
   tests), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).

@@ -8,7 +8,7 @@ everything it cannot follow: configuration, fixtures, prompts, web assets, the t
 from __future__ import annotations
 
 import ast
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 BACKEND_DIR = "ai-backend"
 SRC_DIR = f"{BACKEND_DIR}/src"
@@ -25,9 +25,7 @@ JS_TESTS = f"{BACKEND_DIR}/tests/js/"
 # A change to a web asset or the example config reaches the tests that serve or read it.
 ASSET_READERS = ("webui", "web/", "/ui", "static", "config.example")
 # A test that reads the source tree as text sees every change, so it always runs when anything is selected.
-SOURCE_READERS = ("rglob(", "os.walk(", "inspect.getsource(")
-# A test that reads a file next to the repository root (docs, scripts, examples) runs when such a file changes.
-FILE_READERS = ("__file__",)
+SOURCE_READERS = ("rglob(", "os.walk(", "inspect.getsource(", ".glob(")
 
 
 def _module_of(root: Path, path: Path) -> str | None:
@@ -88,6 +86,16 @@ def build_graph(root: Path) -> tuple[dict[str, str], dict[str, set[str]]]:
     return paths, graph
 
 
+def _mentions(text: str, name: str) -> bool:
+    """A test names a file by its name, or imports a Python script by its module name."""
+    if name in text:
+        return True
+    if name.endswith(".py"):
+        stem = name[: -len(".py")]
+        return f"import {stem}" in text or f"from {stem} import" in text
+    return False
+
+
 def _is_test_file(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1]
     return rel.startswith(TESTS_DIR + "/") and name.startswith("test_") and name.endswith(".py")
@@ -98,7 +106,7 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
     if files is None:
         return None
     changed_modules: set[str] = set()
-    touches_outside_graph = False
+    named: set[str] = set()
     touches_assets = False
     touches_contract = False
     for rel in files:
@@ -120,13 +128,13 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
                     return None
                 changed_modules.add(module)
             elif rel.endswith(BACKEND_DOCS) or rel.startswith(f"{BACKEND_DIR}/scripts/"):
-                touches_outside_graph = True
+                named.add(PurePosixPath(rel).name)
             elif rel.startswith(WEB_ASSETS) or inner == "config.example.toml":
                 touches_assets = True
             else:
                 return None
         else:
-            touches_outside_graph = True
+            named.add(PurePosixPath(rel).name)
     paths, graph = build_graph(root)
     reverse: dict[str, set[str]] = {module: set() for module in graph}
     for module, edges in graph.items():
@@ -147,7 +155,7 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
         if (
             module in affected
             or any(marker in text for marker in SOURCE_READERS)
-            or ((touches_outside_graph or touches_assets) and any(marker in text for marker in FILE_READERS))
+            or any(_mentions(text, name) for name in named)
             or (touches_assets and any(marker in text for marker in ASSET_READERS))
             or (touches_contract and any(marker in text for marker in CONTRACT_READERS))
         ):

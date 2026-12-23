@@ -38,7 +38,7 @@
   while the GitHub runners of other repositories use the same six vCPUs.
 - The backend test selection (`scripts/check_select.py`) follows the Python import graph; it reaches almost every test for a change to `config.py` or
   `db.py`, so most backend pull requests still run 115 to 181 of 186 test files. Documents, the wire contract, web assets, the example config and the
-  JS tests select far fewer.
+  JS tests select far fewer: a changed document or script reaches the tests that name it (a document change ran 32 test files before, now about 10).
 
 ## 2026-12-23 (UTB-1316: PR 444 brought up to date with main, and the stopped review round finished)
 
