@@ -117,6 +117,9 @@ public final class UtubotFilmsLibrarySync {
         // The film states (Want to watch, Watched, Liked, Disliked) follow the server on every round: queued changes go out, its changes come in
         boolean statesChanged = UtubotFilmStatesSync.runInApp(context);
 
-        return statesChanged && !outcome.changed && !outcome.isFailed() ? Outcome.CHANGED : outcome;
+        // The watch progress follows right after the states, at most every 5 minutes unless the round is asked for at once
+        boolean progressChanged = UtubotFilmProgressSync.runInApp(context, Math.min(minAgeMs, UtubotFilmProgressSync.PULL_MIN_AGE_MS));
+
+        return (statesChanged || progressChanged) && !outcome.changed && !outcome.isFailed() ? Outcome.CHANGED : outcome;
     }
 }

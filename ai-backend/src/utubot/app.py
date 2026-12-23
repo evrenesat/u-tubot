@@ -52,7 +52,13 @@ from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import DeviceSettings, install_settings_routes
+from .episode_titles import EpisodeTitles
 from .feature import feature_run
+from .film_continue_routes import install_film_continue_routes
+from .film_episodes import FilmEpisodes
+from .film_progress_routes import install_film_progress_routes
+from .film_ratings import FilmRatings
+from .film_ratings_routes import install_film_ratings_routes
 from .film_state_routes import install_film_state_routes
 from .filmroutes import install_film_routes
 from .films import SOURCE_KIND_FILM, FilmSubtitles, film_source, legacy_film_video_ids
@@ -63,6 +69,7 @@ from .inbox import (
     InboxService,
     thumbnail_for,
 )
+from .intentgate import IntentGate
 from .ledger import LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
@@ -99,6 +106,7 @@ from .models import (
     QueryMeta,
     SummaryAdhoc,
 )
+from .playback.routes import install_playback_routes
 from .processed import ProcessedService
 from .prompts import (
     BUILTIN_CUT_DEFAULTS,
@@ -128,6 +136,7 @@ from .security import (
     is_realtime_client,
     origin_allowed,
 )
+from .server_settings import ServerSettings, ServerSettingsError
 from .settings import SettingsError, SettingsService
 from .settingsschema import default_schema
 from .shelf import ShelfService
@@ -161,7 +170,7 @@ from .youtube_fixtures import OfflineYoutubeFetcher
 log = logging.getLogger("utubot.app")
 # The shape of what the TV keeps on disk (verdicts, summaries): raise it only when that shape changes, never per deploy
 CACHE_SCHEMA = 1
-APK_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.apk$")
+APK_RE = appchannel.APK_RE
 APK_MIME = "application/vnd.android.package-archive"
 LANG_RE = LANG_CODE_RE
 TRANSLATE_OFF = TRANSLATE_OFF_VALUES
@@ -254,6 +263,9 @@ class Services:
     jobs: JobQueue
     reports: JobReports
     cuts: CutService
+    episode_titles: EpisodeTitles
+    film_episodes: FilmEpisodes
+    film_ratings: FilmRatings
     processed: ProcessedService
     shelf: ShelfService
     inbox: InboxService
@@ -273,15 +285,18 @@ class Services:
     user_providers: UserProviders
     device_reports: Any = None
     device_settings: Any = None
+    server_settings: Any = None
     screens: Any = None
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    intent: Any = None
     watchalong: Any = None
     autocuts: Any = None
     secrets: Any = None
     stremio_transport: Any = None
     stremio_resolver: Any = None
+    stremio_progress_push: dict = field(default_factory=dict)
     build: buildinfo.Build = field(default_factory=buildinfo.detect)
 
 
@@ -301,6 +316,8 @@ def build_services(
     stremio_resolver: Resolver = system_resolver,
 ) -> Services:
     db = Database(cfg.db_path)
+    server_settings = ServerSettings(cfg, db)
+    server_settings.apply()
     ledger = LedgerService(db, cfg.ledger.keep_days)
     llm = LLMClient(cfg, transport=llm_transport, db=db)
     gate = YoutubeGate(cfg.youtube, db, clock, ledger=ledger)
@@ -344,6 +361,7 @@ def build_services(
         cfg=cfg,
         db=db,
         auth=auth,
+        server_settings=server_settings,
         llm=llm,
         transcripts=transcripts,
         assessor=assessor,
@@ -365,6 +383,11 @@ def build_services(
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
         ),
+        episode_titles=EpisodeTitles(
+            db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
+        ),
+        film_episodes=FilmEpisodes(db, cfg.films, films_transport, films_resolver),
+        film_ratings=FilmRatings(db, cfg.films.ratings, films_transport, films_resolver),
         processed=ProcessedService(db, transcripts, prompts),
         shelf=ShelfService(db, transcripts),
         inbox=inbox,
@@ -490,6 +513,7 @@ def create_app(
         asyncio.create_task(svc.batch.prune())
         screen_prune = asyncio.create_task(svc.screens.prune_loop())
         frame_prune = asyncio.create_task(svc.research.prune_frames_loop())
+        voice_prune = asyncio.create_task(svc.voice.prune_loop())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
         if cfg.models.refresh_interval_s > 0:
             create_periodic_catalog_refresh(svc, cfg.models.refresh_interval_s)
@@ -497,7 +521,10 @@ def create_app(
         library_task.cancel()
         screen_prune.cancel()
         frame_prune.cancel()
-        await asyncio.gather(library_task, screen_prune, frame_prune, return_exceptions=True)
+        voice_prune.cancel()
+        await asyncio.gather(
+            library_task, screen_prune, frame_prune, voice_prune, return_exceptions=True
+        )
         await svc.watchalong.stop()
         await svc.research.stop()
         await svc.screen_asks.stop()
@@ -1142,6 +1169,7 @@ def create_app(
             "youtube": svc.gate.snapshot(),
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
+            "intent": svc.intent.counts(),
         }
 
     @app.get("/v1/admin/archive")
@@ -1210,6 +1238,29 @@ def create_app(
             return svc.auth.set_policy(name, body.root).model_dump()
         except PairError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
+
+    @app.get("/v1/admin/server-settings")
+    async def admin_server_settings(admin: UserConfig = Depends(admin_user)):
+        return svc.server_settings.document()
+
+    @app.put("/v1/admin/server-settings")
+    async def admin_server_settings_put(
+        request: Request, body: dict[str, Any], admin: UserConfig = Depends(admin_user)
+    ):
+        principal = getattr(request.state, "principal", None)
+        token_id = principal.token_id if principal is not None else CONFIG_TOKEN_ID
+        try:
+            return svc.server_settings.change(
+                body.get("settings"), by=admin.name, token_id=token_id
+            )
+        except ServerSettingsError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/v1/admin/server-settings/history")
+    async def admin_server_settings_history(
+        limit: int = Query(50, ge=1, le=500), admin: UserConfig = Depends(admin_user)
+    ):
+        return {"entries": svc.server_settings.history(limit)}
 
     @app.get("/v1/admin/features")
     async def admin_features(admin: UserConfig = Depends(admin_user)):
@@ -1281,6 +1332,14 @@ def create_app(
         if not path.is_file():
             raise HTTPException(404, "no update published")
         return FileResponse(path, media_type="application/json")
+
+    @app.get("/app/phone.json")
+    async def app_phone_feed():
+        """The phone's update feed; a file that fails validation is refused as if missing."""
+        feed = appchannel.load_phone_feed(cfg)
+        if feed is None:
+            raise HTTPException(404, "not found")
+        return JSONResponse(feed, headers={"Cache-Control": "no-cache"})
 
     @app.get("/app/info.json")
     async def app_info():
@@ -2057,14 +2116,14 @@ def create_app(
             language = form.get("language")
         finally:
             await form.close()
-        text = await svc.speech.transcribe(
+        text, heard = await svc.speech.transcribe_detected(
             audio,
             alias=user.policy.speech_alias,
             filename=upload.filename or "recording",
             content_type=upload.content_type or "application/octet-stream",
             language=language if isinstance(language, str) else None,
         )
-        return {"text": text}
+        return {"text": text, "language": heard}
 
     @app.get("/v1/speech/backends")
     async def speech_backends(user: UserConfig = Depends(current_user)):
@@ -2111,6 +2170,7 @@ def create_app(
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
     svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.intent = IntentGate(cfg, svc.db, svc.llm)
     svc.research = ResearchService(
         cfg,
         svc.db,
@@ -2130,6 +2190,7 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
         svc.research,
+        svc.transcription,
     )
     deps = Deps(
         svc=svc,
@@ -2147,6 +2208,7 @@ def create_app(
     )
     install_web_routes(app, deps)
     install_voice_routes(app, deps)
+    install_playback_routes(app, deps)
     install_settings_routes(app, deps)
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
@@ -2155,6 +2217,9 @@ def create_app(
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)
+    install_film_progress_routes(app, deps)
+    install_film_continue_routes(app, deps)
+    install_film_ratings_routes(app, deps)
     install_studio_routes(app, deps)
     return app
 

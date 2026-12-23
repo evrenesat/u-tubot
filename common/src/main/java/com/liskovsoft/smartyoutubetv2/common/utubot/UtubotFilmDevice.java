@@ -16,12 +16,15 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
     private static final String MIME_AVC = "video/avc";
     private static final String MIME_AV1 = "video/av01";
     private static final String MIME_DOLBY_VISION = "video/dolby-vision";
+    /** The height assumed when the display reports no mode */
+    private static final int UNKNOWN_MAX_HEIGHT = 1080;
 
     private final boolean mHevc;
     private final boolean mAvc;
     private final boolean mAv1;
     private final boolean mDolbyVision;
     private final boolean mHdr10;
+    private final int mMaxHeight;
 
     public UtubotFilmDevice(Context context) {
         mHevc = hasDecoder(MIME_HEVC);
@@ -29,6 +32,12 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
         mAv1 = hasDecoder(MIME_AV1);
         mDolbyVision = hasDecoder(MIME_DOLBY_VISION);
         mHdr10 = displaysHdr10(context);
+        mMaxHeight = displayMaxHeight(context);
+    }
+
+    @Override
+    public int maxHeight() {
+        return mMaxHeight;
     }
 
     @Override
@@ -56,7 +65,26 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
     }
 
     public String describe() {
-        return "hevc=" + mHevc + " avc=" + mAvc + " av1=" + mAv1 + " dolbyVisionDecoder=" + mDolbyVision + " displayHdr10=" + mHdr10;
+        return "hevc=" + mHevc + " avc=" + mAvc + " av1=" + mAv1 + " dolbyVisionDecoder=" + mDolbyVision + " displayHdr10=" + mHdr10
+                + " maxHeight=" + mMaxHeight;
+    }
+
+    /** The largest physical height of the display's modes (the 4K TV reports 2160); the current mode when none is listed */
+    private static int displayMaxHeight(Context context) {
+        WindowManager windowManager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        Display display = windowManager == null ? null : windowManager.getDefaultDisplay();
+
+        if (display == null) {
+            return UNKNOWN_MAX_HEIGHT;
+        }
+
+        int height = display.getMode() == null ? 0 : display.getMode().getPhysicalHeight();
+
+        for (Display.Mode mode : display.getSupportedModes()) {
+            height = Math.max(height, mode.getPhysicalHeight());
+        }
+
+        return height > 0 ? height : UNKNOWN_MAX_HEIGHT;
     }
 
     private static boolean hasDecoder(String mime) {

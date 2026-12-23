@@ -88,7 +88,7 @@ class WakeInputTest {
         detector.gain = 4f
         val pcm = sine(CHUNK_SAMPLES)
         val frame = pcm.copyOf()
-        val recorder = PromptRecorder(timeoutS = 5)
+        val recorder = PromptRecorder(capS = 5)
         detector.feed(frame)
         recorder.processFrame(frame)
         assertTrue("the gain reaches the scorer, four times larger", scorer.seen.single()[5] == pcm[5] * 4f)

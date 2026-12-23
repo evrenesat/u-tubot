@@ -29,11 +29,29 @@ private class ScriptedServer : Dispatcher() {
         scripts.getOrPut(route) { ArrayDeque() }.addAll(responses)
     }
 
+    /** A route is its method and path; a frame route also keeps its query, so the TV frame and an ask's frame never share a queue. */
+    private fun routeOf(request: RecordedRequest): String {
+        val url = request.requestUrl!!
+        val query = if (url.encodedPath.endsWith("/frame")) url.encodedQuery?.let { "?$it" }.orEmpty() else ""
+        return "${request.method} ${url.encodedPath}$query"
+    }
+
+    /** The last scripted response of a route repeats, so a poll that comes later than the script expected still gets an answer. */
     override fun dispatch(request: RecordedRequest): MockResponse {
-        val route = "${request.method} ${request.requestUrl!!.encodedPath}"
-        synchronized(seen) { seen += route }
-        if (route == "GET /v1/me/screen") screenQueries += (request.requestUrl?.query.orEmpty())
-        return scripts[route]?.removeFirstOrNull() ?: MockResponse().setResponseCode(404).setBody("""{"error":"no route"}""")
+        val route = routeOf(request)
+        synchronized(seen) {
+            seen += route
+            if (route == "GET /v1/me/screen") screenQueries += request.requestUrl?.query.orEmpty()
+        }
+        val response = synchronized(scripts) {
+            val queue = scripts[route] ?: return NO_ROUTE
+            if (queue.size > 1) queue.removeFirst() else queue.firstOrNull()
+        }
+        return response ?: NO_ROUTE
+    }
+
+    private companion object {
+        val NO_ROUTE: MockResponse = MockResponse().setResponseCode(404).setBody("""{"error":"no route"}""")
     }
 }
 
@@ -61,6 +79,14 @@ class PhoneFlowTest {
         }
     }
 
+    private fun awaitQueried(what: String, done: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!synchronized(script.seen) { done() }) {
+            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(20)
+        }
+    }
+
     private fun png(vararg bytes: Byte) = MockResponse().setBody(Buffer().write(bytes))
 
     @Test
@@ -71,7 +97,8 @@ class PhoneFlowTest {
             "GET /v1/me/screen",
             MockResponse().setBody("""{"rev":1,"device":"tv","age_s":1,"state":{"title":"Film","screen":"player","position_s":62.5,"duration_s":5400,"paused":false}}"""),
         )
-        script.on("GET /v1/me/screen/frame", png(1, 2, 3), png(7))
+        script.on("GET /v1/me/screen/frame", png(1, 2, 3))
+        script.on("GET /v1/me/screen/frame?device=tv", png(7))
         script.on("POST /v1/me/screen/ask", MockResponse().setResponseCode(202).setBody("""{"id":"a1","status":"queued"}"""))
         script.on(
             "GET /v1/me/screen/asks",
@@ -99,6 +126,7 @@ class PhoneFlowTest {
             assertEquals("**Film**", done.answer)
             awaitUi(model, "the ask frame") { it.askFrames["a1"] != null }
             assertEquals(listOf<Byte>(7), model.ui.value.askFrames["a1"]!!.toList())
+            awaitQueried("a screen poll that sends the revision it has") { script.screenQueries.any { it.contains("have=") } }
             model.pause()
         } finally {
             scope.cancel()
@@ -107,7 +135,8 @@ class PhoneFlowTest {
         assertTrue(script.seen.contains("POST /v1/pair"))
         assertTrue(script.seen.contains("GET /v1/me/screen"))
         assertTrue(script.seen.contains("GET /v1/me/screen/frame"))
+        assertTrue(script.seen.contains("GET /v1/me/screen/frame?device=tv"))
         assertTrue(script.seen.contains("POST /v1/me/screen/ask"))
-        assertTrue(script.screenQueries.any { it.contains("have=") })
+        assertTrue(synchronized(script.seen) { script.screenQueries.any { it.contains("have=") } })
     }
 }

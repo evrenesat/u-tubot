@@ -3,15 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, recordingText, turnView, userHasTurn } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { HOLD_MAX_MS, VOICE_VIEWS, heldSpeechPlan, meterBars, micAction, playerFraction, recordingText, turnView, userHasTurn, wakeLabel, wakeStopText } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { createPlayback, hasPlaybackBridge, install } from "../../src/utubot/web/ui/js/phone/bridge.js";
 import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
 
 test("every view has its own label and the five turns read as the owner asked", () => {
   assert.equal(VOICE_VIEWS.idle.label, "Tap the mic to ask");
   assert.equal(VOICE_VIEWS.wake.label, "Say R2T4 or tap the mic");
-  assert.equal(VOICE_VIEWS.recording.label, "Listening… tap to send");
-  assert.equal(VOICE_VIEWS.transcribing.label, "Got it, transcribing…");
+  assert.equal(VOICE_VIEWS.recording.label, "Listening. Tap to send.");
+  assert.equal(VOICE_VIEWS.transcribing.label, "Understanding...");
   assert.equal(VOICE_VIEWS.thinking.label, "Thinking…");
   assert.equal(VOICE_VIEWS.speaking.label, "Speaking… tap to stop");
   assert.equal(new Set(Object.values(VOICE_VIEWS).map((v) => v.label)).size, Object.keys(VOICE_VIEWS).length);
@@ -33,6 +33,20 @@ test("the view follows the turn; only the wake word state looks like ambient lis
   assert.equal(turnView({ native: "error" }), "error");
 });
 
+test("no draft view: a native draft or an unknown state shows as idle, never as a send prompt", () => {
+  assert.equal(turnView({ native: "draft" }), "idle");
+  assert.equal(turnView({ native: "draft", playing: true }), "speaking");
+  assert.equal(VOICE_VIEWS.draft, undefined);
+  assert.equal(micAction("draft"), "start");
+  assert.equal(userHasTurn("draft"), false);
+});
+
+test("a wake capture that reaches the cap is recording until it is sent, then listens again", () => {
+  assert.equal(turnView({ native: "recording" }), "recording");
+  assert.equal(turnView({ native: "transcribing" }), "transcribing");
+  assert.equal(turnView({ native: "listening" }), "wake");
+});
+
 test("the mic sends while recording, interrupts while speaking and is dead while transcribing", () => {
   assert.equal(micAction("idle"), "start");
   assert.equal(micAction("wake"), "start");
@@ -50,14 +64,25 @@ test("nothing plays over the user: recording and transcribing hold speech, a lat
   assert.equal(heldSpeechPlan(HOLD_MAX_MS + 1), "text");
 });
 
-test("the timer and the meter text", () => {
-  assert.equal(recordingText(7.9), "7s");
-  assert.equal(recordingText(-1), "0s");
+test("the timer is mm:ss even past a minute, and the meter text is a count of bars", () => {
+  assert.equal(recordingText(0), "00:00");
+  assert.equal(recordingText(7.9), "00:07");
+  assert.equal(recordingText(-1), "00:00");
+  assert.equal(recordingText(65), "01:05");
+  assert.equal(recordingText(240), "04:00");
   assert.equal(meterBars(0), 0);
   assert.equal(meterBars(1), 5);
   assert.equal(meterBars(0.5), 3);
   assert.equal(meterBars(9), 5);
   assert.equal(meterBars("x"), 0);
+});
+
+test("the wake label and the wake-stop hint name the phrase", () => {
+  assert.equal(wakeLabel("hey jarvis"), "Say hey jarvis or tap the mic");
+  assert.equal(wakeLabel(""), VOICE_VIEWS.wake.label);
+  // Under the timer of a wake-started recording: the wake phrase ends it too, as well as a tap.
+  assert.equal(wakeStopText("hey jarvis"), "Say hey jarvis again or tap to send");
+  assert.equal(wakeStopText(""), "Say the wake phrase again or tap to send");
 });
 
 test("the page tells the shell once when its audio starts and when the last one stops", () => {
@@ -111,10 +136,10 @@ test("a shell without the playback calls never shows the wake view", () => {
 test("the voice controls change their live text only when the turn changes, not with the level", () => {
   const clicks = [];
   const c = createVoiceControls({ onMic: () => clicks.push("mic"), onCancel: () => clicks.push("cancel") });
-  const text = c.row.children[0].children[0];
+  const text = c.row.children[0].children[0].children[0].children[0];
   assert.equal(text.textContent, "Tap the mic to ask");
   c.update("recording", 3, 0.2);
-  assert.equal(text.textContent, "Listening… tap to send");
+  assert.equal(text.textContent, "Listening. Tap to send.");
   assert.ok(c.mic.className.includes("recording"));
   assert.ok(!c.row.children[1].hidden);
   let writes = 0;
@@ -155,4 +180,16 @@ test("level and stop calls from the shell reach the page", () => {
   api.setVoiceLevel(0.4, 3);
   api.stopPlayback();
   assert.deepEqual(seen, [["level", 0.4, 3], ["stop"]]);
+});
+
+test("the answer bar follows the real audio time and stops when the audio pauses or is not the active player", () => {
+  const audio = { currentTime: 30, duration: 120, paused: false, ended: false };
+  assert.equal(playerFraction(audio, true), 0.25);
+  audio.paused = true;
+  assert.equal(playerFraction(audio, true), 0.25, "a paused element keeps its place, the bar does not move on");
+  audio.currentTime = 200;
+  assert.equal(playerFraction(audio, true), 1, "clamped to the end");
+  assert.equal(playerFraction(audio, false), 0, "another answer's player shows nothing");
+  assert.equal(playerFraction({ currentTime: 5, duration: 0 }, true), 0, "no length, no bar");
+  assert.equal(playerFraction(null, true), 0);
 });

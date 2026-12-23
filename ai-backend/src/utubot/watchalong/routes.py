@@ -8,7 +8,9 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..config import UserConfig
+from ..intentgate import held_by_gate
 from ..screens import onset_ago_ms
+from .commands import session_command
 from .personas import PersonaInvalid, clean_roles
 from .service import WatchRefused
 
@@ -204,6 +206,10 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
         text = body.get("text")
         if not isinstance(text, str):
             raise HTTPException(400, "text must be a string")
+        if text.strip() and svc.watchalong.session_of(user.name) and not session_command(text):
+            held = await held_by_gate(svc, user.name, body, text, None)
+            if held is not None:
+                return JSONResponse(held, headers={"Cache-Control": "no-store"})
         try:
             return wa.ask(
                 user.name,

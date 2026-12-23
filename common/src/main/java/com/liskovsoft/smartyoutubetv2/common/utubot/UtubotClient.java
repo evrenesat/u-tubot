@@ -32,7 +32,9 @@ import java.nio.charset.StandardCharsets;
 import java.net.ConnectException;
 import java.net.Proxy;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -67,6 +69,7 @@ public class UtubotClient {
     private static final int LONG_POLL_SLACK_MS = 10_000;
     private static final int IMPORT_TIMEOUT_MS = 30_000;
     private static final int CLIENT_CAPTIONS_TIMEOUT_MS = 30_000;
+    private static final int PROGRESS_TIMEOUT_MS = 20_000;
     private static final int MAX_ERROR_CHARS = 120;
     private static final int CHUNK_BYTES = 4096;
     private static final long MAX_SETUP_BYTES = 64 * 1024;
@@ -315,6 +318,11 @@ public class UtubotClient {
      * language, then English, best release match first. The same client and cache as the film cuts.
      */
     public String filmSubtitles(UtubotFilmPlay film, int timeoutMs) throws IOException {
+        return filmSubtitles(film, timeoutMs, false);
+    }
+
+    /** {@code fresh}: the add-on is asked again instead of its cached list (the "Request subtitles" of the menu) */
+    public String filmSubtitles(UtubotFilmPlay film, int timeoutMs, boolean fresh) throws IOException {
         HttpUrl.Builder url = urlBuilder("/films/subtitles");
         addFilmSubtitleFacts(url, film);
 
@@ -322,7 +330,21 @@ public class UtubotClient {
             url.addQueryParameter("lang", film.subtitleLanguage());
         }
 
+        if (fresh) {
+            url.addQueryParameter("fresh", "true");
+        }
+
         return send(authorized(url), timeoutMs);
+    }
+
+    /** The remembered subtitle choice of the account ({@code GET /films/prefs/subtitles}), as the server's document */
+    public String filmSubtitlePrefs(int timeoutMs) throws IOException {
+        return send(authorized(urlBuilder("/films/prefs/subtitles")), timeoutMs);
+    }
+
+    /** Keeps the whole subtitle document on the server ({@code PUT /films/prefs/subtitles}) */
+    public void putFilmSubtitlePrefs(String document, int timeoutMs) throws IOException {
+        send(authorized(urlBuilder("/films/prefs/subtitles")).put(RequestBody.create(document, JSON)), timeoutMs);
     }
 
     /**
@@ -333,6 +355,169 @@ public class UtubotClient {
         addFilmSubtitleFacts(url, film);
 
         return send(authorized(url), timeoutMs);
+    }
+
+    /** The name of one episode from the server (the meta add-on or its cache); "" when neither has one */
+    public String filmEpisodeTitle(String imdb, int season, int episode, int timeoutMs) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/episode-title")
+                .addQueryParameter("imdb", imdb)
+                .addQueryParameter("season", String.valueOf(season))
+                .addQueryParameter("episode", String.valueOf(episode));
+        String body = send(authorized(url), timeoutMs);
+
+        try {
+            return new JSONObject(body).optString("name", "");
+        } catch (JSONException e) {
+            throw new IOException("The episode title answer is not readable");
+        }
+    }
+
+    /** Keeps a name this TV found for an episode on the server, so the next viewer gets it without a lookup */
+    public void rememberFilmEpisodeTitle(String imdb, int season, int episode, String name, int timeoutMs) throws IOException {
+        JSONObject body = new JSONObject();
+
+        try {
+            body.put("imdb", imdb).put("season", season).put("episode", episode).put("name", name);
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+
+        send(authorized(urlBuilder("/films/episode-title")).post(RequestBody.create(body.toString(), JSON)), timeoutMs);
+    }
+
+    /**
+     * Sends this TV's positions (`PUT /v1/films/progress`, 1 to 50 items); the server keeps the newest of each id. Each item carries the
+     * {@code base_updated_ms} it started from (0 for none). Returns the conflicts the server parked in the reply.
+     */
+    public List<UtubotProgressConflicts.Conflict> putProgress(List<UtubotFilmsProgress.Entry> items) throws IOException {
+        JSONArray list = new JSONArray();
+
+        try {
+            for (UtubotFilmsProgress.Entry item : items) {
+                JSONObject o = new JSONObject().put("id", item.id).put("title_id", item.titleId).put("type", item.type)
+                        .put("name", item.name).put("poster", item.poster == null ? "" : item.poster)
+                        .put("position_ms", item.positionMs).put("duration_ms", item.durationMs).put("updated_ms", item.updatedAt)
+                        .put("device", item.device).put("base_updated_ms", item.baseUpdatedAt);
+
+                if (item.season > 0) {
+                    o.put("season", item.season).put("episode", item.episode);
+                }
+
+                list.put(o);
+            }
+
+            String reply = send(authorized(urlBuilder("/films/progress")).put(json(new JSONObject().put("items", list))), PROGRESS_TIMEOUT_MS);
+
+            return parseConflicts(new JSONObject(reply).optJSONArray("conflicts"));
+        } catch (JSONException e) {
+            throw new IOException("Bad progress body: " + e.getMessage(), e);
+        }
+    }
+
+    /** The account's rule for conflicting progress, `ask`, `furthest` or `newest` (`GET /v1/films/prefs/progress`) */
+    public String progressConflictMode() throws IOException {
+        String body = send(authorized(urlBuilder("/films/prefs/progress")), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return new JSONObject(body).getString("progress_conflict");
+        } catch (JSONException e) {
+            throw new IOException("The progress rule answer is not readable");
+        }
+    }
+
+    /** Saves the account's rule for conflicting progress (`PUT /v1/films/prefs/progress`); returns the mode the server kept */
+    public String setProgressConflictMode(String mode) throws IOException {
+        JSONObject body;
+
+        try {
+            body = new JSONObject().put("progress_conflict", mode);
+        } catch (JSONException e) {
+            throw new IOException("Bad progress rule", e);
+        }
+
+        String reply = send(authorized(urlBuilder("/films/prefs/progress")).put(json(body)), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return new JSONObject(reply).getString("progress_conflict");
+        } catch (JSONException e) {
+            throw new IOException("The progress rule answer is not readable");
+        }
+    }
+
+    /** The conflicts the server holds unresolved for this user (`GET /v1/films/progress/conflicts`, at most 50) */
+    public List<UtubotProgressConflicts.Conflict> progressConflicts() throws IOException {
+        String body = send(authorized(urlBuilder("/films/progress/conflicts")), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return parseConflicts(new JSONObject(body).optJSONArray("items"));
+        } catch (JSONException e) {
+            throw new IOException("The progress conflicts answer is not readable");
+        }
+    }
+
+    /** Applies the viewer's choice (`POST /v1/films/progress/conflicts/{id}/resolve`); returns the row the server stored */
+    public UtubotFilmsProgress.Entry resolveProgressConflict(String id, String choice) throws IOException {
+        String reply = send(authorized(urlBuilder("/films/progress/conflicts").addPathSegment(id).addPathSegment("resolve"))
+                .post(json(conflictChoice(choice))), PROGRESS_TIMEOUT_MS);
+
+        try {
+            return progressItem(new JSONObject(reply).getJSONObject("item"));
+        } catch (JSONException e) {
+            throw new IOException("The resolve answer is not readable");
+        }
+    }
+
+    private static JSONObject conflictChoice(String choice) throws IOException {
+        try {
+            return new JSONObject().put("choice", choice);
+        } catch (JSONException e) {
+            throw new IOException("Bad conflict choice", e);
+        }
+    }
+
+    private static List<UtubotProgressConflicts.Conflict> parseConflicts(@Nullable JSONArray list) throws JSONException {
+        List<UtubotProgressConflicts.Conflict> conflicts = new ArrayList<>();
+
+        for (int i = 0; list != null && i < list.length(); i++) {
+            JSONObject o = list.getJSONObject(i);
+            conflicts.add(new UtubotProgressConflicts.Conflict(o.getString("id"), progressItem(o.getJSONObject("mine")),
+                    progressItem(o.getJSONObject("theirs")), o.optLong("created_ms", 0)));
+        }
+
+        return conflicts;
+    }
+
+    /** One progress item of the server's JSON (`mine`, `theirs`, a feed item) */
+    static UtubotFilmsProgress.Entry progressItem(JSONObject o) throws JSONException {
+        return new UtubotFilmsProgress.Entry(o.getString("id"), o.optString("type", "movie"), o.optString("title_id", o.getString("id")),
+                o.optString("name", ""), o.optString("poster", ""), o.optInt("season", 0), o.optInt("episode", 0),
+                o.optLong("position_ms", 0), o.optLong("duration_ms", 0), o.optLong("updated_ms", 0), o.optString("device", ""),
+                o.optBoolean("removed", false), o.optLong("seq", 0));
+    }
+
+    /** The change feed of the progress after {@code since} (`GET /v1/films/progress?since=`), removals included, one page */
+    public UtubotFilmProgressSync.Feed progress(long since) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/progress").addQueryParameter("since", String.valueOf(since));
+        String body = send(authorized(url), PROGRESS_TIMEOUT_MS);
+
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONArray list = root.optJSONArray("items");
+            List<UtubotFilmsProgress.Entry> items = new ArrayList<>();
+
+            for (int i = 0; list != null && i < list.length(); i++) {
+                items.add(progressItem(list.getJSONObject(i)));
+            }
+
+            return new UtubotFilmProgressSync.Feed(root.optLong("seq", Math.max(since, 0)), root.optBoolean("more", false), items);
+        } catch (JSONException e) {
+            throw new IOException("The progress answer is not readable");
+        }
+    }
+
+    /** Removes a title from Continue watching on every TV (`DELETE /v1/films/progress/{id}`); the server keeps it as a removal */
+    public void deleteProgress(String id) throws IOException {
+        send(authorized(urlBuilder("/films/progress").addPathSegment(id)).delete(), PROGRESS_TIMEOUT_MS);
     }
 
     private static void addFilmSubtitleFacts(HttpUrl.Builder url, UtubotFilmPlay film) {
@@ -842,29 +1027,9 @@ public class UtubotClient {
      * The release of a film: its IMDb source key, the stream's file name, size and length, and the subtitle language. Nothing about the
      * viewer; the stream address (it can carry a key) is never sent.
      */
-    private static void addFilmFacts(HttpUrl.Builder url, UtubotModels.FilmMeta film) {
-        url.addQueryParameter("source_kind", "film");
-        url.addQueryParameter("source_key", film.sourceKey);
-        url.addQueryParameter("release_key", film.releaseKey);
-
-        if (film.releaseDurationMs > 0) {
-            url.addQueryParameter("release_duration_ms", String.valueOf(film.releaseDurationMs));
-        }
-
-        if (film.fileName != null && !film.fileName.isEmpty()) {
-            url.addQueryParameter("file_name", film.fileName);
-        }
-
-        if (film.streamSize > 0) {
-            url.addQueryParameter("stream_size", String.valueOf(film.streamSize));
-        }
-
-        if (film.streamFps > 0) {
-            url.addQueryParameter("stream_fps", String.valueOf(film.streamFps));
-        }
-
-        if (film.subtitleLanguage != null && !film.subtitleLanguage.isEmpty()) {
-            url.addQueryParameter("sub_lang", film.subtitleLanguage);
+    static void addFilmFacts(HttpUrl.Builder url, UtubotModels.FilmMeta film) {
+        for (Map.Entry<String, Object> fact : film.facts().entrySet()) {
+            url.addQueryParameter(fact.getKey(), String.valueOf(fact.getValue()));
         }
 
         if (film.poster != null && !film.poster.isEmpty()) {

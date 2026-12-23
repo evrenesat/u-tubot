@@ -1,3 +1,819 @@
+## 2026-12-20 (a cut the server built by itself is generated, not applied, UTB-1251)
+
+- Owner (19 Dec): "By default, for movies, it applies trailer cut. It shouldn't be applied by default. It should be by default generated but not applied." Cause: `CutService._selection` answers what a video opens with — the viewer's choice for it, else the preset used last when it has a ready cut — and a ready cut built by a background request counted as that one. Once the Trailer had been picked once, `cut_last_presets` named it, so every film whose Trailer the server built by itself opened with the cut applied: no pick, and past the TV's "Apply ready cuts automatically" (`ai.auto_cuts`, default off) entirely.
+- Fix: `_selection` skips a ready cut whose request for this user, video and preset is `background` and `ready` (`_built_by_the_server`: the request row is the record of who asked; its mode is not read from the cut document). The answer then carries no `selection`, the TV offers the cut (its picker row and the ready-cut offer) and it plays only when the viewer picks it. A choice the viewer made is untouched, and a viewer asking for an automatic cut promotes it (`background=0`, and it becomes their choice), so that one still opens with the cut. `cuts.auto_trailer` (default on) still builds the Trailer; `ai.auto_cuts` stays the only switch that applies a ready cut on its own.
+- Tests: `tests/test_auto_cuts.py` `TestTheTrailerIsGeneratedButNotApplied` — a generated Trailer leaves `selection` null with its row ready (with the owner's state: the Trailer picked once on another title, so the preset used last is it), one the viewer asked for still opens with it, the preset used last does not apply to another release, a channel-rule cut is not applied on its own, a generated cut remembers no choice and no preset used last, and a generated cut whose request carries another mode is still no selection. Four of the six fail without the fix; the mode test fails on the reviewed `mode=?` predicate. The cuts, settings and device-settings suites: 298 passed. The whole suite on this machine: 3658 passed, 19 failed, every one in `tests/test_research_language.py` and `tests/test_research_tools.py`, which need the optional `research` extra (`lingua-language-detector`, `trafilatura`) this checkout's venv does not carry — nothing in the cuts path. Ruff check and format clean.
+- Review fixes (UTB-1264, PR 728): the acceptance test passed without the fix — in a fresh environment nothing had used the Trailer preset, so `_last_preset` was not it, `_selection` never reached the guarded branch and the assertion held anyway. It now carries the precondition and was checked red with the guard removed. `_built_by_the_server` matched the mode on the ready cut document against `cut_requests.mode`: a document's `mode` need not name the request's mode, and a build that missed would still be answered as a selection, so the predicate is gone and the request row decides. `docs/server.md` said "a cut request created or filled remembers its preset/request as the choice" next to the new sentence; it now says only a request the viewer made does, and a background request remembers neither. The review's open questions, checked: `Database.one` is a `fetchone()`, so it is `None` on no row and `row is not None` is the right guard; `cut_requests` carries both `mode` and `background`; a background request remembers neither the choice nor the preset used last (`test_a_generated_cut_remembers_nothing_for_the_viewer`); the UTB-1251 line of `CHANGELOG.md` sits under `## Unreleased`. Red without the fix, verified here: against the `cuts.py` of `main` four of the six fail, the acceptance test among them.
+## 2026-12-20 (UTB-1256 review round: `enabled: false` answers no items)
+
+- Final review of PR 734: `film_ratings.items()` answered the stored items even when the feature was off, so a server that had run once with the key and then lost it returned `{"enabled":false,"items":[{...}]}` — against the route docstring, `ai/CONTRACT.md` and the emulator mock, all of which say `items` is empty when `enabled` is false. The TV ignores `items` when `enabled` is false, so no visible bug, but the contract and the mock disagreed with the server.
+- Fix: `items()` returns `[]` when `not self.enabled()`. Pinned by `tests/test_film_ratings.py::TestCache::test_a_stored_score_is_not_answered_once_the_key_is_gone` and `TestRoute::test_the_key_removed_after_a_score_was_kept_answers_no_items`. `ruff check`/`ruff format --check` green.
+
+## 2026-12-20 (UTB-1256: the scores of a title, asked by IMDb id and kept on the server)
+
+- Owner ask: the IMDb and Rotten Tomatoes scores on every film and series. The backend fetches and caches; the clients only read.
+- `film_ratings.py`: one public ratings service by IMDb id (`[films.ratings] url`, OMDb by default), asked at `?apikey=<key>&i=<id>&plot=no` through the address guard. The key is the environment variable `[films.ratings] api_key_env` names: never in the tree, never logged, never in an answer, never sent to a client, and only to that host. `imdbRating` is the IMDb score; the `Ratings` entries whose source names a tomato are the Rotten Tomatoes ones (the critics' score, and an audience one when a source names one - the service names the critics' score today).
+- `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per title, additive. A score is kept `ttl_s` (a month); a title the service does not know, or a failed fetch, is asked again after `retry_s` (a day), so no row is fetched twice in a row. One call fetches at most `max_ids` (120) titles, `max_parallel` (6) at a time.
+- `GET /v1/films/ratings?ids=` (signed in) -> `{"enabled","items":[...]}`; `400` for an id that is not an IMDb id and for more ids than `max_ids`. Without the key: `{"enabled":false,"items":[]}` and no fetch at all.
+- Tests: `tests/test_film_ratings.py` (14: the parse and its ranges, the audience apart from the critics, a title with no score, the cache, a month-old score asked again, an unknown title asked once, a failure kept and retried after the wait, the key only to our host, no key no ask, the route's order and dedupe, both 400s, anonymous 401) and the conftest guard `no_films_ratings_network` (a test without its own transport gets a refusing one, like the episode lists).
+- Docs: `ai/CONTRACT.md` ("Scores of a title: IMDb and Rotten Tomatoes"), `docs/server.md`, `config.example.toml`.
+- Verified: `uv run pytest -q` 3668 passed (the 19 failures are this sandbox and the base: 18 in `tests/test_research_language.py`, `lingua` is not installed, and 1 in `tests/test_research_tools.py`, which fails at base `f2496eb90` too), `ruff check`, `ruff format --check`.
+- Lint fix after the push: the timeout guard of `items()` catches the builtin `TimeoutError`, not the `asyncio` alias (`ruff` UP041; the two are the same class since 3.11, so `test_a_slow_service_does_not_hold_the_call` still pins the call's bound).
+## 2026-12-20 (research: the PR 725 review fixes, UTB-1243)
+
+- Fable's final review of PR 725 (the UTB-1243 branch on pre-squash PR 723 commits): rebase first, then five scope items, the Turkish give-up regex misses and false positives, and three minors. All fixed here, backend only, offline fakes only.
+- Rebase: the branch's last two commits replayed onto `main` (the PR 723 squash), so the PR is the real change again; the task branch carries them.
+- Scope: `episode_name` now drops a spelled-out "Season N, Episode N" and the quotes from the resolver's subject ('Stargate SG-1, Season 5, Episode 10, "2001"' keeps "2001"), so the canonical plot query and the subject terms stay short and the evidence round stops firing always; `wider_queries` gives a YouTube video only the subject (no "film plot", "wiki", "episode guide"); the give-up round searches the film only when the question is about the screen (`about_screen`, no `is_film_screen` fallback); each extra round searches queries no earlier round searched (the wider list split in pieces) and stops when none are left; `with_screen_names` no longer tacks the current SxxExx onto a query that names another episode (an SxxExx code or the name of a related episode).
+- Turkish `GIVEUP_RE`: the review's seven give-ups are read ("Kaynaklarda bu konuda bilgi yok", "Kaynaklar bunu söylemiyor", "bundan bahsetmiyor", "bilgi bulamadım", "yeterli bilgi bulunmuyor", "hangi bölümü kastettiğinizi" — `kasted` was not a form, `kastetti` is —, "dizinin adını söyler misiniz" — the genitive of a vowel-final noun takes a buffer n, `dizinin`); bare `bilinmiyor/bilmiyorum/bilemiyorum` count only with a source or subject word within three words (a bare one is a fact of a good answer), `söylemiyor` the same, `netle[ştir]` is `netle(?:ş|ştir)` and the asked verbs reject their infinitive ("filmi söylemek gerekirse" is no give-up). `BELOW_SPOILER_RE` catches "spoiler içinde", "spoiler olarak aşağıda", "spoiler bölümünde" and the PR's own Turkish spoken default line.
+- Minors: the leak exemption's `known` is the viewer's words of the whole thread (`known_words`: this turn's `raw_question` plus the earlier turns' in the chain), not the current one alone; the repair lines are tested in every answer language and the German spoken line is informal ("deiner Stelle", like the others).
+- Tests: `tests/test_research_final_review.py` (the spelled-out subject keeps "2001"; the video's wider queries; the give-up in front of a film the question is not about is not searched again; the give-up rounds search new queries and stop; the review's Turkish give-ups read, the good Turkish answers do not; the current episode code stays off a related-episode query, in the function and end to end; the Turkish pointer forms; the repair lines in every language; a spoiler run said in an earlier turn is not a leak), `tests/test_research_resolve.py` (the give-up test names its screen question, the review's rule; the plot page of the test world answers the Host header, the urlguard pins the connection to the resolved IP, so `request.url.host` is the IP and the read of the page never answered). Full suite 3712 passed; `ruff check` and `ruff format --check` clean.
+- Contract: `ai/CONTRACT.md`, "Phone research: the review follow-ups of the spoiler repair".
+
+## 2026-12-19 (research: the two open follow-ups of the PR 723 final review, UTB-1243)
+
+- Cause (Fable's final review of PR 723, confirmed by running that branch's code): `GIVEUP_RE`, `BELOW_SPOILER_RE`, `SPOILER_SPOKEN_DEFAULT` and `SPOILER_WARNING_DEFAULT` were English only, so a Turkish give-up ("Kaynaklar ... bilgi vermiyor", "yeterli bilgi yok", "hangi film olduğunu bilemiyorum") was never searched again and was cached like a good answer (`_reuse`, `thread_about_screen`), a Turkish pointer at a spoiler the answer does not carry ("spoiler'ın arkasında") was not a consistency problem, and a repair could put an English line in a Turkish answer. And `validate_answer` exempted the spoiler runs the *resolver's rewritten* question held: the rewrite names the subject and the topic, so a real leak passed (`spoiler_leaks(answer, None, rewrite) == []` on the SG-1 "2001" spoiler while the viewer asked "will the message stop them repeating").
+- Fix: `GIVEUP_RE` and `BELOW_SPOILER_RE` carry Turkish forms next to the English ones (the way `DEICTIC_RE`, `VAGUE_RE` and `MULTI_CUE_RE` already do); the other answer languages keep the English shapes until a card names them. The two repair lines come from `SPOILER_WARNING_DEFAULTS` / `SPOILER_SPOKEN_DEFAULTS` (one per answer language, English as the fallback, the shape of `CHATTER_ANSWERS`) and `validate_answer`, `redact_spoiler_leaks`, `fallback_answer` and `_kept_spoilers` take the answer language. `validate_answer` takes `known`, the viewer's own words, for the exemption and falls back to `question`; `_pipeline` passes `research_tasks.raw_question`.
+- Not changed, the review accepted them: `_kept_spoilers` keeps a well-formed spoiler block without the full block validation; a general question misses the cache per position bucket.
+- Tests: `tests/test_research_final_review.py` (a Turkish give-up and a Turkish pointer; the repair lines in the answer language and the English fallback; the exemption on the viewer's words and not on the rewrite; a Turkish give-up searched again and not cached; a leak the rewrite would hide is repaired end to end). Full suite 3695 passed; `ruff check` and `ruff format --check` clean. Offline fakes only: no live model or search run (the owner rule).
+- Contract: `ai/CONTRACT.md`, "Phone research: the review follow-ups of the spoiler repair".
+
+## 2026-12-19 (UTB-1246: a user who never chose has no subtitle language of their own)
+
+- Cause (owner, 19 Dec): the TV opens a film with subtitles on in the language of the remembered choice, and `DEFAULT_CHOICE` pinned a new user to `"en"`, so the viewer's subtitle language of the TV's settings never applied until they picked a track by hand.
+- Now: `DEFAULT_CHOICE` is `{"on": true, "lang": "", "last": null}`. An empty `lang` is "no language of its own": the TV turns subtitles on in its own subtitle language (English when that is empty). `_choice` already keeps an empty `lang`, so no validation change; an older TV resolves `""` to English as before, and a document the TV PUTs keeps the empty language instead of being filled in.
+- Tests: `tests/test_film_subtitle_prefs.py` (7): the new user reads the empty language, an empty `lang` survives a PUT and a GET, an unreadable stored document still reads as the default. `ruff check`/`ruff format --check` clean.
+
+## 2026-12-19 (research: final-review fixes, UTB-1238)
+
+- Fable's final review of PR 723 found the plot machinery firing outside films. Fixed: canonical plot queries, the evidence round and the subject-first order run only for a film or an episode on screen (`is_film_screen`), never for a YouTube video; the planner always keeps at least one query slot; a question that is not about the screen drops the resolver's subject.
+- A give-up is read from the spoken line only (`is_giveup`): "historians cannot determine..." in a good answer's text no longer triggers a wider round. The give-up and evidence rounds merge their sources into the first round's (`merge_found`) and do not run when there is nothing wider to search.
+- The resolver is skipped for watch-along remarks (background) and for a quick question the word gate already puts on the screen with no thread; in quick mode it runs under `quick_budget_s`. Watch-along drops `ASKS_FUTURE_NOTE` and the "Next episode" context line. Unusable resolver JSON puts the question on the screen only for a film, not a video.
+- `redact_spoiler_leaks` re-checks after the sentence cut and drops whatever public part still shows a spoiler run (a run across a sentence boundary).
+- Tests: `tests/test_research_final_review.py` (video gets no plot queries and keeps the planner query, no evidence round for a video, the film keeps a planner query, give-up from spoken only, a general question written once, quick fast path skips the resolver, watch-along has no resolver/future note/next episode, a cross-sentence leak). Full suite 3690 passed; ruff clean. Live owner query re-run (single and thread): both answer from the "2001" wiki page with the ending in a spoiler block.
+
+## 2026-12-19 (research: a spoiler leak is repaired, not thrown away, UTB-1238)
+
+- Cause (live run of the owner's Stargate SG-1 "2001" question with real models and search, after UTB-1239/1240/1241): the writer produced a correct answer with the ending in a spoiler block, but its public text repeated a 5-word run of the spoiler ("the note from the future"). Both writes were rejected for the leak and `fallback_answer` dropped every spoiler block, so the answer said "the outcome is in the spoiler below" and had none.
+- Fix: `validate_answer(..., repair_leaks=...)` — the first leak still goes back to the model; on the last attempt `redact_spoiler_leaks` drops the leaking sentences (text, spoken, cards, document) and keeps the spoiler block. Spoiler runs the question already holds are not secrets (`_secret_phrases(answer, known=question)`). `fallback_answer` keeps well-formed spoiler blocks hidden (`_kept_spoilers`).
+- Tests: `tests/test_research_spoiler_repair.py` (built from the live reply); two tests in `tests/test_research_spoiler.py` now assert the spoiler stays only inside its block instead of nowhere. Full suite 3682 passed; ruff clean.
+- Live check (`/root/code/temp/utb1238-live/live.py`, single question and the two-turn thread): both answer the question about the episode, cite stargate.fandom.com/wiki/2001_(episode), keep the ending in a spoiler block.
+
+## 2026-12-19 (UTB-1241: short plain queries and plot pages first, answers never hedge when a plot page was read, UTB-1238 addendum)
+
+- Cause (live evidence, third report on UTB-1238): the resolver now names the episode, but retrieval fails. The generated queries are long, quoted and stuffed ("Stargate SG-1 Season 5 Episode 10 \"2001\" ... S05E10 warning message outcome") and SearXNG returns junk (Facebook, podcasts, Babylon 5); the plain "Stargate SG-1 2001 episode plot" returns the plot page. The answer then hedges ("sources don't cover the plot"); the follow-up says "the answer is below, behind a spoiler" and has no spoiler block.
+- Fix 1 — query style: `PLAN_SYSTEM` asks for short plain keyword queries (3 to 7 words, no quotes, no question words or abstract phrasing, an `S05E10` code only when it stands alone). `plot_queries` builds the canonical plot query from the screen's own fields (series + episode name from the resolver's subject or the screen title, never the planner): `<series> <episode name> episode plot`, a film `<title> <year> film plot`, and one per related episode. `_plan_and_search` always merges them into the planner's queries (capped at `max(count, len(canonical))`), so a bad planner cannot lose them; `wider_queries` (round 2 and the give-up set) carries them too and keeps the resolver's subject as the first fallback.
+- Fix 2 — source quality: `[research] preferred_source_hosts` (fandom, wikipedia, imdb, gateworld, tvtropes, reddit) and `low_quality_source_hosts` (facebook, instagram, tiktok, twitter, x, pinterest, telegram, podcasts, spotify) are host-suffix lists, settings not code. `_read` ranks `found.sources` with them (stable, each group keeping its search rank) before reading the top `read_pages`, so the plot pages are read and seen first and the social pages only fill in while no better result exists.
+- Fix 3 — evidence judge: in accurate mode, after the first read, when no read page's text carries both the series and the episode name (`subject_terms`/`any_mentions_subject`), one more round runs `wider_queries` and reads again before writing; `subject_first` then gives the writer the pages that name the episode first.
+- Fix 4 — answer consistency: `consistency_problems` flags an answer whose text points at a spoiler block it does not carry (`BELOW_SPOILER_RE`) or a spoken give-up while a read page names the episode; `_write` rewrites once with the problem named (`CONSISTENCY_NOTE`) and keeps the second answer.
+- Config and schema: `preferred_source_hosts`, `low_quality_source_hosts` in `config.py`, `config.example.toml` and `ai/settings/server_schema.json` (both live lists). No wire change, no new column.
+- Tests: `tests/test_research_queries.py` — the canonical plot query is built from the fields and searched and the plot page read and cited while the junk social page is not; the evidence round fires when no read page names the episode and the plot page is then cited; `plot_queries`/`series_name`/`episode_name`/`wider_queries`/`rank_sources`/`subject_first`/`consistency_problems` as units; an answer that points at a missing spoiler and a hedge a read page contradicts are each rewritten once. The full suite stays green (`uv run --extra research --extra asr pytest -q`, 3678 passed) and `ruff check`/`ruff format --check` pass.
+- Self-review (checkpoint): the canonical query is gated on the resolver's `subject` (a general question on no screen, or a deictic question with the resolver down, gets none); the evidence judge and `subject_first` are gated the same way, so a bridge question on a video screen is not forced into an episode round. `wider_queries` keeps the resolver's subject (with its `S05E10`) as the first fallback because `test_wider_queries_name_the_series_episode_wiki_guide_and_related` pins it; the short plain style lives in `PLAN_SYSTEM` and the canonical queries. `_plan` keeps its nine-argument signature (the quick-budget test monkeypatches it), so the merge is in `_plan_and_search`. The consistency rewrite shares the write repair budget (one rewrite in all); a schema-broken first reply therefore forgoes the consistency rewrite. Assumption: the acceptance live run (cases A and B) is the coordinator's — the SG-1 "2001" plot page is reached by the canonical query and cited without a hedge, which the offline fakes mirror; the live harness at `/root/code/temp/utb1238-live/` is outside this sandbox.
+- `ai/CONTRACT.md` (the UTB-1241 addendum) and `docs/server.md` ("Phone research") record the query style, the two host lists, the evidence round and the consistency rewrite.
+
+## 2026-12-19 (UTB-1240: follow-ups carry the earlier question and the screen, UTB-1238 addendum)
+
+- Cause (owner, second report on UTB-1238): "When it can talk about the episode, it acted like it didn't know about my question, and when it is talking about my question, it doesn't." UTB-1239 added `_resolve` and passed `earlier` (the thread) to it, but nothing made a follow-up carry the earlier question: each turn still decided on its own words. A follow-up that only adds context ("I mean this episode, it continues the 2010 episode") searched for the episode and lost the question; a follow-up whose parent gave up re-asked nothing; `PLAN_SYSTEM` still said "Build each query from the question's own words".
+- Fix 1 — the resolver merges the thread: `RESOLVE_SYSTEM` now says that when the context has "Earlier in this conversation" the question follows those turns and the thread is one question — a follow-up that only adds context or corrects the subject is the earlier unanswered question restated with that context, a follow-up after a give-up answer is that earlier question asked again, and the repaired question is the whole thread in one self-contained question naming the title and the episode, never the follow-up alone.
+- Fix 2 — `about_screen` is inherited from the thread (`thread_about_screen`): true when a screen state exists and a turn of the chain described the scene (`research_tasks.scene`, written only on an about-screen turn) or its stored answer is the give-up one (`stored_giveup`, the `giveup` mark UTB-1239 added); the chain is walked as `conversation` walks it, bounded by `followup_depth`. The inheritance holds even when the resolver is down, so a follow-up keeps the screen without a model call.
+- Fix 3 — the resolver runs for follow-ups: the gate in `_pipeline` is `state or earlier` instead of `state`, so a follow-up with no screen state (an old report, no TV) still merges the thread; the regex fast path no longer skips it. `_resolve` skips the `Screen:` part when there is no screen, and the "Resolved the question" step compares the screen before and after (it used to compare the resolver's own `about_screen` with the regex).
+- Fix 4 — the planner builds from the resolved question: `PLAN_SYSTEM` says so in place of "from the question's own words"; the writer already got the resolved question (`_write`, `_scene` and `validate_answer` are called with it), the raw words stay in `research_tasks.raw_question`.
+- Tests: `tests/test_research_resolve.py` — the two-turn thread (turn 1 the garbled question with the search finding nothing, a give-up answer; turn 2 "I mean this episode, it continues the 2010 episode" with `parent_id`): the resolver input holds turn 1's question and the screen lines, the planner and the writer question line is the resolved question, every query names Stargate SG-1 and the answer cites the plot page and is not a give-up; a follow-up with no deictic word inherits the screen of its thread, whether the parent gave up or described the scene, and a follow-up whose parent had no screen of its own inherits it from the turn before that (the chain walk, not only the parent); a follow-up with no screen still merges the thread; the prompt rules; `stored_giveup`. `World.chat` takes a callable `resolve_reply` so the test's resolver can echo what it was given. Without this change the three inheritance tests, the no-screen follow-up, the prompt rules and `stored_giveup` fail; the thread test guards the merge the prompt asks of the model, which a fake resolver cannot show.
+- No wire change, no new setting: the task view, the steps and the cache key are as UTB-1239 left them. `ai/CONTRACT.md` (the resolve addendum) and `docs/server.md` record the merge, the inherited screen and the planner rule.
+
+## 2026-12-19 (UTB-1239: resolve the on-screen subject before searching, UTB-1238)
+
+- Cause (Fable review of UTB-1238): a dictated question with no deictic word ("...the message eventually will be enough from the future...") failed the `refers_to_screen`/`is_visual` regex, so the screen was dropped everywhere (no scene brief, planner context "", no title/S05E10 in the queries, no screen lines for the writer); the prompts told the model to give up ("say so when they do not tell", "answer from the context only and say so"); accurate mode was one pass; UTB-1115's `cache_key` dropped the screen; `_context` had no episode name or neighbours.
+- Fix 1 — resolve step: `_resolve` (RESOLVE_SYSTEM, `[research] resolve_model`/`resolve_max_tokens`, empty = `[llm.summary]`) runs whenever a screen state exists, on the question, the screen lines (with the subtitles and the episode fields), the earlier conversation and the raw spoken words. It returns `{about_screen, confidence, question, subject, related, asks_future}`; the repaired question is used for planning and writing (the raw one stays in `research_tasks.raw_question`), the subject goes to the planner, `asks_future` adds one line to the writer context. The regex stays only as a fast path to `about_screen=true`; unusable JSON takes the question to the screen when a film or video is on it (`resolve_fallback`); a model failure keeps the old regex gate. A step ("Resolved the question: ...") is logged only when the resolver changed something.
+- Fix 2 — planner: PLAN_SYSTEM with a subject makes every query name it (title, season, episode, episode name), one for the plot or ending, one for related episodes; `with_screen_names` still applies whenever the resolver says `about_screen`.
+- Fix 3 (minimal) — accurate rounds: after writing, a give-up answer (`is_giveup`: the sources do not tell, or the viewer is asked to name the film/episode) triggers one more round of wider queries (series + episode name, wiki, episode guide, related episodes), a read and a write, up to `[research] accurate_rounds` (2) in all.
+- Fix 4 — writer: WRITE_SYSTEM never asks the viewer to name the film or episode when the context names one and gives the most likely answer with its uncertainty when the evidence is thin; the accurate no-source prompt no longer says "answer from the context only and say so" (quick keeps it).
+- Fix 5 — cache: a give-up answer is marked `GIVEUP_KEY` and never served from the cache (like `FALLBACK_KEY`); `cache_key` holds the screen whenever a screen exists (UTB-1115's screen-less keying for on-screen questions is gone; a general question with no screen is unchanged).
+- Fix 6 — context: `_context` adds `Season:`, `Episode:`, and the episode name with the previous and next episode names from the kept list (`film_episodes`, via the film source key) when known.
+- Config and schema: `resolve_model`, `resolve_max_tokens`, `accurate_rounds` in `config.example.toml` and `ai/settings/server_schema.json`; the ten `tool_*`/`transcribe_*` fields UTB-1088 added get their schema entries too, so `test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` passes (it failed on main).
+- Tests: `tests/test_research_resolve.py` — the review's regression (SG-1 S05E10 "2001" paused at 848 s: accurate, planner has the film lines, every query names Stargate SG-1, one mentions 2010/sequel, writer has the screen lines, the answer cites the plot page and keeps the future in the spoiler block), the resolver bad-JSON fallback, the second round when the first found nothing, the give-up answer searched again and never cached, the episode fields, and no resolver call without a screen. The `World` fake answers the resolver with what the old regex gate answered, so the existing tests keep their behaviour; `test_research_general.py`'s cache test now pins the new keying.
+- Known, not from this change: the `test_research_language.py` failures here need the optional `lingua` extra (not installed in this worktree) and `test_research_tools.py::test_a_link_found_in_a_read_page_becomes_openable` fails on main too.
+- No wire change: the task view keeps its shape; the resolve step is a `context` step and only appears when the resolver changed something.
+
+## 2026-12-08 (UTB-1115: G0a general questions with no TV)
+
+- Cause: research assumed a TV. The writer prompt said "what is on their TV", the cache key always took the screen position (a general question missed the cache every 30 s of playback), and `submit` took the TV's last state with no age limit (yesterday's film became the subject of "who is he").
+- Now: `_fresh_screen` gives no screen for no report, a report older than `[research] screen_max_age_s` (600 s, live) or screen `away`. The writer prompt is a research assistant whose screen context is optional. `cache_key` keys the screen only for a question that points at it. A general question joins the `other` session and a vague follow-up with no screen links to the last one, without a position check.
+- Step text: "No screen is in use; answering from the question alone".
+- Tests: `tests/test_research_general.py` (empty, away and 10-minute-old state; same key at two positions; on-screen question unchanged; no "on their TV" in the prompt; session and follow-up with no screen). Three older tests moved to on-screen or non-vague wording where they pinned the old keying: the position-bucket test asks an on-screen question now, and the fallback-cache and TTS-cache tests ask a question with a subject of its own, because a short question with no subject is now a follow-up (no cache by design).
+- Self-review fix: a state with no known `screen` kind is no screen too (`SCREENS` check), tested with a state that has no screen key and with a 10-minute-old state on the onset path.
+- Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` already fails on main (the `tool_*` and `transcribe_*` fields have no schema entry).
+- Live proof on svc is not run here (no svc access from this worktree).
+
+## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
+
+- Restart baseline is taken after `apply()` from the effective config, so a restart key already stored does not stay flagged after a restart.
+- `change()` builds the candidate config, writes the transaction, then swaps `cfg.research`; a failing write leaves config and overlay unchanged.
+- A stored row that no longer fits is skipped back to the file value and named in `document()` (`from: config`, `note`); boot continues. When two stored rows conflict, the later key in sort order is the one skipped.
+- `min_len` is enforced for string and model settings.
+- Schema covers the seven `[research]` fields UTB-1082 added (`frames_max_count`, `quick_budget_s`, `followup_window_min`, `followup_position_s`, `scene_model`, `scene_max_tokens`, `scene_max_chars`), all live.
+- Test through a real service: a live `frame_keep_days` change reaches `ResearchService.prune_frames()`.
+- Module docstring now says `[research]` only; the admin surface is not the per-user settings search.
+
+## 2026-12-07 (UTB-1082: quick mode and scene brief review fixes)
+
+- Quick mode: scene, plan and search run as one lane and vision in parallel, each under the quick budget; a test now fails if they run one after another.
+- Vague auto-link skips watch-along and background questions on both sides, and needs the playback position within `followup_position_s` (120) of the last question.
+- Phone: the answer-mode store reads `localStorage` through a guard, so blocked storage cannot break the module.
+- Not done: a phone Settings entry for the default answer mode; it is only the page toggle for now (follow-up).
+
+## 2026-12-07 (UTB-1073: research scene brief and vague follow-ups)
+
+- Scene brief step (`research.py`, `_scene`): from the screen title and episode, the captions near the position and the picture description, one model call writes a short brief (who is on screen, who is meant, what happens). It goes to the planner and the writer; a failure only drops it.
+- Queries about the screen carry the title and episode (`with_screen_names`, `screen_names`): `Blade Runner 2099 Shea Whigham S01E03`. The writer is told a recognised person gets his role in the title on screen.
+- Vague follow-ups: a question with no subject of its own (pronoun, why, at most 3 words) on the same title within `followup_window_min` (10) minutes links to the last question automatically (`_followed_task`). An explicit question never links. Follow-ups do not use the cache of the same words.
+- Config: `followup_window_min`, `scene_model`, `scene_max_tokens`, `scene_max_chars`; column `research_tasks.scene` (additive).
+- Tests: `tests/test_research_scene.py` (actor in title, failed brief, vague link, window and title limits, explicit question); existing research tests updated for the new step and for the cache test's question.
+- Assumption: a scene brief is made only for questions about the screen (deictic or visual), so chatter and plain questions cost no extra call.
+## 2026-12-07 (UTB-1088: agent tools C1 and C3 final-review fixes, films first-class, tool registry)
+
+- `research_tools.py` holds one `TOOLS` registry (name, description, JSON schema) for the agent loop (C4): `captions`, `search_web`, `read_page`, `screen`, `transcribe` and `frames`. `ToolSession` is one research question: its `TaskReach` and its own `TranscribeBudget`, so the question's transcription total is never shared with another question. Unknown tools and malformed arguments are refusals, never raises.
+- Films: `captions` refuses a non-YouTube id as before; a film is read by `film_captions` from `film.subtitles_near` (the TV's subtitle lines near the pause, each running to the next line or `tool_film_cue_s`). Nothing from a film is stored (the lines change with every pause).
+- `captions` counts lines from the filtered list. The condensed cache key uses the picked segments' bounds (`span`, three decimals), so ranges under a second apart get their own rows.
+- Condensed rows gain `unit` (`tokens` for a whole video, `chars` for a span; the column defaults to `tokens`, so old rows keep their meaning). Every reader filters on it. `artifacts.py` lists and purges span rows as `<video_id>@<span>`, matched by prefix length (no LIKE wildcards).
+- `transcribe(...)` takes `budget` as a required keyword. The source is validated (playlist, video id, playing screen) before any budget is taken; a refused slice gives its seconds back. A film cut is always mono 16 kHz (`channels=1`, the 6-channel downmix is ffmpeg's `pan`). A window the byte cap cut short keeps what arrived: `clamped` is `short` and `end_s` is lowered. The track probe timeout is `[research] transcribe_probe_timeout_s`. Type guards: a bad `film`, `position_s`, `duration_s` or `video_id` is a fixed refusal, never an exception.
+- Pages: `reach.learn_page` makes a link found in a read page openable (tested).
+- `screen()` stays synchronous: it reads one row from the store and does no I/O.
+- Tests: `tests/test_research_tools.py` (films, span cache, purge, registry, session), `tests/test_research_transcribe_tool.py` (six-channel film is mono 16 kHz, three calls stop at the total, refund, truncation, ASR timeout, end of title, no audio and unreadable tracks, bad types).
+- Config: `tool_film_cue_s`, `transcribe_probe_timeout_s`; `config.example.toml` updated.
+
+## 2026-12-07 (UTB-1081: server settings route for [research], admin only, audited)
+
+- Survey (library first): the UTB-680 registry (`ai/MCP_CONFIG_PLAN.md`) is a plan on its own branch, not in `main`; nothing to reuse as code. Reused its model only: an admin overlay over `config.toml`, an audit row per change, restart flags. No new dependency.
+- New `ai/settings/server_schema.json` (68 keys, one per `[research]` field except `tts_key_file` and `browser_token_env`), with defaults checked against `ResearchConfig` by a test. Kept out of `ai/settings/schema.json` so the user and TV schema (Java and web) does not change.
+- New `src/utubot/server_settings.py`: the loader and validator, the overlay (`server_settings` table), the audit (`server_settings_audit`, token id only), `apply()` at start before services are built, and `change()`: all changes validated as one configuration, then one transaction; `null` removes the overlay.
+- Routes in `app.py`: `GET`/`PUT /v1/admin/server-settings`, `GET /v1/admin/server-settings/history`; all `admin_user` (non-admin `403`).
+- Restart keys: `workers` and `image_cache_mb` are read at construction; `browser_mcp_url` and `browser_gateway_url` are not read by the running server (only the CLI reader), so they are marked restart. Every other key is read per use and applies at once.
+- Packaging: `pyproject.toml` ships the server schema in the wheel.
+- Tests: `tests/test_server_settings.py` (39): schema completeness, defaults match code, type checks, precedence over the file, restart flag, batch validity, audit, admin refusal.
+- Full suite: 18 failures in `tests/test_research_language.py`, the same on the clean base (not caused by this change; not fixed here).
+
+## 2026-12-06 (UTB-1046: research browser reader on the official MCP SDK, fail closed, safety merged)
+
+- `web_reader.py` now uses the official MCP Python SDK (`mcp` 2.3, `streamable_http_client` + `ClientSession`) instead of the hand-written HTTP client. Thin wrapper kept: the global lock, the two-tool allowlist, `RESEARCH_MCP_TOKEN`, timeouts and outcomes. One session per read, ended when the read finishes.
+- Fail closed: a snapshot with no `Page URL:` line is `failed`, never the requested URL. An `isError` tool result is `failed`.
+- The snapshot cap (`[research] browser_snapshot_max_bytes`, 256 KiB) is enforced while the body is read, not after.
+- Safety merged from UTB-1032 into `read_page` (`web_reader.py`): owner-only gate (`users.toml` `research_browser`), URL pre-check and final-URL check (`unsafe`), foreign-host snapshot discarded and retried once, cross-domain result is `login_required`.
+- Registrable domain from `publicsuffix2` (bundled public suffix list, no network) instead of `TWO_LABEL_SUFFIXES`.
+- Dependencies added with uv: `mcp>=2.3`, `publicsuffix2`.
+- Tests: `tests/test_web_reader.py` (protocol against a fake server through the SDK transport) and `tests/test_web_reader_safety.py` (`read_page`).
+- UTB-1032 (PR 587) is merged into this branch and closed as superseded.
+- Live proof on svc (`utubot reader-check`) is still pending the I0 infrastructure gate.
+
+## 2026-12-06 (UTB-1030 checkpoint B1: the research browser reader, MCP over HTTP client)
+
+- New `src/utubot/web_reader.py` (`WebReader`): Playwright MCP over Streamable HTTP. `initialize`, `notifications/initialized`, `Mcp-Session-Id` on later calls, JSON or SSE answers, one re-initialize when the session is gone, bearer token from the env var named in `[research] browser_token_env`. Only `browser_navigate(url)` and `browser_snapshot()` are sent.
+- One process-wide asyncio lock (`_browser_lock`): a caller waits `reader_wait_s` (20) then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. Returns `(final_url, snapshot_text)`.
+- Config: `[research] browser_mcp_url` (empty, no default host), `browser_token_env`, `reader_wait_s`, `reader_timeout_s`; in `config.example.toml`.
+- CLI `utubot reader-check <url>`: prints final URL, outcome and the first 300 characters.
+- Not here by design: login detection, URL safety, owner gate (B2, B3); the pipeline is unchanged.
+- Tests: `tests/test_web_reader.py` (14) against a fake MCP HTTP server: JSON and SSE, session header, token header, only the two tools, lost session re-initialized once, lost twice is `failed`, refused token, lock wait gives `busy`, one read at a time, read timeout releases the lock, unreachable server, config needs URL and token, `reader-check` output.
+- Contract: "Phone research: research browser reader" addendum (outbound only, phone wire unchanged).
+- Live proof on svc (`utubot reader-check`) is pending the I0 infrastructure gate (firewall and token on svc); not run here.
+## 2026-12-06 (UTB-1055: GET /v1/films/continue, checkpoint 3 of the watch-progress design)
+
+- `film_continue_routes.py`: the signed-in route runs `derive_continue` over the user's `film_progress` rows, `film_states` watched rows and the stored episode lists, at the server clock. Answer `{"seq","generated_ms","more","items","hidden"}`; the newest 100 cards, `more` true when cut.
+- `seq` is the top progress seq; the strong ETag hashes the answer without `generated_ms`, so `If-None-Match` answers `304` when nothing changed.
+- A series with a missing or stale list starts a background fetch (`FilmEpisodes.kick`, at most `episodes_kick_max` per call); the answer never waits for it.
+- Dismissals are not read yet (the per-user dismissal store comes with the TV checkpoint); `dismissed` is driven by title-level removal rows only.
+- Tests: `tests/test_film_continue_routes.py` (shape, auth, seq and ETag, per-user isolation, missing list starts one fetch and answers `finished_unknown`, stored list answers `next`, removed title hidden with its reason, 100 cards and `more`).
+- Contract: `ai/CONTRACT.md`, "Continue watching on the server"; `docs/server.md`, "Continue watching".
+## 2026-12-06 (UTB-1047: review fixes on the page outcome, no false login walls)
+
+- `page_outcome.py`: the login rules (password, login button on a form, login phrase) apply to a page under 150 words in total (`small`), not to prose under 80 words. A header button "Log in" or "Sign in" on a list, a table or a short brief no longer makes the page login_required.
+- `FORM_ROLES` drops `searchbox`: a search box alone is not a login form.
+- A login button sets `login_button` only; the phrase flag is for headings, paragraphs and text. `LOGIN_PHRASE` has word boundaries on the Latin phrases ("catalog in" is not "log in").
+- `researchmode/fetch.py`: a final login path is refused only when the requested URL was not a login path too, as `classify` does. Test: a requested `/account/signin` that stays there is read.
+- Fixtures (synthetic): short news brief with a header "Log in" and a searchbox, front page of 40 listitems with a header "Sign in", stats table with a header "Log in"; the short help page about signing in stays login_required.
+- Tests: `tests/test_page_outcome.py` (+9), `tests/test_research_fetch.py` (+2, run with `--extra research`).
+
+## 2026-12-06 (UTB-1021: review fixes on the spoilers, short spoilers and the fallback)
+
+- `spoiler_leaks`: a spoiler shorter than 5 words counts whole (1 to 2 words) or by its 3-word runs (3 to 4 words), so "Snape kills Dumbledore." repeated in spoken or a text block is caught. Longer spoilers keep the 5-word runs.
+- `fallback_answer`: drops every text block that shows a spoiler phrase, and takes the spoken line only when it is safe; with nothing safe left it returns the plain note.
+- Tests: `tests/test_research_spoiler.py` (short-spoiler cases, two leaky replies end to end and in `fallback_answer`). Research tests 169 passed; full backend 3231 passed; node 166 passed; ruff check and format clean.
+
+## 2026-12-06 (UTB-1014: answers keep spoilers past the viewer's position in a hidden block)
+
+- Prompt: `SPOILER_RULE` (next to the screen rule) says the position is the present for a film or series; later events are spoilers and go only in `{"type":"spoiler","warning","markdown"}`. An ambiguous subject ("that device") is named in one line.
+- Validation: the spoiler block is accepted and kept whole. `spoiler_leaks` rejects a reply whose 5-word run of a spoiler shows in the spoken line, a text, the document, a card, a quote or the warning (one repair call). The spoken answer, the article and the fallback text never read spoiler blocks.
+- Phone: a blurred "Spoiler: tap to show" box with its warning, tap to show and tap to hide. An answer with a spoiler opens with a toast that leaves after 4 s (`SPOILER_TOAST_MS`), via `toast.js`.
+- Tests: `tests/test_research_spoiler.py` (10), `tests/js/spoiler.test.mjs` (4). Full backend run: 3201 passed; node suite 166 passed; ruff check and format clean.
+- Screenshots (412x915, synthetic fixture, before = HEAD, after = this branch) were taken outside the repo and are not committed.
+- Extension: n/a, it renders no research answers yet (`ai/CONTRACT.md` "Spoilers").
+## 2026-12-06 (UTB-1029 checkpoint A2: gateway client with tools and tool_calls)
+
+- `llm.py`: `complete()` and `chat_result()` take optional `tools` and `tool_choice`; the body gets them only when `tools` is set. `_parse()` keeps `message.tool_calls` as `ToolCall(id, name, arguments, raw_arguments, error)` (`parse_tool_call`): malformed or non-object arguments stay raw with `error` set, never dropped. `chat_result()` returns a content-less reply that has tool calls instead of raising "no answer"; a reply with neither text nor calls still raises.
+- Tests: `tests/test_llm_tools.py` (14): request body with and without tools, single and parallel calls, malformed and non-object arguments, empty arguments, unusable entries, the unchanged text path, a malformed `tool_calls` value.
+- Contract: "Gateway tool calls" addendum in `ai/CONTRACT.md`. No client change.
+## 2026-12-06 (UTB-1028 checkpoint A1: tool-calling probe per gateway alias)
+
+- New `scripts/probe_tools.py` (opt-in, not in CI): for each alias (`--alias`, else every `[llm.<task>]` model and fallback) sends three single-tool requests (`get_time`) and one two-call request. Prints a Markdown table: tool_calls yes/partial/no, arguments valid JSON, parallel calls, p50 latency of the three calls, and the HTTP or transport error class (never a URL or key). Providers and key env vars come from the config; the key is never printed.
+- Tests: `tests/test_probe_tools.py` (13) on an `httpx.MockTransport`: good alias, plain-text alias, malformed and non-object arguments, partial use, HTTP and transport errors, key sent from env and not printed, alias collection, table shape, no-alias exit.
+- Real run against the gateway (6 Dec, key from the owner's local key file, host from a temporary config outside the tree):
+
+| alias | tool_calls | args valid JSON | parallel | p50 s | error |
+|---|---|---|---|---|---|
+| utubot | no | no | error | - | http 403 |
+| utubot-haiku | yes (3/3) | yes (3/3) | yes (2) | 0.54 | - |
+| utubot-watchdog | yes (3/3) | yes (3/3) | yes (2) | 0.52 | - |
+| fast | no | no | error | - | http 403 |
+| worker | no | no | error | - | http 403 |
+| light | no | no | error | - | http 403 |
+
+  Read: the key used for the probe reaches `utubot-haiku` and `utubot-watchdog`, both with native tool calls and parallel calls. `utubot` and the local-style aliases answer 403 to this key, so they could not be probed; the agent alias decision needs a key that is allowed `utubot` (open point for the owner).
+- No wire change: `ai/CONTRACT.md` untouched (the script is not served).
+## 2026-12-06 (UTB-1020: review fixes on the picture strip, subtitles to vision)
+
+- The vision transcript window has no fallback: a pause in a silent gap gets no transcript section (`_transcript_near` returns nothing when a windowed call finds no line; the writer's whole-transcript fallback is unchanged).
+- The YouTube frames of a research question are exact (`_video(exact=True)`, `@exact<bucket>` keys), so the four strip offsets at 63 s are four frames; watch-along keeps the rounded step.
+- `film.subtitles_near` reaches the vision prompt, filtered to the vision window (-20..+5 s) and labelled with times relative to the pause; the writer's context keeps the same filter. The YouTube transcript in the vision prompt is labelled the same way.
+- Tests: `tests/test_research_vision_strip.py` (silent gap, relative subtitles, window filter, relative transcript labels), `tests/test_screens.py` (four exact video offsets, watch-along keeps the step).
+- Contract: "Phone research: the picture strip and the subtitles" updated.
+## 2026-12-06 (UTB-964: research mode checkpoint 2 — search, fetch, extraction and caches, no model)
+
+- Checkpoint 2 of `ai/RESEARCH_MODE_PLAN.md` (issue #566, epic #161): the new package
+  `src/utubot/researchmode/` lands `search.py` (SearXNG JSON, canonical URLs, ranking, per-host cap,
+  deny and allow lists, pacing, the search cache), `fetch.py` (`urlguard.guarded_get`, the streamed
+  size cut, content types, `robots.txt` once per host honoured and cached, refused-page detection,
+  per-host pacing, the page and fail caches), `extract.py` (`trafilatura`, whitespace-folded text,
+  title and date; "not installed" without the extra), `store.py` (the three caches), `urls.py` and
+  `body.py`, and `probe.py` behind the owner command `utubot research-probe "<query>"` (hosts, sizes,
+  times and cache state, never page text; it refuses under tests and CI like `youtube-record`).
+- Naming (assumption, for the reviewer): the plan's `utubot/research/` package and `[research]`
+  section are taken by the landed phone research (`research.py`, `ResearchConfig`), so this
+  checkpoint uses `researchmode` for the package, the `[researchmode]` section and `ResearchModeConfig`
+  (the `watchalong` precedent). The tables, the extra `research` and the command name keep the plan's.
+  Checkpoint 1 (#170, not on main) and checkpoint 3 adapt to these names when they land.
+- The plan's precondition (checkpoint 1 merged, its migration bringing the cache tables) did not hold:
+  #170 is stale wip. The three cache tables of 2.6 (`research_searches`, `research_pages`,
+  `research_robots`) are therefore added here, additive (`CREATE TABLE IF NOT EXISTS`); checkpoint 1's
+  migration is a no-op over them when it lands. `urlguard.guarded_get` now carries the real final URL
+  in `resp.extensions["final_url"]` (the response URL is the pinned IP one) for the login-redirect
+  check and the page cache.
+- Config: `[researchmode]` (off by default; `search.url` has no default — a personal address never
+  enters the tree), the deny list defaults to YouTube's hosts, and every tunable is in
+  `config.example.toml`. `trafilatura` (Apache-2.0) is pinned in the new optional extra `research`
+  (`THIRD_PARTY.md`).
+- Tests: `tests/test_research_search.py` and `tests/test_research_fetch.py` (every case of 2.12 for
+  the two files, offline: one MockTransport world in `tests/researchmode_world.py`, a fake resolver
+  and `FakeClock`), and a second autouse guard in `tests/conftest.py` next to `block_youtube`: a
+  research-mode service built without its own fakes gets refusing ones, and any request or DNS lookup
+  fails the test. No model calls; the package is unused until checkpoint 3 (rollback: the switch off,
+  or reverting the PR). Owner step, still to do on the owner's server: one `research-probe` recorded
+  here (searches answered, pages read, refused and skipped, seconds, the second run fully cached).
+- Fix round 1: the backend CI failed because it synced only `--extra watched`, so `trafilatura` was
+  missing and the 12 fetch tests that read and extract pages failed. `utubot-ci.yml` now syncs
+  `--extra watched --extra research` (CI carries ffmpeg, Pillow and trafilatura, as before for the
+  first two), and those 12 tests carry a `NEEDS_RESEARCH_EXTRA` skip so a plain local sync without the
+  optional extra skips them instead of failing — the same arrangement as the ffmpeg and Pillow tests.
+  The guard, size-cut, content-type, robots-fetch, login and probe-off tests run with or without it.
+- Fix round 2 (review r1): the deny and allow lists are now checked on the final URL too
+  (`fetch.list_skip`, called on the URL asked for and on `resp.extensions["final_url"]` before the
+  body is read), so a host that answers `302` to `youtube.com` or outside a restrictive `allow_hosts`
+  is skipped and nothing of its page is extracted or stored. `[researchmode] enabled` is read by both
+  entry points (`SearchService.search`, `PageFetcher.fetch` answer a `disabled` outcome), so the
+  switch holds whatever calls them and checkpoint 3 cannot forget it. Docs: `[researchmode]` and
+  `utubot research-probe` are in `docs/server.md` (config reference, CLI) and the CLI block of
+  `ai-backend/README.md`, with the `uv sync --extra research` step pages need. Nits: the SearXNG
+  `url` joins `settings_version` (another engine invalidates the stored answers), the filtered count
+  is stored with the cached hits so a cached run reports it, the per-host pacing table forgets idle
+  hosts past `PACING_HOSTS_MAX` instead of growing for the life of the process, and the probe asks
+  `SearchService.configured`. Tests: 8 more (the two redirect-list cases and `list_skip`, both
+  switches, the cached count, the engine URL, the pacing table); `uv run pytest -q` → 3185 passed,
+  `ruff check` and `ruff format --check` clean.
+
+## 2026-12-06 (UTB-1031 checkpoint B2: page outcome classifier, research browser reads)
+
+- New `page_outcome.py`: `classify(requested_url, final_url, status, text)` returns `Outcome(kind, reason, confidence)`, kind `ok|login_required|blocked|failed`. Pure: input is the Playwright accessibility snapshot text (YAML-like tree), no HTML, no network, no site list.
+- Rules, in order: redirect to a login path or login host (not when the request was already one); status 403/429 blocked; captcha / unusual traffic / access denied phrases on a page under 150 words; password field or login button in a form on a page with under 80 words of prose; login phrases in several languages on such a page; status 401 login; other 4xx/5xx failed; under 15 words failed; else ok.
+- A login link in the header of a normal article stays ok (the prose-length guard).
+- Fixtures `tests/fixtures/page_outcome/`: synthetic social login wall, photo login wall, news article with a header "Sign in" link, captcha page, empty page. Hosts are example placeholders.
+- Tests: `tests/test_page_outcome.py` (22): the fixtures, redirects, statuses, multilingual phrases, long-article false-positive guards.
+- No wire change (internal module; B4 wires it into the reader). `ai/CONTRACT.md` unchanged.
+- Full suite: 3233 passed. Ruff check and format clean.
+
+## 2026-12-06 (UTB-1005: watch progress checkpoint 1, the server episode list cache)
+
+- Tables `film_episodes(title_id,season,episode,name,released_ms)` and `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`, added in `db.py` by `CREATE TABLE IF NOT EXISTS` (no migration of rows, nothing rewritten; rollback needs no database step).
+- New `film_episodes.py` (`FilmEpisodes`): reads the series from `[films] meta_url` with the guarded client, stores the list in one transaction, keeps the old list on any failure and records `error` and `fetched_ms`. Specials are left out, as the TV does.
+- Refresh: on each series progress write (`PUT /v1/films/progress`, background, due only) and daily in `FilmsLibrary.run` for every series with a live row or a watched episode. Route `GET /v1/films/episodes/{title_id}` fetches a missing list once.
+- Config: `[films] episodes_max_age_s` (86400), `episodes_retry_s` (3600) and `episodes_kick_max` (5: background fetches one progress write may start; the rest wait for the daily pass), in `config.example.toml`.
+- Tests: `tests/test_film_episodes.py` (18): list from a fake meta answer, failed fetch keeps the old list, empty or non-JSON answer keeps it, refresh after a day and not before, failed list asked again after the wait, daily pass scope, background fetch on a series write and none on a movie write, route fetches once, route needs a user and checks the id, migration of an old database keeps its rows. `conftest.py` refuses real meta requests in every test (autouse, like the research guard).
+- Red run: without `film_episodes.py` the test module fails to import (collection error, all 17 red).
+- Review fixes: the daily pass of `FilmsLibrary.run` catches an episode-pass failure and logs it, so the Stremio refresh runs on the next pass (`tests/test_stremio_library.py`, 1); one progress write starts at most `episodes_kick_max` fetches (test with 50 series, 1 more in `test_film_episodes.py`).
+- Full suite: 3182 passed. Ruff check and format clean.
+
+## 2026-12-06 (UTB-1012: the research picture is a strip around the pause, and film subtitles)
+
+- The picture of a question is a strip: the paused moment and `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`) around the position, fetched concurrently through the existing frame cache. A failed offset is left out; the moment must arrive, as before.
+- The vision model gets the frames as several labelled images in time order, or one contact sheet when `vision_multi_image = false` (`vision_strip.py`, Pillow, no wider than `[screens] frame_width`).
+- The YouTube transcript in the vision prompt is `vision_transcript_before_s` (20) and `vision_transcript_after_s` (5); the writer's context keeps `transcript_window_s`.
+- A film's `film.subtitles_near` (`{t_s, text}`, the TV reports it in a separate task) goes into the context as `Subtitles near the position:`. `validate_state` keeps the well-formed lines and drops the others.
+- Assumption: the offsets reuse the existing frame cache keys (YouTube buckets of `frame_position_step_s`, film exact buckets), so two offsets in one bucket cost one grab; identical JPEGs are sent once.
+- Tests: `tests/test_research_vision_strip.py` (22); `tests/test_research_frames.py` now expects four exact grabs for a film question.
+- Contract: "Phone research: the picture strip and the subtitles" and "Screen state, frame and asks" (`film.subtitles_near`).
+
+## 2026-12-06 (UTB-1007 checkpoint 5: removal identity and time, clock correction)
+
+- A removal keeps the type, name and device of the stored row (before: `movie`, empty name and device, so no one could tell who removed what). A title with no stored row takes the optional `kind`, `name` and `device` of the DELETE.
+- `DELETE /v1/films/progress/{id}` takes optional `at_ms` (the TV clock at the removal, corrected by `sent_ms`): the removal is dated then, never after server time, and progress stored after it is kept. Without `at_ms` the old rule holds.
+- `PUT /v1/films/progress` takes optional `sent_ms`: an item's `updated_ms` is shifted by server time minus `sent_ms` when they differ by more than 5 s (`film_progress.clock_shift`). A slow TV clock is no longer ignored; without `sent_ms` nothing changes.
+- Tests: `tests/test_film_progress_removal_clock.py` (29). The red run on the code before the change: 23 failed, 6 passed (the 6 pin behaviour that must not change).
+- Design rows 8, 9 and 17 of `watch-progress-stable-design.md`. Contract: "Watch progress: removal identity and clock correction". TV not changed in this checkpoint.
+## 2026-12-06 (UTB-1003 checkpoint 2: derive_continue, the pure rule of Continue watching)
+
+- New `src/utubot/film_continue.py`: `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` returns `(items, hidden)` for rules R1-R8 of the design (`watch-progress-stable-design.md` section C). Pure: no clock, database or route. Route is checkpoint 3.
+- Table test `tests/test_film_continue_table.py` (40 cases, one per shape of section B) on synthetic fixtures `tests/fixtures/film_continue/rows.json` and `episodes.json`: invented ids and names, a fixed `now_ms`. The real export stays out of git. Before the module existed the test failed at collection, so every case was red.
+- Decision: a series next card uses the first aired, unwatched and unfinished episode after the anchor; `watched_states` and finished rows both skip. Assumption for the reviewer: a dismissal and a title removal are both `hidden` with reason `dismissed`.
+- Tests: ai-backend `uv run pytest -q` 3163 passed; `node --test tests/js/*.mjs` 161 passed; ruff check and format clean.
+
+## 2026-12-06 (UTB-959: the voice retention job is wired; checkpoint 11 of the voice plan, issue #188)
+
+- `VoiceService.prune` existed but was never called on a schedule. Added `prune_all` (every user whose
+  `voice_commands` holds rows, each by that user's own `retention_days`; 0 drops everything) and `prune_loop`
+  (the shape of `screens.prune_loop` and `research.prune_frames_loop`), started in `app.py`'s lifespan next
+  to the other two prunes and cancelled on shutdown. The interval is `[voice] prune_interval_s` (a day by
+  default, `config.example.toml` updated).
+- Tests in `tests/test_voice_api.py`: expired rows go by each user's own days (the 30-day default, a chosen 7, and a
+  0 user keeps nothing); a user who keeps nothing holds no row beyond the request that filed it, and a stray row does
+  not survive the job's walk; the loop runs `prune_all` and sleeps the configured interval.
+- Docs: the CONTRACT.md voice addendum now states what is stored, where it is processed, the three off switches and
+  which checkpoint owns the platform recogniser (9, #185) and the "Record for evaluation" switch (4, #182). The
+  recorded checks of plan section 2.13 line by line are in `realtime/DEVLOG.md`; the deployed-server pass waits for
+  the deployment (evrenesat/evreniops#250).
+
+## 2026-12-06 (UTB-943: PR 551 review round 6, fixed in place: a pulled row holds Stremio's position)
+
+- Fix (blocking review 6 of 551, finding 1): the `pulled` set counted a row whose `seq` changed and whose device is `Stremio`, even when it held the server's position after a furthest server win. A failed put then recorded the server's 20 min as synced while Stremio held 12 min, so Stremio's later 13 min overwrote 20. `_pull_progress` now also requires `position_ms == clean.position_ms`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestRewindAfterAServerWinInAFailedPut` (the reviewer's sequence: 20 min after a pull, a TV post of 10 min re-stamped by the server, a failed put of Stremio's rewind, then 13 min is kept out) fails without the position condition; `TestIgnoredStremioRowInAFailedPut` (a row the write left untouched, same device and position) fails without the `seq` condition.
+
+## 2026-12-05 (UTB-937: PR 551 review round 4, fixed in place: pulled set and rollback by playable id)
+
+- Fix (blocking review 4 of 551, finding 1): the rollback covered every episode of a pulled series, so a failed put could mark an unsent TV episode (40 min) as synced; Stremio's later 12 min move then overwrote it in `ask` and `furthest`. `reconcile` now keys the pulled set and the rollback by playable id (film or episode), not by title.
+- Fix (finding 2): a furthest conflict that Stremio wins is stamped with the current time, so the check "stored `updated_ms` equals Stremio's" missed it and the base kept the old copy. A row now counts as pulled when its `seq` changed and it holds Stremio's position (`_pull_progress`). Without it, the failed put pushed 20 min back over a rewind to 12 min.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledPlayableAfterAFailedPut` (episode 1 at 40 min, episode 2 pulled, failed put, Stremio moves episode 1 to 12 min: ask parks it and keeps 40, furthest keeps 40) and `TestFurthestWonPullInAFailedPut` (furthest stores 20, failed put of the same film, a rewind to 12 min is kept and nothing pushes 20). The three tests fail on the code before this fix.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-924: a failed put rolls back only its own titles; a pulled title gets the fetched base)
+
+- Fix (blocking review 3 of 551): a failed put restored the whole saved base, so a title only pulled (Stremio at 20 min, the server row pulled to match) went back to 5 min. The next Stremio move then parked a false conflict in `ask` and undid a rewind in `furthest`. `StremioStateSync.sync` now passes `restore` only the titles the failed put carried; a title the pull also stored gets Stremio's fetched copy and the pulled server row as its base.
+- `reconcile(..., undo=...)` replaces `wrote`: it records the rows it wrote, the titles pushed and the rollback base of the pulled titles.
+- `_save_base` docstring corrected (a resolve is part of the base because it is read after the fetch, and `save` overwrites the rows). `save` and `restore` docstrings updated.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestPulledTitleAfterAFailedPut` (a Stremio move after a failed put is no false conflict in `ask` and no undone rewind in `furthest`; a pulled title in the failed put gets the fetched base), `TestResolveDuringFailedPut` (a resolve during a failing put is kept). Probes: restoring every title fails 2 tests; dropping the rollback fails 2; dropping `if not ours` fails the resolve test.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-853 review 2: a successful put after a resolve during fetch keeps the Stremio base)
+
+- Fix (blocking review 2 of 551): a resolve made during the Stremio library fetch left the base at Stremio's old copy after a successful put, so the next `ask` sync parked a false conflict and `furthest` undid a TV rewind. `save` no longer skips a row stamped after `now_ms`; `sync` reads the base after the fetch; a library fetch error returns without `restore`.
+- Tests in `tests/test_stremio_progress_conflicts.py`: `TestResolveDuringFetch` (ask: a 25 min move is pushed; furthest: a 5 min rewind is kept) and `TestFailedFetch` (no put, no base write). Probes: removing each of the three changes fails its test.
+- Not verified against a live Stremio account.
+
+## 2026-12-05 (UTB-853: a freshly parked Stremio conflict is never pushed; replaces 549)
+
+- Fix (blocking review of 549): `reconcile` adds the ids parked by this sync's pull (`_pull_progress` returns them) to `parked` before the push targets and the base are computed. A parked id is never pushed and keeps its old base. An episode parked for a series blocks the other episodes of that title from being pushed over it.
+- `StremioBase.restore(user, saved, written_ms)` keeps a base row another write changed after the sync started (its `seen_ms` is neither the saved one nor the sync's start); a resolve now stamps `seen_ms`.
+- Tests: `TestParkedNeverPushed` and `TestRestore` in `tests/test_stremio_progress_conflicts.py` (the 40 min / 20 min sequence, the series case, a resolve during a failed sync). The parked tests fail on the 549 code.
+- Not verified against a live Stremio account.
+## 2026-12-05 (UTB-933: round 6 on PR 557, in place: the server side of the kept unsent row)
+
+- No server change in this round: the TV re-dates its kept unsent row to `reply.updated_ms + 1`, which the server's `updated_ms` rule accepts as newer than the resolved row.
+- `film_progress.py` (already in the PR) keeps the watched-first `furthest` ranking; its tests pass.
+
+## 2026-12-05 (UTB-926: progress conflict retry must not overwrite unsent progress, round 5 on PR 557, in place)
+
+- Round order: the batch's writes and removals go out before the due automatic resolves are retried (`UtubotFilmProgressSync.round`). The retry compares the row as it was sent (snapshot taken when the batch is built), so a save made during the batch is kept.
+- `takeResolved` keeps an unsent local row (queued, and a removal or further than the reply by `furthest`) and only sets the base; an older reply never replaces it, whatever the dialog answer.
+- Tests (TV, `UtubotFilmProgressSyncTest`, 62 pass): a write and a watched mark between a failed resolve and its retry; a save during the batch send; the unsent row with Furthest, This TV and Other. Six of them fail on the previous code. The 30 s clock-ahead test is renamed (it said seventeen seconds).
+- Server: `film_progress.py` is changed in the PR (`furthest` watched-first ranking), not only the TV; the tests of progress and conflicts pass (132).
+
+## 2026-12-05 (UTB-905: progress conflicts round 3 on PR 557, in place; TV clock ahead)
+
+- Both TV resolve paths (automatic `dropPassedConflicts` and the dialog's `UtubotProgressConflictDialog.resolve`) set the base from the reply and take the reply row through `UtubotFilmsProgress.takeResolved`, unless the row changed after the request (snapshot compare). No TV-clock comparison: a TV clock ahead of the server no longer keeps the old row or reopens the conflict.
+- The automatic resolve's network failure is retried at the start of the next round.
+- Tests: the three clock-ahead scenarios, a round after the resolve parks nothing, the dialog's real `resolve`, a local change in flight, dialog triggers.
+- Server unchanged in this round.
+
+## 2026-12-05 (UTB-885: progress conflicts review fixes on PR 557, in place)
+
+- `furthest` (`ProgressPrefs.resolve`) picks a watched side over any position (`_furthest_key`), and the incoming side of `_furthest` the same way: a finished mark (1 of 1) is not lost to a parked position.
+- Test: `test_furthest_keeps_a_watched_mark_over_a_larger_parked_position` in `test_film_progress_resolve.py`.
+## 2026-12-05 (UTB-923: PR 554 review round 2, fixed in place)
+
+- Flaky cap test (`test_a_cap_at_a_realistic_share_of_the_read_reports_budget`): the proxy's byte count for the same window varies run to run. It now expects `budget` only when `sent` reached the cap; otherwise a full window with no reason. Strict truncation checks stay at 30 and 50 %. 90 runs of the cap test: 0 failures (before: about 14 of 90).
+- Stereo late-audio test (`test_late_starting_stereo_audio_is_aligned_to_the_window_start_at_zero`, 0.5 s late stream, window at 0): fails with `aresample` removed from the stereo chain.
+- `extract_window` deletes `target` before ffmpeg runs; a spent cap with an old WAV at the target now raises `budget` with 0 s (test fails without the unlink).
+- `FilmSeekProxy._forward` records the spent cap before writing the chunk that uses it; a client drop on that chunk still records `budget` (test with a fake writer fails without the reorder).
+- Test counts: `tests/test_subsync_audio.py` 28 (was 25 in the review), screens tests with it 84 passed, three runs in a row. Full suite 3042 passed; `node --test tests/js/*.mjs` 161 passed.
+- Not verified: live streams (owner only).
+
+## 2026-12-05 (UTB-857: checkpoint 3 review fixes: cap reason, empty and short windows, beep test, late audio)
+
+- A client disconnect (ffmpeg dropping a seek) is no origin failure: writes to the client that fail are swallowed, so a successful uncapped cut no longer ends with `origin_refused_host`; a spent cap reports `budget`, and only then.
+- `extract_window` counts the WAV frames (the 78-byte empty WAV passed the old `<= 44` check). A window under 90 % of its planned length raises `AudioWindowTruncated` (`budget` or `short`, with the seconds that arrived); an empty window is truncated with 0 s. The `proxy=` argument tells a spent cap from a failed read.
+- `aresample=first_pts=0` on the 5.1 and stereo chains: a film whose audio starts 0.5 s late gives its beeps at film time (checked: 2.5 s became 3.0 s on a 0.5 s late stream before the fix).
+- Beep test: one onset per beep (gap > 0.5 s), every planned window of a 240 s film (4 windows, 5.1 and stereo), and a negative test: a window cut 200 ms late fails the 50 ms tolerance. Byte cap tests at 30/50/70/90 % of the real read of the synthetic MKV.
+- Temporary directory: this module neither creates nor removes one; the test that wrote into a scratch directory is replaced by one that checks the WAV is written into the target directory.
+- Measured on this run (synthetic 60 s 5.1 film, one 20 s window at 50 %): caps at 30/50/70 % stopped at 2.6/6.4/12.3 s of audio (`budget`); 90 % of the read arrived as a success (315227 of 320000 frames).
+
+## 2026-12-05 (UTB-857: subtitle auto-sync checkpoint 3: window plan, audio windows, byte cap)
+
+- New `subsync_audio.py`: `plan_windows(duration_s, size_bytes, budget_bytes)` (4 windows at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour, 90 s windows shrunk by the 2 GiB budget to 40..90 s) and `extract_window(url, window, channels=, target=)` (ffmpeg through the loopback proxy, `-ss` before `-i`, centre channel `pan=mono|c0=FC` for 6+ channels, plain downmix otherwise, 16 kHz mono WAV). Errors are classified (`AudioWindowError`, `from None`).
+- `FilmSeekProxy(max_bytes=None)`: opt-in byte cap. A spent cap stops the read and sets `reason` to `budget`; default none, so frame grabs are unchanged.
+- Tests: `tests/test_subsync_audio.py` (14). Synthetic MKVs from ffmpeg lavfi: 5.1 with the beep on the centre channel only, stereo, and 5.1 with a 0.5 s container audio offset; beeps found within 50 ms in each extracted window; plan table for 30 min, 2 h and 60 GB; cap and `read_range` cap; no address in an error or in `utubot` log records.
+- Not measured: bytes and seconds on a live stream (M0, owner only).
+- Not verified: `tests/test_shelf.py::test_another_users_pipeline_is_not_visible` failed once in the full run and passes alone and on main; not investigated further.
+## 2026-12-05 (UTB-928: in-place fix of PR 564 after review round 2)
+
+- Text: `config.example.toml` says `github_token_env` is GitHub only and that `UTUBOT_FORGE_TOKEN` is Forgejo's token, which GitHub never reads. The `Forge.request` docstring now states that asset requests pass `asset_headers(url)`, which carries only the Forgejo token and only to the forge's own host and port.
+- `asset_headers` compares scheme, host and port, so `http://forge.example.com:443` no longer gets the Forgejo token (test `test_forgejo_asset_token_needs_the_same_scheme`).
+- The rate-limit cleared notice names the forge in use (`Forgejo rate limit cleared`); the GitHub wording is unchanged (test `test_forgejo_rate_limit_cleared_message_names_forgejo`).
+- `ci-state` pages through GitHub check runs (`per_page=100`, up to 50 pages). A run past the first 30 that failed is seen (tests `test_github_ci_state_reads_every_check_run_page`, `test_github_ci_state_failure_on_run_31_is_seen`). Hitting the page cap reports pending.
+- Tests: `tests/test_forge.py`, `tests/test_appsync.py`, `tests/test_status_version.py`, `tests/test_setup_app.py`: 104 passed.
+- Not verified against live GitHub or Forgejo (fake transports only).
+
+## 2026-12-05 (UTB-883: forge switch for the release sync and the CI-state check, behind a flag)
+
+- New `src/utubot/forge.py`: `Forge` for GitHub (default) and Forgejo, chosen by `[app] forge` (`github`|`forgejo`), env `UTUBOT_FORGE` wins, unknown value refused with `unknown forge`. Methods: `latest_release`, `download_asset` and `fetch_asset`, `commit_ci_state` (combined status; GitHub also check runs; Forgejo `error` = failure).
+- `[app] forgejo_url` (no default). GitHub reads only `[app] github_token_env` (`Bearer`); Forgejo reads only `UTUBOT_FORGE_TOKEN` (`token` header). The Forgejo token goes to the Forgejo API and to asset downloads on the same host and port, never to another host. `Forge.token` has `repr=False`, the token is stripped, and transport errors raise `from None`.
+- `appsync.sync_release(forge=...)` is the forge-aware sync; `sync_github` is a thin alias forcing GitHub. `utubot app sync-release [--forge]` is the new subcommand; `sync-github` stays as an alias (the CD script calls it).
+- GitHub behaviour unchanged: the existing 52 appsync and status tests pass unmodified.
+- Review fixes (PR 564, in place): GitHub never reads `UTUBOT_FORGE_TOKEN`; a Forgejo token never goes to a foreign host (asset downloads keep it only on the forge's host and port). Every APK URL is checked while the release info is built, so a dry run, a not-newer release and a real run all refuse a foreign host before anything is written. The three GitHub messages are back word for word (asserted in tests). `app ci-state --sha <sha> [--forge]` prints `success|pending|failure`, exits `0|2|1` (unreachable `75`). The sync state keeps the GitHub entry at the top of `sync-state.json` and each other forge under `sources` (`forge:repo`), so a backoff of one forge never blocks another. Token errors are cut with `from None`; the token is stripped.
+- Tests: `tests/test_forge.py` (fake transports): switch and default, unknown forge, Forgejo publish and latest pick, hash mismatch, asset URL check, CI mapping for both forges, token never in logs or errors, GitHub never carries the Forgejo token (sync-github, sync-release, `/v1/updates`), Forgejo asset token by host and port, `repr` hidden, ci-state, backoff per forge; `tests/test_appsync.py`: foreign APK host in dry run, not-newer and real run, the three GitHub messages.
+- Deploy switch documented in `deploy/README.md` ("Forge switch"); the CD script on CT 401 is outside the repo and is changed later by the coordinator.
+- Not verified against a live Forgejo or GitHub server (tests use fake transports only).
+
+## 2026-12-05 (UTB-889: shelf tests no longer race the caption worker)
+
+- Flaky CI `test_limit_caps_the_videos_across_the_groups` (`assert [] == [VID1]`): the test env starts the real caption worker, which polls every 50 ms (`job_poll_s = 0.05` in tests). It claimed the test's `queued` row and ran it to `ready` before the request read the shelf, so the row moved groups.
+- Reproduced in isolation: a queued row set by the test is `ready` after 0.3 s and the shelf shows it under `ready`.
+- Fix: `tests/test_shelf.py` stops the caption worker in an autouse `idle_jobs` fixture (the same pattern as `tests/test_audio_fallback.py`). No production code changed, no sleeps or widened tolerances.
+- Regression test `test_queued_rows_stay_queued_while_the_shelf_is_read`: waits 0.2 s and checks the row stays queued. Without the fixture the shelf test file fails 3 of 3 runs; with it, it passes.
+- Not verified: the "Event loop is closed" lines in CI come from other tests' subprocess transports; they are only warnings here and were not changed.
+## 2026-12-05 (UTB-890: review fixes on PR 494, in place)
+
+- Blocker: a piece of a long video with no speech (music, silence) raised `ASR returned no words` and stopped every retry at that piece.
+  The piece loop now passes `silence_ok`: the empty piece is stored with `speechless` = 1 (additive column on `transcript_parts`) and the job
+  goes on. An engine error still fails the piece (`optional_asr` stays False).
+- A subject change cancels the resolver task and clears its retry gate; `_resolve` stores nothing for a subject that is no longer current.
+- Watch-along film research (`no_future`) on a film takes no frame and calls no vision model (`ResearchService._vision(local_only=...)`), so no
+  film frame leaves for a cloud alias. The answer uses the existing no-picture text.
+- A film or another player never reads YouTube's caption limit (`caption_block`), so it never shows the YouTube block message.
+- Phone card: the title shows once (Following line), the session note is not repeated when it equals the heard line.
+- Docs: `ai/CONTRACT.md` names the real film message (`Listening to the video: no transcript`) and the status line's use of the request row and
+  pieces; `docs/server.md` says films too; the devlog names `playback_subject.py` and `tests/test_wa_film.py`.
+- Tests: `tests/test_transcript_parts.py` (silent piece in the middle, engine error in the middle, marker), `tests/test_wa_transcript.py`
+  (switch cancels the old request, old result never reaches a film), `tests/test_research_frames.py` (watch-along film takes no picture),
+  `tests/test_wa_film.py` (no YouTube block on a film), `tests/js/watchalong.test.mjs` (film card shows title and sentence once).
+
+## 2026-12-02 (UTB-745: review fixes on PR 452, film guard)
+
+- `Playhead` carries `subject`; the transcript focus reads `ph.subject.media_id` (no AttributeError on seek).
+- Removed `REASON_SILENT`, `silent_subject`, `picture_seen`, `SILENT_NOTE`: a picture alone never makes a remark. `view["note"]` is `heard.text`.
+- `_resolve_transcript` returns unless `subject_kind == video`: a film never asks YouTube for captions or queues a transcript job.
+- `kind == other` shows "No transcript for this player" in `heard.text`. The "waiting for captions" state is for YouTube videos only.
+- Film `imdb`/`season`/`episode` are accepted and unused beyond the episode key (the TV does not send them yet).
+- Tests: `tests/test_wa_film.py` (no picture-only remark, zero fetches for a film, other player text).
+
+## 2026-12-02 (watch along follows any playback, UTB-672)
+
+- Cause: the session read only `screen == player` with a `video_id`, so a film or series episode showed "nothing is playing" (the v1 plan had scoped checkpoint 1 to YouTube; that was a planning choice).
+- `playback_subject.py`: `PlaybackSubject` and `subject_of(state)` (video, film, series episode by imdb/season/episode when the TV sends them, other titled player by a hash of the title). YouTube keys stay `video:<id>`.
+- Session: playhead, captions, frames and onset go through the subject. A film frame takes its stream address from the TV's latest state; no stream means no picture, not a failed vision call.
+- Film context: a Watched cut's scene analysis loads even before captions (prewatch loaded it only after them). Spoiler guard added to the system prompt of film and other subjects.
+- Quiet degrade: no captions and no picture means no spontaneous remark (gate `no_captions_or_picture`), with the note in the session view.
+- Page: "Following: <title> at <position>"; a film or other player no longer shows "nothing is playing".
+- Tests: `tests/test_wa_film.py`, `tests/js/watchalong.test.mjs` (subject helpers).
+
+## 2026-12-02 (UTB-744: status line on pieces, no database read in the view, resolver lines)
+
+- `WatchSession.segments()` keeps the source of the loaded lines (`_heard_source`: source, caption kind, origin, language); a stored piece
+  (`transcript_parts`) reads as speech to text in the piece's language, so the line is "Listening to the video: transcribed until 12:30 (Turkish, speech to text)" while pieces arrive.
+- `heard_status()` and `view()` read no database: the source is remembered from the reload, and the resolver's `transcript_requests` row is read once
+  per run (`_resolve`, kept as `transcript_row` with the resolution's state and reason).
+- Resolver lines (`hearing.resolver_line`, `TV_WAIT_LINE`): "Getting the captions from the TV" while the TV is asked, "Cannot hear this video yet:
+  <reason>. No remarks." for `unavailable`, "Could not hear this video: <reason>. Remarks pause there." for `failed`.
+- Tests: `tests/test_wa_transcript.py` (one stored piece, no transcript read in the view, one row read per run, the resolver lines).
+
+## 2026-12-02 (watch along: transcript resolver, UTB-698)
+
+- `transcript_source.py`: `TranscriptSources.ensure` walks the cache, one YouTube caption request (only while the metadata and caption classes are
+  healthy), then speech to text queued in the background with trigger `watchalong` (archive when kept, else download). The session asks it once per
+  `caption_retry_s` while it has no timed lines. `WatchAlongService` takes `Transcription`. Table `transcript_requests` (additive).
+- Config: `[watchalong] transcript_retry_s` (900). Captions without timings never count as a transcript; speech to text replaces them.
+- Tests: `tests/test_transcript_source.py` (fake fetcher, fake job service), `tests/test_wa_transcript.py` (session on the stage: one caption request,
+  no request with cached lines, a background job without a user step).
+- Task 3 (wait for the TV first): while a TV plays the video the resolver waits `[watchalong] client_captions_wait_s` (120) for the TV's own
+  caption upload (`TranscriptService.wait_for_client_captions`, same arrival event as a running fetch) before it asks YouTube. The caption
+  request is skipped while the captions class is open or probing (`interactive_ok`), so no server caption request goes out while blocked.
+- Task 4 (pieces and coverage): speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored piece by piece in
+  `transcript_parts` (video, start, end, lang, engine, model, segments; one row per `asr_part_s` (600) of the video, written when the piece
+  finishes). Shorter videos keep the one run the HQ captions and cuts reuse (`CONTRACT.md` sharing rule; three reuse tests would fail otherwise). The job orders the pieces from
+  the viewer's position forward (`jobs.focus_s`, set by `JobQueue.set_focus` on a seek, read before each piece), then the pieces before it,
+  and skips pieces already stored, so a restart repeats only the piece in flight. The full `transcripts` row is assembled from the pieces when
+  all are done, so research and cuts read it as before. `session.segments()` reads the parts when the full row has no timed lines.
+  `captions/pipeline.py` `_audio` (the archive or download, WAV, duration check) is split out of `_recognise`; `transcribe_parts` is the piece loop.
+  Code: `captions/parts.py` (`PartStore`, `Coverage`, `order_spans`). Tests: `tests/test_transcript_parts.py`, `tests/test_wa_transcript.py`.
+  Coverage gates remarks in task 1 (not yet landed on this branch).
+
+## 2026-12-05 (UTB-897: phone self-update, review 2 of PR 552)
+
+- Phone only (no backend change): the saved status is restored against the installed `versionCode` (`restoredState`), so a success after the package is replaced is not offered again and a restart with a newer version known is never "up to date"; the install receiver attaches the store, so failure and cancel results are kept too.
+- The banner and the Settings Install stay while a newer version is known, with the reason (failed download, install permission, offline). Install without the install permission opens the question even when answered before, and the install continues on return.
+- "Ready" text: "Update X ready (tap Install)" (Settings and banner); the test pins it.
+- Mobile data: "Check now" no longer asks before the feed check; "Not now" still runs the check without the download; a verified cached APK is installed without the question.
+- The notification question is asked once; "Allow" opens the notification page where the system prompt cannot appear. The install question follows it.
+- Automatic download over Wi-Fi only: a one-time pass that requires an unmetered network (`scheduleOnUnmetered`).
+- The notification tap runs only for a new intent (not a restored Activity or a launch from history).
+- Tests: `UpdatePolicyTest` (banner after failures, notification question once, notification action per SDK, tap rule, cached APK, download wait), `UpdateStatusStoreTest` (restart after install, restart with newer known, saved Ready/Failed kept, Ready text).
+- Not verified on a device (no adb run). Robolectric is not in the build, so the worker and the screens are covered through their decision functions only.
+- Contract: "Phone updates" in `ai/CONTRACT.md`.
+
+## 2026-12-05 (UTB-848: phone self-update fixes on PR 547; replaces 547, 544, 540, 493)
+
+- Phone: IntentCompat for the install confirm extra (minSdk 26 crash), the notification tap follows "Only on Wi-Fi" (asks once), distinct PendingIntent request codes, the permission dialog closes at once and is asked once per version in every mode.
+- Tests: `UpdatePolicyTest` (tap decision, Draft refused for manual install, request codes differ, permission ask once per version, dialog state flow).
+- Parity: not applicable (phone only).
+
+## 2026-12-05 (UTB-841: phone self-update, the nine findings; replaces 544, 540, 493)
+
+- Phone only (no backend change): the install asks the user every time (`USER_ACTION_REQUIRED`), the prompt opens from an Activity or a notification, `Draft` and every update path wait for a voice turn to end, the downloaded APK and partial files are deleted after each install outcome, Wi-Fi only covers every download path, the 30 s background rule uses a persisted leave time, one download at a time with unique part names, and a one-time install-permission dialog.
+- Tests: `UpdatePolicyTest` (Draft, manual install during a recording, user-action required, Wi-Fi, persisted background time), `UpdateDownloaderTest` (cleanup, concurrent downloads queue).
+- Contract: "Phone updates" in `ai/CONTRACT.md`.
+- Not verified on a device (no adb run); the system prompt and the notification tap are unexercised on Android.
+
+## 2026-12-05 (UTB-884: in-place fix of PR 558 review; judge-unclear reason wording)
+
+- Reviewer finding: the page showed `Heard "..." and ignored it (not a question)` for a judge-held text, repeating the owner's complaint.
+- `judge-unclear` now reads `didn't sound like a finished question`; `short` keeps `not a question`. Changed in `phone/logic.js`, `tests/js/ignored.test.mjs` and `ai/CONTRACT.md`.
+- Not verified against a live server or the phone.
+
+## 2026-12-05 (UTB-866: the intent gate clears real questions by rule; the judge holds only short unclear texts)
+
+- Owner report: a real spoken question was held as "not a question" by the fast-tier judge (`judge-unclear` on texts of 4 to 12 words).
+- `intentgate.rules`: a text that starts with a question word or a command verb, or ends with a question mark, and has `min_words` words is clear by rule (`question-start`, `question-mark`); no model call. The wake phrase is stripped first.
+- The judge holds only when it says `clear: false`, the text has at most `judge_hold_max_words` (new, 5) words and no question word or command verb. Otherwise `judge-clear`. `judge_max_words` default lowered from 12 to 8.
+- Log line on a held verdict: `intent held kind reason words=<n> source=<voice|listen> start=<question|command|other>`. Never the text.
+- Known conflict: fixture `where the store` is labelled unclear, but the question-start rule (spec) clears it. The fixture test accepts that one case explicitly (`RULE_OVER_LABEL`).
+- Tests: `tests/test_intent.py` (question-start at 3, 4, 9 words without a model; command verb; four-word statement to the judge; question mark; wake phrase; judge hold at 3 words, clear at 7; cue never held; log context).
+- Not verified against a live server or the phone.
+## 2026-12-05 (UTB-856: subtitle auto-sync checkpoint 1, text anchors)
+
+- New `src/utubot/subsync.py`, pure stdlib (no numpy): `normalize` (lower case, NFKD without diacritics, tokens `[^\W_]+`), `strip_sdh` (markup via `films.MARKUP_RE`, `[sound]`/`(sound)` captions, `SPEAKER:` names, music notes, leading dashes; markup and captions are removed from the whole cue text first, then dashes and speakers line by line, with accented and digit names and `#` (`MAN #1:`) accepted), `gram_index` (3-grams that occur in at most `MAX_GRAM_CUES` = 2 cues of the file), and `text_anchors(words, cues)`.
+- `text_anchors`: 3-gram votes per film window, candidate cues confirmed with `difflib.SequenceMatcher` on tokens (ratio >= 0.7, cue >= 3 tokens and >= 10 characters, `cutalign.MIN_TEXT_CHARS`). An anchor is `TextAnchor(cue, sub_s, film_s, ratio)`; film time is the first matched word's start minus the median word length (the mean was pulled up by stretched words) for unmatched leading tokens. Anchors are kept within `DELTA_KEEP_S` (0.6 s) of the window's delta mode (0.25 s bins).
+- Named constants at the top of the module, to move into `FilmSyncConfig` in checkpoint 2.
+- Measured on the synthetic talk with fake Whisper flaws, +2.4 s shift, 300 s, seeds 1, 2, 3, 7: coverage 100 % of phrases with >= 3 words, median |delta - 2.4| about 3 ms, max 0.41 s (the flawed squeezed run).
+- Fix (review of this checkpoint): `cue_tokens` joins cue lines with a newline, so a speaker name is stripped on every line (`JOHN: ...` / `MARY: ...`, `- MARY:` mid-line anchors); `text_anchors` tests cover two speakers, dash lines, accented names, `MAN #1:`, a caption over two lines, and the median word length.
+- Tests: `tests/test_subsync_anchors.py` (40 cases: normalise, SDH and markup, speaker and caption lines, index limit, confirm, coverage and median on the shift, repeated line, far offset, median word length).
+- No wire change: `ai/CONTRACT.md` is not touched in this checkpoint (internal module only). Nothing reaches a client yet.
+
+## 2026-12-05 (UTB-837: progress conflicts resolve by sequence, not by clock; replaces 542)
+
+- Fix (blocking review of 542): `film_progress.resolve` decides "a row written after the parking" by sequence (`current.seq != theirs.seq`, the parked snapshot's seq), not by `updated_ms` against `created_ms`. A fast TV clock no longer keeps its row over a parked `mine`; a slow TV's row saved after the parking is no longer overwritten.
+- The resolved row is dated `max(now, current.updated_ms + 1)`, so a replay of an older write after a resolve stays ignored.
+- Tests: `TestClockSkew` in `tests/test_film_progress_resolve.py` (fast clock and slow clock for `mine`, `theirs`, `furthest`; replay after resolve ignored).
+- Contract: the resolve sentence in "Films progress conflicts" in `ai/CONTRACT.md` says sequence and the dating rule.
+- Not verified against a live server.
+
+## 2026-12-05 (UTB-831 part A: progress conflicts on the server)
+
+- Conflict rule (`film_progress.classify_write`): a write conflicts only with a base the writer knew (`base_updated_ms` > 0), a stored change since that base, both positions >= 30 s, >= 60 s apart, no removal and not both watched. Otherwise the old newest-wins rule.
+- Setting `film_prefs.progress_conflict` (default `ask`, `furthest`, `newest`) at `GET|PUT /v1/films/prefs/progress`. In `ask` a conflict is parked in `film_progress_conflicts` and listed in the PUT reply; `furthest` stores the larger position at once.
+- `GET /v1/films/progress/conflicts` and `POST /v1/films/progress/conflicts/{id}/resolve` (`furthest`, `mine`, `theirs`; new row with device `resolved`; idempotent; `mine`/`theirs` keep a row newer than the conflict).
+- Tests: `tests/test_film_progress_classify.py` (each condition flipped alone), `tests/test_film_progress_conflicts.py` (the setting, the API), `tests/test_film_progress_resolve.py` (park, the three modes, the batch, resolve, newer-row rule, isolation).
+- Not done: the Stremio pull rule (part B) and the TV dialog.
+
+## 2026-12-05 (UTB-830: old dismissals never override newer progress; replaces 538)
+
+- Replaces 538, 536, 528 and 533 (on top of UTB-821). No server code touched.
+- Migration: `UtubotFilmsProgress.migrateDismissals` skips a title when any stored entry of it, episodes included, is newer than the old removal (`newerThan`), as before for a finished mark. Migrated removals are flagged in the queue (`isMigrated`).
+- Round: before a flagged removal is sent, `UtubotFilmProgressSync` pulls the feed once (`pull`, shared with the normal pull) and drops the removal when the merged store holds anything newer for the title or its episodes. The DELETE is dated by the server now, so sending a stale removal would hide newer progress (series watched again, another TV's 40:00). Ordinary removals are not flagged and are sent at once.
+- `removeFromContinue` takes an entry at exactly `MIN_RESUME_MS` (`>=`).
+- Tests: `UtubotFilmProgressSyncTest` (series watched again, another TV's newer 40:00, old removal with nothing newer is sent and stays hidden, ordinary removal in the same round sent, flag only while migrated, 30 s removal). The fake server dates DELETE like the backend.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-821: watch progress TV fixes on the UTB-816 pull request: send floor, old dismissals, Stremio rows, device label)
+
+- Replaces 536, 528 and 533 (the TV half of watch progress, on top of UTB-816). No server code touched.
+- Send floor: `UtubotFilmProgressSync` no longer sends an unwatched position below 30 s; such an entry is cleared from the queue. A watched mark and a removal are still sent. Fixes a 3 s start overwriting a 40:00 position from another TV.
+- Old dismissals: the `utubot_films_dismissed` store is migrated once to title-level removals (dated by the old removal, queued); newer progress or a finished mark keeps the title.
+- Stremio rows: a Stremio Continue row is hidden when its title has a removal newer than the row's `lastWatched`.
+- Device label: `<model> (<4 hex of the SHA-256 of the pairing token>)`. The pairing reply has no device id, so the token hash is used; the token is never sent.
+- Tests: `UtubotFilmProgressSyncTest` (3 s, 0, 29_999, 30_000, watched mark, removal, server keeps 40:00, label for two TVs of one model, migration runs once), `UtubotFilmsProgressTest` (Stremio row hidden by a newer removal, shown when newer than the removal).
+- Assumption: the pairing token hash prefix is the device label suffix; a re-paired TV gets a new label.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-816: watch progress removal keeps watched marks, TV half steps 1 and 2)
+
+- Replaces 528 and 533. `UtubotFilmsProgress.removeFromContinue` no longer rewrites finished entries: unfinished entries of the title become removals (queued), and a title-level removal (the title's IMDb id) is stored and queued. The row hides a title whose title-level removal is newer than its newest progress; new progress brings it back. A remote removal never overwrites a watched entry.
+- Tests: `UtubotFilmsProgressTest` (series removal keeps finished marks, "Next:" card hidden by the dismissal and back after new progress, film removal keeps its mark), `UtubotFilmProgressSyncTest` (queue of a series removal, remote title removal merge, two TVs: removal leaves B's row and keeps its marks). Fake server dates a DELETE with its own clock, as the backend does.
+- TV unit tests `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1373 run, 0 failed, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against a live server.
+
+## 2026-12-05 (UTB-801: watch progress, TV half step 2: HTTP client, player send, pulls, resume label, removal)
+
+- TV only (no server code). `UtubotClient.putProgress` / `progress(since)` / `deleteProgress` and `UtubotFilmProgressSource` (a 400 is `Refused`). The round sends the queue (PUT for positions, DELETE for removals), then pulls the feed.
+- Player: `VideoStateController.saveFilmProgress` takes the send reason (PLAYING on each tickle, PAUSED on pause, FINISHED on play end, EXIT on engine release) and flushes through `UtubotFilmProgressSync.flushAsync` when `UtubotProgressSendPolicy` says it is due.
+- Pulls: the settings cycle and the films browse run the progress round after the states round (`UtubotFilmsLibrarySync.outcomeInApp`); the 5-minute gate reuses the existing scheduler.
+- Resume line: `Resumed from <device> at mm:ss` when the entry came from another TV (`UtubotFilmsProgress.resumedFrom`).
+- Assumption: the player's tickle is one minute, so PLAYING sends happen about once a minute, not every 20 s; the policy still caps them at 20 s.
+- Assumption: a removal's DELETE is queued like a PUT and retried on failure.
+- Tests: `UtubotProgressClientTest` (request shapes, 400 is a refusal, 500 is not, feed, delete), `UtubotFilmProgressSyncTest` (+ removal sends DELETE, retry after failure, resume label for another device, a title watched on another TV in Continue watching after one pull). Full `:common:testStutubotDebugUnitTest --tests '*utubot*'`: 1365 tests, 0 failures, 1 skipped. `:smarttubetv:compileStutubotDebugJavaWithJavac` passes.
+- Not verified on a device or against the server (the server half is not in this branch).
+
+## 2026-12-05 (UTB-801: watch progress shared between TVs, Stremio and the server, TV half step 1)
+
+- TV side only in this step: `UtubotFilmsProgress` gains `device`, `removed` entries, a pending queue and `merge`; `UtubotFilmProgressSync` (batches of 50, a 400 batch is dropped, paged feed from the stored seq) and `UtubotProgressSendPolicy` (playing at most every 20 s). No HTTP and no player wiring yet (step 2).
+- Tests: `UtubotFilmProgressSyncTest` (13: merge rules, pending and clearPending, removal, round, paging, refused batch, failed round, two TVs through one fake server, old-format parse, send policy). `UtubotFilmsProgressTest` and `UtubotFilmStatesTest` still pass.
+- Contract: "Watch progress (UTB-801)" in `ai/CONTRACT.md`. The backend half of this task is not in this branch.
+
+## 2026-12-05 (UTB-822: Ask anyway sends the source voice; replay records the spoken text)
+
+- Bug: "Ask anyway" on an own-voice echo sent `source: "text"` (`askAnyway` passed `fromVoice=false`). It now sends a voice turn with `force: true`, and `turnCheck` skips the own-voice check when `force` is set, so the text is not ignored a second time.
+- The Conversation view (`renderSession`) draws the held cards too, so an ignored echo there has its "Ask anyway" button, as the notice promises. `holdQuestion` redraws that view.
+- "Listen to the answer" records `app.spoken` once its audio really starts (`playSpeech`), so an echo of the replay is caught.
+- Tests: `tests/js/askanyway.test.mjs` runs the real `main.js` with a stubbed DOM and backend (click sends source voice and force, not ignored twice; the Conversation view card; the Listen replay echo). All three fail on the old code.
+- Replaces 534, 530, 523 and 521.
+
+## 2026-12-05 (UTB-812: Ask anyway on the answer view for an ignored own voice)
+
+- Bug: the held card was drawn only on the home view, so an own-voice echo during an answer showed the toast and no button. `main.js` now draws the held cards on the home, answer and document views (`heldSection`), and `holdQuestion` redraws those views.
+- Tests: `tests/js/ignored.test.mjs` (answer-view echo has Ask anyway, click sends the question with `source: "voice"`, `force: true`; the main view and the source of the sections).
+- Replaces 530, 523 and 521.
+
+## 2026-12-05 (UTB-802: own-voice echo matches whole words, only when audio played)
+
+- Own voice (`logic.js` `isOwnVoice`): at least 3 words, at least 80% of them in order in the spoken text (whole words, token sequences), within 120 s. Shorter turns are never own voice, so "Is he?", "who is he", "is Tom", "is her" after a long answer are sent.
+- Own-voice turns keep an "Ask anyway" card in both the answer view and the watch view (`heldAsk` in `watchalong.js`).
+- `app.spoken` is recorded only when audio starts playing (`recordSpoken` in `main.js`); a silent answer (spoken answers off) records nothing. Watch-along speech is recorded too (`spoken` callback of `createWatchAlong`).
+- Tests: `tests/js/ignored.test.mjs` (probes, echo with Ask anyway path, short turns, whole words, nothing spoken), `tests/js/watchalong.test.mjs` (watch-along speech recorded).
+- Replaces 523 (merged the acknowledgement branch with `origin/main`; DEVLOG keeps both entries).
+
+## 2026-12-04 (UTB-786: ignored input is acknowledged, a blank question is never "What am I seeing?")
+
+- Server: a blank or whitespace research question answers `400 {"error":"no question"}` before the intent gate, unless `default_question: true`.
+  The page sends that flag only for the "What am I seeing?" chip.
+- Page: ignored input shows a 6 s notice `Heard "<text>" and ignored it (<reason>)`, reasons from the gate's codes plus `my own voice` (echo of the
+  last answer). A blank voice or typed turn shows `I didn't catch any words` and sends nothing. Watch along shows the same notice for held asks.
+- One notice mechanism (replaces 521's chip, UTB-790): the page toast `showNotice`, with `NOTICE_MS` (6 s) from `logic.js`. The PR 520 notices
+  (`heardNotice`, `NO_WORDS_NOTICE`, `askBody`) use it too, so an ignored input or a blank turn shows one message, never two.
+- Tests: `tests/test_research.py` and `tests/test_intent.py` (blank refused, flag accepted, blank voice creates nothing),
+  `tests/js/ignored.test.mjs` (reason text, blank turn, own-voice echo, notice lifetime).
+- Contract: "Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)".
+
+## 2026-12-05 (UTB-794: watch progress shared across TVs, server half)
+
+- New additive table `film_progress` (`db.py`), keyed by user and id (an IMDb id or `<imdb>:<season>:<episode>`), with `seq` and an index for the change feed.
+- `film_progress.py` (`FilmProgress`: `put_many`, `snapshot`, `changes`, `remove`; item checks in `clean_item`): newest `updated_ms` wins, equal keeps the larger position, a far-future clock is clamped, removals are rows with `removed` and position 0.
+- `film_progress_routes.py`: `PUT`, `GET` (snapshot and `since` feed, 200 per page), `DELETE /v1/films/progress/{id}`; installed after the film state routes in `app.py`.
+- Tests: `tests/test_film_progress.py` (validation, newest wins, clamp, feed and paging, removal and resurrection, two devices, per-user isolation, API).
+- Contract ("Films progress") updated. The TV and Stremio sync are later tasks; `stremio_sync.py` is untouched.
+
+## 2026-12-04 (UTB-788: the phone voice end-to-end test with an injected microphone file)
+
+- No backend Python changed. The phone side is in `DEVLOG-utubot.md` (same date): the debug-only `Injected file` microphone source, `phone/scripts/voice-e2e.sh`, and the contract addendum "Phone voice end-to-end test". The script reads the research tasks over the existing `GET /v1/me/research`; no route changed.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q`, `node --test tests/js/*.mjs`.
+
+## 2026-12-04 (UTB-784: details path plays the remembered stream)
+
+- The TV's Play on a series' details page plays the stored signature's match when it is available (`UtubotStreamPrefs.preferred`), else the ranked first; the "Using your usual stream" line shows only when the remembered stream is the one that plays (`UtubotStreamPrefs.remembered`).
+- Tests: `UtubotStreamPrefsTest` (remembered available, remembered missing, no stored signature). `ai/CONTRACT.md` ("Films stream prefs") updated. Backend unchanged.
+- Merged `origin/main` into the branch; the DEVLOG conflict keeps both entries.
+## 2026-12-04 (UTB-780: films_stream_prefs is device only)
+
+- `films_stream_prefs` (the stream that worked per series on this TV) is not in the synced schema: `ai/CONTRACT.md` has no synced films section for it, and the signature is a local choice of this device. Added to `DEVICE_ONLY` in `tests/test_settings_schema.py` with a comment. This fixes the failing backend CI check on PR 511.
+- Replaces 511 (same commits plus this fix).
+## 2026-12-03 (UTB-769: per-series stream preference on the server)
+
+- New additive table `film_stream_prefs(user, series, signature, updated_ms)` (`db.py`), one signature per user and series.
+- `film_stream_prefs.py`: signature keys checked (known keys only, short strings, height 0 to 4320, `pack` a bool, at most 2000 characters); `GET`, `PUT`, `DELETE /v1/films/stream-prefs/{series}` in `film_state_routes.py`.
+- Tests: `tests/test_film_stream_prefs.py` (store round trip per user, bad input refused, migration of an existing database that has other tables, API round trip and bad input).
+- Contract ("Films stream prefs") updated. The TV does not mirror to this route yet (see the contract).
+## 2026-12-04 (UTB-783: a quiet microphone is voiced, normalised and never silent)
+
+- No Python changed. The phone voice path is in `DEVLOG-utubot.md` (same date): adaptive voicing, normalised speech, and the "I didn't hear words" / "I didn't catch any words" messages.
+- The phone page: a voice turn with no words asks nothing and shows "I didn't catch any words" (`NO_WORDS_NOTICE`); a voice turn shows "Heard: <text>" (`heardNotice`) for 5 s before its answer. Notices stay 5 s (`NOTICE_MS`).
+- Checks: `node --test tests/js/*.mjs` (134 pass), `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2624 passed).
+
+## 2026-12-04 (phone 0.3.12: one open at launch, UTB-779)
+
+- No backend Python changed. The phone's voice service fix is in `DEVLOG-utubot.md` (same date): one start at launch, a stale open creates nothing, `FrameCapture` refuses a second live capture, selfcheck OK or FAIL.
+- Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pytest -q` (2481 passed), `node --test tests/js/*.mjs` (132 pass).
+
+## 2026-12-02 (UTB-740: phone push-to-talk, explicit recording and green-mic states)
+
+- No backend Python changed. The phone's push-to-talk is now explicit: a recording runs until a second tap, a Cancel, the wake phrase again (last 1.5 s trimmed) or the cap; nothing ends it on silence. The page shows the green recording mic with a level ring, an mm:ss timer and "Listening. Tap to send.", "Understanding..." while transcribing, and a `draft` line for a wake recording at the cap. Empty audio shows "I didn't hear anything" and is never spoken.
+- JS test fixes in `tests/js`: `dom-stub.mjs` gains `style.setProperty` (the level ring was untestable before); `turns.test.mjs` matches the new captions ("Listening. Tap to send." / "Understanding..."), the mm:ss timer, the `draft` view and the corrected live-label DOM selector. `node --test tests/js/*.test.mjs`: 127 pass.
+
+## 2026-12-02 (UTB-751: intent gate, held card for accidental or partial voice input)
+
+- `intentgate.py`: rules first (empty, filler and speech-engine filler, the wake phrase alone, fragments under `[intent] min_words`), then one
+  fast-tier judgement for up to `judge_max_words` (12) words, timeout `judge_timeout_s` (3 s). A failed or timed-out judgement is clear.
+- Gated: `POST /v1/me/research` and `POST /v1/me/watch/ask` with `source` `voice` or `listen`, unless `force: true`. A held request answers
+  `200 {"held","text","reason"}` with no task, no answer, no speech. Typed text is never gated. The existing `no_question` check is untouched.
+- Page: a held card "I wasn't sure this was a question" (Ask anyway = same text with `force`, Dismiss), nothing spoken, last 5 kept, 24 h.
+- Counters: `intent_verdicts(day, kind, reason, n)`. Read them with `GET /v1/admin/status` (`intent`, last 7 days): the rows show how often the
+  gate holds, by kind (`accidental`, `unclear`) and reason code. The text is never stored or logged.
+- Tests: `tests/test_intent.py` (rules, the 70 + 12 fixture, judge fake, timeout and error as clear, force, typed, held creates no task or model
+  call, counters), `tests/js/held.test.mjs` and a watch-along page test (card, no `speak`, force re-send). Eval: `scripts/eval_intent.py`
+  (opt-in, calls the fast tier, prints precision and recall on the fixture; not run in CI).
+- `tests/test_wa_ask_warm.py`: the failing-model case asks a clear question now ("Anything?" is held by the gate).
+
+## 2026-12-02 (UTB-757: browser headers to the film host, and the reason a frame was refused)
+
+- Root cause: the film host (behind Cloudflare) answered 403 to every request without a browser User-Agent, so `FilmSeekProxy` got 403 and ffmpeg 404 within 0.1 s. The proxy now sends browser headers (`browser_headers.py`: the User-Agent shared with research, `Accept: */*`, `Accept-Language`) plus the ffmpeg `Range` on every hop. The TV's headers and cookies are never forwarded.
+- Other server-side fetches of a film or stream address: the film download (`watch/film.py`, `download_film`) now sends the same browser headers. The subtitle fetch goes to the add-on service, not the film host, and keeps its headers. Research and the frame thumbnail were already covered or go to other hosts.
+- Reason codes on `FrameUnavailable.reason`: `origin_403`, `origin_not_range`, `origin_timeout`, `origin_refused_host`, `not_media`. Logged once per grab with the host name only. The research step says "The picture of the film could not be taken (the film host refused the request)" when a code is known.
+- `scripts/try_film_frame.py state.json [--exact]` runs the grab for a stored state and prints the reason and the JPEG size (not in CI).
+- Tests: `tests/test_screen_film_frames.py` (origin that needs a browser agent, header and cookie checks, reason codes, real ffmpeg grab skipped without ffmpeg), `tests/test_research_frames.py` (step text with a reason).
+- Contract ("Screen state, frame and asks") updated.
+## 2026-12-02 (UTB-758: the words lead, chatter gets one line, transcripts are cleaned)
+
+- Cause: the planner searched the screen for a question without a screen reference ("I'm just testing" with a film on, the film's
+  episode was searched and described); the writer got the screen context for every question.
+- `clean_question` / `is_asr_loop` (repeats, trailing "...", filler, cut-off word) and `is_chatter` (the cleaned text made only of
+  `[research] chatter_phrases`) in `research.py`; the chatter short-circuit answers one sentence with no model call. `asr_loop` is an additive
+  column on `research_tasks`.
+- The screen (context and picture) goes to the planner and the writer only when `refers_to_screen` / `is_visual` says the question refers to it;
+  the planner returns no queries for a question that needs no search and then no search runs. The writer prompt has the background rule.
+- Page: the answer title is the document title or the question (`answerTitle`); the screen line is "Context", collapsed under the question.
+- Tests: `tests/test_research_chatter.py` (cleaning, loops, chatter, screen references, planner and writer inputs, Turkish), `tests/js/phone.test.mjs`
+  (answer title), `tests/js/onset.test.mjs` (Context line). `tests/fixtures/intent_cases.json` does not exist yet (UTB-751), so it is not extended.
+- Contract ("Phone research: the words lead, chatter, clean transcripts") and `docs/server.md` updated.
+## 2026-12-03 (UTB-770: remembered subtitle choice and "Request subtitles")
+
+- `film_prefs.subtitle_json` (additive, `''` until saved) keeps the account default (on, language, last choice) and one choice per title.
+  `GET|PUT /v1/films/prefs/subtitles` validates every value (`film_subtitle_prefs.py`, a bad value is a 400 and the last good document stays).
+- `GET /v1/films/subtitles?fresh=true` asks the add-on again instead of its one-hour cache: the TV's "Request subtitles".
+- Tests: `tests/test_film_subtitle_prefs.py` (round trip, series default unchanged, refusals, defaults, cache bypass, signed-in only).
+- Contract: "Film subtitles: remembered choice, request and every track". The full suite has one timing-sensitive failure under load
+  (`test_cuts_api.py::TestAwaitPrompt`) that passes alone with and without this change.
+## 2026-12-03 (UTB-765: playback routes, boundaries, dry run)
+
+- New `src/utubot/playback/routes.py`, installed in `app.py` after the voice routes: `POST /v1/me/playback/resolve` (dry run; `execute` is `409 no_push_channel`; `busy` per user; the voice command rate limit; an 8 s timeout that answers `gave_up`; a 4 KiB body cap; a URL or unknown field is `400`) and `GET /v1/me/playback/boundaries` (candidates for a span, capped, cached in the new `playback_boundaries` table keyed by a hash of the transcript, the chapters and `[playback]`).
+- The focused video is read through `screens.onset_state` / `state_at` at speech start; a named `video_id` needs no screen. The transcript comes from `TranscriptService.cached` and a missing one queues a transcript job (`BACKGROUND`, trigger `playback`), once per video per `no_text_job_cooldown_s`.
+- Every call files one `voice_commands` row (`tool: skip`, heard text, outcome, `resolve_ms`); a refused `execute` and a `busy` refusal too.
+- Routes answer `404` while `[voice] enabled` is false, as the voice routes do (the first test caught that the new routes had not been gated).
+- `[playback]` gained `resolve_timeout_s`, `resolve_body_max_bytes`, `no_text_job_cooldown_s`, `boundaries_max`, `boundaries_span_max_s` (`config.py`, `config.example.toml`).
+- Tests: `tests/test_playback_routes.py` (auth, no URL, bad fields, dry run on the debate fixture through the real transcript store, execute 409, busy, timeout, history rows, one job per 10 minutes, boundary cache and recompute on a changed transcript or chapters, the 404 while voice is off, existing voice and research routes unchanged).
+- `ai/CONTRACT.md` ("Playback control") and `docs/server.md` updated.
+
+## 2026-12-03 (UTB-764: playback resolver, skip this scene)
+
+- New `src/utubot/playback/resolver.py`: `resolve(request, deps)` runs the rules in order (no text, no match, jump at `jump_conf`, undershoot to the earliest candidate at least `min_skip_s` after the onset at `ask_conf` with "Right = more", low confidence to the next chapter or `no_text_jump_s`), then the limits (min skip, horizon with "still going" sentence, `duration_s - end_margin_s`), the active cut (inside stays, past the part end becomes `next_part`) and the confirmation flag (`ask_over_s` or `ask_over_frac`). The model never writes a time; the explanation is built from numbers.
+- `kind` scene uses candidates from `candidates.py` plus a horizon candidate; intro/recap/credits/sponsor match chapter titles against `[playback]` word lists; until/to return `not_supported_yet`.
+- New `src/utubot/playback/prompts.py`: the viewer's words and description are quoted JSON strings (data), the transcript window and the numbered candidates follow; the answer is `{"index","confidence","why"}`; one repair round names the fault; then `unparsed`. The prompt says the words may be English, Turkish or Dutch.
+- Model call: feature `playback_boundary`, `[llm.playback_boundary]` (fast tier, reasoning off). The UTB-754 registry is not in the tree, so the config path is used.
+- `[playback]` gained the resolver thresholds and word lists (`config.py`, `config.example.toml`); the config-equals-defaults test covers them.
+- Tests: `tests/test_playback_resolver.py` (fake scripted model: every rule, repair, -1, mismatch, horizon, no text, cut mapping, confirmation, determinism, hostile hint quoted as data, Turkish words, no number literal outside config).
+- No wire change: `ai/CONTRACT.md` untouched; the route comes in checkpoint 3.
+
+## 2026-12-03 (UTB-763: playback boundary candidates, pure functions)
+
+- New `src/utubot/playback/candidates.py`: `build_candidates` (sentence gaps from a pause of `gap_min_s` or a sentence end plus `sentence_pause_s`, chapters, optional shot cuts and speaker turns that only snap and add strength) and `transcript_window` ("mm:ss text" lines, cut at a line boundary). Units are `cuts.build_units`; word starts stand in when there are no units; chapters come from `cuts.parse_chapters`.
+- Output is after the onset and within the horizon, de-duplicated (`dedupe_s`), capped (`max_candidates`), sorted by time; a chapter wins a tie. No model, no network, no route; no wire change.
+- New `[playback]` section (`PlaybackConfig`) in `config.py` and `config.example.toml`; a test keeps the example equal to the defaults.
+- Tests: `tests/test_playback_candidates.py` with fixtures in `tests/fixtures/playback/` (debate with pauses, monologue, chapters, word times only).
+## 2026-12-03 (UTB-752: phone page: no fake orb, honest tagline, Now on TV never an empty box)
+
+- Owner feedback on the phone page: the hero orb was a decoration with no handler (removed with its breathing animation; the bottom bar keeps the one microphone); the tagline promised pictures that are not shown yet (now "Answers come with sources.", pictures return with UTB-753).
+- Now on TV: a YouTube player shows `https://i.ytimg.com/vi/<id>/mqdefault.jpg`; a film shows its live frame (`GET /v1/me/screen/frame`) or the title on a dark card with a film icon; other screens show their name and icon; nothing playing is one text line. A picture that fails to load falls back to the card (`app.broken`).
+- Diagnosis of the grey box: the CSP (`img-src 'self' data: https://i.ytimg.com` plus the film poster origins) and `referrerpolicy="no-referrer"` allow the YouTube poster, and the TV does send `video_id` at the top of a `player` state (`UtubotScreenState.putPlayback`). In headless Chromium a playing YouTube video loads its poster. The grey came from the `.thumb` gradient background, which showed whenever no picture loaded (films, browse, settings, a failed image). The background is gone; the card sits under the images.
+- Film frames: the state of a film has `film` and no `video_id`, so a frame is only asked for on a `film` screen with a film name (not for a focused browse card).
+- Tests: `tests/js/phone.test.mjs` (`stripContent` cases: poster, broken poster, film card, frame, broken frame, browse, settings, search, nothing playing).
+- Screenshots: `docs/screenshots/phone-{idle,youtube,film-no-frame,film-frame}.png` (390x844, headless Chromium, fake state through the real page code).
+
+## 2026-12-03 (merge: UTB-770 + UTB-771 + UTB-772 on main)
+
+- `fresh=true` threads through `FilmSubtitles.listing` / `stages` / `_source_stages` / `_list`, so every staged query of every source asks the add-on again.
+- One `meta_series_url` helper in `films.py` builds `/meta/series/<imdb>.json` for the catalogue and the episode-name lookup (`episode_titles.py`); `IMDB_RE` comes from `film_states.py`.
+- Picker route keeps `duration_ms`, `show_all` and `fresh` together. Contract keeps the three addenda.
+- Tests: `tests/test_film_subtitle_fallbacks.py::TestFreshAndEpisodeNames` (a fresh request runs the staged neighbour query and skips the cache; a series episode with no catalogue name finds its subtitle through E-1 and the name falls back to the kept name).
+
+## 2026-12-03 (UTB-771: subtitles for every episode)
+
+- Subtitle sources are an ordered list (`[films] subtitles_urls`; `subtitles_url` stays first). Each source is asked in this order and a
+  query is made only while the ones before it found nothing usable: the id form, the OpenSubtitles file hash (`videoHash`, `videoSize`, read
+  through `FilmSeekProxy.read_range`, cached per release), the neighbour episode E-1 (its catalogue title must appear in the release), the
+  episode's own IMDb id (the catalogue `videos[].imdb_id`/`id`), the absolute number (seasons after the first).
+- The catalogue is Cinemeta-style `[films] meta_url` `/meta/series/<imdb>.json`, read only when the id form fails. Specials (season 0) are left out.
+- `GET /v1/films/subtitles` answers `attempts: [{source, how, count}]` and `reason` ("No subtitles found: tried ... by id, ..."). `show_all`
+  lists subtitles whose timing does not fit as `may_be_out_of_sync`; with `duration_ms` the timing check drops them otherwise.
+- The cut builder passes the watched stream's hash reader; a picker request has no stream, so it asks without the hash.
+- Tests: `tests/test_film_subtitle_fallbacks.py` (path-keyed add-on and catalogue fixtures, hash vectors, order, attempts, refused timing),
+  `tests/test_film_subtitle_picker.py` (route attempts and reason). `scripts/try_subtitles.py` is the opt-in check against the real sources.
+## 2026-12-03 (UTB-772: episode title in the player header)
+
+- Episode title is `Series · S01E22 · Episode name` (`EpisodeTitle.format` on the TV, zero-padded, no double spaces). The name comes from the
+  series meta in memory, the TV's kept name, the server, then the release file name after its SxxEyy tag.
+- Server: `GET|POST /v1/films/episode-title` (`episode_titles.py`), the meta add-on at `[films] meta_url` (Cinemeta), cache table `film_episode_titles`.
+- Tests: `tests/test_episode_titles.py` (meta parse, cache, failure refused, routes, auth). TV: `EpisodeTitleTest` (format table, chain order, file-name parse).
+- Contract "Episode names (addendum, 2026-12-03, UTB-772)".
+
 ## 2026-12-02 (UTB-736: who is that, the exact onset frame and no-picture answer)
 
 - Film research questions take the frame at the exact onset position (0.5 s buckets, `@exact` cache key); watch-along keeps the rounded step (`ScreenFrames.frame(exact=True)`).
@@ -5,6 +821,10 @@
 - `research_tasks.frame` is cleared after `[research] frame_keep_days` (7) by a daily job (`prune_frames_loop`); the answer stays.
 - Tests: `tests/test_screens_exact_frame.py` (ffmpeg colour-bar clip made in the test, read through a range server: 3.2 s shows second 3, the rounded path shows 0), `tests/test_research_frames.py` (no-picture answer, repair, prune with a fake clock).
 - Contract ("Screen state, frame and asks", "Film frames at the exact onset") and `docs/server.md` updated.
+
+## 2026-12-02 (UTB-750: phone feed route)
+
+- `GET /app/phone.json`: the phone's update feed next to the APK, public, `Cache-Control: no-cache`. `load_phone_feed` validates it on every read (package, versionCode, file name, sha256, size); anything else answers 404 with no details. Tests: `tests/test_app_phone_feed.py`; the route is listed as public in `tests/test_webui.py`.
 
 ## 2026-12-02 (UTB-676: film frames at the playback position)
 
@@ -14,6 +834,14 @@
 - Cache keyed by film id (address when missing) and 5 s bucket; output capped by `[screens] frame_max_bytes` (8 MiB). `frame_film_*` settings removed (unknown keys are ignored).
 - Tests: `tests/test_screen_film_frames.py` (fake ffmpeg on PATH, real loopback range server); the old head-download tests are replaced.
 - Contract ("Screen state, frame and asks") and `docs/server.md` updated.
+
+## 2026-12-02 (phone: release the microphone for keyboard dictation, UTB-715)
+
+- Cause: the phone's foreground voice service keeps an `AudioRecord` open for the wake word, and Android gives the microphone to one client, so keyboard voice typing failed while it ran.
+- Phone: `FrameCapture` pauses (releases the `AudioRecord`) and resumes (opens it again); `VoiceHub.pause(reason)`/`resume(reason)` with a `paused` StateFlow; `MicPauseControl` follows it (the loop goes to Idle while paused and back to Listening on resume; a busy microphone is retried with 2 s back-off up to 30 s); `OtherAppRecording` registers an `AudioManager.AudioRecordingCallback` and resumes 2 s after another app stops recording.
+- Shell: `UtubotNative.micPause()` / `micResume()` call `VoiceHub` (reason `page`); the page calls them from `trackTextFocus` in `bridge.js` (text input or textarea focus, resume 1 s after blur).
+- Tests: `FrameCaptureTest` (pause releases the recorder, resume reopens the honoured source), `MicPauseTest` (fake capture: back-off, pause during retries, loop Idle while paused, reasons, recording counts) and `tests/js/phone-mic.test.mjs` (focus and blur calls, the delay, the stop function).
+- Not verified on a device: the Android keyboard dictation path needs a phone and was not run here.
 ## 2026-12-02 (watch along: no remarks without understanding, honest status, live persona reload)
 
 - Gate: no decision (and no talker call) while the persona has not heard the speech up to the playhead (`hearing.py`, `heard_state`); `gap_tolerance_s` 20 s.
@@ -32,6 +860,15 @@
 
 - Phone: the Settings window starts at its first tick; the log line reads the live detector gain; the mic source reset is its own write (a failed write is logged, the listening goes on); "Back" replaces "Back without saving" (the sliders save as they move).
 - Refactors with tests: `honouredSource` (fallback and VoiceRecognition failure), `applySliders`, `levelsLogLine`; `theDetectorGainLeavesTheCapturedFrameAndTheRecorderRaw` now runs the recorder on the same frame.
+
+## 2026-12-02 (UTB-701: status line: what has been heard, persona version, remark language)
+
+- Session view: `heard.line` (the transcript's source, language and how far it reaches, from the cached transcript row) reads
+  `Catching up` while the playhead is past the heard point; `persona.language` (name), `persona.rules` (threshold and gap in words, the same gate values).
+- `hearing.py`: `heard_kind`, `heard_line`, `catching_up_line`, `threshold_words`, `gap_words`, `language_name` (the language table of `captions/asr.py`).
+- Page: `heardText` prefers the server's line; `rulesText` prints the remark language and the rules under the status line.
+- Tests: `tests/test_wa_hearing.py` (every line, the view fields); `tests/js/watchalong.test.mjs` (`rulesText`, the line preference). Full suite 2472 passed.
+- Not yet: the sources of tasks 2 to 4 (server caption request, speech to text pieces, the relay). The line shows what the cache holds today.
 
 ## 2026-12-02 (UTB-709: review fixes on wake word diagnostics)
 
@@ -278,4 +1115,66 @@
 - `films.normalize_release_key` (NFC, runs of an explicit whitespace set to one space, trim, lone surrogate to U+FFFD) is now the key every film id and stored `release_key` uses; the TV does the same. Shared vectors: `ai/film_id_vectors.json` (`tests/test_film_id_vectors.py`; `UtubotFilmIdVectorsTest` on the TV).
 - `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
 - Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
+
+## 2026-12-02 (watch along: pieces reload, focus, coverage review, UTB-743)
+
+- Session reloads the timed lines while they came from the stored pieces or the video's transcript job is active (`_reload_due`, `jobs.transcript_active`); the reload stops once the full row is read. `Deps.jobs_active` is wired by `WatchAlongService`.
+- `_resolve` sets the job's `focus_s` to the playhead after the resolver ensures the job, so a viewer resuming at 40:00 is served from there.
+- Coverage gates the hearing (`hear()`): a playhead inside a covered piece is heard even when its last line ends earlier.
+- Test fixes: `play()` keeps the duration set by `tv()`; the caption check of the transcript job is a second YouTube request by design (recheck), so the tests expect two calls.
+- Tests: `tests/test_wa_transcript.py` (later piece reload, focus on resolve, seek through the TV), `tests/test_wa_hearing.py` (coverage gate), `tests/test_transcript_parts.py` (`set_focus`).
+## 2026-12-03 (UTB-760: phone prompt timeout (off by default) and the spoken-answer level)
+
+- Phone only: the prompt timeout (`prompt_timeout_s`, 0 to 300, 0 = off and the default) is back in the explicit recorder: a tap-started recording ends as if tapped at the timeout, a wake-started one as a draft. The cap `max_record_s` still wins when smaller. The green timer shows `mm:ss / mm:ss` while a timeout is on.
+- Migration: a stored 15 (the old default) reads as not set until the setting is saved once, so existing installs get off; any other stored value is kept.
+- "Read answers aloud" is now the level selector `spoken_detail` (off, short, medium, full; default medium), migrated from `read_aloud`. The page sends it with every research request and speaks by it; the phone's text-to-speech fallback obeys off.
+- Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
+- Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
+- Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
+
+## 2026-12-05 (UTB-796: watch progress travels with the Stremio library, both ways)
+
+- `stremio_sync.py` now syncs the resume position of `film_progress` with Stremio's Continue watching, next to the states. Pull: a newer Continue-watching position (`lastWatched` after the stored `updated_ms`, 5 s tolerance) is stored as device `Stremio`. Push: a newer row is written into `state.timeOffset`, `duration`, `video_id`, `lastWatched`, and a watched row (>= 0.9 duration) also counts as watched and zeroes the offset.
+- A TV or web PUT of progress schedules one Stremio push per user at most every 60 s (`Services.stremio_progress_push`), only with the switch on; errors go to `film_prefs.last_json`, never to the PUT.
+- Tests in `tests/test_stremio_progress.py`; contract in `ai/CONTRACT.md` (the films progress entry).
+
+## 2026-12-05 (UTB-809: Stremio half fixes on PR 527, replaces 527)
+
+- The state wins over an older position: a watched state changed after the row's `updated_ms` (`changed_ms`) is not re-marked and its offset and lastWatched are not overwritten (`StremioStateSync._state_wins`). Both cases (marked after a stop, un-marked after a finish) are tested.
+- A pending progress push checks the switch again when its timer fires; a switch turned off meanwhile writes nothing.
+- `reconcile` re-reads the server's rows after the state pulls (UTB-813): a state Stremio changes in the same sync is seen by the position check, so an un-mark is not re-pushed as `timesWatched=1` and a stop is not written over a watched episode. A pending state push re-checks the switch when its timer fires too.
+- Tests: `test_a_film_unmarked_in_stremio_during_the_sync_is_not_re_marked`, `test_an_episode_marked_watched_in_stremio_during_the_sync_keeps_its_offset`, `test_a_state_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`.
+- An undecryptable Stremio key (`SecretsUnavailable`) is logged in `kick_progress`; the PUT still answers 200 with the rows stored.
+- Tests: `TestStateWinsOverPosition`, `test_a_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`, `test_an_undecryptable_stremio_key_does_not_fail_the_put` in `tests/test_stremio_progress.py`.
+
+## 2026-12-05 (UTB-800: watch progress server half, review fixes on PR 525)
+
+- Batch atomic: `FilmProgress.put_many` checks every item, then writes the batch in one `Database.transaction()` (one commit, rollback on any error). A failure partway stores nothing and the seq does not move.
+- Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
+- Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
+- Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-843: progress conflicts part B, the Stremio pull rule)
+
+- Table `film_progress_stremio_base` (the base of each playable id: Stremio's `lastWatched` and offset and the server row's `updated_ms` at the end of the last successful sync). Written by `StremioStateSync.reconcile`; a Stremio error restores the previous base.
+- `_pull_progress` uses `film_progress.classify_write` (the same rule as the TV and web PUT) with the base as `base_updated_ms`: `ask` parks the Stremio position, `furthest` stores the larger one and the push sends it to Stremio, `newest` keeps the old rule. No base is the old rule. A title with an open conflict is not re-parked by a later sync.
+- A resolve moves the base to the resolved state, so the next sync pushes the choice to Stremio instead of parking it again.
+- Tests: `tests/test_stremio_progress_conflicts.py` (base equals both sides, no base, sequential, both changed in each mode, small gap / short position, resolve then sync, a Stremio error keeps the base, per-user isolation). Contract: `ai/CONTRACT.md`, "Films progress conflicts", Stremio pull paragraph.
+- Assumption: a furthest-mode winner that is the stored row is pushed to Stremio even though the row is dated now (the row is newer than Stremio's `lastWatched` by design), and a push that would write Stremio's own position back is skipped.
+
+## 2026-12-05 (UTB-879: a resolve during a failed Stremio push survives the restore)
+
+- Reviewer defect on PR 551: `sync()` read the base before the Stremio fetch, so a resolve during the fetch was undone by `restore` after a failing put (the base went back to the pre-resolve row and the same conflict was parked again).
+- `StremioBase.save` skips a row whose `seen_ms` is newer than the sync's start and returns the rows it wrote; `reconcile` reports them through `wrote`; `restore(user, saved, written_ms, wrote)` puts back only rows that are still the sync's own write (`seen_ms` and content), keeps every other row as it stands.
+- Tests: `TestRestore` in `tests/test_stremio_progress_conflicts.py` goes through `sync()` (the resolve hooks the fake Stremio's fetch, `datastorePut` returns 500, the conflict is not parked again); a failed push restores the base it had. The direct `restore` test was replaced.
+## 2026-12-05 (UTB-845: TV progress conflicts, the schema list)
+
+- Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
+- Contract: the TV half is in `ai/CONTRACT.md` ("Films progress conflicts", TV half).
+
+## 2026-12-05 (UTB-865: progress conflicts on the TV, fixes on PR 550)
+
+- Server code unchanged. The three TV defects are fixed in the app: resume from the furthest of the local entry and both parked sides; a passed conflict is resolved `furthest` on the server; the dialog gate checks the player and the foreground in `showNext`; a refused batch keeps its base.
+- Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
+- Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
 

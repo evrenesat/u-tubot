@@ -30,6 +30,7 @@ import yt_dlp
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from .browser_headers import browser_headers
 from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
@@ -59,6 +60,10 @@ VISIBLE_MAX = 30
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
+IMDB_MAX_CHARS = 20
+SUBTITLE_LINES_MAX = 40
+SUBTITLE_CHARS_MAX = 300
+EPISODE_MAX = 10**4
 SECONDS_MAX = 10**10
 HTTP_OK = 200
 STREAM_CHUNK_BYTES = 256 * 1024
@@ -69,6 +74,10 @@ REMOTE_PROTOCOLS = "http,https,tcp,tls,crypto"
 FILM_PROTOCOLS = "http,tcp"
 FILM_FORMATS = "mov,matroska,mpegts,avi"
 LOOPBACK = "127.0.0.1"
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
 FILM_SEEK_TOKEN_BYTES = 16
 FILM_SEEK_HEAD_END = b"\r\n\r\n"
 FILM_SEEK_HEAD_TIMEOUT_S = 10.0
@@ -93,6 +102,12 @@ ASK_SCREEN_SYSTEM = (
 )
 NO_PICTURE = "nothing on the screen has a picture"
 FRAME_FAILED = "the frame could not be grabbed"
+ORIGIN_403 = "origin_403"
+ORIGIN_NOT_RANGE = "origin_not_range"
+ORIGIN_TIMEOUT = "origin_timeout"
+ORIGIN_REFUSED_HOST = "origin_refused_host"
+NOT_MEDIA = "not_media"
+BUDGET = "budget"
 NOT_OFFLINE = "the frame is not available offline"
 ASK_TOO_LONG = "the answer took too long"
 ASK_FAILED_TEXT = "the answer could not be made"
@@ -108,7 +123,12 @@ class ScreenRefused(ValueError):
 
 
 class FrameUnavailable(RuntimeError):
-    """No picture of this screen; the message is fixed and safe to show."""
+    """No picture of this screen; the message is fixed and safe to show. `reason` is a short code (`ORIGIN_403`, ...)
+    saying why a film's host did not give the picture; it never holds an address."""
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
@@ -126,6 +146,14 @@ def _video_id(value: Any) -> str | None:
     return text
 
 
+def _episode_number(value: Any, name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not (0 <= value <= EPISODE_MAX):
+        raise ScreenRefused(400, f"{name} must be a whole number")
+    return value
+
+
 def _seconds(value: Any, name: str) -> float | None:
     if value is None:
         return None
@@ -137,6 +165,29 @@ def _seconds(value: Any, name: str) -> float | None:
     ):
         raise ScreenRefused(400, f"{name} must be a number of seconds")
     return float(value)
+
+
+def _subtitle_lines(value: Any) -> list[dict[str, Any]]:
+    """The subtitle lines the TV reports near a film's position: `{t_s, text}`; a malformed line is left out."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for line in value[:SUBTITLE_LINES_MAX]:
+        if not isinstance(line, dict):
+            continue
+        t_s, text = line.get("t_s"), line.get("text")
+        if (
+            isinstance(t_s, bool)
+            or not isinstance(t_s, int | float)
+            or not math.isfinite(t_s)
+            or not 0 <= t_s <= SECONDS_MAX
+            or not isinstance(text, str)
+            or not text
+            or len(text) > SUBTITLE_CHARS_MAX
+        ):
+            continue
+        out.append({"t_s": float(t_s), "text": text})
+    return out
 
 
 def _speed(value: Any) -> float | None:
@@ -209,7 +260,14 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "id": _text(film.get("id"), ID_MAX_CHARS),
             "name": _text(film.get("name")),
             "stream_url": _text(film.get("stream_url"), URL_MAX_CHARS),
+            "imdb": _text(film.get("imdb"), IMDB_MAX_CHARS),
+            "season": _episode_number(film.get("season"), "season"),
+            "episode": _episode_number(film.get("episode"), "episode"),
         }
+        out["film"] = {k: v for k, v in out["film"].items() if v is not None}
+        near = _subtitle_lines(film.get("subtitles_near"))
+        if near:
+            out["film"]["subtitles_near"] = near
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")
@@ -588,7 +646,7 @@ def _header_block(headers: dict[str, str]) -> str:
     return "".join(f"{name}: {value}\r\n" for name, value in headers.items())
 
 
-def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
+def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> StreamSource:
     """The direct address of a YouTube video's stream, with the headers yt-dlp says it needs, through yt-dlp.
     Blocking; failures are classified."""
     opts = {
@@ -596,7 +654,7 @@ def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
-        "format": YOUTUBE_FORMAT,
+        "format": fmt,
         "socket_timeout": cfg.screens.frame_timeout_s,
     }
     try:
@@ -626,12 +684,17 @@ class FilmSeekProxy:
     a 404 and ffmpeg fails. Requests are served only while the frame grab runs.
     """
 
-    def __init__(self, source: str, watched, resolver=system_resolver):
+    def __init__(
+        self, source: str, watched, resolver=system_resolver, *, max_bytes: int | None = None
+    ):
         self.source = source
         self.watched = watched
         self.resolver = resolver
+        self.max_bytes = max_bytes
+        self.sent = 0
         self.token = secrets.token_urlsafe(FILM_SEEK_TOKEN_BYTES)
         self.port = 0
+        self.reason: str | None = None
         self._server: asyncio.AbstractServer | None = None
 
     @property
@@ -663,6 +726,7 @@ class FilmSeekProxy:
                 await self._respond(writer, 404, b"")
                 return
             if urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
+                self._refuse(NOT_MEDIA)
                 await self._respond(writer, 404, b"")
                 return
             await self._forward(writer, method, headers.get("range", ""))
@@ -677,9 +741,64 @@ class FilmSeekProxy:
         finally:
             writer.close()
 
+    async def read_range(self, start: int, length: int) -> bytes:
+        """`length` bytes of the film from `start`, one guarded range GET (the same guards as the frame proxy).
+
+        Only a 206 answer is trusted; anything else (or a playlist, or a refused address) reads as nothing, and
+        the caller then gives up the hash. The bytes are never stored or logged.
+        """
+        room = self._room()
+        if room is not None:
+            length = min(length, room)
+        if length <= 0 or urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
+            return b""
+        watched = self.watched
+        headers = {"Range": f"bytes={start}-{start + length - 1}", "User-Agent": BROWSER_USER_AGENT}
+        try:
+            async with guarded_get(
+                self.source,
+                allow_hosts=watched.film_stream_hosts,
+                max_redirects=watched.film_max_redirects,
+                timeout_s=watched.film_timeout_s,
+                resolver=self.resolver,
+                headers=headers,
+            ) as resp:
+                kind = resp.headers.get("content-type", "").lower()
+                if resp.status_code != HTTP_PARTIAL or any(
+                    m in kind for m in PLAYLIST_TYPE_MARKERS
+                ):
+                    return b""
+                body = bytearray()
+                async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                    body.extend(chunk)
+                    if len(body) > length:
+                        break
+                data = bytes(body[:length])
+                self.sent += len(data)
+                if self.max_bytes is not None and self.sent >= self.max_bytes:
+                    self._spent()
+                return data
+        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
+            return b""
+
+    def _room(self) -> int | None:
+        """Bytes the byte cap still allows (None without a cap)."""
+        if self.max_bytes is None:
+            return None
+        return max(self.max_bytes - self.sent, 0)
+
+    def _spent(self) -> None:
+        self._refuse(BUDGET)
+
     async def _forward(self, writer: asyncio.StreamWriter, method: str, range_header: str) -> None:
         watched = self.watched
-        request_headers = {"Range": range_header} if range_header else {}
+        if self._room() == 0:
+            self._spent()
+            await self._respond(writer, 404, b"")
+            return
+        request_headers = (
+            {**browser_headers(), "Range": range_header} if range_header else browser_headers()
+        )
         try:
             async with guarded_get(
                 self.source,
@@ -691,17 +810,46 @@ class FilmSeekProxy:
             ) as resp:
                 kind = resp.headers.get("content-type", "").lower()
                 expected = HTTP_PARTIAL if range_header else HTTP_OK
-                if resp.status_code != expected or any(m in kind for m in PLAYLIST_TYPE_MARKERS):
+                if any(m in kind for m in PLAYLIST_TYPE_MARKERS):
+                    self._refuse(NOT_MEDIA)
                     await self._respond(writer, 404, b"")
                     return
-                await self._respond_head(writer, resp)
-                if method == "HEAD":
+                if resp.status_code != expected:
+                    self._refuse(_origin_code(resp.status_code, range_header))
+                    await self._respond(writer, 404, b"")
                     return
-                async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
-                    writer.write(chunk)
-                    await writer.drain()
-        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
+                try:
+                    await self._respond_head(writer, resp)
+                    if method == "HEAD":
+                        return
+                    async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                        room = self._room()
+                        if room is not None:
+                            chunk = chunk[:room]
+                        self.sent += len(chunk)
+                        last = room is not None and len(chunk) >= room
+                        if last:
+                            self._spent()
+                        writer.write(chunk)
+                        await writer.drain()
+                        if last:
+                            break
+                except ConnectionError:
+                    return
+        except httpx.TimeoutException:
+            self._refuse(ORIGIN_TIMEOUT)
             await self._respond(writer, 404, b"")
+        except UrlRejected:
+            self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+        except (httpx.HTTPError, httpx.InvalidURL, OSError):
+            self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+
+    def _refuse(self, reason: str) -> None:
+        """The first reason the origin's answer was not the expected one; later requests of the same grab keep it."""
+        if self.reason is None:
+            self.reason = reason
 
     async def _respond_head(self, writer: asyncio.StreamWriter, resp: httpx.Response) -> None:
         lines = [f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}", "Connection: close"]
@@ -714,8 +862,19 @@ class FilmSeekProxy:
     async def _respond(self, writer: asyncio.StreamWriter, status: int, body: bytes) -> None:
         reason = "OK" if status == HTTP_OK else "Not Found" if status == 404 else "Partial Content"
         lines = [f"HTTP/1.1 {status} {reason}", "Connection: close", f"Content-Length: {len(body)}"]
-        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
-        await writer.drain()
+        try:
+            writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
+            await writer.drain()
+        except ConnectionError:
+            return
+
+
+def _origin_code(status: int, range_header: str) -> str:
+    if status == HTTP_OK and range_header:
+        return ORIGIN_NOT_RANGE
+    if status == 403:
+        return ORIGIN_403
+    return ORIGIN_REFUSED_HOST
 
 
 class ScreenFrames:
@@ -730,13 +889,14 @@ class ScreenFrames:
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
 
     async def frame(self, state: dict[str, Any], *, exact: bool = False) -> bytes:
-        """The picture of `state`. `exact` (a research question on a film) takes the film at its exact position in
-        `FILM_EXACT_BUCKET_S` buckets; otherwise the position is rounded to `frame_position_step_s` (watch-along, the TV)."""
+        """The picture of `state`. `exact` (a research question) takes a film or a YouTube video at its exact position
+        (films and videos in `FILM_EXACT_BUCKET_S` buckets); otherwise the position is rounded to `frame_position_step_s`
+        (watch-along, the TV)."""
         screens = self.cfg.screens
         step = screens.frame_position_step_s
         position = state.get("position_s") or 0.0
         if state.get("screen") == "player" and state.get("video_id"):
-            return await self._video(state["video_id"], position)
+            return await self._video(state["video_id"], position, exact=exact)
         film = state.get("film") or {}
         if state.get("screen") == "film" and film.get("stream_url"):
             source = film["stream_url"]
@@ -799,10 +959,13 @@ class ScreenFrames:
             **({"film": True, "out_max_bytes": screens.frame_max_bytes} if film else {}),
         )
 
-    async def _video(self, video_id: str, position: float) -> bytes:
-        step = self.cfg.screens.frame_position_step_s
-        bucket = bucket_of(position, step)
-        key = f"yt:{video_id}@{bucket}"
+    async def _video(self, video_id: str, position: float, *, exact: bool = False) -> bytes:
+        if exact:
+            bucket = round(max(0.0, position), 3)
+            key = f"yt:{video_id}@exact{exact_bucket_of(position):.1f}"
+        else:
+            bucket = bucket_of(position, self.cfg.screens.frame_position_step_s)
+            key = f"yt:{video_id}@{bucket}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
@@ -841,7 +1004,14 @@ class ScreenFrames:
         async def make() -> bytes:
             async with self._grabs:
                 async with FilmSeekProxy(source, self.cfg.cuts.watched, self.resolver) as proxy:
-                    return await self._run_grab(proxy.url, at, film=True)
+                    try:
+                        return await self._run_grab(proxy.url, at, film=True)
+                    except FrameUnavailable as exc:
+                        if proxy.reason is None:
+                            raise
+                        host = urlsplit(source).hostname or "unknown"
+                        log.info("film frame refused: %s (host %s)", proxy.reason, host)
+                        raise FrameUnavailable(str(exc), reason=proxy.reason) from None
 
         return await self._shared(key, make)
 

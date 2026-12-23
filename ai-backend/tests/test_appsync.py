@@ -9,10 +9,11 @@ import httpx
 import pytest
 
 from tests import axml
-from utubot import appsync
+from utubot import appsync, forge
 from utubot.apkmanifest import ApkManifest
 from utubot.cli import main
 from utubot.config import AppConfig, Config, ServerConfig
+from utubot.db import Database
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SIGNED_APK = (FIXTURES / "signed-v2.apk.bin").read_bytes()
@@ -511,6 +512,48 @@ def test_manifest_asset_name_and_url_are_validated(tmp_path, github):
         sync(make_cfg(tmp_path / "other"), other)
 
 
+def foreign_host_github(version: str = "0.3.1", code: int = 3001) -> Github:
+    other = Github()
+    other.add_release(version, code)
+    meta_url = f"{DOWNLOAD_BASE}/utubot-v{version}/release.json"
+    meta = json.loads(other.files[meta_url])
+    meta["files"]["arm64-v8a"]["file"] = f"u-tubot_{version}_arm64-v8a.apk"
+    other.releases[0]["assets"][0]["browser_download_url"] = "https://evil.example.com/x.apk"
+    return other
+
+
+def test_a_foreign_apk_host_refuses_a_dry_run(tmp_path):
+    other = foreign_host_github()
+    with pytest.raises(appsync.SyncError, match="unexpected download URL"):
+        sync(make_cfg(tmp_path), other, dry_run=True)
+    assert not [d for d in other.downloads() if d.endswith(".apk")]
+
+
+def test_a_foreign_apk_host_refuses_a_release_not_newer_than_the_channel(tmp_path):
+    github = Github()
+    github.add_release("0.3.1", 3001)
+    assert sync(make_cfg(tmp_path), github).status == "published"
+    other = foreign_host_github()
+    with pytest.raises(appsync.SyncError, match="unexpected download URL"):
+        sync(make_cfg(tmp_path), other)
+    assert json.loads((tmp_path / "app" / "latest.json").read_text())["version_code"] == 3001
+
+
+def test_a_foreign_apk_host_refuses_a_real_run_and_writes_no_changelog_row(tmp_path):
+    cfg = make_cfg(tmp_path)
+    with pytest.raises(appsync.SyncError, match="unexpected download URL"):
+        sync(cfg, foreign_host_github())
+    assert not (tmp_path / "app" / "latest.json").exists()
+    db = Database(cfg.db_path)
+    try:
+        rows = db.all(
+            "SELECT version FROM changelog WHERE kind = 'app' AND version = ?", ("0.3.1",)
+        )
+    finally:
+        db.close()
+    assert rows == []
+
+
 def test_manifest_must_agree_with_the_tag(tmp_path, github):
     github.add_release("0.3.1", 3001)
     meta_url = f"{DOWNLOAD_BASE}/utubot-v0.3.1/release.json"
@@ -770,3 +813,73 @@ def test_prune_never_deletes_the_version_it_just_published(tmp_path, github):
     names = {p.name for p in app_dir.iterdir()}
     assert "u-tubot_0.3.106_universal.apk" in names
     assert "u-tubot_0.3.99_arm64-v8a.apk" in names
+
+
+def test_github_rate_limit_message_is_unchanged(tmp_path, github):
+    github.status = 403
+    github.headers = {"x-ratelimit-remaining": "0"}
+    with pytest.raises(appsync.TransientError) as caught:
+        sync(make_cfg(tmp_path), github)
+    assert str(caught.value) == (
+        "GitHub rate limit reached; set a token in the env var named by [app] github_token_env"
+    )
+
+
+def test_github_backoff_message_is_unchanged(tmp_path, github, monkeypatch):
+    now = 1_700_000_000
+    monkeypatch.setattr(appsync.time, "time", lambda: now)
+    github.status = 403
+    github.headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(now + 300)}
+    cfg = make_cfg(tmp_path)
+    with pytest.raises(appsync.TransientError):
+        sync(cfg, github)
+    with pytest.raises(appsync.TransientError) as caught:
+        sync(cfg, github)
+    assert str(caught.value) == (
+        "GitHub rate limit reached; not asking again until 2023-11-14 22:18:20 UTC. "
+        "Set a token in the env var named by [app] github_token_env"
+    )
+
+
+def test_oversized_metadata_message_names_the_path(tmp_path, github, monkeypatch):
+    github.add_release("0.3.1", 3001)
+    monkeypatch.setattr(forge, "MAX_METADATA_BYTES", 10)
+    with pytest.raises(appsync.SyncError) as caught:
+        sync(make_cfg(tmp_path), github)
+    assert (
+        str(caught.value)
+        == "/example/u-tubot/releases/download/utubot-v0.3.1/release.json is larger than 10 bytes"
+    )
+
+
+def test_a_backoff_of_one_forge_never_blocks_the_other(tmp_path, monkeypatch):
+    now = 1_700_000_000
+    monkeypatch.setattr(appsync.time, "time", lambda: now)
+    monkeypatch.delenv("UTUBOT_GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv(forge.FORGE_TOKEN_ENV, raising=False)
+    cfg = make_cfg(tmp_path)
+    github = Github()
+    github.status = 403
+    github.headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(now + 300)}
+    with pytest.raises(appsync.TransientError):
+        sync(cfg, github)
+    state = json.loads((tmp_path / "app" / appsync.SYNC_STATE_FILE).read_text())
+    assert state["rate_limit_reset"] == now + 300
+
+    cfg.app.forgejo_url = "https://forge.example.com"
+    monkeypatch.setenv(forge.FORGEJO_URL_ENV, "https://forge.example.com")
+    forgejo_seen: list[httpx.Request] = []
+
+    def forgejo_handler(request: httpx.Request) -> httpx.Response:
+        forgejo_seen.append(request)
+        return httpx.Response(200, json=[])
+
+    client = httpx.Client(transport=httpx.MockTransport(forgejo_handler))
+    result = appsync.sync_release(cfg, REPO, forge="forgejo", client=client)
+    assert result.status == "no-release"
+    assert forgejo_seen
+
+    state = json.loads((tmp_path / "app" / appsync.SYNC_STATE_FILE).read_text())
+    assert state["sources"]["forgejo:" + REPO]["repo"] == REPO
+    assert state["sources"]["forgejo:" + REPO]["forge"] == "forgejo"
+    assert state["rate_limit_reset"] == now + 300

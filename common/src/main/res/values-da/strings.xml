@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Hjem</string>
+  <string name="header_home">YouTube-hjem</string>
+  <string name="search_films_series_youtube_hint">Film, serier og YouTube</string>
   <string name="title_search">Søg</string>
   <string name="header_subscriptions">Abonnementer</string>
   <string name="header_history">Historik</string>

@@ -115,7 +115,7 @@ async def test_ask_refusals_and_a_failing_model(env, stage):
     from utubot.llm import LLMError
 
     stage.script.error = lambda call: LLMError("down") if call.purpose == "answer" else None
-    await ask(env, "Anything?")
+    await ask(env, "Who is that speaking now?")
     await stage.wa.settle()
     answers = [i for i in (await stage.events())["items"] if i["kind"] == "answer"]
     assert answers and "could not answer" in answers[-1]["text"]

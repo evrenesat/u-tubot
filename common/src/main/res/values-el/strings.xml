@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Αρχική</string>
+  <string name="header_home">Αρχική του YouTube</string>
+  <string name="search_films_series_youtube_hint">Ταινίες, σειρές και YouTube</string>
   <string name="title_search">Αναζήτηση</string>
   <string name="header_subscriptions">Εγγραφές</string>
   <string name="header_history">Ιστορικό</string>

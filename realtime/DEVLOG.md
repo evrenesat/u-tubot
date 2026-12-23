@@ -1,5 +1,44 @@
 # realtime/ devlog
 
+## 2026-12-06 (checkpoint 11 of the voice plan: privacy finish, issue #188)
+
+- `Hub.Kick` now removes the session the moment it closes it (revoked, voice off, not verified): an open utterance ends at
+  once, the user's other devices are told `heard failed` (no microphone indicator stays on) and no audio frame of the kicked
+  device is accepted while its socket is still closing.
+- New socket test `TestSwitchingVoiceOffEndsTheOpenUtteranceAndRefusesNewListens` (the harness's fake backend stands in for
+  the Devices page all-off, which flips every device of the user the same way): switching a device off closes its socket with
+  `voice_off` within the cache window, ends its open utterance, refuses a new `listen` (the device's next `hello` answers
+  `voice_off`), and the last device off leaves no session in the hub.
+- Recorded checks, line by line, of plan section 2.13 against what has landed (this checkpoint records; it builds no new
+  switch):
+  - Per-device off-by-default consent, its meaning shown before it is stored: landed (checkpoint 1).
+    `ai-backend/tests/test_voice_api.py` (the consent lifecycle; switching on again asks for consent again) and here
+    `TestHelloRefusals` (the server refuses a device without consent) plus the `listen` refusal in `internal/session`.
+  - Listening indicator: the phone app shows it in the app and in its microphone foreground notification (landed); the TV's
+    mic symbol is checkpoint 3 (#183), not landed on this branch. What an indicator is driven by is checked here: `heard
+    listening` on start and `heard failed` on every exit of an utterance, including a kick.
+  - Text-only history readable and deletable on the History page: landed (checkpoint 1). `test_voice_api.py` (the history
+    lifecycle; a record carries no audio) and `web/ui/js/pages/history.js`.
+  - Retention: each user's `retention_days` (default 30, 0 keeps nothing) is now enforced by a periodic job
+    (`VoiceService.prune_loop`, wired in `app.py` next to the screen and frame prunes, `[voice] prune_interval_s`, a day by
+    default). Backend tests: expired rows go by each user's own days, a user who chose 0 keeps no row beyond the request that
+    filed it and no stray row survives the job's walk, and the loop runs the job on its interval.
+  - Processing on own infra: the TV's "Describe by voice…" and the phone app post their recording to `POST /v1/speech` (the
+    gateway's `[speech] alias`); the live server never decodes, stores or logs audio. The cloud alias never receives audio
+    (the `[voice.ask] fallback` is empty by default and would take text only, an owner choice of decision 6). The platform
+    recogniser (labelled as Google's) is a per-device choice owned by checkpoint 9 (#185); the inherited TV search and
+    keyword filter use it when the user starts them, which is not the voice-control path.
+  - Per-device and all-devices off switches: landed (checkpoint 1 backend, checkpoint 2 recheck); the end-to-end check above;
+    the Devices page switches are on the TVs page (checkpoint 1, `web/ui/js/pages/devices.js`).
+  - No audio file anywhere: `TestBinaryFramesNeverReachTheDisk` (the working directory stays empty after an utterance) and no
+    log line carries frame data — the server logs only startup, shutdown and failures. The voice log of the plan (device,
+    bytes, duration, marks) arrives with the engines of checkpoint 4 and must hold exactly those fields.
+  - "Record for evaluation" switch: not built; owned by checkpoint 4 (#182, the recording flow). Until then nothing records
+    audio for evaluation.
+- The deployed-server pass (the data directory and the logs on the owner's server, the off switches exercised there) needs the
+  deployment (evrenesat/evreniops#250); the live server is not deployed yet, so the harness checks above stand in for it and
+  the deployed-server record is made when the service lands.
+
 ## 2026-11-27 (backend sign-in checks carry a shared secret, issue #252)
 
 - The backend counts the live server's `/v1/me` checks in its own realtime bucket only when they carry `X-Utubot-Realtime-Secret`

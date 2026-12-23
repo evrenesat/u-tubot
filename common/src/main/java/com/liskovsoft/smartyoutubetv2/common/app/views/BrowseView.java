@@ -24,4 +24,9 @@ public interface BrowseView {
     boolean isEmpty();
     void updateBadge();
     void updateSectionTitle(int sectionId, String title);
+
+    /** The sidebar hides unused sections behind More (UTB-859): only the modern rail does it, the classic skin shows every section */
+    default boolean hidesUnusedSections() {
+        return false;
+    }
 }

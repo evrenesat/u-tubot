@@ -36,7 +36,11 @@ class Deps:
     screens: Any
     frames: Any
     transcripts: Any
+    sources: Any
     research: Any
+    jobs_focus: Any = None
+    jobs_active: Any = None
+    parts: Any = None
     changed: Any = lambda: None
     clock: Any = time.time
 

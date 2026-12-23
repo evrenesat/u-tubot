@@ -13,12 +13,16 @@ import pytest
 from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_screens import JPEG, PLAYER, tv
 from utubot import research
+from utubot.browser_headers import BROWSER_USER_AGENT
 from utubot.config import ResearchConfig
 from utubot.research import (
+    QUICK_BUDGET_TEXT,
     Found,
     Source,
     detect_mode,
     extract_page,
+    is_visual,
+    refers_to_screen,
     resolve_mode,
     validate_answer,
     validate_document,
@@ -36,6 +40,8 @@ PAGE_HTML = (
     "<nav>Menu junk</nav><article><p>The bridge opened in 1932.</p><p>It spans 503 m.</p></article>"
     "<script>alert(1)</script></body></html>"
 )
+
+SCENE_REPLY = "Title: Blade Runner 2099 S01E03. Shea Whigham plays a detective in this series."
 
 DOC = {
     "title": "The harbour bridge",
@@ -80,6 +86,11 @@ class World:
         self.no_image_search = False
         self.speech: list[dict] = []
         self.speech_codes: list[int] = []
+        self.vision_reply = "A suspension bridge at dusk."
+        self.scene_reply = SCENE_REPLY
+        self.resolve_reply: str | None = None
+        self.resolve_models: list = []
+        self.messages_of: dict[str, list] = {}
         env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
         env.svc.cfg.research.tts_enabled = True
         env.svc.cfg.research.tts_url = "http://tts.example:8789/v1"
@@ -157,11 +168,31 @@ class World:
             reply = json.dumps({"queries": self.queries})
         elif system.startswith("You look at one frame"):
             kind = "vision"
-            reply = "A suspension bridge at dusk."
+            reply = self.vision_reply
+        elif system.startswith("You write a short scene brief"):
+            kind = "scene"
+            reply = self.scene_reply
+        elif system.startswith("The viewer is watching what the context shows"):
+            # the resolver: without an explicit reply it answers what the regex gate answered before UTB-1238,
+            # so the tests keep the behaviour they were written for; a callable replies from what it was given
+            asked = messages[1]["content"].splitlines()[0].removeprefix("Question: ")
+            if callable(self.resolve_reply):
+                reply = self.resolve_reply(messages)
+            elif self.resolve_reply is None:
+                reply = json.dumps(
+                    {"about_screen": refers_to_screen(asked) or is_visual(asked), "question": ""}
+                )
+            else:
+                reply = self.resolve_reply
+            self.resolve_models.append(kwargs.get("model"))
+            self.messages_of["resolve"] = messages
+            self.last_messages = messages
+            return reply
         else:
             kind = "write"
             reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         self.calls.append((kind, json.dumps(kwargs.get("model"))))
+        self.messages_of[kind] = messages
         self.last_messages = messages
         return reply
 
@@ -228,10 +259,21 @@ def test_the_mode_comes_from_the_toggle_or_a_speed_cue(question, mode, expected)
     assert detect_mode(question, mode) == expected
 
 
-async def test_an_empty_question_asks_what_am_i_seeing_and_a_bad_mode_is_refused(env, world):
-    accepted = await ask(env, "  ")
+async def test_a_blank_question_is_refused_unless_the_default_is_asked_for(env, world):
+    for blank in ["", "  ", "\n\t"]:
+        res = await env.client.post("/v1/me/research", json={"question": blank, "mode": "auto"})
+        assert res.status_code == 400 and res.json() == {"error": "no question"}
+    assert env.svc.db.one("SELECT COUNT(*) AS n FROM research_tasks")["n"] == 0
+    accepted = await ask(env, "  ", default_question=True)
     view = await finished(env, accepted["id"])
     assert view["question"] == research.DEFAULT_QUESTION and accepted["mode"] == "accurate"
+    refused = await env.client.post(
+        "/v1/me/research", json={"question": "", "default_question": False}
+    )
+    assert refused.status_code == 400
+
+
+async def test_a_bad_mode_is_refused(env, world):
     bad = await env.client.post("/v1/me/research", json={"question": "q", "mode": "turbo"})
     assert bad.status_code == 400
     env.cfg.research.question_max_chars = 5
@@ -249,9 +291,9 @@ async def test_a_quick_question_searches_without_reading_pages_and_skips_vision(
     assert accepted["mode"] == "quick"
     view = await finished(env, accepted["id"])
     assert view["status"] == "done" and view["question"] == "how long is it?"
-    assert world.kinds() == ["plan", "write"]
+    assert world.kinds() == ["scene", "plan", "write"]
     assert not any(r.startswith(PAGE_URL) for r in world.requests)
-    assert [s["kind"] for s in view["steps"]] == ["context", "search", "search", "write"]
+    assert [s["kind"] for s in view["steps"]] == ["context", "context", "search", "search", "write"]
     assert (
         view["steps"][0]["text"] == 'Asked: "be quick, how long is it?". On screen: A video'
         and view["screen"]["video_id"] == "abcdefghijk"
@@ -264,11 +306,7 @@ async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sou
     await with_tv(env)
     world.queries = ["q1", "q2", "q3", "q4", "q5"]
     view = await finished(env, (await ask(env))["id"])
-    assert world.kinds() == ["plan", "vision", "write"] or world.kinds() == [
-        "vision",
-        "plan",
-        "write",
-    ]
+    assert world.kinds() == ["vision", "scene", "plan", "write"]
     searches = [r for r in world.requests if "/search" in r and "categories=general" in r]
     assert len(searches) == env.cfg.research.accurate_queries
     assert any(r == PAGE_URL for r in world.requests)
@@ -294,6 +332,38 @@ async def test_an_accurate_question_looks_at_the_frame_reads_pages_and_cites_sou
     assert (await env.client.get(view["frame_url"])).content == JPEG
 
 
+async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
+    env, world, monkeypatch
+):
+    await with_tv(env)
+    env.cfg.research.quick_budget_s = 1
+    plan_started = asyncio.Event()
+    started: list[str] = []
+
+    async def slow_vision(task_id, state, question, *, local_only=False):
+        started.append("vision")
+        await asyncio.wait_for(plan_started.wait(), timeout=5)
+        return "seen"
+
+    async def slow_plan(
+        task_id, user, question, context, description, quick, names=None, subject="", related=None
+    ):
+        started.append("plan")
+        plan_started.set()
+        await asyncio.sleep(5)
+        return ["q"]
+
+    monkeypatch.setattr(env.svc.research, "_vision", slow_vision)
+    monkeypatch.setattr(env.svc.research, "_plan", slow_plan)
+    view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
+    assert started == ["vision", "plan"]
+    assert view["status"] == "done"
+    budget = [s["kind"] for s in view["steps"] if QUICK_BUDGET_TEXT in s["text"]]
+    assert budget == ["search"]
+    assert view["steps"][-1]["kind"] == "write"
+    assert "plan" not in world.kinds() and "vision" not in world.kinds()
+
+
 async def test_a_visual_quick_question_still_looks_at_the_picture(env, world):
     await with_tv(env)
     await finished(env, (await ask(env, "who is this? be quick"))["id"])
@@ -305,20 +375,22 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.quick_model = "fast-alias"
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
+    env.cfg.research.resolve_model = "resolve-alias"
     await finished(env, (await ask(env, "be quick x"))["id"])
-    await finished(env, (await ask(env, "y z"))["id"])
+    await finished(env, (await ask(env, "y this"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
     assert (
         ("write", "fast-alias") in models
         and ("write", "smart-alias") in models
         and ("vision", "eyes") in models
     )
+    assert "resolve-alias" in world.resolve_models
 
 
 async def test_no_tv_report_still_answers_from_the_question(env, world):
     view = await finished(env, (await ask(env, "be quick, capital of France?"))["id"])
     assert view["status"] == "done" and view["screen"] == {}
-    assert "The TV has reported nothing" in view["steps"][0]["text"]
+    assert "answering from the question alone" in view["steps"][0]["text"]
 
 
 async def test_a_search_outage_still_gives_an_answer_from_the_context(env, world):
@@ -554,23 +626,23 @@ async def test_the_long_poll_wakes_on_a_new_step_and_on_the_answer(env, world, m
 
 async def test_an_identical_question_in_the_same_bucket_is_answered_from_the_cache(env, world):
     await with_tv(env)
-    first = await finished(env, (await ask(env, "Quick: Who is THIS?"))["id"])
+    first = await finished(env, (await ask(env, "Quick: Who built the harbour bridge?"))["id"])
     calls = len(world.calls)
-    second = await finished(env, (await ask(env, "who is this?  be quick"))["id"])
+    second = await finished(env, (await ask(env, "who built the harbour bridge?  be quick"))["id"])
     assert len(world.calls) == calls and second["cached"] is True and first["cached"] is False
     assert second["answer"] == first["answer"]
     env.cfg.research.cache_ttl_s = 0
-    third = await finished(env, (await ask(env, "who is this? be quick"))["id"])
+    third = await finished(env, (await ask(env, "who built the harbour bridge? be quick"))["id"])
     assert len(world.calls) > calls and third["cached"] is False
 
 
 async def test_another_position_bucket_or_mode_is_not_a_hit(env, world):
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is this video about?"))["id"])
     calls = len(world.calls)
     await client.post("/v1/device/screen", json={**PLAYER, "position_s": 300})
-    await finished(env, (await ask(env, "quick: q"))["id"])
+    await finished(env, (await ask(env, "quick: what is this video about?"))["id"])
     assert len(world.calls) > calls
 
 
@@ -726,12 +798,12 @@ async def test_a_model_outage_fails_the_task_and_is_never_cached(env, world, mon
 
 async def test_a_fallback_answer_is_not_served_from_the_cache(env, world):
     world.replies = ["Plain prose, no JSON."]
-    first = await finished(env, (await ask(env, "quick: q"))["id"])
+    first = await finished(env, (await ask(env, "quick: who built the harbour bridge?"))["id"])
     assert first["status"] == "done" and first["answer"]["blocks"][0]["type"] == "text"
     world.replies = [json.dumps(GOOD)]
-    second = await finished(env, (await ask(env, "quick: q"))["id"])
+    second = await finished(env, (await ask(env, "quick: who built the harbour bridge?"))["id"])
     assert second["cached"] is False and second["answer"]["blocks"][-1]["type"] == "links"
-    third = await finished(env, (await ask(env, "quick: q"))["id"])
+    third = await finished(env, (await ask(env, "quick: who built the harbour bridge?"))["id"])
     assert third["cached"] is True and third["answer"] == second["answer"]
 
 
@@ -846,14 +918,14 @@ async def test_page_reads_and_pictures_send_a_browser_agent_and_wikipedia_gets_a
     view = await finished(env, (await ask(env, "accurate: q"))["id"])
     assert view["status"] == "done"
     page = world.headers[PAGE_URL]
-    assert page["user-agent"] == research.BROWSER_USER_AGENT
+    assert page["user-agent"] == BROWSER_USER_AGENT
     assert page["accept"] == research.PAGE_ACCEPT and page["accept-language"]
     wiki = world.headers[WIKI_URL]
     assert wiki["user-agent"] == research.WIKIMEDIA_USER_AGENT
     assert not any(s["text"].startswith("Could not read") for s in view["steps"])
     got = await env.client.get("/v1/me/research/image", params={"u": IMG_URL})
     assert got.status_code == 200
-    assert world.headers[IMG_URL]["user-agent"] == research.BROWSER_USER_AGENT
+    assert world.headers[IMG_URL]["user-agent"] == BROWSER_USER_AGENT
     assert world.headers[IMG_URL]["accept"] == research.IMAGE_ACCEPT
 
 
@@ -1420,10 +1492,10 @@ async def test_the_tts_service_gets_one_request_at_a_time_and_a_cached_voice_is_
         await speech_ready(env, task, 10)
     assert peak == 1
     env.svc.research.speech_transport = httpx.MockTransport(world.handle_speech)
-    first = (await ask(env, "who built this?", mode="quick"))["id"]
+    first = (await ask(env, "who built the harbour bridge?", mode="quick"))["id"]
     await speech_ready(env, first)
     seen = len(world.speech)
-    second = (await ask(env, "who built this?", mode="quick"))["id"]
+    second = (await ask(env, "who built the harbour bridge?", mode="quick"))["id"]
     view = await finished(env, second)
     assert view["cached"] and view["speech"] == "ready" and len(world.speech) == seen
     a = await env.client.get(f"/v1/me/research/{first}/speech")

@@ -47,7 +47,7 @@ async def test_a_film_question_takes_the_exact_frame_at_the_onset(env, world, mo
 
     monkeypatch.setattr(env.svc.research.frames, "frame", frame)
     view = await finished(env, (await ask(env))["id"])
-    assert seen == [True]
+    assert seen == [True] * 4
     assert view["status"] == "done"
 
 
@@ -69,6 +69,21 @@ async def test_a_film_without_a_picture_stores_no_frame_and_says_so_plainly(
     assert view["status"] == "done"
     assert view["steps"][1]["text"] == "The picture of the film could not be taken"
     assert NO_PICTURE_SAID in view["answer"]["spoken"].casefold()
+
+
+async def test_a_film_host_that_refuses_says_so_in_the_step(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env, FILM)
+
+    async def frame(state, *, exact=False):
+        raise FrameUnavailable(FRAME_FAILED, reason="origin_403")
+
+    monkeypatch.setattr(env.svc.research.frames, "frame", frame)
+    world.replies = [json.dumps(answer_saying("I could not get the picture from the film."))]
+    view = await finished(env, (await ask(env))["id"])
+    assert view["steps"][1]["text"] == (
+        "The picture of the film could not be taken (the film host refused the request)"
+    )
+    assert "films.example" not in json.dumps(view["steps"])
 
 
 async def test_the_writer_is_told_the_picture_is_missing_and_must_not_name_anyone(
@@ -210,3 +225,39 @@ def test_frame_keep_days_is_a_setting_with_a_default_of_seven():
     assert ResearchConfig().frame_keep_days == 7
     with pytest.raises(ValueError):
         ResearchConfig(frame_keep_days=0)
+
+
+async def test_a_watch_along_film_question_never_takes_or_sends_a_picture(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env, FILM)
+    taken = []
+
+    async def frame(state, *, exact=False):
+        taken.append(state)
+        return b"\xff\xd8film\xff\xd9"
+
+    monkeypatch.setattr(env.svc.research.frames, "frame", frame)
+    world.replies = [json.dumps(answer_saying("I could not get the picture from the film."))]
+    accepted = env.svc.research.submit(
+        "owner", "What is happening in this scene?", "quick", None, no_future=True
+    )
+    view = await finished(env, int(accepted["id"]))
+    assert taken == []
+    assert view["frame_url"] is None
+    assert _frame_of(env, int(view["id"])) is None
+    assert view["steps"][1]["text"] == "The picture of the film could not be taken"
+    assert NO_PICTURE_SAID in view["answer"]["spoken"].casefold()
+
+
+async def test_a_live_server_setting_reaches_the_research_prune(env, now):
+    research = env.svc.research
+    keep = env.cfg.research.frame_keep_days
+    task = _insert_task(env, created_at=now() - (keep + 1) * SECONDS_PER_DAY, frame=b"\xff\xd8live")
+    r = await env.client.put(
+        "/v1/admin/server-settings",
+        json={"settings": {"research.frame_keep_days": keep + 2}},
+        headers={"Authorization": "Bearer utb_testtoken"},
+    )
+    assert r.status_code == 200
+    assert research.cfg is env.cfg
+    assert research.prune_frames() == 0
+    assert _frame_of(env, task) == b"\xff\xd8live"

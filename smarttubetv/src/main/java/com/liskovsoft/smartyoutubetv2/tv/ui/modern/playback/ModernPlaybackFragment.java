@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.playback;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.method.SingleLineTransformationMethod;
@@ -196,8 +197,9 @@ public class ModernPlaybackFragment extends PlaybackFragment {
     }
 
     @Override
-    protected int getControlsBackgroundResId() {
-        return ModernColorScheme.drawable(requireContext(), R.attr.modernPlayerScrimControls, R.drawable.modern_player_scrim_controls);
+    protected Drawable getControlsBackgroundDrawable() {
+        return new ModernPlayerScrim(ContextCompat.getColor(requireContext(), R.color.modern_player_scrim_base), ModernColorScheme.playerScrim(requireContext()),
+                getResources().getDimensionPixelSize(R.dimen.modern_player_scrim_top), ModernPlayerScrim.isHdr(getPlayingVideoFormat()));
     }
 
     @Override

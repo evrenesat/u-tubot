@@ -4,10 +4,14 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClockPolicy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMeta;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerClockPolicy;
 import android.media.session.PlaybackState;
 import android.os.Build.VERSION;
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -41,6 +45,7 @@ import com.github.vkay94.dtpv.DoubleTapPlayerView;
 import com.github.vkay94.dtpv.youtube.YouTubeOverlay;
 import com.github.vkay94.dtpv.youtube.YouTubeOverlay.PerformListener;
 import com.google.android.exoplayer2.ControlDispatcher;
+import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.DefaultControlDispatcher;
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.Player;
@@ -147,6 +152,19 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     private Boolean mIsControlsShownPreviously;
     private Video mPendingFocus;
     private String mSelectedVideoId;
+    private final Handler mPlayerClockHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mPlayerClockTick = new Runnable() {
+        @Override
+        public void run() {
+            android.widget.TextView clock = playerClock();
+
+            // The controls went away or the view is gone: the clock is hidden and nothing refreshes it
+            if (clock != null && clock.getVisibility() == View.VISIBLE) {
+                clock.setText(UtubotPlayerClockPolicy.getCurrentTime(getContext()));
+                mPlayerClockHandler.postDelayed(this, msToNextMinute());
+            }
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -210,8 +228,28 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
      */
     private void updatePlayerBackground() {
         if (isOverlayShown()) {
-            setBackgroundResource(isSuggestionsShown() ? getSuggestionsBackgroundResId() : getControlsBackgroundResId());
+            Drawable controlsBackground = isSuggestionsShown() ? null : getControlsBackgroundDrawable();
+
+            if (controlsBackground != null) {
+                setBackgroundDrawable(controlsBackground);
+            } else {
+                setBackgroundResource(isSuggestionsShown() ? getSuggestionsBackgroundResId() : getControlsBackgroundResId());
+            }
         }
+    }
+
+    /**
+     * The controls background built at run time, or null to use {@link #getControlsBackgroundResId()}
+     */
+    protected Drawable getControlsBackgroundDrawable() {
+        return null;
+    }
+
+    /**
+     * The format of the picture on the screen now, or null
+     */
+    protected Format getPlayingVideoFormat() {
+        return mPlayer != null ? mPlayer.getVideoFormat() : null;
     }
 
     protected int getControlsBackgroundResId() {
@@ -1490,6 +1528,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             mPlaybackPresenter.onControlsShown(true);
         }
 
+        updatePlayerClock(true);
+
         mIsControlsShownPreviously = true;
     }
 
@@ -1509,6 +1549,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         if (mPlaybackPresenter != null) {
             mPlaybackPresenter.onControlsShown(false);
         }
+
+        updatePlayerClock(false);
 
         mIsControlsShownPreviously = false;
     }
@@ -1583,6 +1625,13 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     public void setCutSkipActive(boolean active) {
         if (mPlayerGlue != null) {
             mPlayerGlue.setCutSkipActive(active);
+        }
+    }
+
+    @Override
+    public void setCutOnActive(boolean active) {
+        if (mPlayerGlue != null) {
+            mPlayerGlue.setCutOnActive(active);
         }
     }
 
@@ -1929,5 +1978,40 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
     private PlayerTweaksData getPlayerTweaksData() {
         return PlayerTweaksData.instance(getContext());
+    }
+
+    private void updatePlayerClock(boolean controlsVisible) {
+        android.widget.TextView clock = playerClock();
+
+        if (clock == null) {
+            return;
+        }
+
+        if (UtubotPlayerClockPolicy.shouldShowClock(controlsVisible)) {
+            clock.setText(UtubotPlayerClockPolicy.getCurrentTime(getContext()));
+            clock.setVisibility(View.VISIBLE);
+            mPlayerClockHandler.removeCallbacks(mPlayerClockTick);
+            mPlayerClockHandler.postDelayed(mPlayerClockTick, msToNextMinute());
+        } else {
+            clock.setVisibility(View.GONE);
+            mPlayerClockHandler.removeCallbacks(mPlayerClockTick);
+        }
+    }
+
+    /** The clock of the view now, or null when the view is gone: looked up on each call, never cached across a re-inflate. */
+    private android.widget.TextView playerClock() {
+        View view = getView();
+        return view != null ? (android.widget.TextView) view.findViewById(R.id.player_clock) : null;
+    }
+
+    /** Milliseconds from now to the next whole minute, so the clock updates as the minute changes. */
+    private static long msToNextMinute() {
+        return 60_000L - System.currentTimeMillis() % 60_000L;
+    }
+
+    @Override
+    public void onDestroyView() {
+        mPlayerClockHandler.removeCallbacksAndMessages(null);
+        super.onDestroyView();
     }
 }

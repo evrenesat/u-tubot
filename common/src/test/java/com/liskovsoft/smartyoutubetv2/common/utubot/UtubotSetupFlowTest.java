@@ -27,6 +27,7 @@ import javax.net.ssl.SSLHandshakeException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -134,6 +135,7 @@ public class UtubotSetupFlowTest {
                 mActivity.getString(R.string.utubot_auto_scroll),
                 mActivity.getString(R.string.utubot_auto_captions),
                 mActivity.getString(R.string.utubot_auto_cuts),
+                mActivity.getString(R.string.utubot_cut_indicator),
                 mActivity.getString(R.string.utubot_screen_share),
                 mActivity.getString(R.string.utubot_auto_trailer),
                 mActivity.getString(R.string.utubot_auto_channels),
@@ -154,9 +156,35 @@ public class UtubotSetupFlowTest {
 
         List<OptionCategory> categories = UtubotSettingsPresenter.instance(mActivity).buildCategories();
 
-        assertEquals(15, categories.size());
+        assertEquals(16, categories.size());
         assertEquals(mActivity.getString(R.string.utubot_assess), categories.get(0).options.get(0).getTitle().toString());
         assertEquals(mActivity.getString(R.string.utubot_mark_only), categories.get(1).options.get(0).getTitle().toString());
+    }
+
+    /**
+     * The cut indicator row is a switch that reads the stored setting and writes it back (the only way the owner turns the chip off)
+     */
+    @Test
+    public void theCutIndicatorSwitchReadsAndWritesTheSetting() {
+        UtubotSettings settings = UtubotSettings.instance(mActivity);
+        settings.setCutIndicatorEnabled(false);
+        OptionCategory indicator = null;
+
+        for (OptionCategory category : UtubotSettingsPresenter.instance(mActivity).buildCategories()) {
+            if (mActivity.getString(R.string.utubot_cut_indicator).contentEquals(category.options.get(0).getTitle())) {
+                indicator = category;
+            }
+        }
+
+        assertNotNull(indicator);
+        assertEquals(OptionCategory.TYPE_SINGLE_SWITCH, indicator.type);
+        assertFalse(indicator.options.get(0).isSelected()); // the row shows what is stored
+
+        indicator.options.get(0).onSelect(true);
+        assertTrue(settings.isCutIndicatorEnabled());
+
+        indicator.options.get(0).onSelect(false);
+        assertFalse(settings.isCutIndicatorEnabled());
     }
 
     @Test

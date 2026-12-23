@@ -72,11 +72,16 @@ from the `Tailscale-User-Login` header that Tailscale Serve sets (`[auth]`, `doc
 
 ```
 utubot serve | user add|passwd|pair|devices|revoke | app publish APK... --version-name X --version-code N
-utubot app sync-github [--repo OWNER/NAME] [--prerelease] [--dry-run]
+utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]   # sync-github = alias, --forge github
 utubot prompts validate FILE
 utubot cuts repair [--dry-run] [--limit N]   # rebuild old near-full long-video cuts (also on start)
 utubot youtube-record VIDEO_ID [--lang LANG] [--out DIR] [--note TEXT]   # owner only: records a replay fixture
                                                                           # (the one command that reaches YouTube)
+utubot research-probe "QUERY"                                             # owner only: one research-mode search and its top
+                                                                          # pages, printing hosts, sizes, times and cache
+                                                                          # state, never page text (reaches your search engine
+                                                                          # and the open web; [researchmode] enabled and
+                                                                          # [researchmode.search] url, `uv sync --extra research`)
 ```
 
 ## Prompt sets

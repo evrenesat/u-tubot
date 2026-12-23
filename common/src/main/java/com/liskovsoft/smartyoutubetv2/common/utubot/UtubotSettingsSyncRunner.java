@@ -160,6 +160,7 @@ public final class UtubotSettingsSyncRunner {
     private void afterRound(UtubotSettingsSync.Status status) {
         showSuperseded(mSync.takeSuperseded());
         offerSecrets();
+        showProgressConflicts();
         mMain.removeCallbacks(mTick);
 
         if (status == UtubotSettingsSync.Status.FAILED) {
@@ -176,6 +177,13 @@ public final class UtubotSettingsSyncRunner {
 
         // The sync stays quiet when the server has no web settings: it looks again only after a restart or a new connection
         mMain.postDelayed(mTick, status == UtubotSettingsSync.Status.OFF ? BACKOFF_MAX_MS : POLL_MS);
+    }
+
+    /** A round that parked a progress conflict shows it now, while the app is in front and no player is up (never during playback) */
+    private void showProgressConflicts() {
+        if (Utils.isAppInForegroundFixed() && !UtubotUiHost.isPlayerScreen() && UtubotScreen.screenContext() != null) {
+            UtubotProgressConflictDialog.showNext(UtubotScreen.screenContext());
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ import {
   dropText,
   heardText,
   gateText,
+  rulesText,
   NO_GAP_MODES,
   personaHeader,
   reloadNotice,
@@ -26,6 +27,8 @@ import {
   parseWatchRoute,
   percentText,
   personaFromForm,
+  followingText,
+  playingSubject,
   playPlan,
   prewatchShare,
   splitItems,
@@ -62,6 +65,18 @@ test("the watch route and the labels", () => {
   assert.equal(stateLabel({ state: "quiet", tv: true }, true), "Quiet");
   assert.equal(stateLabel({ state: "watching", tv: false }, false), "Waiting for a video on the TV");
   assert.equal(stateLabel({ state: "watching", tv: true }, true), "Watching");
+});
+
+test("the page follows a video, a film or episode and any other player, and not a menu", () => {
+  assert.equal(playingSubject({ screen: "player", video_id: "abcdefghijk", title: "A video", position_s: 4 }), "A video");
+  assert.equal(playingSubject({ screen: "film", film: { id: "f1", name: "Farscape S04E13" }, position_s: 1506 }), "Farscape S04E13");
+  assert.equal(playingSubject({ screen: "film", film: { id: "f1" }, position_s: 3 }), "f1");
+  assert.equal(playingSubject({ screen: "other", title: "Live stream", position_s: 9, duration_s: 60 }), "Live stream");
+  assert.equal(playingSubject({ screen: "browse", visible: [], position_s: undefined }), null);
+  assert.equal(playingSubject({ screen: "away", title: "x", position_s: 3, duration_s: 9 }), null);
+  assert.equal(playingSubject(null), null);
+  assert.equal(followingText("Farscape S04E13", 1506), "Following: Farscape S04E13 at 25:06");
+  assert.equal(followingText(null, 5), "");
 });
 
 test("numbers read the way the Engines card shows them", () => {
@@ -433,6 +448,14 @@ test("the persona header carries the version, and a reload notice shows the new 
   assert.equal(reloadNotice({ persona: { name: "Mira", version: 2 } }), "");
 });
 
+test("the status line prefers the server's heard line and the rules read in words", () => {
+  const session = { heard: { state: "ready", text: "Heard up to 00:25", line: "Hearing the video: captions (Turkish, automatic)" }, persona: { language: "Turkish", rules: { threshold: "remarks need interest 0.40 or more", gap: "at most one remark every 90 s of video" } } };
+  assert.equal(heardText(session), "Hearing the video: captions (Turkish, automatic)");
+  assert.equal(heardText({ heard: { text: "Heard up to 00:25" } }), "Heard up to 00:25");
+  assert.equal(rulesText(session), "Remarks in Turkish · remarks need interest 0.40 or more · at most one remark every 90 s of video");
+  assert.equal(rulesText({ persona: {} }), "");
+});
+
 test("the heard line is the server's text, and the no-gap drop reads as shown as text", () => {
   assert.equal(heardText({ heard: { state: "partial", text: "Heard up to 12:30" } }), "Heard up to 12:30");
   assert.equal(heardText({}), "");
@@ -452,4 +475,87 @@ test("no_gap_mode round-trips through the persona form and defaults to speak", (
   form.no_gap_mode = "text";
   assert.equal(personaFromForm(form).no_gap_mode, "text");
   assert.equal(personaFromForm({ ...form, no_gap_mode: "bogus" }).no_gap_mode, "speak");
+});
+
+test("a held voice question shows a quiet card: nothing spoken, Ask anyway re-sends with force", async () => {
+  const said = [];
+  globalThis.window = globalThis.window || {};
+  globalThis.window.UtubotNative = { speak: (t) => said.push(t) };
+  const calls = fakeServer({ session: SESSION, items: [] });
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (String(url) === "/v1/me/watch/ask" && !body.force) {
+      calls.push({ method: "POST", path: "/v1/me/watch/ask", body });
+      return { ok: true, status: 200, json: async () => ({ held: true, text: body.text, reason: "judge-unclear" }) };
+    }
+    return base(url, init);
+  };
+  const { view } = mountView();
+  await view.enter();
+  await view.ask("and then the", {});
+  await settle();
+  assert.deepEqual(said, []);
+  const card = byClass(view.root, "held-card")[0];
+  assert.ok(card, "the held card is shown");
+  assert.ok(text(card).includes("\u201Cand then the\u201D"));
+  assert.deepEqual(buttons(card, "Ask anyway").length, 1);
+  assert.deepEqual(buttons(card, "Dismiss").length, 1);
+  buttons(card, "Ask anyway")[0].dispatch("click");
+  await settle();
+  const forced = calls.filter((c) => c.path === "/v1/me/watch/ask" && c.body.force === true);
+  assert.equal(forced.length, 1);
+  assert.equal(forced[0].body.text, "and then the");
+  assert.equal(byClass(view.root, "held-card").length, 0);
+  assert.deepEqual(said, []);
+  delete globalThis.window.UtubotNative;
+  view.leave();
+  view.silence();
+  globalThis.fetch = base;
+});
+
+test("watch-along speech is recorded as the page's own voice when the phone says it", async () => {
+  const said = [];
+  const recorded = [];
+  globalThis.window = globalThis.window || {};
+  globalThis.window.UtubotNative = { speak: (t) => said.push(t), startVoice() {}, stopSpeaking() {} };
+  const items = [{ id: 8, seq: 1, kind: "remark", role: "persona", state: "released", speech: "none", text: "This hero is Tom Hanks.", position_s: 5 }];
+  fakeServer({ session: SESSION, items: [] });
+  const base = globalThis.fetch;
+  let polls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).split("?")[0] !== "/v1/me/watch/events") return base(url, init);
+    polls += 1;
+    if (polls === 1) return { ok: true, status: 200, json: async () => ({ rev: 1, items: [], last: 0, session: SESSION }) };
+    if (polls === 2) return { ok: true, status: 200, json: async () => ({ rev: 2, items, last: 1, session: SESSION }) };
+    return new Promise(() => {});
+  };
+  const { createWatchAlong: create } = await import("../../src/utubot/web/ui/js/phone/watchalong.js");
+  const view = create({ spoken: (t) => recorded.push(t), getTv: () => ({ device: "dev1", state: { screen: "player", video_id: "abcdefghijk" } }), toast: () => {}, back: () => {}, changed: () => {} });
+  await view.enter();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(said, ["This hero is Tom Hanks."]);
+  assert.deepEqual(recorded, ["This hero is Tom Hanks."]);
+  view.leave();
+  view.silence();
+  delete globalThis.window.UtubotNative;
+  globalThis.fetch = base;
+});
+
+test("a film without captions shows its title and its sentence once on the phone card", async () => {
+  const LINE = "Listening to the video: no transcript";
+  const film = {
+    ...SESSION,
+    video: { id: "f1a2b3c4d5", title: "Farscape S04E13", position_s: 61 },
+    heard: { state: "none", text: LINE, line: LINE, reason: "no_transcript", heard_until_s: null },
+    note: LINE,
+  };
+  fakeServer({ session: film });
+  const { view } = mountView();
+  await view.enter();
+  const shown = byTag(view.root, "SPAN").concat(byTag(view.root, "P")).map(text);
+  assert.equal(shown.filter((t) => t === LINE).length, 1);
+  assert.equal(shown.filter((t) => t.includes("Farscape S04E13") && !t.startsWith("Following")).length, 0);
+  assert.equal(shown.filter((t) => t.startsWith("Following: Farscape S04E13")).length, 1);
+  view.leave();
 });

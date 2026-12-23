@@ -16,6 +16,7 @@ from array import array
 
 import httpx
 
+from .captions.asr import normalize_language
 from .config import Config
 
 log = logging.getLogger("utubot.speech")
@@ -215,6 +216,20 @@ class SpeechService:
         `language` is the caller's hint (the TV's UI language); when set it overrides the
         server's `[speech] language`, so the same build serves any client's language.
         """
+        text, _language = await self.transcribe_detected(
+            audio, filename, content_type, language, alias
+        )
+        return text
+
+    async def transcribe_detected(
+        self,
+        audio: bytes,
+        filename: str = "recording",
+        content_type: str = "application/octet-stream",
+        language: str | None = None,
+        alias: str | None = None,
+    ) -> tuple[str, str | None]:
+        """The text of one recording and the language the recogniser heard it in (None when it did not say)."""
         speech = self.cfg.speech
         alias = (alias or "").strip() or speech.alias.strip()
 
@@ -225,15 +240,17 @@ class SpeechService:
         if len(audio) > speech.max_upload_bytes:
             raise SpeechError(MSG_TOO_LARGE, status=413)
         pieces = split_wav(audio, speech.chunk_s)
-        texts = [
+        heard = [
             await self._transcribe_piece(piece, filename, content_type, language, alias)
             for piece in pieces
         ]
-        return " ".join(t for t in texts if t)
+        text = " ".join(t for t, _lang in heard if t)
+        langs = [lang for t, lang in heard if t and lang]
+        return text, (max(set(langs), key=langs.count) if langs else None)
 
     async def _transcribe_piece(
         self, audio: bytes, filename: str, content_type: str, language: str | None, alias: str
-    ) -> str:
+    ) -> tuple[str, str | None]:
         speech = self.cfg.speech
         hint = (language or "").strip() or speech.language
         provider = speech.provider or self.cfg.llm.default_provider
@@ -246,7 +263,7 @@ class SpeechService:
         key = self.cfg.api_key(provider)
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        data = {"model": alias}
+        data = {"model": alias, "response_format": "verbose_json"}
         if hint:
             data["language"] = hint
 
@@ -286,9 +303,11 @@ class SpeechService:
             raise SpeechError(MSG_FAILED, status=502)
 
         try:
-            text = resp.json().get("text")
+            body = resp.json()
+            text = body.get("text")
+            heard = body.get("language")
         except (ValueError, AttributeError) as exc:
             raise SpeechError(MSG_FAILED, status=502) from exc
         if not isinstance(text, str):
             raise SpeechError(MSG_FAILED, status=502)
-        return text.strip()
+        return text.strip(), normalize_language(heard) if isinstance(heard, str) else None

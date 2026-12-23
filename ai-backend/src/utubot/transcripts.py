@@ -674,6 +674,20 @@ class TranscriptService:
             arrival.set()
         return STORED
 
+    async def wait_for_client_captions(self, video_id: str, seconds: float) -> bool:
+        """Wait up to `seconds` for a client (the TV) to upload this video's captions; True when timed lines came.
+
+        Uses the same arrival event as a running fetch, so an upload ends the wait at once and YouTube is
+        not asked meanwhile.
+        """
+        arrival = self._client_arrivals.setdefault(video_id, asyncio.Event())
+        try:
+            await asyncio.wait_for(arrival.wait(), seconds)
+        except TimeoutError:
+            return False
+        found = self.cached(video_id)
+        return bool(found and found.segments)
+
     async def get(
         self,
         video_id: str,

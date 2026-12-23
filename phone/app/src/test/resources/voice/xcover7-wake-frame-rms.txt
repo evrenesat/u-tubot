@@ -1,0 +1,2 @@
+# XCover7, source VoiceRecognition, 80 ms frames (1280 samples at 16 kHz), rms per frame, measured 4 Dec 2026
+9 5 5 119 111 28 99 174 121 73 39 47 36 41 35 8 9 6 6 10 12 12 21 44 27 12 104 85 96 126 86 44 36 25 9 4 7

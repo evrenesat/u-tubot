@@ -233,6 +233,7 @@ class Stage:
         paused: bool = False,
         title: str = "A video",
         duration: float = 600.0,
+        film: dict[str, Any] | None = None,
     ) -> int:
         if self.tv_client is None:
             self.device_id, token = await pair_device(self.env)
@@ -245,8 +246,17 @@ class Stage:
             "duration_s": duration,
             "paused": paused,
         }
+        if film is not None:
+            state = {
+                "screen": "film",
+                "film": film,
+                "position_s": position,
+                "duration_s": duration,
+                "paused": paused,
+            }
         res = await self.tv_client.post("/v1/device/screen", json=state)
         assert res.status_code in (200, 202, 204), res.text
+        self.duration = duration
         return position
 
     async def start(self, persona: str = "mira", **body) -> dict[str, Any]:
@@ -257,6 +267,7 @@ class Stage:
     async def play(self, to: float, *, step: float = 5.0, start: float | None = None, **kw) -> None:
         """Play from where the TV is to `to`, posting a position every `step` seconds and ticking after each."""
         position = self.current if start is None else start
+        kw.setdefault("duration", self.duration)
         while position < to:
             position = min(to, position + step)
             self.clock.advance(step)
@@ -266,6 +277,7 @@ class Stage:
             await self.wa.settle()
 
     current = 0.0
+    duration = 600.0
 
     async def events(self, after: int = 0):
         res = await self.env.client.get("/v1/me/watch/events", params={"after": after})
@@ -298,6 +310,7 @@ def cfg(cfg):
     cfg.watchalong.decision_interval_s = 10
     cfg.watchalong.speech_wait_s = 0
     cfg.watchalong.poll_idle_end_s = 10**7
+    cfg.watchalong.client_captions_wait_s = 0.01
     return cfg
 
 

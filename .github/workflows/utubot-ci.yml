@@ -78,8 +78,8 @@ jobs:
         run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; }
 
       - name: Install the dependencies
-        # The watched tests skip only when ffmpeg or Pillow is missing; CI carries both.
-        run: uv sync --frozen --extra watched
+        # The watched and research-mode tests skip only when ffmpeg, Pillow or trafilatura is missing; CI carries all three.
+        run: uv sync --frozen --extra watched --extra research
 
       - name: Lint
         run: uv run ruff check

@@ -110,10 +110,10 @@ test("a mark older than ten minutes is not an onset", () => {
   assert.equal(onsets.take({ fromVoice: false }), null);
 });
 
-test("the About line names the screen at speech start and is honest about old data", () => {
-  assert.equal(aboutLine({ text: 'Video "Tides" at 12:03', kind: "exact" }), 'About: Video "Tides" at 12:03');
-  assert.equal(aboutLine({ text: "Browse", kind: null }), "About: Browse");
-  assert.match(aboutLine({ text: "Browse", kind: "stale" }), /not reported for a while/);
+test("the Context line names the screen at speech start, is labelled Context and is honest about old data", () => {
+  assert.equal(aboutLine({ text: 'Video "Tides" at 12:03', kind: "exact" }), 'Context: Video "Tides" at 12:03');
+  assert.equal(aboutLine({ text: "Browse", kind: null }), "Context: Browse");
+  assert.match(aboutLine({ text: "Browse", kind: "stale" }), /^Context: .*not reported for a while/);
   assert.match(aboutLine({ text: "Browse", kind: "latest" }), /latest the TV reported/);
   for (const none of [null, undefined, {}, { text: "  " }, { text: 4 }]) assert.equal(aboutLine(none), "");
 });
@@ -157,6 +157,17 @@ test("setDuck reaches the page, queues until it is ready, and clamps the level",
   assert.equal(duckLevel(-2), 0);
   assert.equal(duckLevel("x"), 1);
   assert.equal(duckLevel(undefined), 1);
+});
+
+test("the shell's boolean duck: true lowers the page volume, false restores it to full", () => {
+  assert.equal(duckLevel(true), 0.7);
+  assert.equal(duckLevel(false), 1);
+  const heard = [];
+  const api = install({ ask() {}, voice() {}, duck: (level) => heard.push(level) });
+  api.ready();
+  globalThis.window.utubotPhone.setDuck(true);
+  globalThis.window.utubotPhone.setDuck(false);
+  assert.deepEqual(heard.map(duckLevel), [0.7, 1]);
 });
 
 test("the shell's onset meta passes through ask() with the page's receive time", () => {

@@ -4,6 +4,9 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
@@ -41,6 +44,28 @@ public class SidebarServiceTest {
         Utils.sHandler.removeCallbacksAndMessages(null);
         SidebarService.resetInstanceForTesting();
         AppPrefs.instance(RuntimeEnvironment.getApplication()).setSidebarData("");
+    }
+
+    /**
+     * The sidebar a new install shows today, names and order (UTB-859): the hide-by-usage feature must not change it while it is Off.
+     * The u-tubot sections come after the defaults and before Settings, in the built-in flavor only.
+     */
+    @Test
+    public void defaultSidebarEntriesAreUnchanged() {
+        List<Integer> expected = new ArrayList<>(Arrays.asList(
+                MediaGroup.TYPE_HOME, MediaGroup.TYPE_SHORTS, MediaGroup.TYPE_KIDS_HOME, MediaGroup.TYPE_SPORTS,
+                MediaGroup.TYPE_LIVE, MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_MUSIC,
+                MediaGroup.TYPE_CHANNEL_UPLOADS, MediaGroup.TYPE_SUBSCRIPTIONS, MediaGroup.TYPE_HISTORY,
+                MediaGroup.TYPE_WATCH_LATER, MediaGroup.TYPE_NOTIFICATIONS, MediaGroup.TYPE_USER_PLAYLISTS,
+                MediaGroup.TYPE_MY_VIDEOS));
+
+        if (UtubotSettings.isBuiltIn()) {
+            expected.addAll(Arrays.asList(UtubotProcessedSection.ID, UtubotInboxSection.ID, UtubotLaterSection.ID, UtubotFilmsSection.ID));
+        }
+
+        expected.add(MediaGroup.TYPE_SETTINGS);
+
+        assertEquals(expected, getSectionIds());
     }
 
     /**

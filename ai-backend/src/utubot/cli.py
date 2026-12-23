@@ -3,11 +3,12 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import re
 import sys
 import time
 from pathlib import Path
 
-from . import appchannel, appsync
+from . import appchannel, appsync, forge
 from .auth import Auth, PairError, append_user, hash_token, new_token, set_user_prime
 from .config import load_config
 from .db import Database
@@ -246,15 +247,19 @@ def cmd_changelog_rebuild(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_app_sync_github(args: argparse.Namespace) -> int:
+def cmd_app_sync_release(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     repo = args.repo or cfg.app.github_repo
     if not repo:
         print("error: give --repo OWNER/NAME or set [app] github_repo", file=sys.stderr)
         return 1
     try:
-        result = appsync.sync_github(
-            cfg, repo, include_prerelease=args.prerelease, dry_run=args.dry_run
+        result = appsync.sync_release(
+            cfg,
+            repo,
+            forge=args.forge,
+            include_prerelease=args.prerelease,
+            dry_run=args.dry_run,
         )
     except appsync.TransientError as exc:
         if exc.notice:
@@ -274,6 +279,45 @@ def cmd_app_sync_github(args: argparse.Namespace) -> int:
     for line in result.lines:
         print(f"{prefix}{line}")
     return 0
+
+
+def cmd_app_sync_github(args: argparse.Namespace) -> int:
+    """Alias of `app sync-release --forge github`: the deployed CD script calls it by this name."""
+    args.forge = forge.FORGE_GITHUB
+    return cmd_app_sync_release(args)
+
+
+CI_STATE_EXIT = {forge.CI_SUCCESS: 0, forge.CI_FAILURE: 1, forge.CI_PENDING: 2}
+
+
+def cmd_app_ci_state(args: argparse.Namespace) -> int:
+    """Print the CI state of a commit (success|pending|failure) and exit 0, 1 or 2 for it; any error exits 1 or 75."""
+    cfg = load_config(args.config)
+    repo = args.repo or cfg.app.github_repo
+    if not repo:
+        print("error: give --repo OWNER/NAME or set [app] github_repo", file=sys.stderr)
+        return 1
+    if not appsync.REPO_RE.match(repo):
+        print(f"error: repository must look like OWNER/NAME, got {repo!r}", file=sys.stderr)
+        return 1
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.sha or ""):
+        print("error: --sha must be a commit id of 7 to 40 hex digits", file=sys.stderr)
+        return 1
+    try:
+        source = forge.resolve_forge(cfg, args.forge)
+        client = appsync.new_client(cfg)
+        try:
+            state = source.commit_ci_state(client, repo, args.sha.lower())
+        finally:
+            client.close()
+    except appsync.TransientError as exc:
+        print(f"warning: {exc}", file=sys.stderr)
+        return appsync.EXIT_TEMPFAIL
+    except appsync.SyncError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(state)
+    return CI_STATE_EXIT[state]
 
 
 def cmd_youtube_record(args: argparse.Namespace) -> int:
@@ -310,6 +354,26 @@ def cmd_youtube_record(args: argparse.Namespace) -> int:
     print(f"recorded {target} ({fixture_dir(cfg)})")
     print("check it in: no signed URL may appear in the file (the recorder strips them)")
     return 0
+
+
+def cmd_research_probe(args: argparse.Namespace) -> int:
+    """Run one research-mode search and read its top pages: hosts, sizes, times and cache state,
+    never page text. The owner runs this by hand on the server (checkpoint 2 of the research mode
+    plan); it reaches the search engine and the open web, so it refuses under tests and CI."""
+    import asyncio
+
+    from .db import Database
+    from .researchmode.probe import guard_probe, probe
+    from .researchmode.store import ResearchStore
+
+    guard_probe()
+    cfg = load_config(args.config)
+    database = Database(cfg.db_path)
+    try:
+        ok = asyncio.run(probe(cfg, ResearchStore(database), args.query))
+    finally:
+        database.close()
+    return 0 if ok else 1
 
 
 def cmd_captions_score(args: argparse.Namespace) -> int:
@@ -478,6 +542,33 @@ def cmd_media_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reader_check(args: argparse.Namespace) -> int:
+    """Open one URL in the research browser and print what came back (no login or safety check here)."""
+    import asyncio
+
+    from .web_reader import ReaderError, WebReader
+
+    cfg = load_config(args.config)
+
+    async def run() -> tuple[str, str]:
+        reader = WebReader.from_config(cfg)
+        try:
+            return await reader.open_page(args.url)
+        finally:
+            await reader.aclose()
+
+    try:
+        final_url, snapshot = asyncio.run(run())
+    except ReaderError as exc:
+        print(f"outcome: {exc.outcome}")
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"final url: {final_url}")
+    print("outcome: ok")
+    print(snapshot[:300])
+    return 0
+
+
 def cmd_prompts_validate(args: argparse.Namespace) -> int:
     try:
         with open(args.file, encoding="utf-8") as fh:
@@ -620,20 +711,44 @@ def main(argv: list[str] | None = None) -> int:
     publish.add_argument("--version-code", type=int, required=True)
     publish.add_argument("--changelog", default="")
     publish.set_defaults(func=cmd_app_publish)
-    sync = app.add_parser(
-        "sync-github",
-        help="publish the newest GitHub Release of the app into the update channel",
+    for name, help_text in (
+        (
+            "sync-release",
+            "publish the newest release of the app (GitHub or Forgejo) into the update channel",
+        ),
+        (
+            "sync-github",
+            "alias of sync-release --forge github (the deployed CD script uses this name)",
+        ),
+    ):
+        sync = app.add_parser(name, help=help_text)
+        sync.add_argument("--repo", help="OWNER/NAME (default: [app] github_repo)")
+        sync.add_argument(
+            "--prerelease", action="store_true", help="consider releases marked as prereleases"
+        )
+        sync.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="say what would happen; download no APK, write nothing",
+        )
+        if name == "sync-release":
+            sync.add_argument(
+                "--forge",
+                help="github or forgejo (default: UTUBOT_FORGE, then [app] forge, then github)",
+            )
+            sync.set_defaults(func=cmd_app_sync_release)
+        else:
+            sync.set_defaults(func=cmd_app_sync_github)
+    ci = app.add_parser(
+        "ci-state",
+        help="print a commit's CI state (success, pending or failure): exit 0, 2 or 1",
     )
-    sync.add_argument("--repo", help="OWNER/NAME (default: [app] github_repo)")
-    sync.add_argument(
-        "--prerelease", action="store_true", help="consider releases marked as prereleases"
+    ci.add_argument("--sha", required=True, help="the commit to check")
+    ci.add_argument("--repo", help="OWNER/NAME (default: [app] github_repo)")
+    ci.add_argument(
+        "--forge", help="github or forgejo (default: UTUBOT_FORGE, then [app] forge, then github)"
     )
-    sync.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="say what would happen; download no APK, write nothing",
-    )
-    sync.set_defaults(func=cmd_app_sync_github)
+    ci.set_defaults(func=cmd_app_ci_state)
     clog = sub.add_parser("changelog", help="version history").add_subparsers(
         dest="sub", required=True
     )
@@ -674,6 +789,16 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--out", help="write the cassette here (default: the fixtures directory)")
     record.add_argument("--note", help="a note stored in the cassette, e.g. why it was recorded")
     record.set_defaults(func=cmd_youtube_record)
+    probe = sub.add_parser(
+        "research-probe",
+        help=(
+            "run one research-mode search and read its top pages, printing hosts, sizes, times"
+            " and cache state, never page text (owner only: it reaches the search engine and"
+            " the open web)"
+        ),
+    )
+    probe.add_argument("query", help="the search query to run")
+    probe.set_defaults(func=cmd_research_probe)
     score = sub.add_parser(
         "captions-score",
         help=(
@@ -770,6 +895,11 @@ def main(argv: list[str] | None = None) -> int:
         help="the pipeline class this file serves (default: video)",
     )
     imp.set_defaults(func=cmd_media_import)
+    reader = sub.add_parser(
+        "reader-check", help="open one URL in the research browser and print the result"
+    )
+    reader.add_argument("url")
+    reader.set_defaults(func=cmd_reader_check)
     args = parser.parse_args(argv)
     return args.func(args)
 

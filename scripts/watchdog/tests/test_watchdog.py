@@ -1,0 +1,279 @@
+"""The watchdog reads releases from GitHub and fetches the release tag from the github remote (probe.py, watchdog.py)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+import probe  # noqa: E402
+
+SPEC = importlib.util.spec_from_file_location("watchdog", HERE / "watchdog.py")
+watchdog = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(watchdog)
+
+GH_RELEASES = [
+    {"tag_name": "utubot-v0.3.150", "published_at": "2026-12-06T23:00:00Z", "assets": []},
+    {"tag_name": "utubot-v0.3.149", "published_at": "2026-12-05T10:00:00Z", "assets": []},
+]
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, timeout=None, env=None):
+        calls.append(cmd)
+        if cmd[:2] == ["gh", "api"]:
+            return json.dumps(GH_RELEASES)
+        if cmd[:2] == ["gh", "pr"] or cmd[:2] == ["gh", "run"]:
+            return "[]"
+        raise AssertionError(f"unexpected command {cmd}")
+
+    monkeypatch.setattr(probe, "run", fake_run)
+    return calls
+
+
+def test_forge_facts_reads_releases_from_github_when_forgejo_is_up(monkeypatch, gh):
+    repo = {"mirror": False}
+
+    def fake_forgejo_get(path):
+        if path == f"/repos/{probe.REPO}":
+            return repo
+        if path.startswith(f"/repos/{probe.REPO}/releases"):
+            raise AssertionError("releases must not come from Forgejo")
+        return [] if "pulls" in path else {"workflow_runs": []}
+
+    monkeypatch.setattr(probe, "forgejo_get", fake_forgejo_get)
+    facts = probe.forge_facts()
+    assert facts["source"] == "forgejo"
+    assert [r["tag"] for r in facts["releases"]] == ["utubot-v0.3.150", "utubot-v0.3.149"]
+    assert any(c[:2] == ["gh", "api"] and f"repos/{probe.REPO}/releases" in c[2] for c in gh)
+
+
+def test_forge_facts_fallback_reads_releases_from_github(monkeypatch, gh):
+    monkeypatch.setattr(probe, "forgejo_get", lambda path: None)
+    facts = probe.forge_facts()
+    assert facts["source"].startswith("github-readonly-fallback")
+    assert [r["tag"] for r in facts["releases"]] == ["utubot-v0.3.150", "utubot-v0.3.149"]
+    assert facts["releases"][0]["published_at"] == "2026-12-06T23:00:00Z"
+
+
+def test_latest_release_sees_github_release_after_flip():
+    facts = {"forge": {"releases": [{"tag": "utubot-v0.3.150", "published_at": "x"},
+                                    {"tag": "utubot-v0.3.149", "published_at": "y"}]}}
+    assert watchdog.latest_release(facts) == ("0.3.150", "x")
+
+
+def test_release_gate_fetches_tag_from_github_remote(monkeypatch):
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v0.3.150", "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    result = watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, facts, [], {})
+    assert result == "started gate for 0.3.150"
+    assert len(commands) == 1
+    unit, cmd = commands[0]
+    assert unit == "utubot-gate-0-3-150"
+    assert "git fetch -q github tag utubot-v0.3.150 && " in cmd
+    assert "git show utubot-v0.3.150:scripts/happy_path_release.sh > /tmp/happy_path_release.0.3.150.sh" in cmd
+    assert f"bash /tmp/happy_path_release.0.3.150.sh 0.3.150 && {watchdog.TV_INSTALL} --require-pass 0.3.150" in cmd
+
+
+def test_release_gate_falls_back_to_release_commit_when_tag_missing(monkeypatch):
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v0.3.150", "commit": sha, "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    assert watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, facts, [], {}) == "started gate for 0.3.150"
+    cmd = commands[0][1]
+    assert f"{{ git fetch -q github tag utubot-v0.3.150 || {{ git fetch -q github {sha} && git tag -f utubot-v0.3.150 {sha}; }}; }} && " in cmd
+    assert "ls-remote" not in cmd
+
+
+def test_release_gate_ignores_invalid_release_commit(monkeypatch):
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v0.3.150", "commit": "main; rm -rf /", "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, facts, [], {})
+    cmd = commands[0][1]
+    assert "rm -rf" not in cmd
+    assert "git fetch -q github tag utubot-v0.3.150 && git show utubot-v0.3.150:" in cmd
+
+def _git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _repo_with_github_remote(tmp_path):
+    """A temp clone whose `github` remote is a bare repo that holds main with the release script."""
+    bare, src, work = tmp_path / "gh.git", tmp_path / "src", tmp_path / "work"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(src)], check=True)
+    (src / "scripts").mkdir()
+    (src / "scripts" / "happy_path_release.sh").write_text('echo GATE-RAN "$1"\n')
+    for key, value in (("user.email", "t@t"), ("user.name", "t")):
+        _git(src, "config", key, value)
+    _git(src, "add", ".")
+    _git(src, "commit", "-qm", "release")
+    _git(src, "remote", "add", "github", str(bare))
+    _git(src, "push", "-q", "github", "main")
+    _git(src, "tag", "utubot-v9.9.9")  # lightweight tag
+    _git(src, "push", "-q", "github", "utubot-v9.9.9")
+    subprocess.run(["git", "clone", "-q", "-o", "github", str(bare), str(work)], check=True)
+    return bare, work, _git(src, "rev-parse", "HEAD")
+
+
+def _run_emitted_gate(monkeypatch, tmp_path, work, commit):
+    emitted = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: emitted.append(cmd))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    monkeypatch.setattr(watchdog, "UTUBOT_REPO_DIR", str(work))
+    monkeypatch.setattr(watchdog, "TV_INSTALL", "true")
+    monkeypatch.setattr(watchdog, "GATE_LOG", str(tmp_path / "gate.log"))
+    # the extracted script goes where this test owns it, not into a fixed /tmp name another run may hold
+    script_dir = tmp_path / "gate-scripts"
+    script_dir.mkdir()
+    monkeypatch.setattr(watchdog, "GATE_SCRIPT_DIR", str(script_dir))
+    facts = {"forge": {"releases": [{"tag": "utubot-v9.9.9", "commit": commit, "published_at": "x"}]},
+             "gate": {"gate_or_install_running": [], "pass_versions": []}, "host": {"p100_free_gib": 1000}}
+    assert watchdog.act({"action": "run_release_gate", "version": "9.9.9"}, facts, [], {}) == "started gate for 9.9.9"
+    result = subprocess.run(["bash", "-c", emitted[0]], capture_output=True, text=True)
+    return result.returncode, (tmp_path / "gate.log").read_text()
+
+
+def test_emitted_gate_writes_the_extracted_script_under_its_own_directory(monkeypatch, tmp_path):
+    """The gate script path is the watchdog's, so a run never writes over a file another run holds (UTB-1272)."""
+    _, work, sha = _repo_with_github_remote(tmp_path)
+    rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
+    assert rc == 0 and "GATE-RAN 9.9.9" in log
+    assert (tmp_path / "gate-scripts" / "happy_path_release.9.9.9.sh").is_file()
+
+
+def test_emitted_gate_runs_with_a_lightweight_tag_on_github(monkeypatch, tmp_path):
+    _, work, sha = _repo_with_github_remote(tmp_path)
+    rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
+    assert rc == 0 and "GATE-RAN 9.9.9" in log
+
+
+def test_emitted_gate_recreates_a_missing_tag_from_the_release_commit(monkeypatch, tmp_path):
+    bare, work, sha = _repo_with_github_remote(tmp_path)
+    _git(bare, "tag", "-d", "utubot-v9.9.9")
+    _git(work, "tag", "-d", "utubot-v9.9.9")
+    rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, sha)
+    assert rc == 0 and "GATE-RAN 9.9.9" in log
+    assert _git(work, "rev-parse", "utubot-v9.9.9^{commit}") == sha
+
+
+def test_emitted_gate_fails_when_the_tag_is_missing_and_the_commit_unknown(monkeypatch, tmp_path):
+    bare, work, _ = _repo_with_github_remote(tmp_path)
+    _git(bare, "tag", "-d", "utubot-v9.9.9")
+    _git(work, "tag", "-d", "utubot-v9.9.9")
+    rc, log = _run_emitted_gate(monkeypatch, tmp_path, work, "main")
+    assert rc != 0 and "GATE-RAN" not in log
+
+
+def test_gate_facts_reports_a_held_emulator_lock(monkeypatch, tmp_path):
+    """The emulator lock of scripts/happy_path/emulator_up.sh is a fact of its own: a worker's emulator holding it
+    is normal and must not block a gate or the owner's TV install (UTB-1272, UTB-1300)."""
+    real_run = subprocess.run
+    android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
+    monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "TV_INSTALL_LOG", str(tmp_path / "absent.log"))
+    monkeypatch.setattr(probe, "ANDROID_LOCK", str(android))
+    monkeypatch.setattr(probe, "EMULATOR_LOCK", str(emulator))
+
+    class FakeSubprocess:
+        @staticmethod
+        def run(cmd, **kw):
+            return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
+
+    monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
+    # the holder says so once it has the lock, so the check below is not a race against its start-up
+    marker = tmp_path / "held"
+    holder = subprocess.Popen(["flock", "-n", str(emulator), "-c", f"touch '{marker}'; sleep 5"])
+    try:
+        for _ in range(50):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert marker.exists(), "the holder never took the emulator lock"
+        facts = probe.gate_facts()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert facts["emulator_lock"] == "held", facts
+    assert facts["android_lock"] == "free", facts
+    assert not any("emulator lock" in line for line in facts["gate_or_install_running"]), facts
+    assert not any("android lock" in line for line in facts["gate_or_install_running"]), facts
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root opens every file")
+def test_gate_facts_tells_a_lock_it_cannot_open_from_a_held_one(monkeypatch, tmp_path):
+    """A lock file this probe cannot open (another uid's, or a mode that refuses us) is not a held lock: reporting
+    it as held made the watchdog refuse every gate forever (UTB-1300)."""
+    closed = tmp_path / "closed.lock"
+    closed.write_text("x")
+    closed.chmod(0o000)
+    missing = tmp_path / "missing.lock"
+    assert probe.lock_state(closed).startswith("cannot-open"), probe.lock_state(closed)
+    assert probe.lock_state(missing) == "free", "a lock nobody took is free"
+    assert not missing.exists(), "the probe must not create the lock file: under fs.protected_regular=2 a lock file " \
+                                "of another non-root uid cannot be opened with O_CREAT or for writing, so creating " \
+                                "one here would lock out the next uid that takes it with `flock FILE ...`"
+
+
+def test_gate_facts_reports_a_held_android_lock(monkeypatch, tmp_path):
+    """The android lock means a suite or a gate is running, so it still blocks one (UTB-1272)."""
+    real_run = subprocess.run
+    android, emulator = tmp_path / "android.lock", tmp_path / "emulator.lock"
+    monkeypatch.setattr(probe, "PASS_DIR", str(tmp_path))
+    monkeypatch.setattr(probe, "TV_INSTALL_LOG", str(tmp_path / "absent.log"))
+    monkeypatch.setattr(probe, "ANDROID_LOCK", str(android))
+    monkeypatch.setattr(probe, "EMULATOR_LOCK", str(emulator))
+
+    class FakeSubprocess:
+        @staticmethod
+        def run(cmd, **kw):
+            return real_run(["true" if cmd[0] == "pgrep" else "false"], capture_output=True)
+
+    monkeypatch.setattr(probe, "subprocess", FakeSubprocess)
+    marker = tmp_path / "held"
+    holder = subprocess.Popen(["flock", "-n", str(android), "-c", f"touch '{marker}'; sleep 5"])
+    try:
+        for _ in range(50):
+            if marker.exists():
+                break
+            time.sleep(0.1)
+        assert marker.exists(), "the holder never took the android lock"
+        facts = probe.gate_facts()
+    finally:
+        holder.kill()
+        holder.wait()
+    assert facts["android_lock"] == "held", facts
+    assert any(line.startswith(f"android lock {android}") for line in facts["gate_or_install_running"]), facts

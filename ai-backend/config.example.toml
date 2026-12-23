@@ -138,6 +138,12 @@ reasoning_effort = "none"
 max_tokens = 2500
 temperature = 0.2
 
+[llm.playback_boundary]     # "skip this scene" resolver (playback/resolver.py): a local fast model
+model = "fast"
+reasoning_effort = "none"
+max_tokens = 300
+temperature = 0.2
+
 [llm.summary]               # prompt-set summaries (a prompt's own `model` overrides this)
 model = "llama3.1:8b"             # example name; use any model your provider serves
 # model = "openrouter:anthropic/claude-sonnet-5.5"   # example override for higher quality
@@ -305,6 +311,9 @@ max_tokens = 2000
 # reload_notice_s = 300.0         # "Updated to vN" stays on the page this long after a persona changed mid-watch
 # live_ttft_ms = 4000              # automatic strategy: live only when the talker answers within this on a warm prefix
 # busy_queue_ms = 8000             # a longer queue wait, or a busy answer, pauses background work for busy_pause_s
+# transcript_retry_s = 900.0      # a refused caption request or a failed speech-to-text job is not tried again before this long
+# client_captions_wait_s = 120.0  # while a TV plays the video, its own caption upload is waited for this long before YouTube is asked
+# transcript_attempts_max = 3     # after this many failed jobs the video is unavailable for 6 times transcript_retry_s
 # [watchalong.roles]               # model aliases, local engines only; a bare name runs on `provider`
 # watcher = "watch-vision"
 # planner = "watch-plan"
@@ -317,11 +326,20 @@ max_tokens = 2000
 # [research]                      # phone research: questions about what the TV shows, answered with sources and rich blocks
 # search_url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); empty: no web search, answers use the screen context; this host is allowed at a private address
 # search_timeout_s = 15.0
+# browser_mcp_url = ""            # research browser: Playwright MCP over Streamable HTTP, e.g. "http://browser.example:8931/mcp" (placeholder); empty: no browser reads
+# browser_token_env = "RESEARCH_MCP_TOKEN"   # environment variable holding the browser's bearer token (never in this file)
+# browser_gateway_url = ""        # read-only research gateway, e.g. "http://gateway.example:8933" (placeholder); used when no MCP token is set; empty: none
+# reader_wait_s = 20.0            # a browser read waits this long for the shared browser, then answers without that page
+# reader_timeout_s = 30.0         # one browser read is cut after this long
+# browser_snapshot_max_bytes = 262144  # research browser: a page snapshot larger than this is refused while it is read
 # search_max_bytes = 1048576
 # search_results = 6              # web results kept per query
 # search_images = 6               # image results kept per query (0 turns images off)
+# preferred_source_hosts = ["fandom.com", "wikipedia.org", "imdb.com", "gateworld.net", "tvtropes.org", "reddit.com"]   # plot and reference pages: read first when they are among the results
+# low_quality_source_hosts = ["facebook.com", "instagram.com", "tiktok.com", "twitter.com", "x.com", "pinterest.com", "t.me", "telegram.me", "podcasts.apple.com", "spotify.com"]   # social, podcast and download pages: read only while no better result exists
 # quick_queries = 1               # search queries per question, quick and accurate
 # accurate_queries = 4
+# accurate_rounds = 2             # accurate mode: an answer that says the sources do not tell searches and writes again, at most this many rounds in all
 # read_pages = 3                  # accurate mode reads this many of the top pages (0 = snippets only)
 # read_concurrency = 3
 # page_timeout_s = 10.0
@@ -335,15 +353,32 @@ max_tokens = 2000
 # quick_model = ""                # alias for the quick write; empty = the [llm.summary] model
 # accurate_model = ""             # alias for the accurate write; empty = the [llm.answer] model
 # plan_model = ""                 # alias that writes the search queries; empty = the [llm.summary] model
+# resolve_model = ""              # alias that reads the spoken question against the screen and repairs it; empty = the [llm.summary] model
 # vision_model = ""               # alias that describes the frame; empty = [llm.cuts_vision] when set, else [llm.summary]
 # plan_max_tokens = 400
+# resolve_max_tokens = 400
 # vision_max_tokens = 500
 # write_max_tokens = 6000
 # transcript_window_s = 90        # transcript lines this far either side of the position go into the context
 # transcript_max_chars = 3000
+# tool_result_max_chars = 4000    # research tools: the most one tool result (search, page, screen) carries to the model
+# tool_captions_max_chars = 24000 # captions over this are condensed to [mm:ss] notes before they reach the model
+# tool_url_query_max_chars = 200  # a page asked for with a longer query string is refused
+# tool_film_cue_s = 4.0           # a film's subtitle line (the TV sends start times) runs to the next line or this long
+# transcribe_slice_s = 300.0      # the research agent's transcribe(start, end): longest slice (seconds)
+# transcribe_total_s = 900.0      # ...and the seconds it may transcribe for one question in all
+# transcribe_timeout_s = 180.0    # ...and the longest ffmpeg cut plus speech to text of one slice
+# transcribe_max_bytes = 268435456  # ...and the bytes one film slice may read from the film (its cut)
+# transcribe_probe_bytes = 16777216   # ...and the bytes a film's container header may read (the track probe)
+# transcribe_probe_timeout_s = 30.0   # ...and the longest the track probe may take
+# vision_offsets_s = [-3.0, -1.5, 0.0, 1.0]  # frames of the picture, seconds from the paused position (0 is the moment; at most 8)
+# vision_multi_image = true       # false: the strip is one contact sheet (for a vision model that takes one image)
+# vision_transcript_before_s = 20 # YouTube transcript lines this far before the position go into the vision prompt
+# vision_transcript_after_s = 5
 # context_max_chars = 6000
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
+# screen_max_age_s = 600.0      # the TV's screen counts for a question only when it reported within this many seconds and the app is in front
 # timeout_s = 240.0               # one question fails past this; every one left working is queued again at start
 # workers = 2
 # max_active = 4                  # queued and working questions one user may have
@@ -361,10 +396,17 @@ max_tokens = 2000
 # document_subtitle_max_chars = 300
 # followup_depth = 4              # answers of the thread given to the writer of a follow-up
 # followup_context_chars = 3000
+# followup_window_min = 10        # a vague question (he, this, why) on the same title within this many minutes follows the last one
+# followup_position_s = 120.0      # ... and only when the playback position is within this many seconds of that question's position
+# scene_model = ""                # model of the scene brief (empty: the plan model); scene_max_tokens = 300; scene_max_chars = 800
+# chatter_phrases = ["testing", "test", "i'm just testing", "hello", "hi", "hey", "can you hear me", "are you there", "one two three", "okay"]   # a transcript made only of these is acknowledged with one sentence, no model call
 # tts_enabled = false             # set true with tts_url; until then the page uses the phone's own voice. The spoken answer is made on the server (GET /v1/me/research/{id}/speech)
 # tts_url = "http://tts.example:8789/v1"   # OpenAI-compatible POST /audio/speech; English only; 429 = busy
 # tts_model = "kitten-tts-nano-0.8-int8"
-# tts_voice = "Jasper"            # Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo
+# tts_voice = "Jasper"            # the fallback voice when a language has none in tts_voices
+# tts_voices = { en = "Jasper" }  # voice per answer language (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo); a language without one gets no spoken answer
+# answer_languages = ["en", "tr", "de", "fr", "es", "it", "pt", "nl"]   # the languages an answer is written in and detected in
+# answer_default_lang = "en"      # the answer language of a short question with no history
 # tts_key_file = "/etc/utubot/tts.key"   # bearer key, read at each use
 # tts_speed = 1.0
 # tts_timeout_s = 30.0
@@ -372,8 +414,43 @@ max_tokens = 2000
 # tts_sentence_max_chars = 400
 # tts_max_chars = 2000
 
+# [researchmode]                 # research mode: answers about a video looked up on the open web, with sources (ai/RESEARCH_MODE_PLAN.md); off until enabled
+# enabled = false
+# [researchmode.search]
+# url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); no default, a personal address never enters the tree; empty: not configured
+# language = ""                  # sent as the SearXNG language parameter; empty = the engine's default
+# timeout_s = 15.0
+# max_bytes = 1048576
+# max_redirects = 3
+# min_interval_s = 1.0           # at most one search in flight and this long between two searches
+# [researchmode.urls]            # suffix matches on the host; the lists are yours to edit
+# deny_hosts = ["youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "youtube-nocookie.com"]   # every YouTube access stays behind the gate; add shorteners (bit.ly, t.co, ...) and the sign-in hosts of large providers (accounts.google.com, ...) here
+# allow_hosts = []               # empty: every public host; when filled, only these are fetched
+# results_per_query = 8
+# max_pages = 10                 # the search round's budget of pages
+# max_pages_per_host = 3
+# query_max_chars = 120
+# fetch_timeout_s = 20.0
+# page_max_bytes = 2097152       # the streamed read is cut here
+# page_max_redirects = 4
+# host_min_interval_s = 2.0      # one request per host at a time, and this long between their starts
+# min_text_chars = 400           # a page under this many extracted characters counts as refused
+# page_store_chars = 200000      # the extracted text stored per page
+# search_ttl_h = 24
+# page_ttl_d = 7
+# page_fail_ttl_h = 1            # refused, skipped and failed pages are retried after this long
+# robots_ttl_h = 24
+
 # [films]
 # subtitles_url = "https://opensubtitles-v3.strem.io"
+# subtitles_urls = []             # every subtitles source in the order asked; subtitles_url stays first (old configs)
+# meta_url = "https://v3-cinemeta.strem.io"   # the series catalogue (episode titles and numbering) for the fallbacks
+# max_meta_bytes = 1048576
+# episodes_max_age_s = 86400.0    # a series' episode list is refreshed after this age (the daily pass)
+# episodes_retry_s = 3600.0       # a failed episode list is asked again after this wait
+# episodes_kick_max = 5           # at most this many episode lists are fetched in the background by one progress write
+# episode_synopsis_chars = 500    # the characters a kept episode synopsis is cut to (0 keeps it whole)
+# hash_frames = true              # send the OpenSubtitles file hash (two small range reads through the seek proxy)
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)
 # poster_origins = ["https://images.metahub.space"]   # where a film poster may be shown from on the phone page
 # timeout_s = 20.0
@@ -385,6 +462,20 @@ max_tokens = 2000
 # min_cues = 30
 # fps_tolerance = 0.01             # subtitle and stream frame rates may differ by this fraction
 # apply_tolerance_ms = 30000       # a film cut applies to a stream this close in length
+
+# The scores of a title (IMDb out of ten, Rotten Tomatoes in percent) shown on the films cards and details,
+# asked by IMDb id from one public ratings service and kept on the server. The service needs an API key:
+# `api_key_env` names the environment variable that holds it (never the key itself, and never in this file).
+# Without that variable the feature is off: `GET /v1/films/ratings` answers `enabled: false` and no scores.
+# [films.ratings]
+# url = "https://www.omdbapi.com"
+# api_key_env = "UTUBOT_OMDB_API_KEY"
+# ttl_s = 2592000                  # a score is kept this long (a month)
+# retry_s = 86400                  # a title the service does not know is asked again after this wait
+# max_ids = 120                    # at most this many titles one request asks for
+# max_parallel = 6                 # ... and this many are fetched at a time
+# max_bytes = 65536
+# timeout_s = 10.0
 
 # The owner's Stremio account: log in (api/login) and read the library (datastoreGet on libraryItem)
 # to import the watchlist and the resume/watched state into the films screens. The server keeps only
@@ -505,6 +596,7 @@ max_tokens = 2000
 # max_args_bytes = 4096
 # history_page_max = 200
 # commands_per_min = 120         # filed records per user
+# prune_interval_s = 86400       # how often the retention job drops each user's expired command rows
 
 # Web settings (ai/WEB_SETTINGS_PLAN.md): the Settings page, the schema route and the TV's settings sync.
 # Off: the routes answer 404 and clients see nothing new.
@@ -632,6 +724,8 @@ asr_warmup_wait_s = 90.0           # an engine that answers "not started / loadi
 asr_warmup_retry_s = 3.0           # first pause between those retries; it doubles each time
 asr_warmup_max_step_s = 20.0       # longest single pause
 asr_chunk_overlap_s = 2.0          # neighbouring chunks overlap this much; stitching removes the repeated words
+asr_part_s = 600.0                 # speech to text of a video longer than asr_part_min_s is stored in pieces of this many seconds, from the viewer's position on
+asr_part_min_s = 3600.0            # videos up to this long are recognised in one run (the captions job reuses it)
 whisper_model = "small"            # faster_whisper model size (CPU, int8)
 whisper_compute_type = "int8"
 whisper_threads = 4
@@ -811,11 +905,59 @@ answer_in_menu = true
 summary_panel = false
 auto_captions = true
 
+# The intent gate: a voice question (source "voice" or "listen") that is accidental or partial is held, with no task,
+# no answer and no speech, and the phone shows a quiet card. Rules first (filler, a wake phrase alone, fragments under
+# min_words; a question word, a command verb or a question mark with min_words words is clear); then one fast-tier
+# judgement for texts up to judge_max_words, which holds only a short text (judge_hold_max_words) with no cue. A failed
+# or timed-out judgement counts as clear. Typed text and `force: true` are never gated. Verdict counts: `GET /v1/admin/status` ("intent").
+[intent]
+enabled = true
+min_words = 3
+judge_max_words = 8
+judge_hold_max_words = 5
+judge_timeout_s = 3.0
+judge_tier = "fast"
+question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
+command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
+
 # The error ledger: every failure the backend and the clients (TV, extension) report, so the admin
 # page can count them per category per day and triage the ones whose cause is not yet sorted.
 # The ledger is always on; `keep_days` only bounds the table (the sweep drops failures older than it).
 [ledger]
 keep_days = 90
+
+# Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
+[playback]
+horizon_s = 600             # how far past the onset a skip may look (also the transcript window)
+gap_min_s = 1.2             # a pause this long between two units is a sentence gap
+sentence_pause_s = 0.6      # a pause this long after sentence punctuation is a sentence gap
+max_candidates = 40         # cap on candidates handed to the model
+window_max_chars = 24000    # cap on the transcript lines in the model prompt
+snap_s = 2.0                # a candidate this close to a shot cut moves onto the cut
+window_before_s = 60        # the transcript window starts this long before the onset
+dedupe_s = 1.0              # candidates this close are one boundary
+min_units = 3               # fewer transcript units around the onset is "no text"
+min_skip_s = 15             # a skip is never shorter than this
+pre_roll_s = 2.0            # the skip lands this long before the chosen boundary
+jump_conf = 0.7             # model confidence to take the chosen boundary
+ask_conf = 0.4              # model confidence to take the earliest plausible boundary (and offer "more")
+ask_over_s = 300            # a longer skip asks for confirmation first
+ask_over_frac = 0.15        # ...or a skip over this fraction of the video
+no_text_jump_s = 30         # no text or low confidence: jump this far ahead (or to the next chapter)
+end_margin_s = 5            # a target is never this close to the end of the video
+alternatives_max = 3        # other boundaries listed as alternatives
+text_max_chars = 300        # the viewer's words and description are cut to this length for the model
+seconds_per_minute = 60     # the unit for "N minutes" in explanations and the confirmation question
+model_deadline_s = 6        # the boundary model call deadline
+intro_words = ["intro", "opening", "welcome", "giriş", "açılış", "inleiding"]
+recap_words = ["recap", "previously", "last time", "özet", "eerder", "samenvatting"]
+credits_words = ["credits", "outro", "jeneriğ", "aftiteling", "end card"]
+sponsor_words = ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
+resolve_timeout_s = 8        # a resolve answers within this, else "gave up" (the routes)
+resolve_body_max_bytes = 4096  # a resolve body above this is refused with 413
+no_text_job_cooldown_s = 600   # a video with no transcript queues one transcript job per this window
+boundaries_max = 200         # the boundaries route answers at most this many candidates
+boundaries_span_max_s = 3600 # and reads a span at most this long
 
 # Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
 # alias with no price adds nothing to a user's budget. 0 = no limit.
@@ -830,13 +972,16 @@ user_requests_per_min = 0   # requests per user per minute; 0 = follow the globa
 # Downloader (AFTVnews) short codes, shown when non-empty; keys are ABIs.
 [app]
 downloader_codes = { arm64-v8a = "", armeabi-v7a = "" }
-# `utubot app sync-github` copies new GitHub Releases of the app into the update channel (APKs, update.json).
+# `utubot app sync-release` (alias `sync-github`) copies new releases of the app into the update channel (APKs, update.json).
+# forge = "github"                          # "github" (default) or "forgejo"; env UTUBOT_FORGE overrides it
+# forgejo_url = "https://forge.example.com" # required for forge = "forgejo": the Forgejo server's base address
 # github_repo = "owner/repo"                # example; the repository whose utubot-v* releases are published
 # signing_cert_sha256 = "<64 hex digits>"   # required to sync: SHA-256 of the release signing certificate
 #                                           # (`apksigner verify --print-certs APK`); every APK must match it
 # apksigner_path = "/path/to/android-sdk/build-tools/<version>/apksigner"
 #                                           # optional: verify with apksigner; unset uses the built-in v2/v3 verifier (RSA keys)
 # github_token_env = "UTUBOT_GITHUB_TOKEN"  # preferred: env var with a GitHub token, raises the API rate limit
+#                                           # (GitHub only; Forgejo's token is UTUBOT_FORGE_TOKEN, which GitHub never reads)
 #                                           # without one the sync uses ETag/304 and skips runs until X-RateLimit-Reset
 # keep_versions = 0                         # newest N APK versions kept in app_dir after a sync; in addition, the
 #                                           # version each paired TV reports is always kept (a paired TV keeps its own

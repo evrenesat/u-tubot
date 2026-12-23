@@ -567,12 +567,16 @@ async def test_a_running_normal_caption_job_yields_to_a_prime_job(env, monkeypat
     must free the worker to run it: it yields at a safe point, goes back into the queue, the prime
     job runs first, then the normal job resumes and finishes. Without this the worker stays blocked
     on the yield, the queued prime job can never be claimed, and neither job finishes."""
-    from utubot.captions.pipeline import AsrTranscript
+    from utubot.captions.asr import ASRResult
+    from utubot.captions.chunking import Span
+    from utubot.captions.types import Segment
 
     env.fetcher.text = None  # no usable captions on YouTube: the track is built from the audio
     prime_queued = False
 
-    async def transcribe(video_id, progress, *, priority, language, klass=None, yield_check=None):
+    async def transcribe_parts(
+        video_id, progress, *, focus, parts, priority, language, klass=None, yield_check=None
+    ):
         nonlocal prime_queued
         if yield_check is not None:
             if not prime_queued:
@@ -581,9 +585,21 @@ async def test_a_running_normal_caption_job_yields_to_a_prime_job(env, monkeypat
             # Prime demanding work is now queued: yielding raises JobYielded (freeing the worker);
             # once the prime job is gone it returns and the job continues to completion.
             await yield_check()
-        return AsrTranscript("[00:00] Hello.", "en", [], "mac", "m")
+        parts.put(
+            video_id,
+            Span(0, 0.0, 2.0),
+            ASRResult(
+                words=[],
+                language="en",
+                segments=[Segment(0.0, 2.0, "Hello.")],
+                engine="mac",
+                model="m",
+            ),
+            None,
+        )
 
-    monkeypatch.setattr(env.svc.jobs.pipeline, "transcribe", transcribe)
+    monkeypatch.setattr(env.svc.jobs.pipeline, "transcribe_parts", transcribe_parts)
+    monkeypatch.setattr(env.svc.jobs, "_in_pieces", lambda video_id: True)
     queue = env.svc.jobs
     await queue.stop()  # drive the one worker by hand so a blocked worker cannot claim the prime
     normal = queue.enqueue_transcript("owner", VID, "t", INTERACTIVE)

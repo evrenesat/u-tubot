@@ -1,0 +1,12 @@
+- banner:
+  - link "The Daily Ledger":
+    - /url: /
+  - button "Log in"
+  - searchbox "Search"
+- main:
+  - heading "Council approves ferry route" [level=1]
+  - paragraph: The regional council approved a ferry route on Tuesday and construction starts next spring.
+  - paragraph: Officials said the route will run every twelve minutes and accept the existing transit pass for all riders.
+- contentinfo:
+  - link "Privacy":
+    - /url: /privacy

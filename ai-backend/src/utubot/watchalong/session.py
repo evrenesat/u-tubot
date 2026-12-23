@@ -14,8 +14,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
+from ..playback_subject import KIND_FILM, KIND_OTHER, KIND_VIDEO, PlaybackSubject, subject_of
 from ..research import ResearchRefused
-from ..screens import PLAYING_SCREENS, FrameUnavailable
+from ..screens import FrameUnavailable
+from ..transcripts import SOURCE_ASR
 from ..youtube import YoutubeError
 from .budget import ROLE_TALKER, ROLE_WATCHER
 from .commands import LESS, MORE, QUIET, session_command
@@ -41,11 +43,20 @@ from .hearing import (
     DROP_NO_GAP_TEXT,
     DROP_QUIET,
     HEARD_NONE,
+    HEARD_PARTIAL,
     HEARD_READY,
     REASON_NO_TRANSCRIPT,
+    TV_WAIT_LINE,
     Heard,
+    catching_up_line,
+    gap_words,
     gate_text,
+    heard_kind,
+    heard_line,
     heard_state,
+    language_name,
+    resolver_line,
+    threshold_words,
 )
 from .prefix import BOUNDARY, LOG_HEADER, Prefix
 from .probe import choose_strategy
@@ -57,6 +68,7 @@ from .prompts import (
     REPAIR_TAIL,
     REWRITE_TAIL,
     RULES,
+    SPOILER_GUARD,
     render_traits,
 )
 from .schedule import find_gap, speech_duration_s
@@ -85,13 +97,13 @@ log = logging.getLogger("utubot.watchalong")
 WATCHING, QUIET_STATE, OFF = "watching", "quiet", "off"
 DEPTH_LISTEN, DEPTH_GLANCE = "listen", "glance"
 LIVE, PREWATCH = "live", "prewatch"
-FRAME_STATE_SCREEN = "player"
 INTEREST_MAX = 1.0
 NOTE_MAX = 120
 RECENT_REMARKS = 3
 TALK_DELTA_LIMIT = 100
 FRAME_PROMPT = "Describe this picture."
 NO_NOTES = "(nothing has happened yet)"
+NO_TRANSCRIPT_PLAYER = "No transcript for this player"
 SPOKEN_FORMS = {
     QUIET: "Okay, I will keep quiet.",
     MORE: "Okay, I will say more.",
@@ -112,14 +124,11 @@ BUDGET_USED_TEXT = "The budget for model calls is used up, so I cannot answer ri
 
 @dataclass(frozen=True)
 class Playhead:
-    video_id: str
+    subject: PlaybackSubject
     position_s: float
     reported_s: float
-    paused: bool
     rev: int
     received_at: float
-    duration_s: float | None
-    title: str
 
 
 def parse_json_object(text: str) -> dict[str, Any] | None:
@@ -160,6 +169,7 @@ class WatchSession:
         self.quiet_until: float | None = row["quiet_until"]
         self.subject_key: str = row["subject_key"]
         self.video_id: str = row["video_id"]
+        self.subject_kind: str = self.subject_key.partition(":")[0]
         self.watched = Watched(json.loads(row["watched_json"]))
         self.seen_until_s: float = max(float(row["seen_until_s"]), self.watched.end)
         self.cursor: float | None = None
@@ -179,7 +189,7 @@ class WatchSession:
         self.have_tv = False
         self.last_rev: int | None = None
         self.last_reported: tuple[float, float] | None = None
-        self._fed: set[int] = set()
+        self._fed: set[tuple[float, float]] = set()
         self.new_chars = 0
         self.last_frame_s: float | None = None
         self.last_decision_s: float | None = None
@@ -192,11 +202,16 @@ class WatchSession:
         self.depth_note = ""
         self.gate_reason: str | None = None
         self._segments: list[tuple[float, float, str]] | None = None
+        self._segments_from_parts = False
+        self._heard_source: tuple[str, str | None, str | None, str | None] | None = None
+        self.transcript_row: dict[str, Any] = {}
         self._segments_checked: float = -math.inf
         self._tasks: set[asyncio.Task] = set()
         self._talker = asyncio.Lock()
         self._probe_task: asyncio.Task | None = None
         self._prewatch_task: asyncio.Task | None = None
+        self._resolve_task: asyncio.Task | None = None
+        self._resolve_at: float = -math.inf
         self._ask_tasks: set[asyncio.Task] = set()
         self.prewatch: Any = None
         self.heard: Heard = Heard(HEARD_NONE, None, REASON_NO_TRANSCRIPT, "")
@@ -273,6 +288,8 @@ class WatchSession:
         title = self.title or "(unknown)"
         length = f", {clock(self.duration_s)} long" if self.duration_s else ""
         parts.append(f"The video is titled: {json.dumps(title, ensure_ascii=False)}{length}.")
+        if self.subject_kind != KIND_VIDEO:
+            parts.append(SPOILER_GUARD)
         return "\n\n".join(x for x in parts if x)
 
     def new_prefix(self) -> Prefix:
@@ -281,23 +298,45 @@ class WatchSession:
     def segments(self) -> list[tuple[float, float, str]]:
         """Timed transcript lines of the video, from the cache only (looked at again after `caption_retry_s`)."""
         now = self.d.now()
-        if self._segments is None and now - self._segments_checked >= self.wa.caption_retry_s:
+        if self._reload_due() and now - self._segments_checked >= self.wa.caption_retry_s:
             self._segments_checked = now
             found = self.d.transcripts.cached(self.video_id) if self.video_id else None
-            if found is not None and found.segments:
+            full = found.segments if found is not None and found.segments else []
+            lines = full or (self.d.parts.lines(self.video_id) if self.video_id else [])
+            if lines:
                 self._segments = sorted(
-                    ((float(s), max(float(e), float(s)), str(t)) for s, e, t in found.segments),
+                    ((float(s), max(float(e), float(s)), str(t)) for s, e, t in lines),
                     key=lambda seg: seg[0],
                 )
+                self._segments_from_parts = not full
+                self._heard_source = (
+                    (found.source, found.caption_kind, found.origin, found.lang)
+                    if full
+                    else (SOURCE_ASR, None, None, self._parts_lang())
+                )
         return self._segments or []
+
+    def _parts_lang(self) -> str | None:
+        rows = self.d.parts.rows(self.video_id)
+        return rows[-1]["lang"] if rows else None
+
+    def _reload_due(self) -> bool:
+        """Lines are read again while there are none, while they are only pieces (the rest comes later), and while
+        the video's transcript job runs."""
+        if self._segments is None or self._segments_from_parts:
+            return True
+        return (
+            bool(self.video_id) and bool(self.d.jobs_active) and self.d.jobs_active(self.video_id)
+        )
 
     def timings(self) -> list[tuple[float, float]]:
         return [(s, e) for s, e, _ in self.segments()]
 
     def caption_block(self) -> tuple[float | None, bool]:
         """(the seconds until YouTube asks the server again for the caption class, whether the video is known to have
-        no captions). Read from the gate and the cache: no request is sent from here."""
-        if not self.video_id:
+        no captions). Read from the gate and the cache: no request is sent from here. Only a YouTube video is under
+        YouTube's caption limit; a film or another player never is."""
+        if not self.video_id or self.subject_kind != KIND_VIDEO:
             return None, False
         transcripts = self.d.transcripts
         no_captions = bool(transcripts.no_captions(self.video_id))
@@ -314,7 +353,13 @@ class WatchSession:
     def hear(self, position_s: float) -> Heard:
         """What the persona has heard up to the playhead (`hearing.py`). Caption and transcript rows only, as numbers."""
         wa = self.wa
+        if self.subject_kind == KIND_OTHER:
+            return Heard(HEARD_NONE, None, REASON_NO_TRANSCRIPT, NO_TRANSCRIPT_PLAYER)
         until = self.d.ctx.heard_until(self.subject_key, position_s) if self.subject_key else None
+        if self.video_id and self.d.parts is not None:
+            cover = self.d.parts.coverage(self.video_id)
+            if cover.covers(position_s):
+                until = max(until or 0.0, cover.covered_until(position_s))
         blocked_for_s, no_captions = self.caption_block()
         have_segments = bool(self.segments())
         return heard_state(
@@ -323,7 +368,7 @@ class WatchSession:
             tolerance_s=wa.gap_tolerance_s,
             have_video=bool(self.video_id),
             have_segments=have_segments,
-            waiting=bool(self.video_id) and not have_segments and not no_captions,
+            waiting=self.subject_kind == KIND_VIDEO and not have_segments and not no_captions,
             blocked_for_s=blocked_for_s,
             no_captions=no_captions and until is None,
         )
@@ -334,38 +379,35 @@ class WatchSession:
         latest = self.d.screens.latest(self.user, self.device_id)
         if latest is None:
             return None
-        state = latest["state"]
-        video = state.get("video_id")
-        if state.get("screen") != FRAME_STATE_SCREEN or not video:
+        subject = subject_of(latest["state"])
+        if subject is None:
             return None
-        paused = bool(state.get("paused"))
+        paused = subject.paused
         if not paused and float(latest["age_s"]) > self.wa.tv_stale_s:
             return None
-        reported = float(state.get("position_s") or 0.0)
+        reported = subject.position_s
         age = min(float(latest["age_s"]), self.wa.extrapolate_max_s)
         position = reported if paused else reported + age
-        duration = state.get("duration_s")
-        if duration:
-            position = min(position, float(duration))
+        if subject.duration_s:
+            position = min(position, subject.duration_s)
         received = self.d.screens.clock() - float(latest["age_s"])
-        return Playhead(
-            video,
-            position,
-            reported,
-            paused,
-            int(latest["rev"]),
-            received,
-            float(duration) if duration else None,
-            str(state.get("title") or ""),
-        )
+        return Playhead(subject, position, reported, int(latest["rev"]), received)
 
     def _new_subject(self, ph: Playhead) -> None:
-        self.video_id = ph.video_id
-        self.subject_key = f"video:{ph.video_id}"
-        self.title = ph.title
-        self.duration_s = ph.duration_s
+        subject = ph.subject
+        self._cancel(self._resolve_task)
+        self._resolve_task = None
+        self._resolve_at = -math.inf
+        self.subject_key = subject.context_key
+        self.video_id = subject.media_id or ""
+        self.subject_kind = subject.kind
+        self.title = subject.title
+        self.duration_s = subject.duration_s
         self.watched = Watched([[0.0, ph.position_s]])
         self._segments = None
+        self._segments_from_parts = False
+        self._heard_source = None
+        self.transcript_row = {}
         self._segments_checked = -math.inf
         self._fed = set()
         self.last_reported = None
@@ -395,11 +437,14 @@ class WatchSession:
             self.prefix.append(item.start_s, line_of(item))
         self.log_from_s = keep_from
         self._fed = {
-            i
-            for i, (start, end, _) in enumerate(self.segments())
-            if self.watched.contains(start, end)
+            (start, end) for start, end, _ in self.segments() if self.watched.contains(start, end)
         }
         self.cursor = self.position_s
+
+    def _focus_transcript(self, ph: Playhead) -> None:
+        """A seek: the speech-to-text job reads the new position first (its next piece is the one there)."""
+        if ph.subject.media_id == self.video_id and self.d.jobs_focus is not None:
+            self.d.jobs_focus(ph.subject.media_id, ph.reported_s)
 
     def _advance(self, ph: Playhead) -> None:
         """Move what the viewer has played. A seek (a report far from where playing would be) ends the played
@@ -413,9 +458,10 @@ class WatchSession:
                 )
                 if abs(ph.reported_s - expected) > wa.seek_jump_s:
                     self.cursor = ph.reported_s
+                    self._focus_transcript(ph)
             self.last_rev = ph.rev
             self.last_reported = (ph.reported_s, ph.received_at)
-        self.paused = ph.paused
+        self.paused = ph.subject.paused
         self.position_s = ph.position_s
         if self.cursor is None:
             self.cursor = ph.position_s
@@ -443,9 +489,9 @@ class WatchSession:
             return
         self.have_tv = True
         self.last_seen_tv_at = now
-        self.title = self.title or ph.title
-        self.duration_s = ph.duration_s or self.duration_s
-        if ph.video_id != self.video_id:
+        self.title = self.title or ph.subject.title
+        self.duration_s = ph.subject.duration_s or self.duration_s
+        if ph.subject.context_key != self.subject_key:
             self._new_subject(ph)
         if self.prefix is None:
             self._restore_prefix()
@@ -453,6 +499,7 @@ class WatchSession:
         self._advance(ph)
         self._check_persona()
         self._resolve_strategy()
+        self._resolve_transcript()
         self._feed_captions()
         self.heard = self.hear(self.position_s)
         if self.reloaded_at is not None and now - self.reloaded_at > self.wa.reload_notice_s:
@@ -537,6 +584,33 @@ class WatchSession:
                 return
             self._prewatch_task = self._spawn(self.prewatch.run(self), kind="prewatch")
 
+    def _resolve_transcript(self) -> None:
+        """Ask the transcript resolver for this video once while it has no timed lines (its own retries pace it)."""
+        if self.subject_kind != KIND_VIDEO or not self.video_id or self.segments():
+            return
+        now = self.d.now()
+        if now < self._resolve_at or self._resolving():
+            return
+        self._resolve_at = now + self.wa.caption_retry_s
+        self._resolve_task = self._spawn(
+            self._resolve(self.video_id, self.subject_key), kind="transcript"
+        )
+
+    async def _resolve(self, video_id: str, subject: str) -> None:
+        resolution = await self.d.sources.ensure(video_id, self.user, tv_playing=self.have_tv)
+        if subject != self.subject_key:
+            return
+        self.transcript_row = {
+            **self.d.sources.row(video_id),
+            "state": resolution.state,
+            "reason": resolution.reason,
+        }
+        if self.d.jobs_focus is not None:
+            self.d.jobs_focus(video_id, self.position_s)
+        self._segments_checked = -math.inf
+        if self.segments():
+            self.d.changed()
+
     # -- feeding the context
 
     def _log(self, start_s: float, text: str) -> None:
@@ -546,10 +620,10 @@ class WatchSession:
 
     def _feed_captions(self) -> None:
         """Every line the viewer has played through, once; the log only gets lines from `log_from_s` on."""
-        for index, (start, end, text) in enumerate(self.segments()):
-            if index in self._fed or not self.watched.contains(start, end):
+        for start, end, text in self.segments():
+            if (start, end) in self._fed or not self.watched.contains(start, end):
                 continue
-            self._fed.add(index)
+            self._fed.add((start, end))
             self.d.ctx.add(self.subject_key, KIND_CAPTION, start, end, text, source=SOURCE_CAPTIONS)
             if start >= self.log_from_s:
                 self._log(start, f"[{clock(start)}] {' '.join(text.split())}")
@@ -570,7 +644,9 @@ class WatchSession:
         self._spawn(self._describe_frame(position, self.subject_key), kind=PURPOSE_FRAME)
 
     async def _describe_frame(self, position: float, subject: str) -> None:
-        state = {"screen": FRAME_STATE_SCREEN, "video_id": self.video_id, "position_s": position}
+        state = self.frame_state(position)
+        if state is None:
+            return
         try:
             jpeg = await self.d.frames.frame(state)
         except (FrameUnavailable, YoutubeError):
@@ -613,6 +689,16 @@ class WatchSession:
         self.d.ctx.add(subject, KIND_SCENE, position, position, text, source=SOURCE_FRAME)
         if not any(a <= position < b for a, b in self.skipped):
             self._log(position, f"[{clock(position)}] (on screen) {text}")
+
+    def frame_state(self, position: float) -> dict[str, Any] | None:
+        """What the frame grabber needs. A film's address is only on the TV's latest state; with none, there is no picture."""
+        if self.subject_kind == KIND_FILM:
+            latest = self.d.screens.latest(self.user, self.device_id)
+            film = (latest or {}).get("state", {}).get("film") or {}
+            if film.get("id") != self.video_id or not film.get("stream_url"):
+                return None
+            return {"screen": "film", "film": dict(film), "position_s": position}
+        return {"screen": "player", "video_id": self.video_id, "position_s": position}
 
     def _vision_failed(self) -> None:
         self.vision_failures += 1
@@ -1056,14 +1142,10 @@ class WatchSession:
         found = self.d.screens.onset_state(self.user, self.device_id, onset_ago_ms, "page")
         if found is None:
             return None
-        state = found[0].state
-        if (
-            state.get("screen") not in PLAYING_SCREENS
-            or state.get("video_id") != self.video_id
-            or state.get("position_s") is None
-        ):
+        subject = subject_of(found[0].state)
+        if subject is None or subject.context_key != self.subject_key:
             return None
-        return float(state["position_s"])
+        return subject.position_s
 
     def ask(self, text: str, source: str, onset_ago_ms: float | None = None) -> dict[str, Any]:
         """Take a question. A short control phrase ("quiet", "more") is applied at once; anything else is answered
@@ -1256,6 +1338,41 @@ class WatchSession:
             return None
         return f"Updated to v{self.persona_version}"
 
+    def rules_view(self) -> dict[str, str]:
+        """How often the persona talks, in words: the same threshold and gap the gate uses."""
+        p = self.persona
+        bar = threshold(
+            p["talkativeness"],
+            self.talk_delta,
+            self.bias,
+            self.wa.threshold_high,
+            self.wa.threshold_low,
+        )
+        return {"threshold": threshold_words(bar), "gap": gap_words(float(p["cooldown_s"]))}
+
+    def heard_status(self) -> str:
+        """The 2.4 status line: what is heard, from the remembered source of the lines and the playhead. Reads no
+        database: the source is kept when the lines are loaded, the resolver's row once per run."""
+        until = self.heard.heard_until_s
+        if until is not None and self.heard.state == HEARD_PARTIAL:
+            return catching_up_line(until, self.position_s)
+        if until is not None and self._heard_source is not None:
+            source, caption_kind, origin, lang = self._heard_source
+            kind, which = heard_kind(source, caption_kind, origin)
+            return heard_line(kind, which, lang, until)
+        if self.video_id and not self._segments:
+            if self._resolving() and self.have_tv:
+                return TV_WAIT_LINE
+            line = resolver_line(
+                self.transcript_row.get("state"), self.transcript_row.get("reason")
+            )
+            if line:
+                return line
+        return self.heard.text
+
+    def _resolving(self) -> bool:
+        return self._resolve_task is not None and not self._resolve_task.done()
+
     def view(self) -> dict[str, Any]:
         budget = self.d.budget.state(self.user)
         job = (
@@ -1272,6 +1389,8 @@ class WatchSession:
                 "name": self.persona["name"],
                 "version": self.persona_version,
                 "notice": self.reload_notice(),
+                "language": language_name(self.persona["language"]),
+                "rules": self.rules_view(),
             },
             "heard": {
                 "state": self.heard.state,
@@ -1279,12 +1398,15 @@ class WatchSession:
                 "reason": self.heard.reason,
                 "text": self.heard.text,
                 "gate_text": gate_text(self.gate_reason),
+                "line": self.heard_status(),
             },
             "video": {
                 "id": self.video_id,
                 "title": self.title,
                 "position_s": round(self.position_s, 1),
             },
+            "subject": {"kind": self.subject_kind, "title": self.title},
+            "note": self.heard.text,
             "tv": self.have_tv,
             "seen_until_s": round(self.seen_until_s, 1),
             "skipped": self.skipped,

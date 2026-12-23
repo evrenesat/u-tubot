@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -19,13 +20,19 @@ import static org.junit.Assert.assertTrue;
  */
 public class UtubotStreamRankingTest {
     private static final long GB = 1024L * 1024 * 1024;
-    private static final long PREFERRED = 25 * GB;
+    private static final long EPISODE_S = UtubotStreamChoice.EPISODE_SECONDS_DEFAULT;
+    private static final long FILM_S = UtubotStreamChoice.FILM_SECONDS_DEFAULT;
 
     private static UtubotFilmFormat.Device tv(boolean dv, boolean hdr) {
         return new UtubotFilmFormat.Device() {
             @Override
             public boolean decodes(Codec codec) {
                 return true;
+            }
+
+            @Override
+            public int maxHeight() {
+                return 2160;
             }
 
             @Override
@@ -55,55 +62,77 @@ public class UtubotStreamRankingTest {
     private final Stream bigHd = s("1080p x264 Blu-ray", 1080, 40.0);
 
     private List<Stream> rank(UtubotFilmFormat.Device device, Stream... streams) {
-        return UtubotRealDebridClient.sortedFor(Arrays.asList(streams), device, PREFERRED);
+        return UtubotRealDebridClient.sortedFor(Arrays.asList(streams), device, EPISODE_S);
     }
 
     @Test
-    public void aRemuxIsNeverTheDefaultWhileSomethingComfortableExists() {
+    public void aRemuxIsNotTheDefaultWhileAFourKFileThatFitsTheLinkExists() {
         List<Stream> ranked = rank(tv(false, true), dvRemux, dvRemuxDts, aac, dvBluray, bluray, hd);
 
-        assertSame(bluray, ranked.get(0)); // full HDR10, 4K, 23.2 GB, largest comfortable
-        assertSame(aac, ranked.get(1));
+        assertSame(dvBluray, ranked.get(0));
         assertTrue(ranked.indexOf(dvRemux) > ranked.indexOf(hd));
+        assertTrue(ranked.indexOf(dvRemux) > ranked.indexOf(aac));
         assertTrue(ranked.contains(dvRemux) && ranked.contains(dvRemuxDts)); // still on offer
     }
 
     @Test
-    public void heavyStreamsComeLastSmallestFirst() {
-        List<Stream> ranked = rank(tv(false, true), dvRemux, dvRemuxDts, bigHd, hd);
+    public void withinAResolutionTheLargerFileIsTheTieBreakerAmongTheAllowed() {
+        Stream bigHd1080 = s("1080p x264 Blu-ray", 1080, 40.0);
+        List<Stream> ranked = rank(tv(false, true), hd, bigHd1080);
 
-        assertEquals(Arrays.asList(hd, bigHd, dvRemux, dvRemuxDts), ranked); // the one with an HDR10 layer before DV of unknown profile
+        assertEquals(Arrays.asList(bigHd1080, hd), ranked);
     }
 
     @Test
-    public void aStreamTheTvCannotShowInColourIsBelowTheHeavyOnes() {
+    public void aStreamTheTvCannotShowInColourIsLast() {
         List<Stream> ranked = rank(tv(false, true), dv5, dvRemux, hd);
 
         assertEquals(Arrays.asList(hd, dvRemux, dv5), ranked);
     }
 
     @Test
-    public void dolbyVisionOfUnknownProfileWithoutADecoderIsBelowPlainHdr() {
+    public void fourKStreamsOfOneHeightTieOnTheScoreAndTheLargerFileWins() {
         List<Stream> ranked = rank(tv(false, true), dvUnknown, dvBluray, aac);
 
-        assertEquals(Arrays.asList(aac, dvBluray, dvUnknown), ranked);
+        assertEquals(Arrays.asList(dvBluray, dvUnknown, aac), ranked);
     }
 
     @Test
-    public void hdrOnATvThatIsNotHdrIsBelowSdr() {
-        assertEquals(Arrays.asList(hd, bluray), rank(tv(false, false), bluray, hd));
+    public void onANonHdrTvTheHdrFileRanksByResolutionAndSizeLikeAnySdr() {
+        assertEquals(Arrays.asList(bluray, hd), rank(tv(false, false), bluray, hd));
     }
 
     @Test
-    public void thePreferredSizeMovesTheLine() {
-        List<Stream> tight = UtubotRealDebridClient.sortedFor(Arrays.asList(bluray, hd), tv(false, true), 10 * GB);
+    public void aFourKRemuxOfAFilmThatFitsTheLinkRanksFirstOnA4kTv() {
+        Stream remux = s("2160p HEVC 10-bit HDR10 Remux", 2160, 58);
+        Stream fourK = s("2160p HEVC 10-bit HDR10 WEB-DL", 2160, 22);
+        Stream hd1080 = s("1080p x264 Blu-ray", 1080, 11);
+        Stream hd720 = s("720p x264 WEB-DL", 720, 2);
 
-        assertEquals(Arrays.asList(hd, bluray), tight);
+        List<Stream> ranked = UtubotRealDebridClient.sortedFor(Arrays.asList(hd720, hd1080, fourK, remux), tv(false, true), 126 * 60L);
+
+        assertEquals(Arrays.asList(remux, fourK, hd1080, hd720), ranked);
     }
 
     @Test
-    public void theTwoArgumentFormUsesTheDefaultSize() {
-        assertEquals(rank(tv(false, true), dvRemux, bluray, hd), UtubotRealDebridClient.sortedFor(Arrays.asList(dvRemux, bluray, hd), tv(false, true)));
+    public void aFilmRunningTimeDecidesTheBitrateCheck() {
+        long film = 126 * 60L;
+        long episode = 45 * 60L;
+        Stream remux = s("2160p HEVC 10-bit HDR10 Remux", 2160, 58);
+        Stream fourK = s("2160p HEVC 10-bit HDR10 WEB-DL", 2160, 22);
+
+        assertEquals(Arrays.asList(remux, fourK), UtubotRealDebridClient.sortedFor(Arrays.asList(fourK, remux), tv(false, true), film));
+        assertTrue(UtubotStreamChoice.fitsBitrate(remux, UtubotStreamChoice.limitsFor(tv(false, true)), film));
+        assertFalse(UtubotStreamChoice.fitsBitrate(remux, UtubotStreamChoice.limitsFor(tv(false, true)), episode));
+        assertEquals(Arrays.asList(fourK, remux), UtubotRealDebridClient.sortedFor(Arrays.asList(remux, fourK), tv(false, true), episode));
+    }
+
+    @Test
+    public void theUnknownRunningTimeIsTwoHoursForAFilmAndFortyFiveMinutesForAnEpisode() {
+        assertEquals(2 * 60 * 60L, UtubotStreamChoice.runningSecondsFor(0, false));
+        assertEquals(45 * 60L, UtubotStreamChoice.runningSecondsFor(0, true));
+        assertEquals(126 * 60L, UtubotStreamChoice.runningSecondsFor(126 * 60_000L, false));
+        assertEquals(45 * 60L, UtubotStreamChoice.runningSecondsFor(45 * 60_000L, true));
     }
 
     @Test
@@ -128,7 +157,7 @@ public class UtubotStreamRankingTest {
             many.add(s("2160p HEVC 10-bit HDR10 Blu-ray " + i, 2160, 5 + i * 0.5));
         }
 
-        List<Stream> ranked = UtubotRealDebridClient.sortedFor(many, tv(false, true), PREFERRED);
+        List<Stream> ranked = UtubotRealDebridClient.sortedFor(many, tv(false, true), EPISODE_S);
         List<UtubotFilmStreamPick.Group> all = UtubotFilmStreamPick.groups(ranked, UtubotFilmStreamPick.best(ranked));
 
         assertEquals(24, all.size());

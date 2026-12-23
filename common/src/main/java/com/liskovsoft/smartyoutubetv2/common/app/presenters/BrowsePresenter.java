@@ -39,6 +39,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.provide
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.SectionPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.VideoGroupPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.GroupReferences;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.app.views.BrowseView;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
@@ -62,10 +63,14 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.SectionFilterData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsEpisodes;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsLibrarySync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmRatings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
@@ -84,6 +89,9 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSectionError;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarExpansion;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsage;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSidebarUsageStore;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
 import java.util.ArrayList;
@@ -99,6 +107,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -146,7 +155,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * it (see SkinTraits)
      */
     private boolean mIsChannelContent;
+    private boolean mIsViewPaused;
     private BrowseSection mCurrentSection;
+    /** The More item's state: expanded shows the sections hidden by use (UTB-859) */
+    private final UtubotSidebarExpansion mSidebarExpansion = new UtubotSidebarExpansion();
+    private LongSupplier mSidebarClock = System::currentTimeMillis;
+    /** The sections hidden by use in the rail as last built: findSectionIndex counts the rail, not the sections */
+    private Set<Integer> mHiddenSectionIds = new HashSet<>();
+    private int mFocusedSectionId = -1;
     /** The Films section's add-on catalog rows loaded so far, in Stremio's order (see UtubotFilmsCatalogRows) */
     /** One worker for the Films rows' heavy part (JSON parse, library mapping), so rows reach the main thread in the order they were asked for */
     private static final io.reactivex.Scheduler FILMS_WORK = io.reactivex.schedulers.Schedulers.from(java.util.concurrent.Executors.newSingleThreadExecutor());
@@ -259,7 +275,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         updateSections();
 
         // Move default focus
-        int selectedSectionIndex = findSectionIndex(mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId);
+        int startSectionId = mCurrentSection != null ? mCurrentSection.getId() : mBootstrapSectionId;
+        int selectedSectionIndex = findSectionIndex(startSectionId);
         mBootstrapSectionId = -1;
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, true);
     }
@@ -268,12 +285,15 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     public void onViewPaused() {
         super.onViewPaused();
 
+        mIsViewPaused = true;
         saveSelectedItems();
     }
 
     @Override
     public void onViewResumed() {
         super.onViewResumed();
+
+        mIsViewPaused = false;
 
         // The browse UI is back (the player just closed, the app returned to the foreground): a result that became ready while
         // watching shows on the Inbox rail's badge, so the badge is fresh without opening the Inbox
@@ -571,8 +591,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        // clean up (profile changed etc)
-        getView().removeAllSections();
+        rebuildSections(true);
+    }
+
+    /**
+     * @param full true: the view is cleared first (profile changed etc). false: the rail is reconciled in place, so the focused
+     *             section and its content stay (More, Less, collapse)
+     */
+    private void rebuildSections(boolean full) {
+        if (full) {
+            // clean up (profile changed etc)
+            getView().removeAllSections();
+        }
 
         int bootSectionId = getSidebarService().getBootSectionId();
 
@@ -590,24 +620,113 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         // The top of the sidebar, past the error sections: First section, or the boot section isn't in the sidebar
         mBootSectionIndex = index;
 
+        Set<Integer> hidden = findHiddenSectionIds();
+        mHiddenSectionIds = hidden;
+        List<BrowseSection> entries = new ArrayList<>();
+
         for (BrowseSection section : mSections) { // contains sections and pinned items!
             if (section.getId() == MediaGroup.TYPE_SETTINGS) {
                 section.setEnabled(true);
             }
 
             if (section.isEnabled()) {
-                if (section.getId() == bootSectionId) {
-                    mBootSectionIndex = index;
+                if (!mSidebarExpansion.isExpanded() && hidden.contains(section.getId())) {
+                    continue; // hidden behind the More item (UTB-859)
                 }
-                getView().addSection(index++, section);
+                entries.add(section);
             } else {
                 getView().removeSection(section);
             }
         }
 
+        if (!hidden.isEmpty()) {
+            entries.add(createMoreSection(mSidebarExpansion.isExpanded()));
+        }
+
+        if (!full) {
+            Set<Integer> wanted = new HashSet<>();
+            for (BrowseSection section : mErrorSections) {
+                wanted.add(section.getId());
+            }
+            for (BrowseSection section : entries) {
+                wanted.add(section.getId());
+            }
+            for (BrowseSection section : mSections) {
+                if (!wanted.contains(section.getId())) {
+                    getView().removeSection(section); // hidden now
+                }
+            }
+        }
+
+        for (BrowseSection section : entries) {
+            if (section.getId() == bootSectionId) {
+                mBootSectionIndex = index;
+            }
+            getView().addSection(index++, section);
+        }
+
+        if (!full) {
+            // The replacement is in before the stale More or Less goes: the rail keeps the focused item (UTB-859)
+            int shownExpansionId = hidden.isEmpty() ? -1 : (mSidebarExpansion.isExpanded() ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID);
+            for (int expansionId : new int[] {UtubotSidebarUsage.MORE_ID, UtubotSidebarUsage.LESS_ID}) {
+                if (expansionId != shownExpansionId) {
+                    getView().removeSection(createMoreSection(expansionId == UtubotSidebarUsage.LESS_ID));
+                }
+            }
+            return; // the open section stays selected: the rail is updated under it (UTB-859)
+        }
+
         // Refresh and restore last focus
         int selectedSectionIndex = findSectionIndex(mCurrentSection != null ? mCurrentSection.getId() : -1);
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, false);
+    }
+
+    /**
+     * The enabled sections the viewer doesn't use (UTB-859). Settings, Search, the section open and the one focused stay visible. Off
+     * (the setting) or no usage data yet: nothing is hidden.
+     */
+    private Set<Integer> findHiddenSectionIds() {
+        BrowseView view = getView();
+        if (view == null || !view.hidesUnusedSections()) {
+            return new HashSet<>(); // the classic skin shows every section (UTB-859)
+        }
+
+        int hideAfterDays = getMainUIData().getSidebarHideAfterDays();
+        List<Integer> sectionIds = new ArrayList<>();
+        Set<Integer> protectedIds = new HashSet<>();
+
+        for (BrowseSection section : mSections) {
+            if (section.isEnabled()) {
+                sectionIds.add(section.getId());
+            }
+        }
+
+        protectedIds.add(MediaGroup.TYPE_SEARCH);
+        protectedIds.add(MediaGroup.TYPE_SETTINGS);
+        if (mCurrentSection != null) {
+            protectedIds.add(mCurrentSection.getId());
+        }
+
+        if (mFocusedSectionId != -1) {
+            protectedIds.add(mFocusedSectionId);
+        }
+
+        if (mBootstrapSectionId != -1) {
+            protectedIds.add(mBootstrapSectionId); // the section requested before the screen was shown (selectSection)
+        }
+
+        int bootSectionId = getSidebarService().getBootSectionId();
+        if (bootSectionId != SidebarService.BOOT_SECTION_FIRST) {
+            protectedIds.add(bootSectionId); // the configured boot section always opens
+        }
+
+        return UtubotSidebarUsageStore.instance(getContext()).hiddenIds(sectionIds, protectedIds, hideAfterDays,
+                mSidebarClock.getAsLong());
+    }
+
+    private BrowseSection createMoreSection(boolean expanded) {
+        return new BrowseSection(expanded ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID,
+                getContext().getString(expanded ? R.string.sidebar_less : R.string.sidebar_more), BrowseSection.TYPE_ROW, R.drawable.icon_more);
     }
 
     private void initPinnedData() {
@@ -1094,9 +1213,14 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     @Override
     public void onSectionFocused(int sectionId) {
+        if (UtubotSidebarUsage.isExpansionItem(sectionId)) {
+            return; // More and Less toggle on OK only (see toggleSidebarExpansion), never on focus
+        }
+
         saveSelectedItems(); // save previous state
         mCurrentSection = findSectionById(sectionId);
         mCurrentVideo = null; // fast scroll through the sections (fix empty selected item)
+        mFocusedSectionId = sectionId;
 
         // Opening the Inbox marks the caller's results read: the state is on the server, shared across the user's clients,
         // so the new-results badge clears here and on the phone and the extension (see updateInboxBadge)
@@ -1113,6 +1237,56 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         updateCurrentSection();
         restoreSelectedItems(); // Don't place anywhere else
+    }
+
+    /**
+     * The More item was selected (or the Less one): the hidden sections show or go back to hidden (UTB-859)
+     */
+    public void toggleSidebarExpansion() {
+        mSidebarExpansion.toggle();
+        updateRail();
+    }
+
+    /**
+     * Back or leaving the sidebar: the hidden sections go back to hidden (UTB-859)
+     */
+    public boolean collapseSidebar() {
+        if (!mSidebarExpansion.collapse()) {
+            return false;
+        }
+
+        updateRail();
+        return true;
+    }
+
+    /**
+     * Only the rail's entries change (More or Less, collapse): the rail is updated in one pass that keeps the focused item, so the
+     * open section's content is not reloaded (UTB-859)
+     */
+    private void updateRail() {
+        if (getView() == null) {
+            return;
+        }
+
+        initPinnedData();
+        rebuildSections(false);
+    }
+
+    /** Tests drive the sidebar's clock (the 2 s and 30 s dwell, the recent-use window); production keeps the wall clock */
+    void setSidebarClockForTest(LongSupplier clock) {
+        mSidebarClock = clock != null ? clock : System::currentTimeMillis;
+    }
+
+    /**
+     * The viewer entered the section: the focus moved from the rail into its content, or OK opened it (UTB-1035). Only this counts
+     * a use; a focus resting on the rail item or the section selected by itself at start does not.
+     */
+    public void onSidebarSectionEntered(int sectionId) {
+        if (UtubotSidebarUsage.isExpansionItem(sectionId) || sectionId < 0) {
+            return;
+        }
+
+        UtubotSidebarUsageStore.instance(getContext()).recordUse(sectionId, mSidebarClock.getAsLong());
     }
 
     @Override
@@ -1643,14 +1817,16 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void updateFilmsRows(BrowseSection section) {
         disposeActions();
         getView().showProgressBar(false);
+        UtubotProgressConflictDialog.filmsBrowseOpened();
         showFilmsRows(section);
+        UtubotProgressConflictDialog.showNext(getContext());
 
         Context appContext = getContext().getApplicationContext();
         Disposable sync = UtubotRx.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
                 .subscribeOn(io.reactivex.schedulers.Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(outcome -> {
-                    if (getView() == null || !isFilmsSectionShown()) {
+                    if (getView() == null || mIsViewPaused || !isFilmsSectionShown()) {
                         return;
                     }
 
@@ -1659,10 +1835,83 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     } else if (outcome.changed) {
                         showFilmsRows(section);
                     }
-                }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
+
+                    UtubotProgressConflictDialog.showNext(getContext());
+                    loadContinueEpisodes(section, appContext);
+                }, error -> {
+                    Log.e(TAG, "Films sync failed: %s", error.getMessage());
+                    loadContinueEpisodes(section, appContext);
+                });
 
         mActions.add(sync);
         loadFilmsCatalogs(section, appContext);
+        loadFilmsRatings(section, appContext);
+    }
+
+    /** Fetches the episode lists the Continue watching row lacks, then draws the row again when one arrived */
+    private void loadContinueEpisodes(BrowseSection section, Context appContext) {
+        if (!UtubotSettings.instance(appContext).isConfigured()) {
+            return;
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(appContext);
+        UtubotFilmsCatalog catalog = new UtubotFilmsCatalog(settings.getFilmsCatalogUrl());
+        Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmsEpisodes.refresh(new UtubotFilmsProgress(appContext),
+                titleId -> catalog.meta(UtubotStremioClient.TYPE_SERIES, titleId).episodes, System.currentTimeMillis()))
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(stored -> {
+                    if (stored > 0 && getView() != null && !mIsViewPaused && isFilmsSectionShown()) {
+                        showFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Continue episodes failed: %s", error.getMessage()));
+
+        mActions.add(fetch);
+    }
+
+    /**
+     * Asks the server for the scores (IMDb, Rotten Tomatoes) of the titles on screen and draws the rows again when one arrived.
+     * The rows are already drawn from what this TV knows (see {@link UtubotFilmRatings}); this only fills the rest in.
+     */
+    private void loadFilmsRatings(BrowseSection section, Context appContext) {
+        if (!UtubotSettings.instance(appContext).isConfigured()) {
+            return;
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(appContext);
+        UtubotStremioClient client = new UtubotStremioClient(settings.getUrl(), settings.getToken());
+        Map<String, UtubotFilmRatings.Score> before = UtubotFilmRatings.load(appContext);
+        Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmRatings.refresh(appContext, client, filmsTitleIds(appContext)))
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(scores -> {
+                    if (getView() != null && !mIsViewPaused && isFilmsSectionShown() && !UtubotFilmRatings.same(before, scores)) {
+                        showFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Film scores failed: %s", error.getMessage()));
+
+        mActions.add(fetch);
+    }
+
+    /** The titles of the Films rows on screen: this TV's copy of the library and the add-on rows kept from an earlier open */
+    private List<String> filmsTitleIds(Context appContext) {
+        List<Video> cards = new ArrayList<>();
+
+        for (UtubotFilmsBrowse.RowData row : UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
+                new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis())) {
+            cards.addAll(row.cards);
+        }
+
+        for (UtubotFilmsCatalogRows.Loaded loaded : new ArrayList<>(mFilmsCatalogRows)) {
+            cards.addAll(loaded.cards);
+        }
+
+        return UtubotFilmRatings.idsOf(cards);
+    }
+
+    /** The search key on the settings screen: searches the settings (see SettingsSearchPresenter) */
+    public void onSettingsSearch() {
+        AppDataSourceManager.instance().showSettingsSearch(getContext());
     }
 
     /** The search and mic buttons of the top bar: see {@link #startSearchFrom} */
@@ -1752,7 +2001,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     if (!emitter.isDisposed()) {
                         emitter.onNext(loaded);
                     }
-                });
+                }, UtubotFilmRatings.load(appContext));
             } catch (Throwable error) {
                 if (!emitter.isDisposed()) {
                     emitter.onError(error);
@@ -1859,6 +2108,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         search.setId(search.hashCode());
         search.setTitle(UtubotFilmsBrowse.ROW_SEARCH);
         getView().updateSection(search);
+        loadFilmsRatings(section, getContext().getApplicationContext());
     }
 
     /** The library rows and the kept catalog rows are built on the Films worker; the main thread only draws them */
@@ -1867,9 +2117,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         List<UtubotFilmsCatalogRows.Loaded> kept = new ArrayList<>(mFilmsCatalogRows);
 
         Disposable draw = UtubotRx.fromCallable(() -> {
+            Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(appContext);
             List<VideoGroup> groups = new ArrayList<>();
             List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
-                    new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis());
+                    new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
+                    scores);
 
             for (UtubotFilmsBrowse.RowData data : rows) {
                 VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
@@ -1881,6 +2133,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             Set<String> hidden = UtubotFilmStates.hiddenIds(appContext);
 
             for (UtubotFilmsCatalogRows.Loaded loaded : kept) {
+                UtubotFilmsCatalogRows.restamp(loaded, scores);
                 groups.add(filmsCatalogGroup(section, loaded, hidden));
             }
 
@@ -1921,7 +2174,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         Context appContext = getContext().getApplicationContext();
         BrowseSection section = group.getSection();
         Disposable next = UtubotRx.fromCallable(() -> {
-            UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row);
+            UtubotFilmsCatalogRows.Loaded loaded = UtubotFilmsCatalogRows.nextPage(filmsCatalogSource(appContext), row,
+                    UtubotFilmRatings.load(appContext));
 
             if (loaded == null || loaded.cards.isEmpty()) {
                 return VideoGroup.from(section);
@@ -2072,7 +2326,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                                 appendLocalHistory(videoGroup, isShortsRow(videoGroup), false);
 
                                 if (cached) {
-                                    int oldId = UtubotBrowseCache.findOldId(mCachedShownGroups, videoGroup);
+                                    int oldId = UtubotBrowseCache.findOldId(mCachedShownGroups, videoGroup, usedCachedIds);
 
                                     if (oldId != -1) {
                                         videoGroup.setId(oldId);
@@ -2893,11 +3147,18 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
 
         for (BrowseSection section : mSections) {
-            if (section.isEnabled()) {
+            if (section.isEnabled() && (mSidebarExpansion.isExpanded() || !mHiddenSectionIds.contains(section.getId()))) {
                 sectionIndex++;
                 if (section.getId() == sectionId) {
                     return sectionIndex;
                 }
+            }
+        }
+
+        if (!mHiddenSectionIds.isEmpty()) {
+            sectionIndex++;
+            if (sectionId == (mSidebarExpansion.isExpanded() ? UtubotSidebarUsage.LESS_ID : UtubotSidebarUsage.MORE_ID)) {
+                return sectionIndex;
             }
         }
 
@@ -3023,6 +3284,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         if (getView() == null) {
             mBootstrapSectionId = sectionId;
             return;
+        }
+
+        if (findSectionById(sectionId) != null && mHiddenSectionIds.contains(sectionId)) {
+            // Opened from elsewhere: it joins the visible list (protected as the focused one) until the rail reports it (UTB-859)
+            mFocusedSectionId = sectionId;
+            updateSections();
         }
 
         int sectionIndex = findSectionIndex(sectionId);

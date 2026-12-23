@@ -12,12 +12,15 @@ dependencies = [
   "python-multipart>=0.0.9",
   "cryptography>=43",
   "segno>=0.13",
+  "mcp>=2.3",
+  "publicsuffix2>=2.20191221",
 ]
 
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.0", "av>=12,<16"]
 diarization = ["pyannote.audio>=4.0.7"]
 watched = ["pillow>=12.1.1"]
+research = ["trafilatura>=2.0", "lingua-language-detector>=2.2"]
 
 [project.scripts]
 utubot = "utubot.cli:main"
@@ -39,6 +42,7 @@ packages = ["src/utubot"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "../ai/settings/schema.json" = "utubot/settings_schema.json"
+"../ai/settings/server_schema.json" = "utubot/server_settings_schema.json"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
