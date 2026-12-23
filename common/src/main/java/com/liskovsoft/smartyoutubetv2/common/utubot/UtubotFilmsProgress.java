@@ -373,6 +373,8 @@ public class UtubotFilmsProgress {
 
         JSONArray list = new JSONArray();
 
+        // The kept list carries no episode details: nothing reads them back (the details screen parses the catalogue itself)
+        // and the list is never pruned, so synopsis, runtime and still would only grow the prefs
         for (UtubotFilmsCatalog.Episode episode : episodes) {
             list.put(new JSONArray().put(episode.season).put(episode.number).put(episode.title == null ? "" : episode.title)
                     .put(episode.releasedMs));
@@ -415,7 +417,8 @@ public class UtubotFilmsProgress {
 
             for (int i = 0; i < list.length(); i++) {
                 JSONArray item = list.getJSONArray(i);
-                episodes.add(new UtubotFilmsCatalog.Episode(item.getInt(0), item.getInt(1), item.optString(2, ""), item.optLong(3, 0)));
+                episodes.add(new UtubotFilmsCatalog.Episode(item.getInt(0), item.getInt(1), item.optString(2, ""), item.optLong(3, 0),
+                        item.optString(4, ""), "", item.optInt(5, 0), item.optString(6, "")));
             }
         } catch (JSONException e) {
             episodes.clear();

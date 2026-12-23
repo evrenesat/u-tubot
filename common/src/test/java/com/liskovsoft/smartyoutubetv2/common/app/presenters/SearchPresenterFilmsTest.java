@@ -106,6 +106,35 @@ public class SearchPresenterFilmsTest {
         assertEquals(1, mView.voiceStarts);
     }
 
+    @Test
+    public void theSearchedTitlesCarryTheScoresTheServerAnswers() {
+        mView.getSharedPreferences("utubot_films_ratings", android.content.Context.MODE_PRIVATE).edit().clear().commit();
+        mServer.on("/v1/films/ratings", request -> new TinyHttpServer.Response(200,
+                "{\"enabled\":true,\"items\":[{\"id\":\"tt1\",\"type\":\"movie\",\"imdb\":8.9,\"rt_critics\":91,\"rt_audience\":87},"
+                        + "{\"id\":\"tt2\",\"type\":\"series\",\"imdb\":7.4,\"rt_critics\":0,\"rt_audience\":0}]}"));
+
+        mPresenter.startFilmsSearch(false);
+        mPresenter.onSearch("harbour");
+
+        assertEquals("IMDb 8.9 · RT 91%", badgeOf("Night Harbour"));
+        assertEquals("IMDb 7.4", badgeOf("Harbour Lights"));
+    }
+
+    /** The badge the search last drew on the poster of a title (the rows are drawn again when the scores land) */
+    private String badgeOf(String title) {
+        String badge = null;
+
+        for (VideoGroup group : mView.groups) {
+            for (Video video : group.getVideos()) {
+                if (title.equals(video.title)) {
+                    badge = video.badge;
+                }
+            }
+        }
+
+        return badge;
+    }
+
     public static class RecordingView extends android.app.Activity implements SearchView {
         final List<VideoGroup> groups = new ArrayList<>();
         int voiceStarts;

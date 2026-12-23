@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from tests.conftest import anon_client
 from tests.test_films import public
 from utubot.config import FilmsConfig
 from utubot.db import Database
-from utubot.film_episodes import FilmEpisodes
+from utubot.film_episodes import FilmEpisodes, _episode_rows, _runtime_min
 
 TITLE = "tt9000001"
 OTHER = "tt9000002"
@@ -27,6 +29,35 @@ VIDEOS = [
     {"id": f"{TITLE}:1:2", "season": 1, "episode": 2, "name": "Second Invented Step"},
     {"id": f"{TITLE}:0:1", "season": 0, "episode": 1, "name": "Invented Special"},
     {"id": f"{TITLE}:2:1", "season": 2, "episode": 1, "title": "Season Two Opener"},
+]
+DETAIL_VIDEOS = [
+    {
+        "id": f"{TITLE}:1:1",
+        "season": 1,
+        "episode": 1,
+        "name": "Synthetic Pilot",
+        "released": "2001-01-01T00:00:00.000Z",
+        "description": "A made-up synopsis of the pilot episode.",
+        "imdb_id": "tt9000101",
+        "runtime": "45 min",
+        "thumb": "https://images.example.com/still-1.jpg",
+    },
+    {
+        "id": f"{TITLE}:1:2",
+        "season": 1,
+        "episode": 2,
+        "name": "Second Invented Step",
+        "overview": "Another made-up synopsis.",
+        "runtime": 52,
+        "thumb": "http://insecure.example.com/still-2.jpg",
+    },
+    {
+        "id": f"{TITLE}:1:3",
+        "season": 1,
+        "episode": 3,
+        "name": "Third Invented Step",
+        "runtime": "1h 5min",
+    },
 ]
 
 
@@ -326,6 +357,147 @@ def test_the_tables_hold_the_list_per_title_and_per_season_and_episode():
     lists = {row["name"] for row in database.all("PRAGMA table_info(film_episode_lists)")}
     assert {"title_id", "fetched_ms", "ok_ms", "episode_count", "error"} <= lists
     database.close()
+
+
+def test_the_details_columns_are_added_to_an_old_film_episodes_table(tmp_path):
+    path = tmp_path / "old.db"
+    first = Database(path)
+    first.execute("DROP TABLE film_episodes")
+    first.execute(
+        "CREATE TABLE film_episodes(title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL,"
+        " name TEXT NOT NULL DEFAULT '', released_ms INTEGER, PRIMARY KEY(title_id, season, episode))"
+    )
+    first.execute(
+        "INSERT INTO film_episodes(title_id,season,episode,name,released_ms) VALUES('tt9000001',1,1,'Old row',NULL)"
+    )
+    first.close()
+
+    database = Database(path)
+    row = database.one("SELECT name, synopsis, imdb_id, runtime_min, still FROM film_episodes")
+    assert row["name"] == "Old row"
+    assert row["synopsis"] is None and row["imdb_id"] is None
+    assert row["runtime_min"] is None and row["still"] is None
+    database.close()
+
+
+def test_the_details_rows_carry_the_synopsis_air_date_runtime_and_still():
+    found, _, _ = cache(Meta(videos=DETAIL_VIDEOS))
+
+    assert asyncio.run(found.refresh(TITLE)) is True
+
+    episodes = {e["episode"]: e for e in found.list_of(TITLE)["episodes"]}
+    first = episodes[1]
+    assert first["synopsis"] == "A made-up synopsis of the pilot episode."
+    assert first["imdb_id"] == "tt9000101"
+    assert first["runtime_min"] == 45
+    assert first["still"] == "https://images.example.com/still-1.jpg"
+    assert first["released_ms"] == 978307200000
+    second = episodes[2]
+    assert second["synopsis"] == "Another made-up synopsis."
+    assert second["runtime_min"] == 52
+    assert second["imdb_id"] == ""
+    assert second["still"] == ""
+    third = episodes[3]
+    assert third["synopsis"] == "" and third["imdb_id"] == ""
+    assert third["runtime_min"] == 65
+    assert third["still"] == ""
+
+
+def test_the_details_are_kept_empty_when_the_list_is_refreshed_without_them():
+    found, _, clock = cache(Meta(videos=DETAIL_VIDEOS))
+    asyncio.run(found.refresh(TITLE))
+
+    found.transport = Meta(videos=VIDEOS).transport()
+    clock.now = T0 + 2 * HOUR_S
+    assert asyncio.run(found.refresh(TITLE)) is True
+
+    episodes = {(e["season"], e["episode"]): e for e in found.list_of(TITLE)["episodes"]}
+    assert episodes[(1, 1)]["synopsis"] == "" and episodes[(1, 1)]["still"] == ""
+    assert episodes[(1, 1)]["runtime_min"] is None and episodes[(1, 1)]["imdb_id"] == ""
+    assert episodes[(1, 1)]["name"] == "Synthetic Pilot"
+    assert len(episodes) == 3
+
+
+def test_the_synopsis_is_cut_to_the_configured_characters():
+    cfg = FilmsConfig(meta_url="http://meta.test", episode_synopsis_chars=10)
+    found = FilmEpisodes(
+        Database(":memory:"), cfg, Meta(videos=DETAIL_VIDEOS).transport(), public, Clock()
+    )
+
+    assert asyncio.run(found.refresh(TITLE)) is True
+
+    episodes = {e["episode"]: e for e in found.list_of(TITLE)["episodes"]}
+    assert episodes[1]["synopsis"] == "A made-up "
+
+
+def test_a_runtime_that_runs_into_seconds_is_whole_minutes():
+    # the seconds of "1h 5min 30s" do not round the minute up (UTB-1255 review)
+    assert _runtime_min("1h 5min 30s") == 65
+    assert _runtime_min("1h 5min") == 65
+    assert _runtime_min("45 min") == 45
+    assert _runtime_min("52") == 52
+    assert _runtime_min("soon") is None
+
+
+def test_the_runtime_reader_and_the_tv_read_the_same_shapes():
+    # the server and the TV's reader (UtubotFilmsCatalog.runtimeMinutes) agree on these (UTB-1299)
+    assert _runtime_min("90 minutes") == 90
+    assert _runtime_min("2 hours 5 minutes") == 125
+    assert _runtime_min("1 hr 5 min") == 65
+    assert _runtime_min("45 min") == 45
+    assert _runtime_min("1h 5min") == 65
+    assert _runtime_min("1h 5min 30s") == 65
+    assert _runtime_min(52) == 52
+    assert _runtime_min("52") == 52
+    assert _runtime_min("soon") is None
+
+
+def test_a_runtime_that_is_not_a_number_of_minutes_is_nothing_and_raises_nothing():
+    # json.loads("1e999") is float infinity: int(inf) raises OverflowError, and one bad runtime
+    # cost the whole episode list (UTB-1299)
+    videos = [
+        {"season": 1, "episode": 1, "name": "Pilot", "runtime": float("inf")},
+        {"season": 1, "episode": 2, "name": "Second", "runtime": float("nan")},
+        {"season": 1, "episode": 3, "name": "Third", "runtime": 1e308},
+        {"season": 1, "episode": 4, "name": "Fourth", "runtime": "99999999999999999999h"},
+        {"season": 1, "episode": 5, "name": "Fifth", "runtime": "45 min"},
+    ]
+
+    rows = _episode_rows(videos)
+
+    assert [row[6] for row in rows] == [None, None, None, None, 45]
+
+
+def test_the_synopsis_is_cut_to_its_own_length_and_not_to_the_name_cut():
+    # clean_name cuts a name to 200 characters; a synopsis of up to episode_synopsis_chars must survive that,
+    # and 0 keeps it whole (UTB-1255 review)
+    long = " ".join(f"word{index}" for index in range(120))
+    video = {"season": 1, "episode": 1, "name": "Pilot", "description": long}
+
+    assert len(long) > 500
+    assert _episode_rows([video], 500)[0][4] == long[:500]
+    assert _episode_rows([video], 0)[0][4] == long
+    assert (
+        _episode_rows(
+            [{"season": 1, "episode": 1, "name": "Pilot", "description": "  a\n b  "}], 500
+        )[0][4]
+        == "a b"
+    )
+
+
+async def test_the_route_answers_the_details_with_the_list(env):
+    meta = Meta(videos=DETAIL_VIDEOS)
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db, FilmsConfig(meta_url="http://meta.test"), meta.transport(), public, Clock()
+    )
+
+    got = await env.client.get(f"/v1/films/episodes/{TITLE}")
+    assert got.status_code == 200, got.text
+    first = got.json()["episodes"][0]
+    assert first["synopsis"] == "A made-up synopsis of the pilot episode."
+    assert first["imdb_id"] == "tt9000101"
+    assert first["runtime_min"] == 45
+    assert first["still"] == "https://images.example.com/still-1.jpg"
 
 
 async def test_one_progress_write_starts_at_most_the_configured_number_of_series_fetches(env):
