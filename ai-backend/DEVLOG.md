@@ -1,3 +1,15 @@
+## 2026-12-23 (UTB-1397: a follow-up stays in the conversation of the answer it was asked on)
+
+- Two places on the phone page lost the parent of a spoken follow-up. `followup.js` gains `renew()`: a recording runs as long as the user lets
+  it, so `setVoice` renews the mark when `transcribing` starts and the 60 s window is not used up by a long recording. `addHeld` keeps a
+  `parent` (`logic.js`); `holdQuestion` takes one and both `holdQuestion` callers in `ask` pass the `parentId`, so a follow-up the intent gate
+  held keeps it when "Ask anyway" sends with `force`.
+- Contract: `ai/CONTRACT.md`, the "Phone research" page paragraph.
+- Tests: `tests/js/followup.test.mjs` (a long recording keeps the mark once transcription starts; renew without a mark does nothing),
+  `held.test.mjs` (a held card keeps the answer it follows), `askanyway.test.mjs` (a held follow-up's "Ask anyway" POST carries `parent_id`).
+- The server side already joins the parent's session (`research.submit`); no server change. Wake-word questions asked with an answer page open
+  stay new questions; `FOLLOW_UP_MAX_MS` is unchanged.
+
 ## 2026-12-23 (UTB-1316: PR 444 up to date with main; the stopped review round finished)
 
 - Merged `origin/main` into `feat/phone-tv-selector`; the backend conflicts were the two DEVLOGs and `docs/server.md` (main's film-frame paragraph

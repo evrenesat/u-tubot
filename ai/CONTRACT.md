@@ -1969,7 +1969,9 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
-  The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
+  The document view has a follow-up input that posts with `parent_id`. A follow-up belongs to the conversation of the answer it was asked on,
+  also when the intent gate held it first ("Ask anyway" keeps the parent) and when its transcript is made after a long recording (the page
+  renews the follow-up mark when transcription starts). Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
 ### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)

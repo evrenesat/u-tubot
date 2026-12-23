@@ -273,8 +273,8 @@ function chooseTv(device, message) {
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 // A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
-function holdQuestion(text, reason) {
-  app.held = addHeld(app.held, text, Date.now());
+function holdQuestion(text, reason, parentId = null) {
+  app.held = addHeld(app.held, text, Date.now(), parentId);
   showNotice(ignoredNotice(text, reason));
   if (["home", "doc", "session"].includes(app.route.view)) renderStage();
 }
@@ -285,7 +285,7 @@ function heldSection() {
 
 function askAnyway(card) {
   app.held = dismissHeld(app.held, card.id);
-  ask(card.text, modeToSend(app.toggle, card.text), true, null, null, { force: true });
+  ask(card.text, modeToSend(app.toggle, card.text), true, card.parent, null, { force: true });
 }
 
 function dismissHeldCard(card) {
@@ -301,7 +301,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     onsets.take({ fromVoice, meta });
     if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
     else if (app.route.view === "watch" && along.active()) along.heldAsk(text, check.reason);
-    else holdQuestion(text, check.reason);
+    else holdQuestion(text, check.reason, parentId);
     return;
   }
   if (fromVoice) showNotice(heardNotice(text));
@@ -323,7 +323,7 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   try {
     accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, default_question: defaultQuestion || undefined, ...onset }) });
     if (isHeld(accepted)) {
-      holdQuestion(text, accepted.reason);
+      holdQuestion(text, accepted.reason, parentId);
       return;
     }
   } catch (err) {
@@ -983,6 +983,7 @@ function setVoice(state) {
   else if (state === "idle" || state === "listening" || state === "error") turnDevice.drop();
   if (state !== "recording") Object.assign(app, { level: 0, elapsed: 0 });
   if (state === "recording" || state === "transcribing") pauseSound();
+  if (state === "transcribing") followUp.renew();
   refreshVoice();
 }
 

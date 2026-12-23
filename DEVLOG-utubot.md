@@ -1,3 +1,14 @@
+## 2026-12-23 (UTB-1428: the phone follow-up pull request carries main, and its green gate is on record)
+
+- Why: the pull request's `check / check (pull_request)` run was red while the branch's own gate was green. The branch predated `#807` and still carried
+  `.forgejo/workflows/check.yml` with the `pull_request` trigger that `#807` retired: that workflow starts a run on `prx-ci-light` (VM 108), which waits
+  15 minutes or more under load, while the pull request gate runs on p100.
+- Merged `main` (`6c8e4d4d5`) into the branch: no conflict, the workflow, the scripts, the docs and the phone and extension code come from main as they are,
+  and the pull request diff stays the eight files of the follow-up fix.
+- Verified: `sh scripts/check.sh --base origin/main --gate` on the merged head ends `check: pass`, 9 of 9 steps (backend sync, lint, format, tests 22 of 187
+  files, JS tests; extension install, lint, tests, build); the same 9 on a clean clone of the head and on the tree merged with main; `node --test
+  tests/js/*.test.mjs` 206 passed, 0 failed, over five runs. No heavy step: the change touches no app or phone code.
+
 ## 2026-12-23 (ci: the pull request gate runs on p100, Forgejo checks main only at night)
 
 - Why: a pull request waited 15 minutes or more for VM 108 (load 21, main pushes competing) while p100 runs the backend suite in 3 minutes.
