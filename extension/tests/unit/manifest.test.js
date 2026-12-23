@@ -7,6 +7,13 @@ const FIREFOX = ["firefox-unlisted", "firefox-listed", "firefox-test"];
 const RELEASE = ["firefox-unlisted", "firefox-listed", "chromium"];
 const YOUTUBE = ["https://www.youtube.com/*", "https://m.youtube.com/*"];
 const LOOPBACK = "127.0.0.1";
+const DESCRIPTION = "u·tubot on YouTube in the browser: on-demand summaries of the video you watch, from your own u·tubot server.";
+
+test("every variant carries the R1 description", () => {
+  for (const variant of [...FIREFOX, "chromium", "chromium-test"]) {
+    assert.equal(variantManifest(variant).description, DESCRIPTION, variant);
+  }
+});
 
 test("release variants name no loopback origin and no fixture override", () => {
   for (const variant of RELEASE) {

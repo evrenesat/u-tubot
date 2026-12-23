@@ -228,6 +228,16 @@ owner's pipeline (`realtime/config.example.toml` shows the settings).
 
 ### Extension build and tests
 
+Two fixed commands gate every extension checkpoint (plan run 13, checkpoint e00). Both stop at the first failure and end
+with one line, `check: ok` or `e2e: ok`:
+
+```sh
+sh extension/scripts/check.sh                                      # deps, lint, unit tests, the three release builds, web-ext lint
+sh extension/scripts/e2e.sh test_harness.py test_refusing_proxy.py # the e2e suite; its arguments go to pytest (--shots from e04)
+```
+
+The steps behind `check.sh`, for reference:
+
 ```sh
 cd extension
 npm ci
@@ -249,7 +259,8 @@ uv run pytest -q                                 # CI: hosted runner, behind the
 ```
 
 `run-offline.sh` uses `unshare --net` and brings up `lo`; run it where network namespaces are permitted (root or the needed
-capability). If `unshare` is denied, do not run the suite outside a namespace: rely on CI's proxy guard instead. Selenium runs with
+capability). If `unshare` is denied, do not run the suite outside a namespace: rely on the proxy guard instead, which is what
+`scripts/e2e.sh` and CI do. Selenium runs with
 `SE_OFFLINE=true`, explicit `FIREFOX_BIN`/`GECKODRIVER_BIN`, and Firefox's `MOZ_DISABLE_NONLOCAL_CONNECTIONS=1` test mode so its
 remote-settings client skips the dummy server of `user.js`. No test opens YouTube.
 

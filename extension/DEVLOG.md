@@ -1,5 +1,26 @@
 # u·tubot browser extension devlog
 
+## 2026-12-23 (checkpoint e00: the baseline — one check script, one e2e script, the R1 description)
+
+- `scripts/check.sh` (new): the one fixed check command — `npm ci`, `npm run lint`, `npm test`, the three release builds
+  (`firefox-unlisted`, `firefox-test`, `chromium`) and `npx web-ext lint --source-dir dist/firefox-unlisted --self-hosted`
+  (0 errors). It stops at the first failure and its last line is `check: ok`.
+- `scripts/e2e.sh` (new): the one fixed end-to-end command — it builds `firefox-test` (installing the npm dependencies only
+  when `node_modules` is missing; `check.sh` always runs `npm ci`), runs `uv sync --frozen` and `python3 download_tools.py`
+  in `tests/e2e`, then `uv run pytest -q` with the arguments it was given. The arguments go to pytest unchanged: `--shots`
+  passes through and is used from checkpoint e04 on. The suite runs behind the refusing proxy exactly as `conftest.py` sets
+  it up. It stops at the first failure and its last line is `e2e: ok`. These two scripts are the fixed pair every later
+  checkpoint of plan run 13 runs (`docs/development.md`, "Extension build and tests").
+- `manifest.base.json`: the description is now the R1 truth — "u·tubot on YouTube in the browser: on-demand summaries of the
+  video you watch, from your own u·tubot server."; `tests/unit/manifest.test.js` pins it for every variant.
+- `tests/e2e/tools.lock` unchanged: both pinned downloads are alive and their SHA-256 verified at download time (Firefox
+  `140.4.0esr`, geckodriver `0.36.0`), so no re-pin was needed.
+- Evidence: the baseline is proven on commit `7ca129121` (today's main). Host versions: node v22.23.2, npm 10.9.8,
+  Python 3.12.3, uv 0.12.1, pytest 9.2.0, selenium 4.54.0. `sh extension/scripts/check.sh` passes (84 unit tests,
+  `web-ext lint` 0 errors, `check: ok`); `sh extension/scripts/e2e.sh test_harness.py test_refusing_proxy.py` passes
+  (4 tests, `e2e: ok`). `run-offline.sh` does not work on this host: `unshare --net` is denied (`Operation not permitted`),
+  as on 24 Nov; here and in CI the suite runs behind the proxy guard outside the namespace. No test contacted YouTube.
+
 ## 2026-12-01 (cut-model: a model a cut builds with, parity)
 
 - A cut can now build on a model the viewer picks. `shared/models.js` parses the `GET /v1/videos/{id}/cuts` `models` list
