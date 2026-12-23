@@ -7,6 +7,7 @@
 - Tests (Android lock held, no emulator, nothing contacting YouTube): `:common:testStutubotDebugUnitTest` in full, 2980 tests, no failure (7 skipped as before), which covers the touched classes and the settings index; `:smarttubetv:compileStutubotDebugJavaWithJavac`; `ai-backend` `uv run pytest tests/test_settings_schema.py` (15 pass).
 - Scope: the one thing the branch was missing was its `CHANGELOG.md` line under Unreleased (the rule for a user-facing app change); added here. Still not verified on a device, as before: the tester's in-place text update, it re-renders the dialog per key, which may flicker on the box.
 - `ai/APP_INTEGRATION.md`: the row now lists every upstream file the feature hooks (`LongClickPresenter`, `UtubotPanelController.isSummaryViewOpen`), not only the two activities.
+- Caught on the way out: the first resolution of the two DEVLOG conflicts kept only the conflict side of main and dropped the file tail after the marker (38 app entries, 34 backend entries). Both files are rebuilt from `origin/main` with the branch's entries inserted; the diff to main is additive again, and every main heading is present.
 
 ## 2026-12-20 (UTB-1254: the active-cut indicator stayed over the video all the time; now only with the controls, and switchable off)
 
