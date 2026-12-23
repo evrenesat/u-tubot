@@ -1,5 +1,28 @@
 # u·tubot browser extension devlog
 
+## 2026-12-23 (checkpoint e01: typed errors, the Retry call, Retry-After, a cache-only summary read)
+
+- `src/background/client.js`: `HttpError` gains `retryAfterSec`, read from the `Retry-After` header (seconds; absent or
+  unparsable is null). `retry(videoId)` posts `/v1/videos/{id}/retry` and answers the backend's plain JSON. A 429 is not
+  reported to the error ledger (it is the server's own answer; a test now pins it).
+- `src/background/router.js`: every failure leaves `handleMessage` as one `RouterError` with a code of the closed list —
+  `not_configured` (no backend stored), `not_paired` (no token stored, or HTTP 401/403), `no_permission` (the backend
+  origin not granted, checked with `permissions.contains` through the injected `hasOrigin` only after a network failure),
+  `unreachable` (a fetch rejected for another reason), `timeout`, `rate_limited` (429, `retry_after_s` bounded to 1..600,
+  default 10), `server` (5xx, with status), `http` (any other status, with status) and `bad_request` (a refused message).
+  The `summary` message with `retry: true` calls `client.retry(video_id)` first and ignores its outcome (the contract's
+  Retry rule), then asks again. New content messages: `summary.cached` {video_id, prompt} answers the cached ready summary
+  or null and makes no network call at all; `options.open` opens the options page and takes no payload.
+- `src/background/main.js` injects `hasOrigin` (`permissions.contains` on `<origin>/*`) and `openOptions`
+  (`api.js` `openOptionsPage`); `src/shared/api.js`: the failure answer is `{error, code, status, retry_after_s}` and
+  `sendMessage` rejects with an Error carrying the same three fields; `src/shared/messages.js`: the two new names join
+  the content set; `ai/BROWSER_EXTENSION_PLAN.md`: decision 6's content list gains them.
+- Evidence: `sh extension/scripts/check.sh` passes (102 unit tests, `web-ext lint` 0 errors, `check: ok`). New cases in
+  `tests/unit/{client,router,messages}.test.js`: the Retry-After parse, the retry call and its plain JSON answer, the
+  nine error codes, the permission check only after a network failure, the Retry flow (retry call first, outcome ignored),
+  `summary.cached` (cached answer, null, no request) and `options.open`. Assumption: the Error's fields keep the answer
+  object's names (`code`, `status`, `retry_after_s`). No test or check contacts YouTube.
+
 ## 2026-12-23 (checkpoint e00: the baseline — one check script, one e2e script, the R1 description)
 
 - `scripts/check.sh` (new): the one fixed check command — `npm ci`, `npm run lint`, `npm test`, the three release builds

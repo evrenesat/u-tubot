@@ -87,6 +87,34 @@ function fakeFetch(answer = {}, settingsVersion = 1) {
   return fake;
 }
 
+function statusFetch(status, headers = {}) {
+  const calls = [];
+  return {
+    calls,
+    fetchImpl: async (url) => {
+      calls.push({ url: new URL(url) });
+      return {
+        ok: false,
+        status,
+        headers: { get: (name) => headers[String(name).toLowerCase()] ?? null },
+        text: async () => JSON.stringify({ error: "no" }),
+        arrayBuffer: async () => new TextEncoder().encode("{}"),
+      };
+    },
+  };
+}
+
+function rejectingFetch(error) {
+  const calls = [];
+  return {
+    calls,
+    fetchImpl: async (url) => {
+      calls.push({ url: new URL(url) });
+      throw error;
+    },
+  };
+}
+
 function summaryCalls(fake) {
   return fake.calls.filter((call) => call.url.pathname.endsWith("/summary")).length;
 }
@@ -420,4 +448,211 @@ test("open.set writes a one-shot request and open.take removes it", async () => 
   const taken = await router.handleMessage({ type: "open.take", payload: { video_id: VIDEO } }, CONTENT);
   assert.deepEqual(taken, { kind: "captions" });
   assert.equal(await router.handleMessage({ type: "open.take", payload: { video_id: VIDEO } }, CONTENT), null);
+});
+
+test("a Retry calls the backend's retry first and asks the summary again", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  const warm = fake.calls.length;
+
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel", retry: true } }, CONTENT);
+
+  const paths = fake.calls.slice(warm).map((call) => call.url.pathname);
+  assert.deepEqual(paths, [`/v1/videos/${VIDEO}/retry`, `/v1/videos/${VIDEO}/summary`]);
+});
+
+test("a Retry goes on whatever the retry call answered", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = { calls: [], settingsVersion: 1 };
+  fake.fetchImpl = async (url) => {
+    fake.calls.push(new URL(url));
+    const pathname = new URL(url).pathname;
+
+    if (pathname.endsWith("/retry")) {
+      return { ok: false, status: 500, text: async () => "boom", arrayBuffer: async () => new Uint8Array() };
+    }
+
+    const body = pathname.endsWith("/me") ? { user: "emu", features: {}, settings_version: 1 } : { status: "ready", text: "T" };
+    const payload = JSON.stringify(body);
+    return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+  };
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel", retry: true } }, CONTENT);
+
+  assert.equal(answer.status, "ready");
+  const paths = fake.calls.map((call) => call.pathname).filter((path) => !path.endsWith("/ledger") && !path.endsWith("/me"));
+  assert.deepEqual(paths, [`/v1/videos/${VIDEO}/retry`, `/v1/videos/${VIDEO}/summary`]);
+});
+
+test("summary.cached answers the cached ready summary and makes no network call", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  const warm = fake.calls.length;
+
+  const cached = await router.handleMessage({ type: "summary.cached", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(cached.status, "ready");
+  assert.equal(cached.text, "T");
+
+  const missing = await router.handleMessage({ type: "summary.cached", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
+  assert.equal(missing, null);
+  assert.equal(fake.calls.length, warm);
+});
+
+test("options.open opens the options page and takes no payload", async () => {
+  const storage = memory();
+  let opened = 0;
+  const router = createRouter({
+    storage,
+    fetchImpl: fakeFetch().fetchImpl,
+    extensionBase: "moz-extension://test/",
+    isTest: false,
+    openOptions: () => {
+      opened += 1;
+    },
+  });
+  const answer = await router.handleMessage({ type: "options.open", payload: {} }, CONTENT);
+  assert.deepEqual(answer, { ok: true });
+  assert.equal(opened, 1);
+});
+
+test("a backend call with no backend stored is not_configured", async () => {
+  const storage = memory();
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "not_configured");
+});
+
+test("a call that needs a token without one is not_paired", async () => {
+  const storage = memory();
+  storage.areas.local["utubot.backend"] = BASE;
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "not_paired");
+});
+
+test("a 401 or 403 from the backend is not_paired", async () => {
+  for (const status of [401, 403]) {
+    const storage = memory();
+    prepared(storage);
+    const router = createRouter({ storage, fetchImpl: statusFetch(status).fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+    await assert.rejects(
+      () => router.handleMessage({ type: "me", payload: {} }, PAGE),
+      (error) => error.code === "not_paired" && error.status === status,
+    );
+  }
+});
+
+test("a 429 is rate_limited with retry_after_s bounded to 1..600 and a default of 10", async () => {
+  const checked = [];
+  const cases = [
+    [{ "retry-after": "30" }, 30],
+    [{}, 10],
+    [{ "retry-after": "soon" }, 10],
+    [{ "retry-after": "0" }, 1],
+    [{ "retry-after": "900" }, 600],
+  ];
+
+  for (const [headers, expected] of cases) {
+    const storage = memory();
+    prepared(storage);
+    const router = createRouter({
+      storage,
+      fetchImpl: statusFetch(429, headers).fetchImpl,
+      extensionBase: "moz-extension://test/",
+      isTest: false,
+      hasOrigin: async (origin) => {
+        checked.push(origin);
+        return true;
+      },
+    });
+    await assert.rejects(
+      () => router.handleMessage({ type: "me", payload: {} }, PAGE),
+      (error) => error.code === "rate_limited" && error.status === 429 && error.retryAfterSec === expected,
+    );
+  }
+
+  // The permission is checked only after a network failure, never for an HTTP answer.
+  assert.deepEqual(checked, []);
+});
+
+test("a 5xx is server with its status and another status is http with its status", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: statusFetch(503).fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "server" && error.status === 503);
+
+  const other = memory();
+  prepared(other);
+  const otherRouter = createRouter({ storage: other, fetchImpl: statusFetch(400).fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(() => otherRouter.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "http" && error.status === 400);
+});
+
+test("a network failure checks the permission first, then says unreachable", async () => {
+  const checked = [];
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({
+    storage,
+    fetchImpl: rejectingFetch(new TypeError("network down")).fetchImpl,
+    extensionBase: "moz-extension://test/",
+    isTest: false,
+    hasOrigin: async (origin) => {
+      checked.push(origin);
+      return false;
+    },
+  });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "no_permission");
+  assert.deepEqual(checked, ["http://127.0.0.2:8790"]);
+});
+
+test("a network failure with the origin granted is unreachable", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({
+    storage,
+    fetchImpl: rejectingFetch(new TypeError("network down")).fetchImpl,
+    extensionBase: "moz-extension://test/",
+    isTest: false,
+    hasOrigin: async () => true,
+  });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "unreachable");
+});
+
+test("a network failure without a permission check is unreachable", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: rejectingFetch(new TypeError("network down")).fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "unreachable");
+});
+
+test("a timeout is timeout and checks no permission", async () => {
+  const checked = [];
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({
+    storage,
+    fetchImpl: rejectingFetch(Object.assign(new Error("the operation was aborted"), { name: "AbortError" })).fetchImpl,
+    extensionBase: "moz-extension://test/",
+    isTest: false,
+    hasOrigin: async (origin) => {
+      checked.push(origin);
+      return false;
+    },
+  });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "timeout");
+  assert.deepEqual(checked, []);
+});
+
+test("a refused message is bad_request", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(() => router.handleMessage({ type: "no.such", payload: {} }, PAGE), (error) => error.code === "bad_request");
+  await assert.rejects(() => router.handleMessage({ type: "health", payload: {} }, { url: "https://evil.example/" }), (error) => error.code === "bad_request");
+  await assert.rejects(() => router.handleMessage({ type: "summary", payload: { video_id: "short" } }, CONTENT), (error) => error.code === "bad_request");
 });

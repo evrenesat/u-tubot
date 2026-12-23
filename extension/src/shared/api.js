@@ -21,7 +21,11 @@ export function sendMessage(message) {
       if (error) {
         reject(new Error(error.message ?? String(error)));
       } else if (answer && answer.error) {
-        reject(new Error(answer.error));
+        const failure = new Error(answer.error);
+        failure.code = answer.code ?? null;
+        failure.status = answer.status ?? null;
+        failure.retry_after_s = answer.retry_after_s ?? null;
+        reject(failure);
       } else {
         resolve(answer);
       }
@@ -31,7 +35,8 @@ export function sendMessage(message) {
 
 /**
  * One long-lived listener. `handler(message, sender)` returns a value or a promise; the router
- * wraps it in the callback style both browsers accept.
+ * wraps it in the callback style both browsers accept. A failure is answered as
+ * {error, code, status, retry_after_s}, the coded form the router's errors carry.
  */
 export function onMessage(handler) {
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -39,7 +44,12 @@ export function onMessage(handler) {
       .then(() => handler(message, sender))
       .then(
         (answer) => sendResponse(answer ?? null),
-        (error) => sendResponse({ error: error?.message ?? String(error) }),
+        (error) => sendResponse({
+          error: error?.message ?? String(error),
+          code: error?.code ?? null,
+          status: error?.status ?? null,
+          retry_after_s: error?.retryAfterSec ?? null,
+        }),
       );
 
     return true;

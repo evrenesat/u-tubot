@@ -22,6 +22,29 @@ const KEYS = {
 const SUMMARY_WAIT_MS = 20000;
 const CUT_WAIT_MS = 10000;
 const SETTINGS_CHECK_MS = 60000;
+const RETRY_AFTER_MIN_S = 1;
+const RETRY_AFTER_MAX_S = 600;
+const RETRY_AFTER_DEFAULT_S = 10;
+
+export class RouterError extends Error {
+  constructor(code, message, { status = null, retryAfterSec = null } = {}) {
+    super(message);
+    this.name = "RouterError";
+    this.code = code;
+    this.status = status;
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
+function retryAfterOf(error) {
+  const seconds = error?.retryAfterSec;
+
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
+    return RETRY_AFTER_DEFAULT_S;
+  }
+
+  return Math.min(RETRY_AFTER_MAX_S, Math.max(RETRY_AFTER_MIN_S, seconds));
+}
 
 function connectionFrom(values) {
   return {
@@ -31,7 +54,7 @@ function connectionFrom(values) {
   };
 }
 
-export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, isTest = false }) {
+export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, isTest = false, hasOrigin = null, openOptions = null }) {
   async function connection() {
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
   }
@@ -73,7 +96,78 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
   }
 
   async function clientFor(connectionValues) {
+    if (!connectionValues.backend) {
+      throw new RouterError("not_configured", "No backend address is stored");
+    }
+
     return createClient(connectionValues.backend, connectionValues.token, fetchImpl, { reportFailures: true });
+  }
+
+  /**
+   * Every failure leaves the router as one Error with a code of the closed list (not_configured, not_paired,
+   * no_permission, unreachable, timeout, rate_limited, server, http, bad_request); the background answers the page
+   * with {error, code, status, retry_after_s}.
+   */
+  async function typedError(error, backend) {
+    if (error instanceof RouterError) {
+      return error;
+    }
+
+    if (error instanceof HttpError) {
+      if (error.code === 401 || error.code === 403) {
+        return new RouterError("not_paired", error.message, { status: error.code });
+      }
+
+      if (error.code === 429) {
+        return new RouterError("rate_limited", error.message, { status: 429, retryAfterSec: retryAfterOf(error) });
+      }
+
+      if (error.code >= 500) {
+        return new RouterError("server", error.message, { status: error.code });
+      }
+
+      return new RouterError("http", error.message, { status: error.code });
+    }
+
+    if (!backend) {
+      return new RouterError("not_configured", "No backend address is stored");
+    }
+
+    if (error?.name === "AbortError" || error?.message === "Timeout") {
+      return new RouterError("timeout", "The request timed out");
+    }
+
+    if (error?.message === "No token") {
+      return new RouterError("not_paired", "Pair with the server first");
+    }
+
+    // A fetch that was rejected for another reason: the origin may have been revoked, so the permission is
+    // checked (only here, after a network failure) before the failure is called unreachable.
+    if (hasOrigin) {
+      let origin = null;
+
+      try {
+        origin = originOf(backend);
+      } catch {
+        origin = null;
+      }
+
+      if (origin) {
+        let granted = true;
+
+        try {
+          granted = Boolean(await hasOrigin(origin));
+        } catch {
+          granted = true;
+        }
+
+        if (!granted) {
+          return new RouterError("no_permission", "The backend origin is not allowed");
+        }
+      }
+    }
+
+    return new RouterError("unreachable", error?.message ? String(error.message) : "The backend cannot be reached");
   }
 
   async function setConnection(backend, token, user) {
@@ -222,9 +316,17 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
         const key = `${payload.video_id}|${payload.prompt ?? ""}`;
 
-        // The user's Retry: the summaries of the video are asked again, not answered from the cache
+        // The user's Retry: the backend forgets what it remembers about a failure of the video (its outcome is
+        // ignored, the request is asked anyway) and the summaries of the video are asked again, not answered
+        // from the cache.
         if (payload.retry === true) {
           await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
+
+          try {
+            await client.retry(payload.video_id);
+          } catch {
+            // The Retry goes on whatever the retry call answered.
+          }
         }
 
         // The user's settings changed on the server (the summary model, language or a prompt): a summary kept under the old
@@ -247,6 +349,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         }
 
         return answer;
+      }
+
+      case "summary.cached": {
+        const cache = createCache(storage, "summaries", MAX_SUMMARIES);
+        const key = `${payload.video_id}|${payload.prompt ?? ""}`;
+        const cached = await cache.get(key);
+        return cached?.status === "ready" ? cached : null;
       }
 
       case "insight":
@@ -311,6 +420,13 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "settings.read":
         return readSettings(storage);
 
+      case "options.open":
+        if (openOptions) {
+          await openOptions();
+        }
+
+        return { ok: true };
+
       case "open.take":
         return takeOpenRequest(storage, payload.video_id);
 
@@ -325,19 +441,31 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
   return {
     async handleMessage(message, sender) {
-      const { payload } = checkMessage(message, sender, extensionBase, isTest);
-      const type = message.type;
+      let type;
+      let payload;
 
-      if (["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.import", "prompts.refresh",
-        "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
-        return dispatchPage(type, payload);
+      try {
+        ({ payload } = checkMessage(message, sender, extensionBase, isTest));
+        type = message.type;
+      } catch (error) {
+        throw new RouterError("bad_request", error?.message ?? "Bad message");
       }
 
-      if (type === "settings.read") {
-        return readSettings(storage);
-      }
+      try {
+        if (["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.import", "prompts.refresh",
+          "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
+          return await dispatchPage(type, payload);
+        }
 
-      return dispatchContent(type, payload);
+        if (type === "settings.read") {
+          return await readSettings(storage);
+        }
+
+        return await dispatchContent(type, payload);
+      } catch (error) {
+        const { backend } = await connection();
+        throw await typedError(error, backend);
+      }
     },
   };
 }

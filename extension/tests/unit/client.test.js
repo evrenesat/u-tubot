@@ -7,7 +7,7 @@ const BASE = "http://127.0.0.2:8790";
 const TOKEN = "secret-token";
 const VIDEO = "abcdefghijk";
 
-function fake(body = {}, status = 200) {
+function fake(body = {}, status = 200, headers = {}) {
   const calls = [];
   const fetchImpl = async (url, options) => {
     calls.push({ url: new URL(url), options });
@@ -15,6 +15,7 @@ function fake(body = {}, status = 200) {
     return {
       ok: status >= 200 && status < 300,
       status,
+      headers: { get: (name) => headers[String(name).toLowerCase()] ?? null },
       text: async () => payload,
       arrayBuffer: async () => new TextEncoder().encode(payload),
     };
@@ -82,6 +83,12 @@ test("every endpoint has its method, path and query", async () => {
   assert.equal(call.url.searchParams.get("prompt"), "set/prompt");
   assert.equal(call.url.searchParams.get("wait_ms"), "20000");
   assert.equal(call.url.searchParams.get("title"), meta.title);
+
+  call = await one((client) => client.retry(VIDEO), { ok: true, cleared: { fetch: 1, tasks: 0, analysis: 0 } });
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.url.pathname, `/v1/videos/${VIDEO}/retry`);
+  assert.deepEqual(bodyOf(call), {});
+  assert.equal(authOf(call), `Bearer ${TOKEN}`);
 
   call = await one((client) => client.transcribe(VIDEO, { title: "Title", channel: "C", durationSec: 600 }));
   assert.equal(call.options.method, "POST");
@@ -192,6 +199,36 @@ test("an error status is an HttpError with the code", async () => {
   const { fetchImpl } = fake('{"error":"unauthorized"}', 401);
   const client = createClient(BASE, TOKEN, fetchImpl);
   await assert.rejects(() => client.me(), (error) => error instanceof HttpError && error.code === 401 && error.isUnauthorized());
+});
+
+test("the retry call answers the backend's plain JSON", async () => {
+  const { fetchImpl } = fake({ ok: true, cleared: { fetch: 2, tasks: 1, analysis: 0 } });
+  const client = createClient(BASE, TOKEN, fetchImpl);
+  const answer = await client.retry(VIDEO);
+  assert.deepEqual(answer, { ok: true, cleared: { fetch: 2, tasks: 1, analysis: 0 } });
+});
+
+test("a 429 carries the Retry-After seconds; absent or unparsable is null", async () => {
+  const withHeader = createClient(BASE, TOKEN, fake('{"error":"slow down"}', 429, { "retry-after": "30" }).fetchImpl);
+  await assert.rejects(() => withHeader.me(), (error) => error instanceof HttpError && error.code === 429 && error.retryAfterSec === 30);
+
+  const without = createClient(BASE, TOKEN, fake('{"error":"slow down"}', 429).fetchImpl);
+  await assert.rejects(() => without.me(), (error) => error instanceof HttpError && error.code === 429 && error.retryAfterSec === null);
+
+  const junk = createClient(BASE, TOKEN, fake('{"error":"slow down"}', 429, { "retry-after": "soon" }).fetchImpl);
+  await assert.rejects(() => junk.me(), (error) => error instanceof HttpError && error.code === 429 && error.retryAfterSec === null);
+});
+
+test("a 429 is not reported to the ledger", async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    return new Response("slow down", { status: 429, headers: { "Retry-After": "30" } });
+  };
+  const client = createClient(BASE, TOKEN, fetchImpl, { reportFailures: true });
+  await assert.rejects(() => client.me());
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].endsWith("/v1/ledger"), false);
 });
 
 test("an assess request carries the channel and video context the meta exposes", async () => {

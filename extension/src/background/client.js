@@ -31,10 +31,11 @@ const REPORT_WINDOW_MS = 60000;
 const MAX_REPORTS_PER_WINDOW = 10;
 
 export class HttpError extends Error {
-  constructor(code, message) {
+  constructor(code, message, retryAfterSec = null) {
     super(message);
     this.name = "HttpError";
     this.code = code;
+    this.retryAfterSec = retryAfterSec;
   }
 
   isUnauthorized() {
@@ -44,6 +45,17 @@ export class HttpError extends Error {
   isPromptRejected() {
     return this.code === 400 || this.code === 404;
   }
+}
+
+function retryAfterSeconds(response) {
+  const header = response.headers?.get?.("Retry-After");
+
+  if (header === null || header === undefined) {
+    return null;
+  }
+
+  const seconds = Number(String(header).trim());
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
 function abbreviate(value) {
@@ -170,7 +182,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
           // keep the plain body
         }
 
-        throw new HttpError(response.status, `HTTP ${response.status}: ${abbreviate(String(detail))}`);
+        throw new HttpError(response.status, `HTTP ${response.status}: ${abbreviate(String(detail))}`, retryAfterSeconds(response));
       }
 
       return response;
@@ -249,6 +261,10 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       const url = withQuery(backendUrl(base, `/videos/${videoId}/summary`), { wait_ms: waitMs, prompt: promptKey });
       addMeta(url.searchParams, meta);
       return parseSummary(await json(url, { timeoutMs: waitMs + LONG_POLL_SLACK_MS }));
+    },
+
+    async retry(videoId) {
+      return json(backendUrl(base, `/videos/${videoId}/retry`), { method: "POST", body: {} });
     },
 
     async transcribe(videoId, meta) {

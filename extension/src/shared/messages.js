@@ -26,6 +26,7 @@ export const PAGE_ONLY = new Set([
 export const CONTENT = new Set([
   "assess",
   "summary",
+  "summary.cached",
   "insight",
   "transcribe",
   "transcript",
@@ -37,6 +38,7 @@ export const CONTENT = new Set([
   "cuts.request",
   "cuts.follow",
   "settings.read",
+  "options.open",
   "open.take",
   "diagnostics.report",
 ]);

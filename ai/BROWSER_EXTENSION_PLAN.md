@@ -203,9 +203,9 @@ Existing extensions read for technique: section 15. Not verifiable from here: se
      `api.js`, so it is `moz-extension://…` on Firefox and `chrome-extension://…` on Chromium): `setup.fetch`,
      `setup.apply`, `pair`, `backend.set`, `token.set`, `health`, `me`, `prompts.list`, `prompts.import`, `prompts.refresh`,
      `prompts.default`, `settings.*`, `processed`, `open.set`, `diagnostics.read`;
-   - from **content scripts on the two YouTube origins** (and extension pages): `assess`, `summary`, `insight`, `transcribe`,
-     `transcript`, `prompts.list`, `captions.status`, `captions.prepare`, `captions.file`, `cuts.list`, `cuts.request`,
-     `cuts.follow`, `settings.read`, `open.take`, `diagnostics.report`.
+   - from **content scripts on the two YouTube origins** (and extension pages): `assess`, `summary`, `summary.cached`, `insight`,
+     `transcribe`, `transcript`, `prompts.list`, `captions.status`, `captions.prepare`, `captions.file`, `cuts.list`, `cuts.request`,
+     `cuts.follow`, `settings.read`, `options.open`, `open.take`, `diagnostics.report`.
    Content scripts cannot read `storage.session` themselves on either browser, so the one-shot open requests (captions for a
    Processed tile, a carried cut) are written by a page with `open.set` and fetched once by the watch page's content script
    with `open.take`, which removes them.

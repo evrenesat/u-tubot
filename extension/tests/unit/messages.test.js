@@ -12,10 +12,15 @@ test("the two sets keep the page messages apart from the content ones", () => {
     "prompts.import", "prompts.refresh", "prompts.default", "settings.read", "settings.write", "processed", "open.set", "diagnostics.read"]) {
     assert.equal(PAGE_ONLY.has(type), true, type);
   }
-  for (const type of ["assess", "summary", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
-    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "open.take", "diagnostics.report"]) {
+  for (const type of ["assess", "summary", "summary.cached", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
+    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "options.open", "open.take", "diagnostics.report"]) {
     assert.equal(CONTENT.has(type), true, type);
   }
+});
+
+test("a YouTube page may read the cached summary and ask for the options page", () => {
+  assert.equal(checkMessage({ type: "summary.cached", payload: { video_id: "abcdefghijk", prompt: "panel" } }, YOUTUBE, BASE, false).page, false);
+  assert.equal(checkMessage({ type: "options.open", payload: {} }, YOUTUBE, BASE, false).page, false);
 });
 
 test("a page may call both sets and a YouTube page only the content set", () => {
