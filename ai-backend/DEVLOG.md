@@ -1,3 +1,22 @@
+## 2026-12-23 (UTB-1345: the extension's update channel is served from `app_dir/ext`)
+
+- Firefox updates a self-distributed add-on only from an update manifest on an https address we host, so the backend serves the
+  extension's channel next to the app's. Two public routes, no auth: `GET /ext/updates.json` answers `app_dir/ext/updates.json`
+  as `application/json` with `Cache-Control: no-cache` (a missing file: `404 {"error":"no update published"}`), and
+  `GET /ext/<filename>` answers the file as `application/x-xpinstall` only when the name matches
+  `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$` and it exists (else `404 {"error":"not found"}`).
+- Nothing else is served: no listing route, no upload route, and the name shape keeps every request inside `app_dir/ext` (a
+  subdirectory, an encoded `../` or any other name answers 404). Both routes go through the same edge rate limiter as
+  `/app/update.json` and set no cookie, so an anonymous Firefox gets the manifest and nothing else.
+- The backend never writes the two files; the extension release script of `ai/BROWSER_EXTENSION_PLAN.md` (checkpoint e07) puts
+  them into `app_dir/ext`. `ai/CONTRACT.md` ("Extension updates") and `docs/server.md` ("Extension updates") say so.
+- Decided without asking: the manifest is served as written (no validation, unlike the phone feed at `/app/phone.json`), since
+  the plan gives it no shape of its own and Firefox rejects a bad one itself; the directory is `app_dir/ext` with no new config
+  key.
+- Tests: `tests/test_ext_updates.py` (9: both files served, both 404 cases, the refused names, no path outside the directory, no
+  listing or upload route, no cookie, the rate limit) and the two routes in the `PUBLIC` list of `tests/test_webui.py`, which
+  fails for a public route it does not know. `ruff check` and `ruff format --check` clean.
+
 ## 2026-12-23 (UTB-1316: PR 444 up to date with main; the stopped review round finished)
 
 - Merged `origin/main` into `feat/phone-tv-selector`; the backend conflicts were the two DEVLOGs and `docs/server.md` (main's film-frame paragraph

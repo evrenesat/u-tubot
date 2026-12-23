@@ -13,7 +13,7 @@
   sha256 hashes. Exception: the user's own upstream api key (`user_providers.api_key`) is stored in clear
   text because it must be sent to the user's upstream provider on every call (the hash is kept for display
   and comparison only); it is never returned in an API response or a log line.
-- Public service: every route except health, pair, `/app/*`, `/setup.json`, `/`, `/ui/*`, `/cuts/{request_id}`,
+- Public service: every route except health, pair, `/app/*`, `/ext/*`, `/setup.json`, `/`, `/ui/*`, `/cuts/{request_id}`,
   `/web-login/{token}`, `/phone/` (static page), `/manifest.webmanifest` and `/sw.js` must depend on
   `current_user` (or `admin_user`); `tests/test_webui.py` enumerates the routes and fails for an unauthenticated one. Video ids must
   pass `check_video_id` before reaching yt-dlp or the DB.

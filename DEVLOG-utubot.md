@@ -1,3 +1,9 @@
+## 2026-12-23 (UTB-1345: the backend serves the extension's update manifest and package)
+
+- Backend only, no client change yet: `GET /ext/updates.json` and `GET /ext/<file>.xpi` (public, from `app_dir/ext`) are the
+  update channel of the browser extension, which Firefox needs on an https address we host. The TV keeps `/app/update.json`.
+  `ai/CONTRACT.md` ("Extension updates") and `docs/server.md` describe it; the release script of checkpoint e07 writes the files.
+
 ## 2026-12-23 (UTB-1316: PR 444 brought up to date with main, and the stopped review round finished)
 
 - Merged `origin/main` into `feat/phone-tv-selector` (five conflicts: both DEVLOGs, `docs/server.md`, the phone `main.js`, `watchalong.js`); main's
