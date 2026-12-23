@@ -1,9 +1,5 @@
 package dev.utubot.phone.update
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,7 +57,7 @@ fun UpdateSettingsBlock(
     ToggleLine("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
     if (!allowed) {
         Text("Installs from this app are not allowed yet.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { openInstallSettings(context) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        OutlinedButton(onClick = { context.openInstallSettings() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Allow installs from this app")
         }
     }
@@ -70,13 +66,6 @@ fun UpdateSettingsBlock(
     }
     OutlinedButton(onClick = onCheckNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Check now") }
     Spacer(Modifier.height(4.dp))
-}
-
-private fun openInstallSettings(context: Context) {
-    context.startActivity(
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-    )
 }
 
 @Composable

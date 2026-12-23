@@ -7,6 +7,23 @@
 - `.forgejo/workflows/check.yml`: no `pull_request` and no `push`; nightly `--all` and `workflow_dispatch` only.
 - Conduktor: `[gate.repos."evrenesat/u-tubot"] ci = false timeout_seconds = 2400`; the commands come from the project record.
 
+## 2026-12-23 (UTB-1419: one route model, a smaller Activity, and the native chrome as its own composables)
+
+- Why: the phone's `MainActivity` decided what to draw with `pairing == null` and a `showSettings` flag inside a 115-line composable, the update UI lived in that file, and the microphone chip,
+  the gear and the "Cannot load the page" screen were inline in `PhoneWebScreen`.
+- New pure `ui/Route.kt`: `Route` (Loading, Pair, Shell, Settings, Stand), `routeOf(loaded, paired, settingsOpen, standOn)` in that order, and `chromeVisible(route)` (true for Shell only).
+  `MainActivity` draws by `when (route)` and passes `standOn = false` until there is a stand; for Shell, Settings and Stand `PhoneWebScreen` stays in the composition, so opening Settings does not
+  destroy the WebView, and Settings is drawn over it as before. `PhoneViewModel` holds `settingsOpen` with `openSettings()`/`closeSettings()`.
+- New `shell/ShellChrome.kt`: `ShellChrome` (the microphone chip and the gear) and `ShellError` (the load-failure screen), cut out of `PhoneWebScreen` without a visual change; `PhoneWebScreen` takes
+  `chromeVisible` and draws them only when it is true, and the update banner is drawn only when `chromeVisible(route)`.
+- New `update/UpdateUi.kt` holds the update banner, the update prompt, the mobile-data dialog and `openInstallSettings`/`openNotificationSettings`; the second copy of `openInstallSettings` in
+  `UpdateSettings.kt` is gone and `MainActivity`'s imports are sorted with its duplicate `getValue` import removed.
+- Fixed: an address typed `http://` parsed and then failed later with an obscure error. `UtubotApi.isPlainHttp` (next to `parseBaseUrl`) lets `PhoneViewModel.pair` answer "Use https. Plain http is
+  not supported."
+- Tests: new `ui/RouteTest` (all 16 input combinations, and `chromeVisible` true only for Shell) plus a `UtubotApiTest` case. `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`:
+  388 tests, 0 failed, the APK builds.
+- Parity: n/a, phone app only.
+
 ## 2026-12-23 (ci: the train reads the backend's commit from svc)
 
 - The backend runs on VM `svc` (CD timer on the ops VM), not on p100: `UTUBOT_HEALTH_URL` now defaults to `https://svc.tail0fad23.ts.net/v1/health`.

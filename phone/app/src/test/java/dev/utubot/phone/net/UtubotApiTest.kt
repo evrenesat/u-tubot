@@ -5,6 +5,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -96,6 +97,15 @@ class UtubotApiTest {
         assertEquals("https://127.0.0.1:8790/", UtubotApi.parseBaseUrl("127.0.0.1:8790")!!.toString())
         assertNull(UtubotApi.parseBaseUrl("   "))
         assertNull(UtubotApi.parseBaseUrl("http://"))
+    }
+
+    @Test
+    fun plainHttpIsSeenBeforeTheAddressParses() {
+        assertTrue(UtubotApi.isPlainHttp("http://utubot.example.com"))
+        assertTrue(UtubotApi.isPlainHttp(" http://127.0.0.1:8790 "))
+        assertFalse(UtubotApi.isPlainHttp("utubot.example.com"))
+        assertFalse(UtubotApi.isPlainHttp("https://utubot.example.com"))
+        assertFalse(UtubotApi.isPlainHttp("   "))
     }
 
     @Test

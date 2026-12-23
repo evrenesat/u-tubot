@@ -59,6 +59,19 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val loaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = loaded.asStateFlow()
 
+    private val settingsOpenFlow = MutableStateFlow(false)
+
+    /** True while Settings is drawn over the page; the page itself stays in the composition. */
+    val settingsOpen: StateFlow<Boolean> = settingsOpenFlow.asStateFlow()
+
+    fun openSettings() {
+        settingsOpenFlow.value = true
+    }
+
+    fun closeSettings() {
+        settingsOpenFlow.value = false
+    }
+
     private var pairJob: Job? = null
 
     private val listening = ListeningController(ServiceVoiceControl(application))
@@ -102,6 +115,10 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pair(server: String, code: String, device: String = "Phone") {
+        if (UtubotApi.isPlainHttp(server)) {
+            pairingError.value = "Use https. Plain http is not supported."
+            return
+        }
         val address = UtubotApi.parseBaseUrl(server)
         if (address == null) {
             pairingError.value = "Enter the server address, for example utubot.example.com"

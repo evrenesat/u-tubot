@@ -129,6 +129,7 @@ class UtubotApi(
         private const val SPEECH_TIMEOUT_S = 60L
         private val WEB_LOGIN_OK = 200..399
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        private const val PLAIN_HTTP = "http://"
 
         fun parseBaseUrl(input: String): HttpUrl? {
             val trimmed = input.trim().trimEnd('/')
@@ -136,6 +137,9 @@ class UtubotApi(
             val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
             return withScheme.toHttpUrlOrNull()?.takeIf { it.host.isNotEmpty() }?.withTrailingSlash()
         }
+
+        /** An address typed with `http://` parses and then fails late with an obscure error, so the pairing screen says so at once. */
+        fun isPlainHttp(input: String): Boolean = input.trim().startsWith(PLAIN_HTTP, ignoreCase = true)
 
         fun HttpUrl.withTrailingSlash(): HttpUrl =
             if (encodedPath.endsWith("/")) this else newBuilder().addPathSegment("").build()

@@ -17,21 +17,8 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,11 +28,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -55,8 +39,6 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.state.errorLine
-import dev.utubot.phone.ui.MIC_SIZE
-import dev.utubot.phone.ui.MicButton
 import dev.utubot.phone.ui.ThemeMode
 import dev.utubot.phone.ui.childCanScrollUp
 import androidx.webkit.WebSettingsCompat
@@ -92,6 +74,7 @@ fun PhoneWebScreen(
     themeMode: ThemeMode,
     onTranscript: () -> Unit,
     onSettings: () -> Unit,
+    chromeVisible: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -207,15 +190,6 @@ fun PhoneWebScreen(
             },
             onRelease = { holder.release() },
         )
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onSettings),
-            ) { Box(contentAlignment = Alignment.Center) { Text("⚙") } }
-        }
         val errorLine = if (permissionDenied) VoiceError(PERMISSION_ERROR_ID, "Microphone permission is needed.") else voiceError
         var dismissed by remember { mutableStateOf<Long?>(null) }
         LaunchedEffect(errorLine?.id) {
@@ -226,33 +200,22 @@ fun PhoneWebScreen(
         }
         val shownError = errorLine?.takeIf { it.id != dismissed }?.message
         val mic by VoiceHub.mic.collectAsState()
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (shownError != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 8.dp, end = 56.dp)
-                .clip(RoundedCornerShape(16.dp)).clickable { dismissed = errorLine?.id },
-        ) {
-            Text(
-                shownError ?: "Microphone: ${mic.label}",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (shownError != null) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        if (chromeVisible) {
+            ShellChrome(
+                micLabel = mic.label,
+                errorText = shownError,
+                onSettings = onSettings,
+                onDismissError = { dismissed = errorLine?.id },
             )
         }
         error?.let { message ->
-            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("Cannot load the page", style = MaterialTheme.typography.titleLarge)
-                    Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
-                    Button(onClick = { signIn() }) { Text("Retry") }
-                    Button(onClick = onSettings, modifier = Modifier.padding(top = 8.dp)) { Text("Settings") }
-                    MicButton(voice.state) { withMic(onMic) }
-                }
-            }
+            ShellError(
+                message = message,
+                voiceState = voice.state,
+                onRetry = { signIn() },
+                onSettings = onSettings,
+                onMic = { withMic(onMic) },
+            )
         }
     }
 }
