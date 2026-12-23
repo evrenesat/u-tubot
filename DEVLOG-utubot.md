@@ -5,7 +5,7 @@
 - The d-pad progress seek (`PlaybackTransportRowPresenter.calculateSeekIncrement`) asks `PlayerData.nextSeekJumpMs()`, so a seek from the D-pad refreshes the 10 minute idle limit like the remote's forward and rewind do; `PlayerDataSeekBoostIdleTest` pins both halves (a jump keeps it on past the limit, without one it expires).
 - `settings_index.json` regenerated with `UTUBOT_WRITE_SETTINGS_INDEX=1`: one entry, "Fast seek x10" under Player > General > Button options, next to the other button rows.
 - The green key outside the player (coordinator's decision): inside the player it toggles this fast seek, outside it opens the card menu of the focused card (PR 468). The Remote settings text that names those keys is on PR 468's branch and not on main, so this PR states the split in its body and this entry; the comment asking PR 468 to say it in its own text could not be posted (the worker token has no `write:issue` scope), so it is left to the coordinator.
-- Tests: TESTS
+- Tests: `:common:testStutubotDebugUnitTest` green on the merged tree (303 classes, 2959 tests, 0 failed, 7 skipped pre-existing) and `:smarttubetv:assembleStutubotDebug` green (APKs built). The two button tests fail on the old line (checked by putting `BUTTON_ON` back: `buttonPress_onAnOffButton_turnsTheFastSeekOn` and `buttonPress_onAnOnButton_turnsTheFastSeekOff` fail, the rest pass). Backend settings: `uv run pytest -q tests/test_settings_schema.py tests/test_settings.py tests/test_device_settings.py` 82 passed. No emulator, no YouTube.
 - Merged origin/main (7ca129121) into the branch first: one conflict, this DEVLOG (both 2026-12-23 entries kept, newest first).
 
 ## 2026-12-23 (UTB-1317: PR 502, the temporary x10 fast seek, merged up to the current main)
