@@ -2615,5 +2615,5 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - The effective link for the stream choice is the smaller of the measured speed and 0.7 of the Wi-Fi link speed (Mbit/s, `WifiManager`); with neither known it is 200 Mbit/s. A stream whose average bitrate times 1.5 exceeds it ranks below the ones that fit.
 - A film's stall record carries `linkMeasuredKbps`, `linkWifiMbps`, `linkWifiBandGhz` and `linkWifiRssi` in `detail`. Its `throughputKbps` and `hosts` remain NULL until the film's source is a timed load.
 - The film's buffer time target comes from its bitrate and the byte cap (`FilmBufferPlan`). Not yet: the 'Film buffer' setting, the on-screen indicator and the 'Slow network' notice (UTB-1120 follow-up).
-- Parity: the browser extension side is not in this change; the TV-only scope is open for the owner to confirm against `ai/BROWSER_EXTENSION_PLAN.md`.
+- Parity: TV only — the browser extension has no film player, so it neither picks a film's stream nor sizes a film's buffer. The row is `film-link` in `ai/BROWSER_EXTENSION_PLAN.md` (section 3): "Not applicable" on both desktops.
 
