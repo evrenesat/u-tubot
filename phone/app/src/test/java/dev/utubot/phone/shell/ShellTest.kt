@@ -79,6 +79,34 @@ class WebLoginTest {
         assertEquals("https://u.example.com/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
         assertEquals("http://10.0.0.5:8080/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
     }
+
+    @Test
+    fun thePhonePageIsTheServersOwnPageUnderAnyPrefix() {
+        val plain = UtubotApi.parseBaseUrl("https://u.example.com")!!
+        val prefixed = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+        assertTrue(isPhonePage("https://u.example.com/phone/", plain))
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/", prefixed))
+        assertFalse(isPhonePage("https://u.example.com/phone/", prefixed))
+        assertFalse(isPhonePage("https://u.example.com/utubot/phone/", plain))
+    }
+
+    @Test
+    fun theQueryDoesNotDecideThePhonePage() {
+        val server = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/?theme=dark", server))
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/?theme=dark&from=qr", server))
+    }
+
+    @Test
+    fun aSignInPageIsNotThePhonePage() {
+        val plain = UtubotApi.parseBaseUrl("https://u.example.com")!!
+        val prefixed = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+        assertFalse(isPhonePage("https://u.example.com/", plain))
+        assertFalse(isPhonePage("https://u.example.com/web-login/wtl_abc", plain))
+        assertFalse(isPhonePage("https://u.example.com/utubot/", prefixed))
+        assertFalse(isPhonePage(null, plain))
+        assertFalse(isPhonePage("not a url", plain))
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

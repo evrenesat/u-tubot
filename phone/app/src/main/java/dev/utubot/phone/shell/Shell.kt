@@ -25,6 +25,12 @@ const val THEME_QUERY = "theme"
 fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto): HttpUrl =
     server.newBuilder().addPathSegments(PHONE_PATH).addQueryParameter(THEME_QUERY, theme.param).build()
 
+/** The server's own page, wherever the server sits: a prefix such as `/utubot` is part of [phoneUrl]'s path. */
+fun isPhonePage(url: String?, server: HttpUrl): Boolean {
+    val parsed = url?.toHttpUrlOrNull() ?: return false
+    return parsed.encodedPath == phoneUrl(server).encodedPath
+}
+
 /** Same scheme, host and port: the only pages that may see the native bridge or stay inside the shell. */
 fun sameOrigin(url: String?, server: HttpUrl): Boolean {
     val parsed = url?.toHttpUrlOrNull() ?: return false

@@ -48,6 +48,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.net.UtubotApi
@@ -84,6 +87,7 @@ fun PhoneWebScreen(
     voice: VoiceStatus,
     voiceError: VoiceError?,
     spokenDetail: SpokenDetail,
+    listensInBackground: Boolean,
     onMic: () -> Unit,
     themeMode: ThemeMode,
     onTranscript: () -> Unit,
@@ -152,6 +156,19 @@ fun PhoneWebScreen(
         }
     }
     LaunchedEffect(themeMode) { holder.reloadForTheme() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, holder, listensInBackground) {
+        val observer = LifecycleEventObserver { _, event ->
+            val shellEvent = when (event) {
+                Lifecycle.Event.ON_START -> ShellEvent.Start
+                Lifecycle.Event.ON_STOP -> ShellEvent.Stop
+                else -> null
+            } ?: return@LifecycleEventObserver
+            holder.webView?.runWebAction(webAction(shellEvent, listensInBackground))
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(enabled = canGoBack) { holder.webView?.goBack() }
 
@@ -188,6 +205,7 @@ fun PhoneWebScreen(
                 signIn()
                 refresh
             },
+            onRelease = { holder.release() },
         )
         Row(
             modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -242,6 +260,14 @@ fun PhoneWebScreen(
 @Composable
 private fun <T> rememberUpdatedStateOf(value: T) = androidx.compose.runtime.rememberUpdatedState(value)
 
+private fun WebView.runWebAction(action: WebAction) {
+    when (action) {
+        WebAction.Resume -> { onResume(); resumeTimers() }
+        WebAction.Pause -> { onPause(); pauseTimers() }
+        WebAction.Destroy, WebAction.None -> Unit
+    }
+}
+
 /** Holds the WebView, current URL and sign-in bookkeeping outside of recomposition. */
 internal class ShellHolder {
     var webView: WebView? = null
@@ -263,6 +289,15 @@ internal class ShellHolder {
         } catch (e: Exception) {
             fail(errorLine(e))
         }
+    }
+
+    /** The screen is gone: the page stops, loses the bridge and is torn down. */
+    fun release() {
+        val web = webView ?: return
+        web.stopLoading()
+        web.removeJavascriptInterface(BRIDGE_NAME)
+        web.destroy()
+        webView = null
     }
 
     /** Reloads with the new ?theme= once the page was loaded with a different one. */
@@ -314,8 +349,7 @@ internal class ShellHolder {
             currentUrl = url
             refresh.isRefreshing = false
             setCanGoBack(view.canGoBack())
-            val path = url?.let { android.net.Uri.parse(it).path }.orEmpty()
-            if (sameOrigin(url, server) && !path.startsWith("/$PHONE_PATH".trimEnd('/'))) {
+            if (sameOrigin(url, server) && !isPhonePage(url, server)) {
                 expired()
                 return
             }

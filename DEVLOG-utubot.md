@@ -19,6 +19,15 @@
 - `utubot-release.yml` passes `--prerelease` to `gh release create`. `utubot-train.timer` is enabled on p100 (10 minutes), so the release is promoted by its next tick after a pass.
   If the timer is ever stopped, a release stays a prerelease: that is the safe direction.
 
+## 2026-12-23 (UTB-1391: the phone page is paused in the background and destroyed with the screen)
+
+- Why: the phone's WebView kept working while the app was in the background — its timers, its network and the page's own audio — and was never torn down when the screen went away. On top of that a server under a path prefix (`https://host/utubot/`) could not load the page at all: `onPageFinished` read every path that did not start with `/phone` as an expired session.
+- New pure `shell/ShellLifecycle.kt`: `ShellEvent` (Start, Stop, Release), `WebAction` (Resume, Pause, Destroy, None) and `webAction(event, listensInBackground)`. `PhoneWebScreen` takes `listensInBackground` and `MainActivity` passes `voiceSettings.wakeWordEnabled`; a lifecycle observer in a `DisposableEffect` maps ON_START and ON_STOP through `webAction` to `onResume`/`resumeTimers` and `onPause`/`pauseTimers`. A Stop with the wake word on leaves the page alone: the voice service runs in the background and the page has to stay live to answer a question.
+- The `AndroidView` gets an `onRelease` that stops the load, removes the `UtubotNative` bridge, destroys the WebView and clears the holder (`ShellHolder.release`).
+- Fixed with `shell/Shell.kt`'s new pure `isPhonePage(url, server)`, which compares the path with `phoneUrl(server)`; `onPageFinished` uses it, so a prefixed server loads its page and a sign-in page still reads as an expired session.
+- Tests: new `shell/ShellLifecycleTest` (every event with both flag values) and `ShellTest` cases for `isPhonePage` (with and without a prefix, with a query, and a sign-in page). `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`: 385 tests, 0 failed, the APK builds. `sh scripts/check.sh --base origin/main --heavy`: `check: pass`.
+- Parity: n/a, phone app only.
+
 ## 2026-12-23 (ci: the release train, gate and install without a model)
 
 - Why: the watchdog's model failed 474 times, and its gate and install duties hung on it (U2, `fable-review-20261222/plans-utubot/u2-release-train-without-a-model.md`).
