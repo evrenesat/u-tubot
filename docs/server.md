@@ -855,7 +855,7 @@ boundaries of a span, cached per transcript). The API takes no URL: the video is
 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
-thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
+thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). `GET /v1/me/screen/tvs` lists the user's TVs that reported (name, age, whether active within two `heartbeat_s`, what they show) so the phone page can choose one. A frame of a YouTube video goes through the same paced
 yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: ffmpeg reads the film through a loopback range proxy (`FilmSeekProxy`) whose every range is fetched by the guarded client (pinned address, every redirect checked, the `film_stream_hosts` rule; playlists refused). Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_max_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
