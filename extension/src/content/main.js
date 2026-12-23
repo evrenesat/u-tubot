@@ -179,9 +179,11 @@ function start() {
       return { error: "Extension context gone" };
     }
 
+    const videoId = currentVideoIdValue ?? currentVideoId();
+    const meta = currentMeta ?? watchMeta(player?.getVideo() ?? null, videoId);
     return {
-      videoId: currentVideoIdValue ?? currentVideoId(),
-      meta: currentMeta ?? (player?.getVideo() ? watchMeta(player.getVideo(), currentVideoIdValue) : null),
+      videoId,
+      meta,
       mainVideo: Boolean(player?.getVideo()),
     };
   });

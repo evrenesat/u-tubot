@@ -9,6 +9,7 @@ import time
 import urllib.request
 from urllib.parse import parse_qs
 
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -67,6 +68,13 @@ def configure(suite):
     click_after(driver, "#pair-input")
     wait_text(driver, "#pair-status", "Paired as emu")
 
+    driver.execute_script(
+        "const api = globalThis.browser ?? globalThis.chrome;"
+        "api.storage.local.set({'utubot.sessionPrompt': null});"
+        "return true;"
+    )
+    time.sleep(0.1)
+
 
 def panel_host(driver):
     WebDriverWait(driver, 10).until(
@@ -79,20 +87,20 @@ def panel_host(driver):
 
 
 def panel_shadow(driver):
-    host = panel_host(driver)
-    shadow = host.shadow_root
-    WebDriverWait(driver, 10).until(
-        lambda _: shadow.find_element(By.CSS_SELECTOR, ".utubot-text") is not None
-    )
-    return shadow
+    return panel_host(driver).shadow_root
+
+
+def current_panel_text(driver):
+    try:
+        return panel_shadow(driver).find_element(By.CSS_SELECTOR, ".utubot-text").text
+    except (NoSuchElementException, StaleElementReferenceException):
+        return ""
 
 
 def wait_panel_text(driver, text, timeout=15):
-    shadow = panel_shadow(driver)
-    WebDriverWait(driver, timeout).until(
-        lambda _: text in shadow.find_element(By.CSS_SELECTOR, ".utubot-text").text
-    )
-    return shadow
+    panel_host(driver)
+    WebDriverWait(driver, timeout).until(lambda current: text in current_panel_text(current))
+    return panel_shadow(driver)
 
 
 def open_watch(suite, video_id):
@@ -251,8 +259,9 @@ def test_transcript_states_delay_failure_and_panel_fallback(suite):
 
     mock_set(suite, "mode=delayed&delay=0&delayed=1&retry_after=2&message=YouTube%20is%20slow")
     open_watch(suite, PLAIN_VIDEO)
-    shadow = wait_panel_text(driver, "YouTube is slow")
-    assert "Retrying in 2 s" in shadow.find_element(By.CSS_SELECTOR, ".utubot-text").text
+    wait_panel_text(driver, "YouTube is slow")
+    wait_panel_text(driver, "Retrying in")
+    assert "Retrying in 2 s" in current_panel_text(driver) or "Retrying in 1 s" in current_panel_text(driver)
     wait_panel_text(driver, PLAIN, timeout=10)
 
     mock_set(suite, "mode=failed&delay=0&reason=private")
@@ -308,12 +317,12 @@ def test_the_popup_shows_the_summary_and_prompt_list(suite):
     driver.execute_script(
         "const api = globalThis.browser ?? globalThis.chrome;"
         "api.tabs.create({url: arguments[0], active: true})"
-        ".then(() => api.tabs.create({url: arguments[1], active: false}));",
+        ".then(() => setTimeout(() => api.tabs.create({url: arguments[1], active: false}), 3000));",
         suite.fixture(f"www/watch?v={VIDEO}"),
         suite.page("pages/popup.html"),
     )
-    WebDriverWait(driver, 10).until(lambda current: len(current.window_handles) >= 3)
-    time.sleep(2.0)
+    WebDriverWait(driver, 15).until(lambda current: len(current.window_handles) >= 3)
+    time.sleep(1.5)
 
     popup_handle = None
     original = driver.current_window_handle

@@ -88,6 +88,10 @@ export function findPlayerContainer() {
   return document.getElementById(PLAYER_ID);
 }
 
+export function isMainVideoCandidate({ visible, duration }) {
+  return Boolean(visible) && Number.isFinite(duration) && duration > 0;
+}
+
 export function findMainVideo(container = findPlayerContainer()) {
   if (!container) {
     return null;
@@ -96,7 +100,7 @@ export function findMainVideo(container = findPlayerContainer()) {
   const videos = [...container.querySelectorAll("video")];
 
   for (const video of videos) {
-    if (isVisible(video) && Number.isFinite(video.duration) && video.duration > 0) {
+    if (isMainVideoCandidate({ visible: isVisible(video), duration: video.duration })) {
       return video;
     }
   }
