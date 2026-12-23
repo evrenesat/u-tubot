@@ -56,6 +56,11 @@ object UpdateHub {
         val prefs = store ?: return
         val previous = prefs.all.mapValues { it.value as? String }
         val entries = statusEntries(statusFlow.value, previous)
+        val changed = entries.any { (key, value) ->
+            val old = previous[key]
+            if (value == null) old != null else old != value
+        }
+        if (!changed) return
         val editor = prefs.edit()
         entries.forEach { (key, value) -> if (value == null) editor.remove(key) else editor.putString(key, value) }
         editor.apply()
