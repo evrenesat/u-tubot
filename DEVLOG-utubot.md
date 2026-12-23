@@ -8,6 +8,7 @@
   - minor 5, full suite and PR artifacts: `:common:testStutubotDebugUnitTest` under `flock -w 1800 /tmp/utubot-android.lock`, no emulator: 302 classes, 2966 tests, 0 failures, 0 errors, 7 skipped (the same two pre-existing `assumeTrue` classes). Touched classes: `FilmBufferPlanTest` 6, `TimedLoadControlTest` 7, `LoadBudgetTest` 4, `UtubotLinkEstimateTest` 9, `UtubotLinkMeterTest` 2, `UtubotStreamChoiceTest` 19, `FilmLinkMeterFeedTest` 2, `ErrorFixerControllerTest` 29, `VideoLoaderControllerTest` 17. PR 673's title no longer starts `WIP:`, its body is shortened with the tests collapsed under `<details>`, the three template checkboxes and exactly one `Changelog:` line.
 - `ai/CONTRACT.md` addendum and the `film-link` parity row updated to these rules; `UtubotFilmDevice` passes the assumed 200 Mbit/s as the fallback so a measurement cannot lower the link below it without a stall.
 - Assumption: the margin below what the cap holds is 10% (`CAP_HOLD_SHARE_PERCENT = 90`), a "large load" is at least 1 MiB, and the "high percentile" is the 90th.
+- Delivery: commit `0f97cb6ef` on `conduktor/UTB-1127` (PR 673 head) and mirrored to `conduktor/UTB-1334`; the full `:common` suite ran green on that head (302 classes, 2966 tests, 0 failures, 0 errors, 7 skipped).
 
 ## 2026-12-23 (UTB-1314: PR 673 merged with the last of main, and the tests re-run on that tree)
 
