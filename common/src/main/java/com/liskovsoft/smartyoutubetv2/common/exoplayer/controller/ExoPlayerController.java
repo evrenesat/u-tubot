@@ -229,7 +229,10 @@ public class ExoPlayerController implements Player.EventListener {
             if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                 FormatAttempts.onLoad(loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs, isVideoLoad(mediaLoadData),
                         mediaLoadData.trackType == C.TRACK_TYPE_AUDIO, mediaLoadData.mediaEndTimeMs);
-                UtubotLinkMeter.onLoad(mContext, loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs);
+
+                if (feedsLinkMeter(getVideo(), mediaLoadData)) {
+                    UtubotLinkMeter.onLoad(mContext, loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs);
+                }
             }
 
             if (isTimedLoad(mediaLoadData)) {
@@ -245,14 +248,23 @@ public class ExoPlayerController implements Player.EventListener {
         private boolean isTimedLoad(MediaLoadData mediaLoadData) {
             return mediaLoadData.dataType == C.DATA_TYPE_MEDIA || mediaLoadData.dataType == C.DATA_TYPE_MEDIA_INITIALIZATION;
         }
-
-        /**
-         * Muxed (e.g. the URL list's) is video too
-         */
-        private boolean isVideoLoad(MediaLoadData mediaLoadData) {
-            return mediaLoadData.trackType == C.TRACK_TYPE_VIDEO || mediaLoadData.trackType == C.TRACK_TYPE_DEFAULT;
-        }
     };
+
+    /**
+     * A media load whose speed tells the link: video or audio, not a subtitle, and not a progressive film (its speed is the film's
+     * bitrate, not the link's)
+     */
+    static boolean feedsLinkMeter(@Nullable Video video, MediaLoadData mediaLoadData) {
+        return mediaLoadData.dataType == C.DATA_TYPE_MEDIA && (video == null || !video.isFilm())
+                && (isVideoLoad(mediaLoadData) || mediaLoadData.trackType == C.TRACK_TYPE_AUDIO);
+    }
+
+    /**
+     * Muxed (e.g. the URL list's) is video too
+     */
+    private static boolean isVideoLoad(MediaLoadData mediaLoadData) {
+        return mediaLoadData.trackType == C.TRACK_TYPE_VIDEO || mediaLoadData.trackType == C.TRACK_TYPE_DEFAULT;
+    }
 
     public ExoPlayerController(Context context, PlayerEventListener eventListener) {
         PlayerTweaksData playerTweaksData = PlayerTweaksData.instance(context);

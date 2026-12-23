@@ -20,6 +20,8 @@ final class TimedLoadControl implements LoadControl {
     private final LoadControl mLoadControl;
     private final long mCapBytes;
     private long mLastMemoryLogMs;
+    /** Whether the film path was loading: hysteresis keeps it off until the buffer falls below the target's band */
+    private boolean mFilmLoading = true;
 
     TimedLoadControl(LoadControl loadControl, long capBytes) {
         mLoadControl = loadControl;
@@ -28,6 +30,7 @@ final class TimedLoadControl implements LoadControl {
 
     @Override
     public void onPrepared() {
+        mFilmLoading = true;
         mLoadControl.onPrepared();
         LoadHolds.onPrepared();
     }
@@ -66,9 +69,22 @@ final class TimedLoadControl implements LoadControl {
     public boolean shouldContinueLoading(long bufferedDurationUs, float playbackSpeed) {
         long allocated = mLoadControl.getAllocator().getTotalBytesAllocated();
         long filmBitsPerS = FilmBufferPlan.filmBitsPerS();
-        boolean wanted = filmBitsPerS > 0 ? bufferedDurationUs < FilmBufferPlan.targetMs(filmBitsPerS, mCapBytes) * 1000L
-                : mLoadControl.shouldContinueLoading(bufferedDurationUs, playbackSpeed);
+        boolean wanted;
+
+        if (filmBitsPerS > 0) {
+            int targetMs = FilmBufferPlan.targetMs(filmBitsPerS, mCapBytes);
+            int resumeMs = Math.max(0, targetMs - FilmBufferPlan.HYSTERESIS_MS);
+            wanted = mFilmLoading ? bufferedDurationUs < targetMs * 1000L : bufferedDurationUs < resumeMs * 1000L;
+        } else {
+            wanted = mLoadControl.shouldContinueLoading(bufferedDurationUs, playbackSpeed);
+        }
+
         boolean isLoading = LoadBudget.allowsLoading(wanted, allocated, mCapBytes, bufferedDurationUs);
+
+        if (filmBitsPerS > 0) {
+            mFilmLoading = isLoading;
+        }
+
         LoadHolds.onDecision(isLoading, bufferedDurationUs, allocated);
         logMemory(bufferedDurationUs, allocated);
 
@@ -77,8 +93,16 @@ final class TimedLoadControl implements LoadControl {
 
     @Override
     public boolean shouldStartPlayback(long bufferedDurationUs, float playbackSpeed, boolean rebuffering) {
-        if (FilmBufferPlan.filmBitsPerS() > 0) {
-            int neededMs = rebuffering ? FilmBufferPlan.AFTER_REBUFFER_MS : FilmBufferPlan.MIN_BUFFER_MS;
+        long filmBitsPerS = FilmBufferPlan.filmBitsPerS();
+
+        if (filmBitsPerS > 0) {
+            long allocated = mLoadControl.getAllocator().getTotalBytesAllocated();
+
+            if (LoadBudget.heldByCap(allocated, mCapBytes, bufferedDurationUs)) {
+                return true; // waiting longer cannot fill further ahead
+            }
+
+            int neededMs = FilmBufferPlan.startMs(filmBitsPerS, mCapBytes, rebuffering);
             return bufferedDurationUs >= neededMs * 1000L;
         }
 

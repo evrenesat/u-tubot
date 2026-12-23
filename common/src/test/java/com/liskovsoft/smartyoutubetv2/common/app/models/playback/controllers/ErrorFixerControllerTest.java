@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -22,6 +23,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.ExoFormatItem;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLinkMeter;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.youtubeapi.app.PoTokenGate;
 import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts;
@@ -52,6 +54,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
@@ -80,6 +83,8 @@ public class ErrorFixerControllerTest {
         setTvPotRejected(false);
         setIpv6Working(null);
         getPlayerData().setTempVideoFormat(null);
+        UtubotLinkMeter.resetForTesting();
+        clearLinkPrefs();
         // No segment loaded or loading
         VideoStarts.onPrepare();
     }
@@ -93,6 +98,8 @@ public class ErrorFixerControllerTest {
         Utils.sHandler.removeCallbacksAndMessages(null);
         setTvPotRejected(false);
         setIpv6Working(null);
+        UtubotLinkMeter.resetForTesting();
+        clearLinkPrefs();
         VideoStarts.onPrepare();
     }
 
@@ -605,6 +612,7 @@ public class ErrorFixerControllerTest {
         assertEquals(2, events.size());
         assertEquals(Collections.singletonList("film_stall_kept"), getActions(events.get(0)));
         assertEquals(Collections.singletonList("film_stall_kept"), getActions(events.get(1)));
+        assertTrue("the real stall lets the measurement lower the limit", UtubotLinkMeter.read(RuntimeEnvironment.getApplication()).stalled);
         assertEquals(RuntimeEnvironment.getApplication().getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_films_stream_slow),
                 ShadowToast.getTextOfLatestToast());
     }
@@ -643,6 +651,10 @@ public class ErrorFixerControllerTest {
 
     private static PlayerData getPlayerData() {
         return PlayerData.instance(RuntimeEnvironment.getApplication());
+    }
+
+    private static void clearLinkPrefs() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("utubot_link", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
     private static void loadAudioOnly() {

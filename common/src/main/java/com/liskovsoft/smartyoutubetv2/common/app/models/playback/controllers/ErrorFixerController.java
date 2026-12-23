@@ -177,13 +177,15 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     private void onFilmStall() {
         PlayerFailure failure = newFailure(PlayerFailure.KIND_STALL);
         FormatAttempts.addStallDetails(failure, getPlayer().getPositionMs());
+        UtubotLinkMeter.onStall(getContext());
+        UtubotLinkMeter.Reading link = UtubotLinkMeter.read(getContext());
         Runtime runtime = Runtime.getRuntime();
         failure.detail("heapMb", (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024))
                 .detail("heapMaxMb", runtime.maxMemory() / (1024 * 1024))
-                .detail("linkMeasuredKbps", UtubotLinkMeter.measuredBitsPerS(getContext()) / 1000)
-                .detail("linkWifiMbps", UtubotLinkMeter.wifiLinkMbps(getContext()))
-                .detail("linkWifiBandGhz", UtubotLinkMeter.wifiBand(getContext()))
-                .detail("linkWifiRssi", UtubotLinkMeter.wifiRssi(getContext()))
+                .detail("linkMeasuredKbps", link.measuredBitsPerS / 1000)
+                .detail("linkWifiMbps", link.wifiLinkMbps)
+                .detail("linkWifiBandGhz", link.wifiBand)
+                .detail("linkWifiRssi", link.wifiRssi)
                 .action("film_stall_kept");
 
         if (!Helpers.equals(getVideo().videoId, mFilmStallVideoId)) {

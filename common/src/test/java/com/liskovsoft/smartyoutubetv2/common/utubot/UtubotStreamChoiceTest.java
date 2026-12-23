@@ -233,11 +233,16 @@ public class UtubotStreamChoiceTest {
     }
 
     @Test
-    public void aMeasuredLinkBelowTheWifiShareIsTheOneUsed() {
-        assertEquals(12_000_000L, UtubotLinkEstimate.effective(12_000_000L, 144, 200_000_000L));
-        assertEquals(100_800_000L, UtubotLinkEstimate.effective(0, 144, 200_000_000L));
-        assertEquals(100_800_000L, UtubotLinkEstimate.effective(150_000_000L, 144, 200_000_000L));
-        assertEquals(200_000_000L, UtubotLinkEstimate.effective(0, 0, 200_000_000L));
+    public void aMeasurementOnlyLowersTheLinkAfterARealStall() {
+        assertEquals(100_800_000L, UtubotLinkEstimate.effective(12_000_000L, 144, 200_000_000L, false));
+        assertEquals(12_000_000L, UtubotLinkEstimate.effective(12_000_000L, 144, 200_000_000L, true));
+        assertEquals(100_800_000L, UtubotLinkEstimate.effective(0, 144, 200_000_000L, false));
+        assertEquals(120_000_000L, UtubotLinkEstimate.effective(120_000_000L, 144, 200_000_000L, false));
+        assertEquals(100_800_000L, UtubotLinkEstimate.effective(120_000_000L, 144, 200_000_000L, true));
+        assertEquals(200_000_000L, UtubotLinkEstimate.effective(50_000_000L, 0, 200_000_000L, false));
+        assertEquals(50_000_000L, UtubotLinkEstimate.effective(50_000_000L, 0, 200_000_000L, true));
+        assertEquals(300_000_000L, UtubotLinkEstimate.effective(300_000_000L, 0, 200_000_000L, false));
+        assertEquals(200_000_000L, UtubotLinkEstimate.effective(0, 0, 200_000_000L, false));
     }
 
     private static UtubotFilmFormat.Device fourKDevice(long linkBitsPerS) {

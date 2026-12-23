@@ -9,12 +9,13 @@ import java.util.Iterator;
 import java.util.List;
 
 /**
- * The link's measured speed over the last {@link #WINDOW_MS}: the 20th percentile of the loads' throughputs, so one slow sample never
- * lowers it and a fast one never raises it alone. Unknown until {@link #MIN_SAMPLES} loads are in the window.
+ * The link's measured speed over the last {@link #WINDOW_MS}: the {@link #PERCENTILE}th percentile of the loads' throughputs, so one
+ * slow sample never lowers it. Unknown until {@link #MIN_SAMPLES} loads are in the window.
  */
 public final class UtubotLinkEstimate {
     public static final long WINDOW_MS = 20 * 60_000L;
     public static final int MIN_SAMPLES = 6;
+    public static final int PERCENTILE = 90;
     private static final int MAX_SAMPLES = 200;
     /** Of the Wi-Fi link speed, the share a real link carries (802.11 overhead and sharing) */
     public static final double WIFI_SHARE = 0.7;
@@ -35,8 +36,8 @@ public final class UtubotLinkEstimate {
         }
     }
 
-    /** The 20th percentile of the window's throughputs (bits per second); 0 when too few loads are in it */
-    public synchronized long p20(long nowMs) {
+    /** The high percentile of the window's throughputs (bits per second); 0 when too few loads are in it */
+    public synchronized long p90(long nowMs) {
         prune(nowMs);
         List<Long> speeds = new ArrayList<>();
 
@@ -49,27 +50,29 @@ public final class UtubotLinkEstimate {
         }
 
         Collections.sort(speeds);
-        int index = (int) Math.ceil(0.2 * speeds.size()) - 1;
+        int index = (int) Math.ceil(PERCENTILE / 100.0 * speeds.size()) - 1;
 
         return speeds.get(Math.max(0, index));
     }
 
     /**
-     * The link speed a stream may use: the measured speed and the Wi-Fi link speed (Mbit/s, 0 when not on Wi-Fi), the smaller of the known
-     * ones at {@link #WIFI_SHARE} of the Wi-Fi speed; {@code fallback} when neither is known.
+     * The link speed a stream may use. The base is {@link #WIFI_SHARE} of the Wi-Fi link speed (Mbit/s, 0 when not on Wi-Fi), else
+     * {@code fallback}. A measurement raises it (the best stream the link can play); only a real stall ({@code stalled}) lets a
+     * measurement lower it.
      */
-    public static long effective(long measuredBitsPerS, long wifiLinkMbps, long fallbackBitsPerS) {
+    public static long effective(long measuredBitsPerS, long wifiLinkMbps, long fallbackBitsPerS, boolean stalled) {
         long wifi = wifiLinkMbps > 0 ? (long) (wifiLinkMbps * 1_000_000L * WIFI_SHARE) : 0;
+        long base = wifi > 0 ? wifi : fallbackBitsPerS;
 
-        if (measuredBitsPerS > 0 && wifi > 0) {
-            return Math.min(measuredBitsPerS, wifi);
+        if (measuredBitsPerS <= 0) {
+            return base;
         }
 
-        if (measuredBitsPerS > 0) {
-            return measuredBitsPerS;
+        if (stalled) {
+            return base > 0 ? Math.min(base, measuredBitsPerS) : measuredBitsPerS;
         }
 
-        return wifi > 0 ? wifi : fallbackBitsPerS;
+        return Math.max(base, measuredBitsPerS);
     }
 
     /** The window as "time,speed" pairs separated by ";" for the preferences, oldest first */

@@ -16,7 +16,7 @@ public class UtubotLinkEstimateTest {
             estimate.add(i, 30_000_000L);
         }
 
-        assertEquals(0, estimate.p20(10));
+        assertEquals(0, estimate.p90(10));
     }
 
     @Test
@@ -29,7 +29,7 @@ public class UtubotLinkEstimateTest {
 
         estimate.add(10_000L, 2_000_000L);
 
-        assertEquals(40_000_000L, estimate.p20(11_000L));
+        assertEquals(40_000_000L, estimate.p90(11_000L));
     }
 
     @Test
@@ -42,11 +42,11 @@ public class UtubotLinkEstimateTest {
 
         estimate.add(4_000L, 2_000_000L);
 
-        assertEquals(0, estimate.p20(5_000L));
+        assertEquals(0, estimate.p90(5_000L));
 
         estimate.add(5_000L, 40_000_000L);
 
-        assertEquals(40_000_000L, estimate.p20(6_000L));
+        assertEquals(40_000_000L, estimate.p90(6_000L));
     }
 
     @Test
@@ -63,11 +63,11 @@ public class UtubotLinkEstimateTest {
                 + "0,5000000");
 
         assertFalse(decoded.encode().startsWith("0,"));
-        assertEquals(50_000_000L, decoded.p20(30 * MIN + 10_000L));
+        assertEquals(50_000_000L, decoded.p90(30 * MIN + 10_000L));
     }
 
     @Test
-    public void theTwentiethPercentileIsTakenOfTheWindow() {
+    public void theHighPercentileIsTakenOfTheWindow() {
         UtubotLinkEstimate estimate = new UtubotLinkEstimate();
         long[] speeds = {10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
@@ -75,7 +75,7 @@ public class UtubotLinkEstimateTest {
             estimate.add(i * 1000L, speeds[i] * 1_000_000L);
         }
 
-        assertEquals(20_000_000L, estimate.p20(10_000L));
+        assertEquals(90_000_000L, estimate.p90(10_000L));
     }
 
     @Test
@@ -90,7 +90,7 @@ public class UtubotLinkEstimateTest {
             estimate.add(30 * MIN + i * 1000L, 50_000_000L);
         }
 
-        assertEquals(50_000_000L, estimate.p20(30 * MIN + 10_000L));
+        assertEquals(50_000_000L, estimate.p90(30 * MIN + 10_000L));
     }
 
     @Test
@@ -103,7 +103,7 @@ public class UtubotLinkEstimateTest {
 
         UtubotLinkEstimate decoded = UtubotLinkEstimate.decode(estimate.encode() + ";bad;7,x");
 
-        assertEquals(estimate.p20(2_000L), decoded.p20(2_000L));
+        assertEquals(estimate.p90(2_000L), decoded.p90(2_000L));
     }
 
     @Test

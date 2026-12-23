@@ -34,7 +34,9 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
         mDolbyVision = hasDecoder(MIME_DOLBY_VISION);
         mHdr10 = displaysHdr10(context);
         mMaxHeight = displayMaxHeight(context);
-        mLinkBitsPerS = UtubotLinkEstimate.effective(UtubotLinkMeter.measuredBitsPerS(context), UtubotLinkMeter.wifiLinkMbps(context), 0);
+        UtubotLinkMeter.Reading link = UtubotLinkMeter.read(context);
+        mLinkBitsPerS = UtubotLinkEstimate.effective(link.measuredBitsPerS, link.wifiLinkMbps, UtubotStreamChoice.ASSUMED_BITS_PER_S,
+                link.stalled);
     }
 
     @Override

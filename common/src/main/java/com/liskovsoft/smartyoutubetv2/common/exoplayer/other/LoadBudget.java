@@ -30,11 +30,21 @@ final class LoadBudget {
     }
 
     /**
+     * @param allocatedBytes what the buffer holds
+     * @param capBytes the byte cap
+     * @param bufferedAheadUs how much is buffered ahead
+     * @return whether the cap, not the time target, is holding the loading back
+     */
+    static boolean heldByCap(long allocatedBytes, long capBytes, long bufferedAheadUs) {
+        return allocatedBytes >= capBytes && bufferedAheadUs >= MIN_AHEAD_US;
+    }
+
+    /**
      * @param wanted whether the time target of the player's own load control wants more
      * @return whether to load: not at the cap, unless the buffer ahead is nearly empty
      */
     static boolean allowsLoading(boolean wanted, long allocatedBytes, long capBytes, long bufferedAheadUs) {
-        return wanted && (allocatedBytes < capBytes || bufferedAheadUs < MIN_AHEAD_US);
+        return wanted && !heldByCap(allocatedBytes, capBytes, bufferedAheadUs);
     }
 
     /**
