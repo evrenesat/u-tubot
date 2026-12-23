@@ -346,6 +346,33 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
   Conduktor's gate on the worker runs this command. Forgejo does not: `prx-ci-light` has no SDK.
 - Which file needs which step: `scripts/utubot_ci_changes.py` (shared with the GitHub workflow) and `scripts/check_plan.py`.
 
+### Release train (a release reaches the owner's devices without a model)
+
+`scripts/train/` is a timer-driven pipeline with no model in it. `train.py` is pure: the facts (the published releases, which versions have a
+pass file, the recorded gate runs, whether the `android-build` lease is free, whether a suite is running, and every device with what it runs) go in,
+the next action comes out. `driver.py` collects the facts, does that one action and writes the status. Install it from a main checkout on p100 with
+`scripts/train/install.sh` (as root; `--enable` also starts the 10-minute timer `utubot-train.timer`).
+
+- One tick does one thing, in this order: run the happy-path gate for the newest published release that has no pass (drafts are ignored, a prerelease
+  counts); promote a signed-off prerelease (`gh release edit --prerelease=false --latest`); install the signed-off release on the first device that is
+  behind. The gate is `scripts/happy_path_release.sh` of the release's own tag, run under `conduktor-lease android-build` (so it never shares the host with
+  a worker's Gradle gate) and only when no other suite holds the Android lock. The tick runs in a oneshot unit, so a second tick cannot start while a
+  suite is running.
+- A gate run ends `pass`, `fail` or `inconclusive`. Exit 0 plus a pass file is a pass. A fail file written by this run names the failed step; a build that
+  failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held), or an exit without a result file (the emulator never
+  booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A release is red when the same step failed twice, or
+  three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
+- Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
+  tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the newest phone
+  APK. A device that is off or in use is not a failure: it is parked for 20 minutes and the next device is tried. Three real install failures in a row
+  turn that device red. `/var/lib/utubot-train/state.json` holds one record per device (wanted, installed, last error) next to the gate runs.
+- The status is one of `live` (the newest release is signed off, promoted and on every device), `wait` (the suite has not run or a device is off or in use)
+  or `red`. `utubot-train status` prints it and exits 0, 75 or 1. `utubot-train await [DEPLOY_TAG]` waits while the status is `wait` and ends with the
+  same exit codes; Conduktor's install step for the project is `utubot-train await`, so "installed on the devices" reads as live and a device that is off
+  reads as a wait, not red.
+- Not in the train: the pass file is written by the suite; the old `utubot-watchdog` keeps its own gate and install duties until the train has done one
+  full release.
+
 ### Happy-path suite (the gate before a release reaches a TV)
 
 `scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Seven steps,

@@ -1,0 +1,12 @@
+[Unit]
+Description=u-tubot release train: one tick (gate a new release, promote it after a pass, install it on the owner's devices)
+Documentation=file:///usr/local/lib/utubot-train/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/utubot-train tick
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Nice=10
+TimeoutStartSec=75min

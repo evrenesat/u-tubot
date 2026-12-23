@@ -50,6 +50,7 @@ HAPPY_PATH_STEPS = (
 WATCHDOG_STEP = Step(
     "watchdog", "backend", ".", ("uv", "run", "--project", "ai-backend", "pytest", "-q", "scripts/watchdog/tests")
 )
+TRAIN_STEP = Step("train", "scripts", ".", ("python3", "-m", "unittest", "discover", "-s", "scripts/train/tests", "-p", "test_*.py"))
 EXTENSION_STEPS = (
     Step("extension-install", "extension", "extension", ("npm", "ci"), gate=True),
     Step("extension-lint", "extension", "extension", ("npm", "run", "lint")),
@@ -133,6 +134,8 @@ def steps_for(root: Path, files: list[str] | None) -> list[Step]:
         steps += HAPPY_PATH_STEPS
     if result.backend:
         steps += backend_steps(root, files)
+    if touches("scripts/train/"):
+        steps.append(TRAIN_STEP)
     if touches("scripts/watchdog/"):
         steps.append(WATCHDOG_STEP)
     if result.extension:

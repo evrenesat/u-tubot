@@ -58,6 +58,9 @@ class StepsForTests(unittest.TestCase):
         self.assertIn("phone-unit-tests", [s.name for s in steps])
         self.assertTrue(next(s for s in steps if s.name == "phone-unit-tests").heavy)
 
+    def test_the_release_train_has_its_own_tests(self):
+        self.assertEqual(names(["scripts/train/driver.py"]), ["scripts", "train"])
+
     def test_a_pipeline_change_needs_everything(self):
         got = names([".github/workflows/utubot-ci.yml"])
         for wanted in ("backend-tests", "extension-tests", "realtime-tests", "app-unit-tests", "phone-unit-tests"):
@@ -67,7 +70,7 @@ class StepsForTests(unittest.TestCase):
         steps = check_plan.steps_for(ROOT, None)
         got = [s.name for s in steps]
         self.assertEqual(len(got), len(set(got)))
-        for wanted in ("scripts", "happy-path-gate", "watchdog", "backend-tests", "extension-build", "realtime-tests", "android-static", "phone-unit-tests"):
+        for wanted in ("scripts", "train", "happy-path-gate", "watchdog", "backend-tests", "extension-build", "realtime-tests", "android-static", "phone-unit-tests"):
             self.assertIn(wanted, got)
         tests = next(s for s in steps if s.name == "backend-tests")
         self.assertNotIn("tests/test_", " ".join(tests.argv))

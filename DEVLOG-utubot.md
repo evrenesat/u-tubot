@@ -1,3 +1,15 @@
+## 2026-12-23 (ci: the release train, gate and install without a model)
+
+- Why: the watchdog's model failed 474 times, and its gate and install duties hung on it (U2, `fable-review-20261222/plans-utubot/u2-release-train-without-a-model.md`).
+  The train does the same duties with fixed rules: `scripts/train/train.py` is a pure function from facts (published releases, pass files, recorded gate runs, the
+  `android-build` lease, the devices) to one action (gate, promote, install, idle) and to one status word for Conduktor (live, wait, red).
+- `scripts/train/driver.py` collects the facts, does the one action, writes `/var/lib/utubot-train/{state,status}.json`. `utubot-train await [DEPLOY_TAG]` is the install
+  step for Conduktor (exit 0 live, 75 wait, 1 red). A gate run is `pass`, `fail` (same step twice, or three failed runs, makes the release red) or `inconclusive`
+  (lock held, emulator did not boot, exit 128 from git: repeated when the host is free, stuck after three).
+- Found on the first real tick: the gate script finds its repository from the working directory, so the driver runs it from the clone, as the watchdog did.
+- Not switched on by this change: the timer stays off and the release workflow still publishes final releases until the train has done one full release.
+- Tests: `scripts/train/tests` (58), run by `scripts/check.sh` when `scripts/train/` changes.
+
 ## 2026-12-23 (ci: `scripts/check.sh --heavy` is the Android gate)
 
 - Why: a pull request that changes Kotlin or Java ended `check: pass (1 heavy steps skipped)` on Forgejo, so no change to the app was ever compiled or
