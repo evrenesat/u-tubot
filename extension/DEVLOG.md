@@ -1,5 +1,33 @@
 # u·tubot browser extension devlog
 
+## 2026-12-23 (checkpoint e07: the update address from the environment, a release script with a dry run)
+
+- `build.mjs`: the constant that pointed at a `raw.githubusercontent.com` branch (which never existed; GitHub is only a mirror
+  now) is gone. `firefox-unlisted` takes `gecko.update_url` from `UTUBOT_EXT_UPDATE_URL`, which must be an https URL (anything
+  else is an error); without the variable the build has no update URL and prints one warning line — a hand-loaded development
+  build. No server name is in the tree.
+- `scripts/release.mjs` (new): `--dry-run`, `--out DIR`, `--publish-dir DIR`. It reads `version`, refuses without
+  `UTUBOT_EXT_UPDATE_URL`, builds `firefox-unlisted`, runs `web-ext lint` (0 errors) and, unless `--dry-run`, signs with the
+  web-ext library on the `unlisted` channel — keys from `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` in the environment only, never an
+  argument, never a file, never printed, 15 minute approval timeout. The package is `u-tubot-<version>.xpi`; the out directory
+  gets `SHA256SUMS` and `updates.json` (`update_link` is the update address with `updates.json` replaced by the file name,
+  `update_hash` is `sha256:<hex>`, `strict_min_version` comes from the built manifest). `--publish-dir` copies the package
+  first and `updates.json` last, each through a temporary name and a rename, keeping the five newest packages. A dry run puts
+  the unsigned zip in place of the package and sends nothing; missing keys without it end with exit code 2 and the line
+  `Signing keys are not in the environment; nothing was signed`. Decided where the plan left it open: the refusal without the
+  update address is exit code 1 (only the missing keys are 2), `SHA256SUMS` covers the package alone, and `--publish-dir`
+  copies the package and `updates.json` only.
+- `tests/unit/release.test.js` (new): the options, the package name, the update link, the `updates.json` shape, the SHA-256,
+  the keys from the environment only, the temporary-name-and-rename publish, the five newest packages, and the two refusals
+  (no update address, no keys). `tests/unit/manifest.test.js`: the update URL now comes from the environment, must be https,
+  and the listed variant never carries one.
+- `.gitignore`: `release/` joins `dist/` and `web-ext-artifacts/`; `package.json` gains `npm run release`.
+  `docs/development.md` ("Releasing the extension") has the two commands and the environment variables.
+- Evidence: `sh extension/scripts/check.sh` passes (95 unit tests, `web-ext lint` 0 errors, `check: ok`);
+  `UTUBOT_EXT_UPDATE_URL=https://updates.example.invalid/ext/updates.json node scripts/release.mjs --dry-run --out release/dry`
+  exits 0 and leaves a non-empty `updates.json` and `SHA256SUMS` beside `u-tubot-0.1.0.xpi`; publishing six dry runs in a row
+  keeps five packages and `updates.json`. No test or run contacts a real service; no key is in the tree.
+
 ## 2026-12-23 (checkpoint e00: the baseline — one check script, one e2e script, the R1 description)
 
 - `scripts/check.sh` (new): the one fixed check command — `npm ci`, `npm run lint`, `npm test`, the three release builds

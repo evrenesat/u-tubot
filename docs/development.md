@@ -246,6 +246,29 @@ npm run build:firefox-unlisted                       # also firefox-listed, fire
 web-ext lint --source-dir dist/firefox-unlisted --self-hosted
 ```
 
+### Releasing the extension (plan run 13, checkpoint e07)
+
+The update address is never in the tree: `UTUBOT_EXT_UPDATE_URL` holds the owner's own https `updates.json` address and the
+`firefox-unlisted` build takes its `gecko.update_url` from it. Without that variable the build carries no update URL and prints
+one warning line — it is a hand-loaded development build.
+
+```sh
+cd extension
+UTUBOT_EXT_UPDATE_URL=https://updates.example.invalid/ext/updates.json \
+  node scripts/release.mjs --dry-run --out release/dry          # builds, lints, writes the package, SHA256SUMS and updates.json
+UTUBOT_EXT_UPDATE_URL=https://updates.example.invalid/ext/updates.json \
+  node scripts/release.mjs --out release --publish-dir /srv/updates   # the same, signed and published
+```
+
+`release.mjs` reads `version`, refuses to run without `UTUBOT_EXT_UPDATE_URL`, builds `firefox-unlisted`, runs `web-ext lint`
+(0 errors) and signs with the web-ext library on the `unlisted` channel, the keys from `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` in
+the environment (never an argument, never a file, never printed) and a 15 minute approval timeout. The package is
+`u-tubot-<version>.xpi`; `updates.json` carries its `update_link` (the update address with `updates.json` replaced by the file
+name), its `sha256:` hash and the gecko `strict_min_version`. `--publish-dir` copies the package first and `updates.json` last,
+each through a temporary name and a rename, and keeps the five newest packages. `--dry-run` puts the unsigned zip in place of
+the package and sends nothing. Without the keys and without `--dry-run` it ends with exit code 2 and the line
+`Signing keys are not in the environment; nothing was signed`.
+
 The e2e suite drives the `firefox-test` build in the pinned Firefox against fixture pages on `127.0.0.1`, the mock backend on
 `127.0.0.2` and `127.0.0.3`, and a refusing proxy as the only route out. The committed `tests/e2e/user.js` turns off every Firefox
 service by name; the suite ends with a check that fails when the proxy recorded anything.

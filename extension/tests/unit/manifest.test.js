@@ -47,11 +47,27 @@ test("Firefox variants are event pages with the permanent id and consent categor
   }
 });
 
-test("the unlisted file updates from the extension-updates branch and the listed one does not", () => {
-  const unlisted = variantManifest("firefox-unlisted");
-  const listed = variantManifest("firefox-listed");
-  assert.match(unlisted.browser_specific_settings.gecko.update_url, /extension-updates\/updates\.json$/);
-  assert.equal(listed.browser_specific_settings.gecko.update_url, undefined);
+test("the unlisted file updates from the address in the environment and the listed one never does", () => {
+  const saved = process.env.UTUBOT_EXT_UPDATE_URL;
+  const address = "https://updates.example.invalid/ext/updates.json";
+
+  try {
+    process.env.UTUBOT_EXT_UPDATE_URL = address;
+    assert.equal(variantManifest("firefox-unlisted").browser_specific_settings.gecko.update_url, address);
+    assert.equal(variantManifest("firefox-listed").browser_specific_settings.gecko.update_url, undefined);
+
+    delete process.env.UTUBOT_EXT_UPDATE_URL;
+    assert.equal(variantManifest("firefox-unlisted").browser_specific_settings.gecko.update_url, undefined);
+
+    process.env.UTUBOT_EXT_UPDATE_URL = "http://updates.example.invalid/ext/updates.json";
+    assert.throws(() => variantManifest("firefox-unlisted"), /https/);
+  } finally {
+    if (saved === undefined) {
+      delete process.env.UTUBOT_EXT_UPDATE_URL;
+    } else {
+      process.env.UTUBOT_EXT_UPDATE_URL = saved;
+    }
+  }
 });
 
 test("the test variant moves YouTube to optional and takes the fixture origin", () => {

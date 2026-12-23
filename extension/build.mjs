@@ -8,6 +8,10 @@
  * variant's keys; the test variant replaces the two YouTube origins with the fixture page's
  * loopback origin and turns the fixture-site override on. esbuild bundles the background and the
  * content script unminified; page sources, styles, locales and icons are copied.
+ *
+ * The `firefox-unlisted` variant takes its `gecko.update_url` from the environment variable
+ * `UTUBOT_EXT_UPDATE_URL` (an https URL, the owner's own update address). Without that variable the
+ * build carries no update URL and says so once: it is a hand-loaded development build.
  */
 import { build } from "esbuild";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +24,7 @@ const variants = ["firefox-unlisted", "firefox-listed", "firefox-test", "chromiu
 const YOUTUBE_MATCHES = ["https://www.youtube.com/*", "https://m.youtube.com/*"];
 const FIXTURE_MATCHES = ["http://127.0.0.1/*"];
 const MOCK_ORIGINS = ["http://127.0.0.1/*", "http://127.0.0.2/*", "http://127.0.0.3/*"];
-const UPDATE_URL = "https://raw.githubusercontent.com/evrenesat/u-tubot/extension-updates/updates.json";
+export const UPDATE_URL_VARIABLE = "UTUBOT_EXT_UPDATE_URL";
 
 export function parseVariant(argv) {
   const flag = argv.indexOf("--variant");
@@ -65,6 +69,28 @@ function applyTestSettings(manifest, variant) {
   };
 }
 
+export function updateUrlFromEnvironment() {
+  const value = (process.env[UPDATE_URL_VARIABLE] ?? "").trim();
+
+  if (value === "") {
+    return null;
+  }
+
+  let url;
+
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${UPDATE_URL_VARIABLE} is not a URL`);
+  }
+
+  if (url.protocol !== "https:") {
+    throw new Error(`${UPDATE_URL_VARIABLE} must be an https URL`);
+  }
+
+  return value;
+}
+
 export function variantManifest(variant) {
   const base = readJson("manifest.base.json");
   const perBrowser = readJson(variant.startsWith("firefox") ? "manifest.firefox.json" : "manifest.chromium.json");
@@ -73,7 +99,11 @@ export function variantManifest(variant) {
   manifest.version = readFileSync(join(root, "version"), "utf8").trim();
 
   if (variant === "firefox-unlisted") {
-    manifest.browser_specific_settings.gecko.update_url = UPDATE_URL;
+    const updateUrl = updateUrlFromEnvironment();
+
+    if (updateUrl) {
+      manifest.browser_specific_settings.gecko.update_url = updateUrl;
+    }
   }
 
   if (variant === "firefox-listed") {
@@ -138,13 +168,19 @@ function copyStatic(outDir) {
 
 export async function buildVariant(variant) {
   const outDir = join(root, "dist", variant);
+  const manifest = variantManifest(variant);
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
 
-  writeFileSync(join(outDir, "manifest.json"), JSON.stringify(variantManifest(variant), null, 2) + "\n");
+  writeFileSync(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   await bundle(variant, outDir);
   copyStatic(outDir);
+
+  if (variant === "firefox-unlisted" && !manifest.browser_specific_settings.gecko.update_url) {
+    console.warn(`warning: ${UPDATE_URL_VARIABLE} is not set; this build has no update_url and must be loaded by hand`);
+  }
+
   console.log(`built ${variant} -> ${outDir}`);
   return outDir;
 }
