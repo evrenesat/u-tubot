@@ -299,14 +299,25 @@ public final class UtubotRdProxy {
      * ({@link #onWebProxyAuthenticator}), so setting a Real-Debrid proxy never drops the web proxy's login.
      */
     private static final class SocksCredentials extends java.net.Authenticator {
+        /** This proxy's login and the Authenticator to chain to, swapped as one value so a request never sees a half-updated set */
+        private static final class Credential {
+            final String mHost;
+            final int mPort;
+            final PasswordAuthentication mLogin;
+            @Nullable
+            final java.net.Authenticator mNext;
+
+            Credential(String host, int port, PasswordAuthentication login, @Nullable java.net.Authenticator next) {
+                mHost = host;
+                mPort = port;
+                mLogin = login;
+                mNext = next;
+            }
+        }
+
         private static volatile SocksCredentials sInstalled;
-        /** The web proxy's Authenticator to chain to for a request that is not this proxy's; null when there is none */
         @Nullable
-        private volatile java.net.Authenticator mNext;
-        private volatile String mHost = "";
-        private volatile int mPort = -1;
-        @Nullable
-        private volatile PasswordAuthentication mLogin;
+        private volatile Credential mCredential;
 
         private SocksCredentials() {
         }
@@ -321,26 +332,29 @@ public final class UtubotRdProxy {
                 sInstalled = installed;
             }
 
-            installed.mHost = address.getHostString();
-            installed.mPort = address.getPort();
-            installed.mLogin = new PasswordAuthentication(user, password.toCharArray());
-            installed.mNext = sWebProxyAuth; // the web proxy may have published its login since the last request
+            // the web proxy may have published its login since the last request
+            installed.mCredential = new Credential(address.getHostString(), address.getPort(),
+                    new PasswordAuthentication(user, password.toCharArray()), sWebProxyAuth);
             java.net.Authenticator.setDefault(installed);
         }
 
         @Override
         protected PasswordAuthentication getPasswordAuthentication() {
-            String protocol = getRequestingProtocol();
-            boolean socks = protocol != null && protocol.toUpperCase(Locale.US).startsWith("SOCKS");
-            boolean ours = socks && getRequestingPort() == mPort && mHost.equalsIgnoreCase(getRequestingHost());
+            Credential credential = mCredential;
 
-            if (ours) {
-                return mLogin;
+            if (credential == null) {
+                return null;
             }
 
-            java.net.Authenticator next = mNext;
+            String protocol = getRequestingProtocol();
+            boolean socks = protocol != null && protocol.toUpperCase(Locale.US).startsWith("SOCKS");
+            boolean ours = socks && getRequestingPort() == credential.mPort && credential.mHost.equalsIgnoreCase(getRequestingHost());
 
-            return next == null ? null : askOf(next);
+            if (ours) {
+                return credential.mLogin;
+            }
+
+            return credential.mNext == null ? null : askOf(credential.mNext);
         }
 
         /** The answer of the Authenticator this one chains to; its method is protected in {@code java.net}, so reflection bridges the package */
