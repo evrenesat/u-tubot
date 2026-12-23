@@ -1,3 +1,8 @@
+## 2026-12-23 (UTB-1320: PR 717 review — a malformed Real-Debrid proxy setting is a plain error)
+
+- A malformed `UTUBOT_RD_PROXY_URL` (no scheme, `socks4`, no host) reached httpx, whose `ValueError` quotes the address (host and user). `urlguard.check_rd_proxy_url` now refuses it before the client is built, raising `RdProxyInvalid` with the fixed message "Real-Debrid proxy setting is invalid" (no address); `film.py` and the two `screens.py` film reads map it like `RdProxyUnreachable` (a `FilmDownloadError`, a refuse reason, an empty byte range).
+- Tests: `tests/test_rd_proxy.py` (28): the four malformed settings are refused with no address in the message and nothing sent, and a valid setting with a login is still used.
+
 ## 2026-12-18 (UTB-1228: Real-Debrid proxy)
 
 - `urlguard.guarded_get(proxy_url=)`: a hop to a Real-Debrid host (`real-debrid.com`, `rdeb.io`, `debrid.it`, subdomains) goes through the proxy, the host is still validated, other hops are pinned and direct as before. A proxy that does not answer raises `RdProxyUnreachable`, never a direct call. `[cuts.watched] film_rd_proxy_env` names the environment variable with the address (default `UTUBOT_RD_PROXY_URL`); `film.py` and the two `screens.py` film reads pass it.
