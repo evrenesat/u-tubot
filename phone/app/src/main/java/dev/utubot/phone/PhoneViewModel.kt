@@ -11,6 +11,7 @@ import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.enrollLink
+import dev.utubot.phone.net.hostOf
 import dev.utubot.phone.net.serverOf
 import dev.utubot.phone.qr.readQrFromImage
 import dev.utubot.phone.state.PhoneModel
@@ -63,6 +64,9 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingError = MutableStateFlow<String?>(null)
     val pairErrorText: StateFlow<String?> = pairingError.asStateFlow()
 
+    private val pendingQrHost = MutableStateFlow<String?>(null)
+    val qrHostConfirm: StateFlow<String?> = pendingQrHost.asStateFlow()
+
     private val paired = MutableStateFlow<Pairing?>(null)
     val pairing: StateFlow<Pairing?> = paired.asStateFlow()
     private val loaded = MutableStateFlow(false)
@@ -106,6 +110,27 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
                     pairingError.value = "No u·tubot pairing QR found in that picture"
                     return@launch
                 }
+                lastQrLink = link
+                val host = hostOf(link)
+                pendingQrHost.value = host
+            } catch (e: Exception) {
+                pairingError.value = errorLine(e)
+            }
+        }
+    }
+
+    fun confirmQrPairing() {
+        pairJob?.cancel()
+        pairJob = viewModelScope.launch {
+            pairingError.value = null
+            val host = pendingQrHost.value ?: return@launch
+            pendingQrHost.value = null
+            try {
+                val link = lastQrLink
+                if (link == null) {
+                    pairingError.value = "No pending QR pairing"
+                    return@launch
+                }
                 val server = serverOf(link)
                 val response = UtubotApi(server, null).enroll(link)
                 finishPairing(Pairing(server.toString(), response.token, null))
@@ -114,6 +139,12 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun cancelQrPairing() {
+        pendingQrHost.value = null
+    }
+
+    private var lastQrLink: okhttp3.HttpUrl? = null
 
     fun pair(server: String, code: String, device: String = "Phone") {
         val address = UtubotApi.parseBaseUrl(server)
