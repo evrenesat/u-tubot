@@ -26,7 +26,7 @@ public final class UtubotFilmPlay {
     /** The key in {@link UtubotFilmsProgress}: a film's IMDb id, an episode's {@code tt0000000:season:episode} */
     public final String progressId;
     public final String type;
-    /** The film or series id the entry belongs to */
+    /** The film or series id the entry belongs to; never null: a film with no title id of its own carries its {@link #progressId} */
     public final String titleId;
     public final String name;
     @Nullable
@@ -201,9 +201,9 @@ public final class UtubotFilmPlay {
         return UtubotRealDebridClient.TYPE_SERIES.equals(type);
     }
 
-    /** "Name", or "Name  S2 E5" for an episode */
+    /** "Name", or "Name · S01E05 · Episode title" for an episode (see {@link EpisodeTitle}): the name the backend and the phone show */
     public String title() {
-        return isSeries() && season > 0 ? name + "  S" + season + " E" + episode : name;
+        return isSeries() && season > 0 ? UtubotFilmTitle.title(this) : name;
     }
 
     /** Remembers where the viewer is, for Resume, the watched mark and Continue watching; false when the length is not known yet */
@@ -223,6 +223,17 @@ public final class UtubotFilmPlay {
         }
 
         UtubotFilmsProgress.Entry entry = progress.get(progressId);
-        return entry == null ? 0 : entry.resumeMs();
+
+        if (entry == null) {
+            return 0;
+        }
+
+        UtubotProgressConflicts.Conflict conflict = progress.conflicts().get(progressId);
+
+        if (conflict != null) {
+            return UtubotProgressConflicts.furthest(entry, UtubotProgressConflicts.furthest(conflict.mine, conflict.theirs)).resumeMs();
+        }
+
+        return entry.resumeMs();
     }
 }

@@ -19,6 +19,10 @@ UPDATE_FILE = "update.json"
 LATEST_FILE = "latest.json"
 SYNC_FILE = "sync.json"
 HASH_CHUNK_BYTES = 1 << 20
+APK_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.apk$")
+PHONE_FEED_FILE = "phone.json"
+PHONE_PACKAGE = "dev.utubot.phone"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class PublishError(Exception):
@@ -159,6 +163,27 @@ def load_latest(cfg: Config) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def load_phone_feed(cfg: Config) -> dict | None:
+    """The phone's update feed, or None when it is missing or not the shape the phone expects."""
+    path = cfg.app_dir / PHONE_FEED_FILE
+    if not path.is_file():
+        return None
+    try:
+        feed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(feed, dict) or feed.get("package") != PHONE_PACKAGE:
+        return None
+    code, size, name = feed.get("versionCode"), feed.get("size"), feed.get("file")
+    if type(code) is not int or code <= 0 or type(size) is not int or size <= 0:
+        return None
+    if not isinstance(name, str) or not APK_RE.fullmatch(name):
+        return None
+    if not isinstance(feed.get("sha256"), str) or not SHA256_RE.fullmatch(feed["sha256"]):
+        return None
+    return feed
+
+
 def public_info(cfg: Config) -> dict:
     """What the landing page shows: no secrets, only published artifacts and configured codes."""
     latest = load_latest(cfg)
@@ -186,7 +211,7 @@ def public_info(cfg: Config) -> dict:
 def record_sync(
     cfg: Config, status: str, version_name: str | None = None, error: str | None = None
 ) -> None:
-    """Remember the last real `sync-github` run (when, outcome) for the web UI."""
+    """Remember the last real `sync-release` run (when, outcome) for the web UI."""
     try:
         cfg.app_dir.mkdir(parents=True, exist_ok=True)
         (cfg.app_dir / SYNC_FILE).write_text(

@@ -1,4 +1,4 @@
-"""Pull published GitHub releases of the app into the update channel (`utubot app sync-github`).
+"""Pull published releases of the app (GitHub or Forgejo, `utubot app sync-release`) into the update channel.
 
 The release workflow attaches `release.json` (version, versionCode, ABIs, SHA-256 per APK) to every release. A release is
 published into the channel only when its versionCode is newer than the channel's, every download matches its SHA-256 and
@@ -9,9 +9,7 @@ agree with the release metadata: package `dev.utubot.tv`, its versionName and, w
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -26,11 +24,12 @@ from typing import Any
 import httpx
 
 from . import apkmanifest, apksig, appchannel, changelog
+from . import forge as forges
 from .config import Config
 from .db import Database
+from .forge import Forge, SyncError, TransientError
 
-GITHUB_API = "https://api.github.com"
-GITHUB_API_VERSION = "2022-11-28"
+GITHUB_API = forges.GITHUB_API
 USER_AGENT = "utubot-sync"
 APPLICATION_ID = "dev.utubot.tv"
 TAG_PREFIX = "utubot-v"
@@ -49,26 +48,12 @@ RELEASE_MANIFEST = "release.json"
 CHECKSUMS = "SHA256SUMS"
 MANIFEST_SCHEMA = 1
 HASH_CHUNK_BYTES = appchannel.HASH_CHUNK_BYTES
-MAX_METADATA_BYTES = 1 << 20
 MAX_CHANGELOG_LINES = 20
 # Same rule as the Gradle build: versionCode = major * 1000000 + minor * 1000 + patch.
 VERSION_CODE_MAJOR_STEP = 1_000_000
 VERSION_CODE_MINOR_STEP = 1_000
 EXIT_TEMPFAIL = 75
 SYNC_STATE_FILE = "sync-state.json"
-
-
-class SyncError(Exception):
-    """The release cannot be published: bad metadata, failed verification, wrong configuration."""
-
-
-class TransientError(SyncError):
-    """GitHub could not be reached or is rate limiting; try again later."""
-
-    def __init__(self, message: str, *, notice: bool = True, rate_limit_reset: int = 0) -> None:
-        super().__init__(message)
-        self.notice = notice
-        self.rate_limit_reset = rate_limit_reset
 
 
 @dataclass
@@ -81,6 +66,13 @@ class SyncResult:
 
 @dataclass
 class SyncState:
+    """The release list cache and the rate-limit backoff of one forge and repository.
+
+    The file keeps the GitHub entry at its top level, as before, and every other forge under `sources`, keyed
+    `forge:repo`. Each entry records its forge and repo. A backoff belongs to a forge (its quota), so it never blocks a
+    run against another forge; the cached list and ETag belong to a repo, so they are reused only for that repo.
+    """
+
     etag: str = ""
     releases: list[Any] = field(default_factory=list)
     cached: bool = False
@@ -88,38 +80,61 @@ class SyncState:
     rate_limit_notice: int = 0
 
     @classmethod
-    def load(cls, cfg: Config) -> SyncState:
-        try:
-            raw = json.loads((cfg.app_dir / SYNC_STATE_FILE).read_text())
-        except (OSError, json.JSONDecodeError):
-            return cls()
-        if not isinstance(raw, dict):
-            return cls()
-        releases = raw.get("releases")
+    def load(cls, cfg: Config, forge: str, repo: str) -> SyncState:
+        entry = _entry(_read_state(cfg), forge, repo)
+        releases = entry.get("releases")
+        same_repo = entry.get("repo") == repo
         return cls(
-            etag=str(raw.get("etag") or ""),
-            releases=releases if isinstance(releases, list) else [],
-            cached=isinstance(releases, list),
-            rate_limit_reset=_as_int(raw.get("rate_limit_reset")),
-            rate_limit_notice=_as_int(raw.get("rate_limit_notice")),
+            etag=str(entry.get("etag") or "") if same_repo else "",
+            releases=releases if same_repo and isinstance(releases, list) else [],
+            cached=same_repo and isinstance(releases, list),
+            rate_limit_reset=_as_int(entry.get("rate_limit_reset")),
+            rate_limit_notice=_as_int(entry.get("rate_limit_notice")),
         )
 
-    def save(self, cfg: Config) -> None:
+    def save(self, cfg: Config, forge: str, repo: str) -> None:
         try:
             cfg.app_dir.mkdir(parents=True, exist_ok=True)
-            (cfg.app_dir / SYNC_STATE_FILE).write_text(
-                json.dumps(
-                    {
-                        "etag": self.etag,
-                        "releases": self.releases,
-                        "rate_limit_reset": self.rate_limit_reset,
-                        "rate_limit_notice": self.rate_limit_notice,
-                    }
-                )
-                + "\n"
-            )
+            raw = _read_state(cfg)
+            entry = {
+                "forge": forge,
+                "repo": repo,
+                "etag": self.etag,
+                "releases": self.releases,
+                "rate_limit_reset": self.rate_limit_reset,
+                "rate_limit_notice": self.rate_limit_notice,
+            }
+            if forge == forges.FORGE_GITHUB:
+                raw.update(entry)
+            else:
+                raw["sources"] = {**_sources(raw), _state_key(forge, repo): entry}
+            (cfg.app_dir / SYNC_STATE_FILE).write_text(json.dumps(raw) + "\n")
         except OSError:
             return
+
+
+def _read_state(cfg: Config) -> dict[str, Any]:
+    try:
+        raw = json.loads((cfg.app_dir / SYNC_STATE_FILE).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _sources(raw: dict[str, Any]) -> dict[str, Any]:
+    sources = raw.get("sources")
+    return sources if isinstance(sources, dict) else {}
+
+
+def _state_key(forge: str, repo: str) -> str:
+    return f"{forge}:{repo}"
+
+
+def _entry(raw: dict[str, Any], forge: str, repo: str) -> dict[str, Any]:
+    if forge == forges.FORGE_GITHUB:
+        return raw
+    entry = _sources(raw).get(_state_key(forge, repo))
+    return entry if isinstance(entry, dict) else {}
 
 
 @dataclass
@@ -156,65 +171,10 @@ def normalize_pin(text: str) -> str:
     return pin
 
 
-def _as_int(value: object) -> int:
-    try:
-        return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return 0
-
-
-def _rate_limit_reset(headers: httpx.Headers) -> int:
-    return _as_int(headers.get("x-ratelimit-reset"))
-
-
-def _reset_text(reset: int) -> str:
-    return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(reset))
-
-
-def new_client(cfg: Config) -> httpx.Client:
-    return httpx.Client(
-        timeout=cfg.app.sync_timeout_s,
-        follow_redirects=True,
-        headers={"User-Agent": USER_AGENT},
-    )
-
-
-def _request(
-    client: httpx.Client,
-    url: str,
-    headers: dict[str, str] | None = None,
-    *,
-    accept_not_modified: bool = False,
-) -> httpx.Response:
-    try:
-        response = client.get(url, headers=headers)
-    except httpx.HTTPError as exc:
-        raise TransientError(f"cannot reach {httpx.URL(url).host}: {type(exc).__name__}") from exc
-    if response.status_code == 429 or (
-        response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
-    ):
-        reset = _rate_limit_reset(response.headers)
-        until = f"; not asking again until {_reset_text(reset)}" if reset else ""
-        raise TransientError(
-            f"GitHub rate limit reached{until}; "
-            "set a token in the env var named by [app] github_token_env",
-            rate_limit_reset=reset,
-        )
-    if response.status_code >= 500:
-        raise TransientError(f"GitHub answered HTTP {response.status_code}")
-    if accept_not_modified and response.status_code == 304:
-        return response
-    if response.status_code != 200:
-        raise SyncError(f"GET {httpx.URL(url).path} answered HTTP {response.status_code}")
-    return response
-
-
-def _api_headers(cfg: Config) -> dict[str, str]:
-    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": GITHUB_API_VERSION}
-    token = os.environ.get(cfg.app.github_token_env, "") if cfg.app.github_token_env else ""
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
+_as_int = forges.as_int
+_rate_limit_reset = forges.rate_limit_reset
+_reset_text = forges.reset_text
+new_client = forges.new_client
 
 
 def pick_release(
@@ -246,7 +206,7 @@ def _tag(version: tuple[int, int, int]) -> str:
 
 
 def fetch_direct_releases(
-    cfg: Config, client: httpx.Client, repo: str, channel_version: tuple[int, int, int] | None
+    forge: Forge, client: httpx.Client, repo: str, channel_version: tuple[int, int, int] | None
 ) -> list[dict]:
     """Direct GitHub lookups that do not depend on the release list's ordering.
 
@@ -255,12 +215,10 @@ def fetch_direct_releases(
     for the latest release and for the tags a few steps after the channel's current one, and take the newest of
     everything by version. Returns the matching release objects (to be merged with the list).
     """
-    headers = _api_headers(cfg)
     releases: list[dict] = []
     try:
-        response = _request(client, f"{GITHUB_API}/repos/{repo}/releases/latest", headers)
-        data = response.json()
-    except (TransientError, SyncError, json.JSONDecodeError):
+        data = forge.latest_release(client, repo)
+    except (TransientError, SyncError):
         data = None
     if isinstance(data, dict):
         releases.append(data)
@@ -271,31 +229,12 @@ def fetch_direct_releases(
                 version = _bump(version)
             tag = _tag(version)
             try:
-                response = _request(
-                    client, f"{GITHUB_API}/repos/{repo}/releases/tags/{tag}", headers
-                )
-                data = response.json()
-            except (TransientError, SyncError, json.JSONDecodeError):
+                data = forges._json(forge.request(client, forge.tag_url(repo, tag)), forge.label)
+            except (TransientError, SyncError):
                 continue
             if isinstance(data, dict):
                 releases.append(data)
     return releases
-
-
-def _asset_url(repo: str, tag: str, asset: dict) -> str:
-    """The public download URL of an asset, accepted only when it points into this repository's releases."""
-    url = str(asset.get("browser_download_url", ""))
-    expected = f"https://github.com/{repo}/releases/download/{tag}/".lower()
-    if not url.lower().startswith(expected):
-        raise SyncError(f"asset {asset.get('name')!r} has an unexpected download URL")
-    return url
-
-
-def _fetch_small(client: httpx.Client, url: str) -> bytes:
-    body = _request(client, url).content
-    if len(body) > MAX_METADATA_BYTES:
-        raise SyncError(f"{httpx.URL(url).path} is larger than {MAX_METADATA_BYTES} bytes")
-    return body
 
 
 def _bullets(text: str) -> list[str]:
@@ -314,7 +253,11 @@ def _bullets(text: str) -> list[str]:
     return [" ".join(parts) for parts in items][:MAX_CHANGELOG_LINES]
 
 
-def _checked_file(abi: object, name: object, sha256: object, version: str, url: str) -> ReleaseFile:
+def _checked_file(
+    forge: Forge, repo: str, tag: str, asset: dict, abi: object, sha256: object, version: str
+) -> ReleaseFile:
+    """One APK of the release. Its download URL is checked here, while the release is read, not at download time."""
+    name = asset.get("name")
     if abi not in appchannel.ABIS:
         raise SyncError(f"unknown ABI {abi!r} in the release")
     match = APK_FILE_RE.match(str(name))
@@ -323,11 +266,16 @@ def _checked_file(abi: object, name: object, sha256: object, version: str, url: 
     digest = str(sha256).lower()
     if not SHA256_RE.match(digest):
         raise SyncError(f"{name} has no valid SHA-256 in the release metadata")
-    return ReleaseFile(str(abi), str(name), digest, url)
+    return ReleaseFile(str(abi), str(name), digest, forge.asset_url(repo, tag, asset))
 
 
 def _manifest_info(
-    data: Any, repo: str, tag: str, version: tuple[int, int, int], assets: dict[str, dict]
+    forge: Forge,
+    repo: str,
+    data: Any,
+    tag: str,
+    version: tuple[int, int, int],
+    assets: dict[str, dict],
 ) -> ReleaseInfo:
     if not isinstance(data, dict) or data.get("schema", MANIFEST_SCHEMA) != MANIFEST_SCHEMA:
         raise SyncError(f"{RELEASE_MANIFEST} is not a schema {MANIFEST_SCHEMA} manifest")
@@ -348,15 +296,7 @@ def _manifest_info(
             raise SyncError(
                 f"{meta.get('file')!r} from {RELEASE_MANIFEST} is not attached to {tag}"
             )
-        files.append(
-            _checked_file(
-                abi,
-                meta.get("file"),
-                meta.get("sha256"),
-                version_name,
-                _asset_url(repo, tag, asset),
-            )
-        )
+        files.append(_checked_file(forge, repo, tag, asset, abi, meta.get("sha256"), version_name))
     changelog = [str(line) for line in data.get("changelog", []) if isinstance(line, str)]
     return ReleaseInfo(version_name, code, changelog[:MAX_CHANGELOG_LINES], files, True)
 
@@ -371,6 +311,7 @@ def _checksums(text: str) -> dict[str, str]:
 
 
 def _legacy_info(
+    forge: Forge,
     client: httpx.Client,
     repo: str,
     release: dict,
@@ -379,22 +320,21 @@ def _legacy_info(
     assets: dict[str, dict],
 ) -> ReleaseInfo:
     """A release without release.json: ABIs from the APK file names, hashes from SHA256SUMS, versionCode derived."""
-    sums_asset = assets.get(CHECKSUMS)
-    if sums_asset is None:
+    if CHECKSUMS not in assets:
         raise SyncError(f"{tag} has neither {RELEASE_MANIFEST} nor {CHECKSUMS}")
     sums = _checksums(
-        _fetch_small(client, _asset_url(repo, tag, sums_asset)).decode("utf-8", "replace")
+        forge.fetch_asset(client, forge.asset_url(repo, tag, assets[CHECKSUMS])).decode(
+            "utf-8", "replace"
+        )
     )
     version_name = tag.removeprefix(TAG_PREFIX)
     files = []
-    for name, asset in sorted(assets.items()):
+    for name in sorted(assets):
         match = APK_FILE_RE.match(name)
         if not match or match[1] != version_name:
             continue
         files.append(
-            _checked_file(
-                match[2], name, sums.get(name), version_name, _asset_url(repo, tag, asset)
-            )
+            _checked_file(forge, repo, tag, assets[name], match[2], sums.get(name), version_name)
         )
     if not files:
         raise SyncError(f"{tag} has no u-tubot_{version_name}_<abi>.apk assets")
@@ -408,8 +348,9 @@ def _legacy_info(
 
 
 def release_info(
-    client: httpx.Client, repo: str, release: dict, version: tuple[int, int, int]
+    forge: Forge, client: httpx.Client, repo: str, release: dict, version: tuple[int, int, int]
 ) -> ReleaseInfo:
+    """The release's files and metadata. Every APK URL is checked here, so a foreign host refuses the release at once."""
     tag = str(release["tag_name"])
     assets = {
         str(a.get("name")): a
@@ -418,13 +359,13 @@ def release_info(
     }
     manifest_asset = assets.get(RELEASE_MANIFEST)
     if manifest_asset is None:
-        return _legacy_info(client, repo, release, tag, version, assets)
-    body = _fetch_small(client, _asset_url(repo, tag, manifest_asset))
+        return _legacy_info(forge, client, repo, release, tag, version, assets)
+    body = forge.fetch_asset(client, forge.asset_url(repo, tag, manifest_asset))
     try:
         data = json.loads(body)
     except json.JSONDecodeError as exc:
         raise SyncError(f"{RELEASE_MANIFEST} of {tag} is not valid JSON") from exc
-    return _manifest_info(data, repo, tag, version, assets)
+    return _manifest_info(forge, repo, data, tag, version, assets)
 
 
 def _published_epoch(release: dict) -> float | None:
@@ -556,27 +497,6 @@ def resolve_apksigner(cfg: Config) -> str | None:
     return found
 
 
-def _download(client: httpx.Client, url: str, dest: Path, max_bytes: int) -> str:
-    digest = hashlib.sha256()
-    size = 0
-    try:
-        with client.stream("GET", url) as response:
-            if response.status_code != 200:
-                raise (TransientError if response.status_code >= 500 else SyncError)(
-                    f"download of {dest.name} answered HTTP {response.status_code}"
-                )
-            with dest.open("wb") as out:
-                for chunk in response.iter_bytes(HASH_CHUNK_BYTES):
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise SyncError(f"{dest.name} is larger than the {max_bytes} byte limit")
-                    digest.update(chunk)
-                    out.write(chunk)
-    except httpx.HTTPError as exc:
-        raise TransientError(f"download of {dest.name} failed: {type(exc).__name__}") from exc
-    return digest.hexdigest()
-
-
 def prune_old_versions(
     app_dir: Path, keep: int, keep_versions: set[str] | None = None
 ) -> list[str]:
@@ -636,32 +556,52 @@ def sync_github(
     client: httpx.Client | None = None,
     runner: Callable[..., Any] = subprocess.run,
 ) -> SyncResult:
+    return sync_release(
+        cfg,
+        repo,
+        forge=forges.FORGE_GITHUB,
+        include_prerelease=include_prerelease,
+        dry_run=dry_run,
+        client=client,
+        runner=runner,
+    )
+
+
+def sync_release(
+    cfg: Config,
+    repo: str,
+    *,
+    forge: str | None = None,
+    include_prerelease: bool = False,
+    dry_run: bool = False,
+    client: httpx.Client | None = None,
+    runner: Callable[..., Any] = subprocess.run,
+) -> SyncResult:
     if not REPO_RE.match(repo):
         raise SyncError(f"repository must look like OWNER/NAME, got {repo!r}")
+    source = forges.resolve_forge(cfg, forge)
     pin = normalize_pin(cfg.app.signing_cert_sha256)
-    state = SyncState.load(cfg)
+    state = SyncState.load(cfg, source.name, repo)
     now = int(time.time())
-    has_token = bool(cfg.app.github_token_env and os.environ.get(cfg.app.github_token_env))
+    has_token = bool(source.token)
     # The backoff is for the anonymous quota; a token has its own, so it never waits on it.
     if state.rate_limit_reset > now and not has_token:
         raise TransientError(
-            "GitHub rate limit reached; not asking again until "
+            f"{source.label} rate limit reached; not asking again until "
             f"{_reset_text(state.rate_limit_reset)}. "
-            "Set a token in the env var named by [app] github_token_env",
+            f"Set {source.token_advice}",
             notice=False,
         )
     notices: list[str] = []
     own_client = client is None
     client = client or new_client(cfg)
     try:
-        headers = _api_headers(cfg)
-        if state.cached and state.etag:
-            headers["If-None-Match"] = state.etag
+        headers = {"If-None-Match": state.etag} if state.cached and state.etag else {}
         try:
-            listing = _request(
+            listing = source.request(
                 client,
-                f"{GITHUB_API}/repos/{repo}/releases?per_page={cfg.app.sync_releases_per_page}",
-                headers,
+                source.releases_url(repo, cfg.app.sync_releases_per_page),
+                headers=headers,
                 accept_not_modified=True,
             )
         except TransientError as exc:
@@ -670,7 +610,7 @@ def sync_github(
                 state.rate_limit_reset = exc.rate_limit_reset
                 state.rate_limit_notice = exc.rate_limit_reset
                 if not dry_run:
-                    state.save(cfg)
+                    state.save(cfg, source.name, repo)
             raise
         if listing.status_code == 304:
             releases = state.releases
@@ -678,7 +618,7 @@ def sync_github(
             try:
                 parsed = listing.json()
             except json.JSONDecodeError as exc:
-                raise SyncError("GitHub returned an unreadable release list") from exc
+                raise SyncError(f"{source.label} returned an unreadable release list") from exc
             releases = parsed if isinstance(parsed, list) else []
             state.etag = listing.headers.get("etag", "")
             state.releases = releases
@@ -690,19 +630,19 @@ def sync_github(
         else:
             if state.rate_limit_notice:
                 notices.append(
-                    "GitHub rate limit cleared "
+                    f"{source.label} rate limit cleared "
                     f"(reached until {_reset_text(state.rate_limit_notice)})"
                 )
             state.rate_limit_reset = 0
             state.rate_limit_notice = 0
         if not dry_run and cfg.app_dir.exists():
-            state.save(cfg)
+            state.save(cfg, source.name, repo)
         latest = appchannel.load_latest(cfg)
         channel_version = parse_version(str(latest.get("version_name", ""))) if latest else None
         listed_tags = {str(r.get("tag_name")) for r in releases if isinstance(r, dict)}
         # GitHub's release list can lag a freshly published release; ask for the latest release and the tags a
         # few steps after the channel's current one and merge them into the list before picking.
-        direct = fetch_direct_releases(cfg, client, repo, channel_version)
+        direct = fetch_direct_releases(source, client, repo, channel_version)
         if direct:
             for rel in direct:
                 if not isinstance(rel, dict) or str(rel.get("tag_name")) in listed_tags:
@@ -711,12 +651,12 @@ def sync_github(
         picked = pick_release(releases, include_prerelease)
         if picked is None:
             if not dry_run:
-                state.save(cfg)
+                state.save(cfg, source.name, repo)
             return SyncResult(
                 "no-release", lines=notices + [f"{repo} has no {TAG_PREFIX}X.Y.Z release"]
             )
         release, version = picked
-        info = release_info(client, repo, release, version)
+        info = release_info(source, client, repo, release, version)
         if not dry_run:
             record_history(cfg, releases, include_prerelease, info)
         channel = (
@@ -724,21 +664,21 @@ def sync_github(
             if latest
             else "channel is empty"
         )
-        source = (
+        origin = (
             "release.json"
             if info.has_manifest
             else f"{CHECKSUMS} (no {RELEASE_MANIFEST}; versionCode derived)"
         )
         # Notice when the picked release came from the direct lookups, not the (possibly lagging) list.
         source_note = (
-            ", release not in the list (GitHub's list lags; taken from the direct lookups)"
+            f", release not in the list ({source.label}'s list lags; taken from the direct lookups)"
             if str(release.get("tag_name")) not in listed_tags
             else ""
         )
-        head = f"{release['tag_name']}: {info.version_name}, versionCode {info.version_code}, from {source}{source_note}; {channel}"
+        head = f"{release['tag_name']}: {info.version_name}, versionCode {info.version_code}, from {origin}{source_note}; {channel}"
         if not is_newer(info, latest):
             if not dry_run:
-                state.save(cfg)
+                state.save(cfg, source.name, repo)
                 # Prune runs on every sync so the old APKs never pile up, even when nothing new was published.
                 removed = prune_old_versions(
                     cfg.app_dir, cfg.app.keep_versions, paired_tv_versions(Database(cfg.db_path))
@@ -780,12 +720,12 @@ def sync_github(
         apksigner = resolve_apksigner(cfg)
         app_dir = cfg.app_dir
         app_dir.mkdir(parents=True, exist_ok=True)
-        state.save(cfg)
+        state.save(cfg, source.name, repo)
         with tempfile.TemporaryDirectory(prefix=".sync-", dir=app_dir) as tmp:
             apks = []
             for item in info.files:
                 dest = Path(tmp) / item.name
-                actual = _download(client, item.url, dest, cfg.app.sync_max_apk_bytes)
+                actual = source.download_asset(client, item.url, dest, cfg.app.sync_max_apk_bytes)
                 if actual != item.sha256:
                     raise SyncError(
                         f"{item.name}: SHA-256 {actual} does not match the release's {item.sha256}"

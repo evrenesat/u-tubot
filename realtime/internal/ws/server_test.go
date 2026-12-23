@@ -696,6 +696,49 @@ func TestSwitchingVoiceOffEndsTheSocket(t *testing.T) {
 	}
 }
 
+// The all-off switch of the plan's 2.13, end to end (checkpoint 11): the Devices page flips the
+// device's voice off (all_off flips every device of the user the same way) and the identity recheck
+// closes the socket within the cache window. The open utterance ends at the switch-off — the other
+// devices are told, so no microphone indicator stays on — no audio path is left, and a new listen
+// is refused: the device's next hello answers voice_off.
+func TestSwitchingVoiceOffEndsTheOpenUtteranceAndRefusesNewListens(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.AuthCache = 200 * time.Millisecond }, nil)
+	screen, phone := twoDevices(t, e)
+
+	phone.send(map[string]any{"t": "listen", "id": "l1", "state": "start", "format": "audio/wav"})
+	phone.sendBinary([]byte{0x01, 0x02, 0x03})
+	if h := screen.expect("heard"); h["id"] != "l1" || h["state"] != "listening" {
+		t.Fatal(h)
+	}
+
+	e.py.edit("utb_phone-token", func(m *fakeMe) { m.on = false })
+	if code := phone.closedWith(); code != "voice_off" {
+		t.Fatalf("phone: code %q", code)
+	}
+	if h := screen.next(func(f map[string]any) bool {
+		return f["t"] == "heard" && f["id"] == "l1" && f["state"] == "failed"
+	}); h == nil {
+		t.Fatal("the open utterance did not end: no heard failed on the screen")
+	}
+
+	// A new listen is refused: the switched-off device cannot get back in.
+	d, err := e.rawDial(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.send(map[string]any{"t": "hello", "v": 1, "token": "utb_phone-token", "roles": []string{"controller"}})
+	if f := d.expect("error"); f["code"] != "voice_off" {
+		t.Fatalf("reconnect: %v", f)
+	}
+
+	// The last device off (what all_off leaves behind): every socket of the user is closed.
+	e.py.edit("utb_tv-token", func(m *fakeMe) { m.on = false })
+	if code := screen.closedWith(); code != "voice_off" {
+		t.Fatalf("screen: code %q", code)
+	}
+	eventually(t, "the hub holds no session of the user", func() bool { return e.hub.Connections() == 0 })
+}
+
 func TestAnUnreachableBackendKeepsTheSockets(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) { c.AuthCache = 100 * time.Millisecond }, nil)
 	screen, phone := twoDevices(t, e)

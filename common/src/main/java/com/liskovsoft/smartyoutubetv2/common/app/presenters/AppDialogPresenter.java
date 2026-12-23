@@ -17,8 +17,17 @@ import java.util.List;
 import java.util.Set;
 
 public class AppDialogPresenter extends BasePresenter<AppDialogView> {
+    /**
+     * Gets the dialogs a settings index build would show, instead of showing them (test-only, see the settings index asset test)
+     */
+    public interface Recorder {
+        void onDialog(CharSequence title, List<OptionCategory> categories, boolean isNestedTitlesEnabled, CharSequence titlePrefix);
+    }
+
     @SuppressLint("StaticFieldLeak")
     private static AppDialogPresenter sInstance;
+    private Recorder mRecorder;
+    private Thread mRecorderThread;
     private final Handler mHandler;
     private final Runnable mCloseDialog = this::closeDialog;
     private final Set<Runnable> mOnStart = new HashSet<>();
@@ -137,6 +146,15 @@ public class AppDialogPresenter extends BasePresenter<AppDialogView> {
     }
 
     public void showDialog(CharSequence dialogTitle, Runnable onFinish) {
+        if (isRecording()) {
+            mRecorder.onDialog(dialogTitle, mCategories, mIsNestedTitlesEnabled, mTitlePrefix);
+            resetData();
+            if (onFinish != null) {
+                onFinish.run();
+            }
+            return;
+        }
+
         mTitle = dialogTitle;
         mOnFinish.add(onFinish);
         
@@ -210,6 +228,22 @@ public class AppDialogPresenter extends BasePresenter<AppDialogView> {
      */
     public boolean isNestedTitlesEnabled() {
         return mBackupIsNestedTitlesEnabled;
+    }
+
+    /**
+     * Until null: the dialogs go to the recorder and none is shown (e.g. the walk of the settings index).
+     * Only the calls from the thread that sets the recorder are recorded.
+     */
+    public void setRecorder(Recorder recorder) {
+        mRecorder = recorder;
+        mRecorderThread = recorder != null ? Thread.currentThread() : null;
+    }
+
+    /**
+     * True when the current call comes from the walk that set the recorder
+     */
+    public boolean isRecording() {
+        return mRecorder != null && Thread.currentThread() == mRecorderThread;
     }
 
     public void closeDialog() {

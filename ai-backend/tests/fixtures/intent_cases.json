@@ -1,0 +1,412 @@
+[
+ {
+  "text": "who is that?",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "who is that actor",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "where was this filmed",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what year did this come out",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "is this story true",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "play the next episode",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "play it",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "summarize this",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "summarize what they said",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "pause the video",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "turn the subtitles off please",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "who is he",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "where is this",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what is that song",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "why did she leave the room",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "how old is the director",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what is the name of this place",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "who wrote this book",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "is this a real place",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "tell me about the bridge",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "explain that again",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "show me the cast list",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what are they talking about",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "can you find the trailer",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "who plays the villain",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "which movie is this from",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what happened in the last scene",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "did he win the award",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "skip this part please",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "rewind ten seconds",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what does that word mean",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "how long is this film",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "when was this built",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "does this show have a second season",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what did the narrator say about it",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "what is the date today",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "search for the director",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "open the recipe for this",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "remind me what the plot was",
+  "label": "clear",
+  "lang": "en"
+ },
+ {
+  "text": "the weather",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "my friend and",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "so I was thinking that we",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "oh and the blue one",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "in the kitchen with",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "and then he went to the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "no no not that",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "and about the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "with the dog and",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "I think maybe the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "that one over there",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "the red car and",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "we should go to",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "and the other guy",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "for the kids and",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "something about the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "um so like the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "his brother said that",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "I was going to",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "just the way they",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "on the way to",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "the thing with",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "it was like a",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "not the one with",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "and yeah then",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "the end of the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "I mean the other one",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "for dinner tonight we",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "cause the the",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "before the thing that",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "where the store",
+  "label": "unclear",
+  "lang": "en"
+ },
+ {
+  "text": "bu kim?",
+  "label": "clear",
+  "lang": "tr"
+ },
+ {
+  "text": "bunu özetle",
+  "label": "clear",
+  "lang": "tr"
+ },
+ {
+  "text": "bu film ne zaman çıktı",
+  "label": "clear",
+  "lang": "tr"
+ },
+ {
+  "text": "oynat bir sonraki bölümü",
+  "label": "clear",
+  "lang": "tr"
+ },
+ {
+  "text": "bu yer nerede",
+  "label": "clear",
+  "lang": "tr"
+ },
+ {
+  "text": "kim bu adam",
+  "label": "clear",
+  "lang": "tr"
+ },
+ {
+  "text": "ve sonra da",
+  "label": "unclear",
+  "lang": "tr"
+ },
+ {
+  "text": "bunun için de",
+  "label": "unclear",
+  "lang": "tr"
+ },
+ {
+  "text": "hani şey",
+  "label": "unclear",
+  "lang": "tr"
+ },
+ {
+  "text": "bir de şu",
+  "label": "unclear",
+  "lang": "tr"
+ },
+ {
+  "text": "o da şey yani",
+  "label": "unclear",
+  "lang": "tr"
+ },
+ {
+  "text": "ee bu kadar mı",
+  "label": "unclear",
+  "lang": "tr"
+ }
+]

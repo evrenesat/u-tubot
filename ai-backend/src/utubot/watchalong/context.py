@@ -15,11 +15,12 @@ from dataclasses import dataclass
 from ..db import Database
 
 KIND_CAPTION = "caption"
+KIND_TRANSCRIPT = "transcript"
 KIND_SCENE = "scene"
 KIND_DIGEST = "digest"
 KIND_FACT = "fact"
 KIND_KEY_MOMENT = "key_moment"
-KINDS = (KIND_CAPTION, KIND_SCENE, KIND_DIGEST, KIND_FACT, KIND_KEY_MOMENT)
+KINDS = (KIND_CAPTION, KIND_TRANSCRIPT, KIND_SCENE, KIND_DIGEST, KIND_FACT, KIND_KEY_MOMENT)
 SOURCE_CAPTIONS = "captions"
 SOURCE_FRAME = "frame"
 SOURCE_CUT = "watched-cut"
@@ -134,6 +135,15 @@ class ContextStore:
             if not _overlaps(float(r["start_s"]), float(r["end_s"]), skipped)
         ]
 
+    def heard_until(self, subject_key: str, upto_s: float) -> float | None:
+        """Where the heard speech reaches: the latest end of a spoken line (caption or transcript) that starts by
+        `upto_s`, a number and never a text; None when no spoken line starts by then."""
+        row = self.db.one(
+            "SELECT MAX(end_s) AS e FROM context_items WHERE subject_key=? AND kind IN (?,?) AND start_s<=?",
+            [subject_key, KIND_CAPTION, KIND_TRANSCRIPT, upto_s],
+        )
+        return float(row["e"]) if row and row["e"] is not None else None
+
     def has(self, subject_key: str, kind: str, start_s: float, source: str = "") -> bool:
         """Whether a row exists (no text leaves this call): lets a resumed job skip finished chunks."""
         row = self.db.one(
@@ -168,7 +178,7 @@ class ContextStore:
 def line_of(item: Item) -> str:
     """One log line of an item: its time and text. A caption is the spoken line; the rest say what they are."""
     stamp = f"[{clock(item.start_s)}]"
-    if item.kind == KIND_CAPTION:
+    if item.kind in (KIND_CAPTION, KIND_TRANSCRIPT):
         return f"{stamp} {item.text}"
     label = {
         KIND_SCENE: "on screen",

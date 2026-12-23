@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from . import appchannel, appsync, buildinfo
+from . import forge as forges
 from .captions.engines import AsrRouter
 from .config import Config
 from .db import Database
@@ -140,11 +141,12 @@ class UpdatesStatus:
         base: dict[str, Any] = {"configured": True, "repo": repo, "checked_at": self._clock()}
         if not appsync.REPO_RE.match(repo):
             return {**base, "error": "github_repo must look like OWNER/NAME"}
-        url = f"{appsync.GITHUB_API}/repos/{repo}/releases?per_page={self.cfg.app.sync_releases_per_page}"
+        github = forges.resolve_forge(self.cfg, forges.FORGE_GITHUB)
+        url = github.releases_url(repo, self.cfg.app.sync_releases_per_page)
         try:
             async with httpx.AsyncClient(
                 timeout=self.cfg.app.sync_timeout_s,
-                headers={**appsync._api_headers(self.cfg), "User-Agent": appsync.USER_AGENT},
+                headers={**github.headers(), "User-Agent": appsync.USER_AGENT},
                 transport=self._transport,
             ) as client:
                 resp = await client.get(url)

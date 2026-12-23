@@ -155,6 +155,18 @@ public class UtubotSpeechInputTest {
     }
 
     @Test
+    public void aSilentRecordingReachesTheListenerAsTheFriendlyEmptyMessage() throws InterruptedException {
+        mServer.on("/v1/speech", request -> new TinyHttpServer.Response(422, "{\"error\":\"no_speech\"}"));
+        Recorder listener = new Recorder();
+
+        new UtubotSpeechInput(mContext, client(), new FakeCapture(null)).describe(null, SECONDS, listener);
+
+        assertTrue(listener.done.await(WAIT_S, TimeUnit.SECONDS));
+        assertEquals(UtubotSpeechInput.ERROR_EMPTY, listener.error.get());
+        assertNull(listener.text.get());
+    }
+
+    @Test
     public void aCancelBeforeTheWorkerStartsNeverOpensTheMicrophone() throws InterruptedException {
         FakeCapture capture = new FakeCapture(null);
         Recorder listener = new Recorder();

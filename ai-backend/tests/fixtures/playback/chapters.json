@@ -1,0 +1,30 @@
+{
+ "description": "Tonight's video.\n0:00 Intro\n1:00 The market\n2:00 Closing thoughts\n",
+ "segments": [
+  [
+   0.0,
+   5.0,
+   "Hi and welcome back to the channel."
+  ],
+  [
+   5.2,
+   10.0,
+   "Today we look at the old harbour."
+  ],
+  [
+   60.0,
+   65.0,
+   "Now the second part, the market."
+  ],
+  [
+   65.3,
+   70.0,
+   "Prices were low that year."
+  ],
+  [
+   120.0,
+   126.0,
+   "Finally, the closing thoughts."
+  ]
+ ]
+}

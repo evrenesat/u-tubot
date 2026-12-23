@@ -43,6 +43,20 @@ export function clockText(seconds) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// What the TV is playing, for the page: a video, a film or episode, or any other player with a title. A menu is nothing.
+export function playingSubject(state) {
+  if (!state || state.screen === "away" || typeof state.position_s !== "number") return null;
+  if (state.screen === "film" && state.film && state.film.id) return state.film.name || state.film.id;
+  if (state.screen === "player" && state.video_id) return state.title || state.video_id;
+  if (state.title && typeof state.duration_s === "number") return state.title;
+  return null;
+}
+
+export function followingText(subject, positionS) {
+  if (!subject) return "";
+  return `Following: ${subject} at ${clockText(positionS)}`;
+}
+
 export function stateLabel(session, playing) {
   if (!session) return "Not watching";
   if (session.state === "quiet") return "Quiet";
@@ -127,9 +141,49 @@ export function playPlan(item, hasNativeVoice) {
 }
 
 export function dropText(item) {
-  if (item.state === "dropped") return item.drop_reason === "late" ? "Too late to say" : "Not interesting enough to say";
-  if (item.state === "text") return "Shown, not spoken";
+  if (item.state === "dropped") {
+    if (item.drop_reason === "late") return "dropped: late";
+    if (item.drop_reason === "quiet") return "dropped: you asked for quiet";
+    return "held back: below your talkativeness";
+  }
+  if (item.state === "text") return item.drop_reason === "no_gap_text" ? "shown as text: no quiet gap in the dialogue" : "Shown, not spoken";
   return "";
+}
+
+export function personaHeader(session) {
+  return session.persona.name + " v" + session.persona.version;
+}
+
+export function reloadNotice(session) {
+  return session.persona.notice || "";
+}
+
+export function heardText(session) {
+  if (!session.heard) return "";
+  return session.heard.line || session.heard.text || "";
+}
+
+export function rulesText(session) {
+  const persona = session.persona || {};
+  const rules = persona.rules || {};
+  const parts = [];
+  if (persona.language) parts.push("Remarks in " + persona.language);
+  if (rules.threshold) parts.push(rules.threshold);
+  if (rules.gap) parts.push(rules.gap);
+  return parts.join(" · ");
+}
+
+export function gateText(session) {
+  return session.heard ? session.heard.gate_text || "" : "";
+}
+
+export const NO_GAP_MODES = [
+  { id: "speak", label: "Speak anyway" },
+  { id: "text", label: "Show as text" },
+];
+
+export function noGapLabel() {
+  return "When there is no quiet gap";
 }
 
 // New items into the list: one entry for each id, in the order the server released them.
@@ -161,6 +215,7 @@ export function emptyForm(voices) {
     category: "",
     description: "",
     system_prompt: "",
+    no_gap_mode: "speak",
     traits: { humor: 50, skepticism: 50, warmth: 50, formality: 50 },
     expertise: "",
     catchphrases: "",
@@ -184,6 +239,7 @@ export function formFromPersona(p) {
     category: p.category || "",
     description: p.description || "",
     system_prompt: p.system_prompt,
+    no_gap_mode: p.no_gap_mode || "speak",
     traits: {
       humor: traits.humor ?? 50,
       skepticism: traits.skepticism ?? 50,
@@ -235,6 +291,7 @@ export function personaFromForm(form) {
     category: String(form.category || "").trim(),
     description: String(form.description || "").trim(),
     system_prompt: String(form.system_prompt).trim(),
+    no_gap_mode: form.no_gap_mode === "text" ? "text" : "speak",
     traits: {
       humor: Number(form.traits.humor),
       skepticism: Number(form.traits.skepticism),

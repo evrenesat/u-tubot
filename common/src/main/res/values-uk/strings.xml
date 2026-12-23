@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Головна</string>
+    <string name="header_home">Головна YouTube</string>
+    <string name="search_films_series_youtube_hint">Фільми, серіали та YouTube</string>
     <string name="title_search">Пошук</string>
     <string name="header_subscriptions">Підписки</string>
     <string name="header_history">Історія</string>

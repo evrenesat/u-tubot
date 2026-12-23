@@ -1,0 +1,13 @@
+- main:
+  - img "Photo app logo"
+  - paragraph: Sign up to see photos and videos from your friends.
+  - textbox "Phone number, username or email"
+  - textbox "Password"
+  - button "Log in"
+  - separator
+  - button "Log in with Facebook"
+  - link "Forgot password?":
+    - /url: /accounts/password/reset/
+- contentinfo:
+  - link "Meta":
+    - /url: /about/

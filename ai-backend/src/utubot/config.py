@@ -79,6 +79,7 @@ class LLMConfig(BaseModel):
     smart: LLMTask = LLMTask(model="smart", max_tokens=1500)
     cuts: LLMTask | None = None
     cuts_vision: LLMTask | None = None
+    playback_boundary: LLMTask = LLMTask(model="fast", reasoning_effort="none", max_tokens=300)
     changelog: LLMTask | None = (
         None  # optional plain-words rewrite of the deploy notes (2 s budget)
     )
@@ -115,6 +116,10 @@ class LLMConfig(BaseModel):
             self.cuts = self.cuts.model_copy(update={"feature": "cuts"})
         if self.cuts_vision is not None and self.cuts_vision.feature is None:
             self.cuts_vision = self.cuts_vision.model_copy(update={"feature": "cuts_vision"})
+        if self.playback_boundary.feature is None:
+            self.playback_boundary = self.playback_boundary.model_copy(
+                update={"feature": "playback_boundary"}
+            )
         return self
 
     def glance_task(self) -> LLMTask:
@@ -527,6 +532,97 @@ SCREEN_SEND_DELAY_DEFAULT_S = 1.0
 SCREEN_HEARTBEAT_S = 60.0
 SCREEN_SAME_CHANGE_S = 0.5
 SCREEN_PRUNE_INTERVAL_S = 600.0
+VOICE_PRUNE_INTERVAL_S = 86400.0
+
+
+class IntentConfig(BaseModel):
+    """The intent gate (`intentgate.py`): a voice question that is accidental or partial is held, not answered.
+
+    Rules first; then one small fast-tier judgement for texts up to `judge_max_words` that the rules did not place. The judge
+    holds only a short text (up to `judge_hold_max_words`) with no question or command cue. A failed judgement counts as clear.
+    Typed text is never gated.
+    """
+
+    enabled: bool = True
+    min_words: int = Field(3, ge=1)
+    judge_max_words: int = Field(8, ge=1)
+    judge_hold_max_words: int = Field(5, ge=1)
+    judge_timeout_s: float = Field(3.0, gt=0)
+    judge_tier: str = "fast"
+    question_words: list[str] = Field(
+        default_factory=lambda: [
+            "who",
+            "what",
+            "where",
+            "when",
+            "why",
+            "how",
+            "which",
+            "is",
+            "are",
+            "was",
+            "were",
+            "does",
+            "do",
+            "did",
+            "can",
+            "could",
+            "should",
+            "would",
+            "will",
+            "has",
+            "have",
+            "kim",
+            "bu",
+            "bunu",
+            "ne",
+            "nerede",
+            "nasıl",
+            "neden",
+            "hangi",
+            "mi",
+            "mı",
+            "mu",
+            "mü",
+        ]
+    )
+    command_verbs: list[str] = Field(
+        default_factory=lambda: [
+            "play",
+            "pause",
+            "stop",
+            "summarize",
+            "summarise",
+            "explain",
+            "tell",
+            "show",
+            "find",
+            "search",
+            "open",
+            "skip",
+            "rewind",
+            "repeat",
+            "translate",
+            "define",
+            "describe",
+            "remind",
+            "list",
+            "name",
+            "give",
+            "read",
+            "turn",
+            "set",
+            "go",
+            "oynat",
+            "durdur",
+            "özetle",
+            "anlat",
+            "göster",
+            "bul",
+            "aç",
+            "söyle",
+        ]
+    )
 
 
 class ScreensConfig(BaseModel):
@@ -567,11 +663,8 @@ class ScreensConfig(BaseModel):
     frame_max_concurrent: int = Field(2, ge=1)
     # one frame (download, lookup and grab together) is given up after this long
     frame_total_timeout_s: float = Field(180.0, gt=0)
-    # downloaded film heads kept on disk (under the data dir) for later positions: at most this many files and bytes
-    frame_film_cache_files: int = Field(4, ge=1)
-    frame_film_cache_bytes: int = Field(1024**3, ge=1024)
-    # a film frame is grabbed from the first this many bytes of the stream, downloaded to a scratch file
-    frame_film_max_bytes: int = Field(256 * 1024**2, ge=1024)
+    # a frame is one JPEG; a larger output is refused (a film's ffmpeg seeks ranges, it never downloads the film)
+    frame_max_bytes: int = Field(8 * 1024**2, ge=1024)
     # an ask fails past this; every ask left `working` is queued again when the server starts
     ask_timeout_s: float = Field(300.0, gt=0)
     ask_workers: int = Field(1, ge=1)
@@ -584,7 +677,7 @@ class ResearchConfig(BaseModel):
     """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
 
     Model fields name an alias; empty means the task default (quick: `[llm.summary]`, accurate: `[llm.answer]`,
-    plan: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
+    plan and resolve: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
     See `ai/CONTRACT.md` ("Phone research").
     """
 
@@ -592,11 +685,53 @@ class ResearchConfig(BaseModel):
     search_url: str = ""
     search_timeout_s: float = Field(15.0, gt=0)
     search_max_bytes: int = Field(1024 * 1024, ge=1024)
+    # the research browser: the Playwright MCP server over Streamable HTTP (empty: no browser reads); its bearer
+    # token is read from the environment variable named here, never from this file
+    browser_mcp_url: str = ""
+    browser_token_env: str = "RESEARCH_MCP_TOKEN"
+    # the read-only research gateway (VM104): page reads by GET {url}/page?url=; empty: no gateway (no default host)
+    browser_gateway_url: str = ""
+    # one browser read waits this long for the shared browser, then gives up; a read may take `reader_timeout_s`
+    reader_wait_s: float = Field(20.0, gt=0)
+    reader_timeout_s: float = Field(30.0, gt=0)
+    # the research browser: one snapshot at most this many bytes; a larger one is refused while it is read
+    browser_snapshot_max_bytes: int = Field(256 * 1024, ge=1024)
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
+    # source quality: host suffixes of the plot and reference pages to read first, and of the social, podcast and
+    # download pages to read only while no better result exists; the lists are yours to edit (UTB-1238)
+    preferred_source_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "fandom.com",
+            "wikipedia.org",
+            "imdb.com",
+            "gateworld.net",
+            "tvtropes.org",
+            "reddit.com",
+        ]
+    )
+    low_quality_source_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "facebook.com",
+            "instagram.com",
+            "tiktok.com",
+            "twitter.com",
+            "x.com",
+            "pinterest.com",
+            "t.me",
+            "telegram.me",
+            "podcasts.apple.com",
+            "spotify.com",
+        ]
+    )
     quick_queries: int = Field(1, ge=1)
+    # a quick answer waits this long for its picture and its search; what is not ready by then is left out
+    quick_budget_s: float = Field(12.0, gt=0)
     accurate_queries: int = Field(4, ge=1)
+    # an accurate answer that says the sources do not tell searches again with wider queries, and writes again,
+    # for at most this many rounds in all
+    accurate_rounds: int = Field(2, ge=1)
     # accurate mode reads this many of the top pages, at most `read_concurrency` at once
     read_pages: int = Field(3, ge=0)
     read_concurrency: int = Field(3, ge=1)
@@ -611,22 +746,57 @@ class ResearchConfig(BaseModel):
     quick_model: str = ""
     accurate_model: str = ""
     plan_model: str = ""
+    # the resolver reads the spoken question against the screen and repairs it (UTB-1238)
+    resolve_model: str = ""
     vision_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
+    resolve_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
     write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context
     transcript_window_s: int = Field(90, ge=1)
     transcript_max_chars: int = Field(3000, ge=100)
+    # research tools (the agent's captions, search, page and screen reads): the most one tool result carries to the
+    # model, in characters; captions over `tool_captions_max_chars` are condensed to notes with [mm:ss] first
+    tool_result_max_chars: int = Field(4000, ge=200)
+    tool_captions_max_chars: int = Field(24000, ge=200)
+    # a page the model asks for with a query string longer than this is refused (no text leaves in a URL)
+    tool_url_query_max_chars: int = Field(200, ge=0)
+    # a film's subtitle line runs to the next line or this many seconds, whichever is first (the TV sends start times only)
+    tool_film_cue_s: float = Field(4.0, gt=0)
+    # the agent's transcribe(start, end): one slice is at most `transcribe_slice_s` long, one question may transcribe
+    # `transcribe_total_s` in all, and one slice's ffmpeg cut and speech to text may take `transcribe_timeout_s`
+    transcribe_slice_s: float = Field(300.0, gt=0)
+    transcribe_total_s: float = Field(900.0, gt=0)
+    transcribe_timeout_s: float = Field(180.0, gt=0)
+    # the bytes one film slice may read from the film (its cut), and the bytes its container header may read (the track probe)
+    transcribe_max_bytes: int = Field(256 * 1024 * 1024, ge=1024)
+    transcribe_probe_bytes: int = Field(16 * 1024 * 1024, ge=1024)
+    transcribe_probe_timeout_s: float = Field(30.0, gt=0)
+    # the picture of a question is a strip of frames at these offsets (seconds) from the paused position; 0 is the moment
+    vision_offsets_s: list[float] = Field(
+        default_factory=lambda: [-3.0, -1.5, 0.0, 1.0], max_length=8
+    )
+    # several images in one request (true), or one contact sheet of the strip (false, for a vision model that takes one image)
+    vision_multi_image: bool = True
+    # the research tool `frames` (`research_tools.py`): most pictures one call takes; a request for more is capped here
+    frames_max_count: int = Field(6, ge=1, le=8)
+    # transcript lines this far before and after the position go into the vision prompt
+    vision_transcript_before_s: int = Field(20, ge=0)
+    vision_transcript_after_s: int = Field(5, ge=0)
     context_max_chars: int = Field(6000, ge=500)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)
+    # the TV's screen counts for a question only when it reported within this many seconds (and the app is in front)
+    screen_max_age_s: float = Field(600.0, gt=0)
     timeout_s: float = Field(240.0, gt=0)
     workers: int = Field(2, ge=1)
     # queued and working questions one user may have at once
     max_active: int = Field(4, ge=1)
     keep_days: int = Field(7, ge=1)
+    # the picture a question looked at (`research_tasks.frame`) is cleared after this many days; the answer stays
+    frame_keep_days: int = Field(7, ge=1)
     question_max_chars: int = Field(1000, ge=1)
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
@@ -641,11 +811,26 @@ class ResearchConfig(BaseModel):
     # earlier questions of a follow-up's thread given to the writer: how many answers back, and the characters
     followup_depth: int = Field(4, ge=1)
     followup_context_chars: int = Field(3000, ge=200)
-    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (English only, answers 429 when busy);
+    # a question on the same title asked within this many minutes, with no subject of its own, follows the last one
+    followup_window_min: int = Field(10, ge=1)
+    # ... and only when the screen is within this many seconds of the last question's position (a scene change ends it)
+    followup_position_s: float = Field(120.0, ge=1)
+    # the scene brief (who is on screen and what is happening) written before the search: its model, tokens and length
+    scene_model: str = ""
+    scene_max_tokens: int = Field(300, ge=50)
+    scene_max_chars: int = Field(800, ge=100)
+    # the language of an answer: the languages the server writes in and detects (`research_lang.py`), the default when
+    # the question is too short to tell, and the voice of each language (a language without one gets no spoken answer)
+    answer_languages: list[str] = Field(
+        default_factory=lambda: ["en", "tr", "de", "fr", "es", "it", "pt", "nl"]
+    )
+    answer_default_lang: str = Field("en", min_length=2)
+    # the spoken answer is made here, by an OpenAI-compatible text-to-speech service (answers 429 when busy);
     # off until `tts_enabled` and `tts_url` are set, and the page then uses the phone's own voice
     tts_url: str = ""
     tts_model: str = "kitten-tts-nano-0.8-int8"
     tts_voice: str = "Jasper"
+    tts_voices: dict[str, str] = Field(default_factory=lambda: {"en": "Jasper"})
     tts_key_file: str = ""
     tts_speed: float = Field(1.0, gt=0)
     tts_timeout_s: float = Field(30.0, gt=0)
@@ -654,6 +839,81 @@ class ResearchConfig(BaseModel):
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
     tts_max_chars: int = Field(2000, ge=20)
     tts_enabled: bool = False
+    # a transcript made only of these phrases (cleaned, ignoring case and punctuation) is acknowledged without a model call
+    chatter_phrases: list[str] = Field(
+        default_factory=lambda: [
+            "testing",
+            "test",
+            "i'm just testing",
+            "hello",
+            "hi",
+            "hey",
+            "can you hear me",
+            "are you there",
+            "one two three",
+            "okay",
+        ]
+    )
+
+
+class ResearchModeSearchConfig(BaseModel):
+    """The SearXNG endpoint of research mode (`ai/RESEARCH_MODE_PLAN.md`, 2.4). A configured service, reached
+    directly: `url` has no default because a personal address never enters the tree; empty means not configured."""
+
+    url: str = ""
+    # sent as the SearXNG `language` parameter; empty asks for the engine's default
+    language: str = ""
+    timeout_s: float = Field(15.0, gt=0)
+    max_bytes: int = Field(1024 * 1024, ge=1024)
+    max_redirects: int = Field(3, ge=0)
+    # at most one search in flight and this long between two searches
+    min_interval_s: float = Field(1.0, ge=0)
+
+
+class ResearchModeUrlsConfig(BaseModel):
+    """The deny and allow lists of research mode (2.4). Both are suffix matches on the host. `allow_hosts` is
+    empty by default (every public host); when filled, only those are fetched."""
+
+    # every YouTube access stays behind `YoutubeGate`; research never fetches YouTube
+    deny_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "youtube.com",
+            "youtu.be",
+            "googlevideo.com",
+            "ytimg.com",
+            "youtube-nocookie.com",
+        ]
+    )
+    allow_hosts: list[str] = Field(default_factory=list)
+
+
+class ResearchModeConfig(BaseModel):
+    """Research mode: answers about a video that are looked up on the open web, with sources
+    (`ai/RESEARCH_MODE_PLAN.md`). Off until `enabled`; checkpoint 2 lands the search, fetch, extraction and
+    caches without any model call. The plan's `[research]` section is the phone research's (`ResearchConfig`),
+    which landed first, so research mode keeps its own section and package."""
+
+    enabled: bool = False
+    search: ResearchModeSearchConfig = Field(default_factory=ResearchModeSearchConfig)
+    urls: ResearchModeUrlsConfig = Field(default_factory=ResearchModeUrlsConfig)
+    # the plan's bounds (2.1) that the search and fetch stages use; the model bounds come with checkpoint 3
+    results_per_query: int = Field(8, ge=1)
+    max_pages: int = Field(10, ge=1)
+    max_pages_per_host: int = Field(3, ge=1)
+    query_max_chars: int = Field(120, ge=10)
+    # fetch (2.4): public addresses only, default ports, one request per host at a time
+    fetch_timeout_s: float = Field(20.0, gt=0)
+    page_max_bytes: int = Field(2 * 1024 * 1024, ge=1024)
+    page_max_redirects: int = Field(4, ge=0)
+    host_min_interval_s: float = Field(2.0, ge=0)
+    # a page under this many extracted characters, a 401/403/429 or a redirect to a login path is "refused"
+    min_text_chars: int = Field(400, ge=0)
+    # extraction and caches (2.4, 2.6)
+    page_store_chars: int = Field(200000, ge=100)
+    search_ttl_h: int = Field(24, ge=0)
+    page_ttl_d: int = Field(7, ge=0)
+    page_fail_ttl_h: int = Field(1, ge=0)
+    robots_ttl_h: int = Field(24, ge=0)
 
 
 class WatchAlongRoles(BaseModel):
@@ -707,6 +967,12 @@ class WatchAlongConfig(BaseModel):
     poll_idle_end_s: float = Field(600.0, gt=0)
     probe_retry_s: float = Field(60.0, gt=0)
     probe_retry_max_s: float = Field(3600.0, gt=0)
+    # a transcript that failed, or a caption request that was refused, is not tried again before this long
+    transcript_retry_s: float = Field(900.0, gt=0)
+    # while a TV plays the video, the TV's own caption upload is waited for this long before YouTube is asked
+    client_captions_wait_s: float = Field(120.0, gt=0)
+    # after this many failed speech-to-text jobs a video is unavailable for 6 times `transcript_retry_s`
+    transcript_attempts_max: int = Field(3, ge=1)
     # the whole call, queue included, may take at most this long
     call_deadline_s: float = Field(90.0, gt=0)
     # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting
@@ -736,6 +1002,12 @@ class WatchAlongConfig(BaseModel):
     chars_per_s: float = Field(15.0, gt=0)
     gap_margin_s: float = Field(0.8, ge=0)
     late_max_s: float = Field(20.0, ge=0)
+    # a remark needs heard speech: the playhead may be this far past the last heard line before it stops commenting
+    gap_tolerance_s: float = Field(20.0, ge=0)
+    # with a transcript, a quiet gap is looked for this long; none then follows the persona's no_gap_mode
+    gap_wait_s: float = Field(4.0, ge=0)
+    # how long the page says "Updated to vN" after a persona changed mid-watch
+    reload_notice_s: float = Field(300.0, ge=0)
     release_lead_s: float = Field(0.5, ge=0)
     # how long a remark waits for its voice before it is shown as text
     speech_wait_s: float = Field(8.0, ge=0)
@@ -805,6 +1077,27 @@ class StremioConfig(BaseModel):
     refresh_check_s: float = Field(default=3600.0, gt=0.0)
 
 
+class FilmRatingsConfig(BaseModel):
+    """The scores of a title (IMDb, Rotten Tomatoes), asked by IMDb id from one public ratings service.
+
+    The service needs an API key. Its *name* is a config field; the key itself is read from the
+    environment when a title is fetched, never stored, never logged and never sent to a client.
+    Without the variable the feature is off and every answer says so (`film_ratings.py`).
+    """
+
+    url: str = "https://www.omdbapi.com"
+    api_key_env: str = "UTUBOT_OMDB_API_KEY"
+    # A score of a title changes with a new season or a re-release, so it is kept for a month.
+    ttl_s: float = Field(default=30 * 24 * 3600.0, gt=0.0)
+    # A title the service does not know (or an outage) is asked again after this wait, not on every open.
+    retry_s: float = Field(default=24 * 3600.0, gt=0.0)
+    # At most this many titles one request asks for, and this many fetched at a time.
+    max_ids: int = Field(default=120, ge=1, le=500)
+    max_parallel: int = Field(default=6, ge=1, le=16)
+    max_bytes: int = Field(default=64 * 1024, ge=1024)
+    timeout_s: float = Field(default=10.0, gt=0.0)
+
+
 class FilmsConfig(BaseModel):
     """Film cuts: the transcript of a film comes from its subtitles, found by IMDb id.
 
@@ -813,7 +1106,22 @@ class FilmsConfig(BaseModel):
     never anything about the user. A subtitle is used only when its timing fits the release.
     """
 
+    # The subtitles sources in the order they are asked (Stremio add-on style). `subtitles_url` is the
+    # first one, kept for older configs; `subtitles_urls` lists them all, the first entry wins.
     subtitles_url: str = "https://opensubtitles-v3.strem.io"
+    subtitles_urls: list[str] = Field(default_factory=list)
+    # The Stremio meta add-on (Cinemeta by default) that names an episode when the TV has no name for it.
+    # The catalogue (Cinemeta-style `/meta/series/<imdb>.json`) of a series: the episode titles and
+    # the numbering the fallbacks need. Only the IMDb id of the series leaves the server.
+    meta_url: str = "https://v3-cinemeta.strem.io"
+    max_meta_bytes: int = Field(default=1024 * 1024, ge=1024)
+    # The server's episode list of a series (`film_episodes.py`): refreshed after this age, and a failed fetch is asked again after the retry wait.
+    episodes_max_age_s: float = Field(default=24 * 3600.0, gt=0.0)
+    episodes_retry_s: float = Field(default=3600.0, gt=0.0)
+    # At most this many episode lists are fetched in the background by one progress write; the rest wait for the daily pass.
+    episodes_kick_max: int = Field(default=5, ge=0)
+    # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it); 0 keeps it whole.
+    episode_synopsis_chars: int = Field(default=500, ge=0)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.
@@ -824,6 +1132,8 @@ class FilmsConfig(BaseModel):
     timeout_s: float = Field(default=20.0, gt=0.0)
     max_subtitle_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
     max_candidates_tried: int = Field(default=3, ge=1)
+    # Film frames read for the OpenSubtitles file hash (the hash is sent to the add-on, never the bytes).
+    hash_frames: bool = True
     # The last cue may end this much after the stream (credits, a trailing cue) before the
     # subtitle is refused: the larger of the two.
     end_margin_s: float = Field(default=60.0, ge=0.0)
@@ -842,6 +1152,13 @@ class FilmsConfig(BaseModel):
     # Stremio account: log in (api/auth) and read the library (datastoreGet on libraryItem). The
     # server keeps only the returned auth key; the password never leaves this call.
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+    # The scores of a title (IMDb, Rotten Tomatoes) shown on the films cards and details (`film_ratings.py`).
+    ratings: FilmRatingsConfig = Field(default_factory=FilmRatingsConfig)
+
+    def source_urls(self) -> list[str]:
+        """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""
+        urls = [u.strip().rstrip("/") for u in [self.subtitles_url, *self.subtitles_urls]]
+        return list(dict.fromkeys(u for u in urls if u))
 
 
 class ClassConfig(BaseModel):
@@ -936,6 +1253,8 @@ class VoiceConfig(BaseModel):
     max_args_bytes: int = Field(4096, ge=2)
     history_page_max: int = Field(200, ge=1)
     commands_per_min: int = Field(120, ge=1)
+    # how often the retention job walks every user's command history and drops the expired rows
+    prune_interval_s: float = Field(VOICE_PRUNE_INTERVAL_S, gt=0)
 
 
 WORDS_REAL_MIN_SHARE = 0.9
@@ -996,6 +1315,9 @@ class CaptionsConfig(BaseModel):
     asr_warmup_retry_s: float = Field(default=3.0, gt=0)  # first pause; doubles each retry
     asr_warmup_max_step_s: float = Field(default=20.0, gt=0)  # longest single pause
     asr_chunk_overlap_s: float = 2.0
+    # speech to text of a video longer than `asr_part_min_s` is stored piece by piece: pieces of `asr_part_s` seconds
+    asr_part_s: float = Field(600.0, gt=0)
+    asr_part_min_s: float = Field(3600.0, gt=0)
     asr_backend: Literal["openai", "faster_whisper"] = ASR_KIND_OPENAI
     asr_url: str = "http://127.0.0.1:8000/v1/audio/transcriptions"
     asr_api_key_env: str = "UTUBOT_ASR_API_KEY"
@@ -1217,6 +1539,7 @@ FEATURE_KEYS = (
     "captions",
     "cuts",
     "cuts_vision",
+    "playback_boundary",
 )
 MAX_TOPICS = 50
 MAX_TOPIC_CHARS = 80
@@ -1324,6 +1647,8 @@ class UserConfig(BaseModel):
     token_sha256: str = ""
     admin: bool = False
     prime: bool = False
+    # may read pages through the research browser (signed-in sessions); off by default, set in users.toml
+    research_browser: bool = False
     policy: UserPolicy = Field(default_factory=UserPolicy)
     # Per-user overrides of the global `[usage]` limits (issue 247, follow-up to #212). Left null
     # the server-wide value applies; a non-null value caps just this user, so an owner keeps the
@@ -1475,6 +1800,8 @@ class AppConfig(BaseModel):
     downloader_codes: dict[str, str] = Field(default_factory=dict)
     github_repo: str = ""
     github_token_env: str = "UTUBOT_GITHUB_TOKEN"
+    forge: str = "github"
+    forgejo_url: str = ""
     signing_cert_sha256: str = ""
     apksigner_path: str = ""
     apksigner_timeout_s: float = 120.0
@@ -1519,6 +1846,79 @@ class LedgerConfig(BaseModel):
     keep_days: int = Field(90, ge=1)
 
 
+class PlaybackConfig(BaseModel):
+    """Boundary candidates for voice playback control (`[playback]`, `src/utubot/playback/`).
+
+    Candidates are sentence gaps, chapter starts and (optional) speaker turns after the onset, within
+    `horizon_s`; a shot cut within `snap_s` moves a candidate onto the cut. The same horizon and
+    window bound the transcript the model reads.
+    """
+
+    horizon_s: float = Field(600.0, gt=0)
+    gap_min_s: float = Field(1.2, gt=0)
+    # a unit ending with sentence punctuation is a boundary after this much silence
+    sentence_pause_s: float = Field(0.6, ge=0)
+    max_candidates: int = Field(40, ge=1)
+    window_max_chars: int = Field(24000, ge=1000)
+    snap_s: float = Field(2.0, ge=0)
+    # how far before the onset the transcript window starts
+    window_before_s: float = Field(60.0, ge=0)
+    # candidates closer than this are the same boundary; the chapter or stronger one stays
+    dedupe_s: float = Field(1.0, ge=0)
+    # resolver (playback/resolver.py): fewer transcript units in the window than this is no text
+    min_units: int = Field(3, ge=1)
+    # a skip is never shorter than this (speech start plus answer time)
+    min_skip_s: float = Field(15.0, ge=0)
+    # the skip lands this long before the chosen boundary, so the viewer still sees the end
+    pre_roll_s: float = Field(2.0, ge=0)
+    # model confidence at or above which the chosen candidate is taken
+    jump_conf: float = Field(0.7, ge=0, le=1)
+    # model confidence at or above which the earliest plausible candidate is taken (and "more" is offered)
+    ask_conf: float = Field(0.4, ge=0, le=1)
+    # a skip longer than these (seconds, fraction of the video) asks for confirmation first
+    ask_over_s: float = Field(300.0, ge=0)
+    ask_over_frac: float = Field(0.15, ge=0, le=1)
+    # no text or low confidence: jump this far ahead (or to the next chapter)
+    no_text_jump_s: float = Field(30.0, ge=0)
+    # a target is never closer than this to the end of the video
+    end_margin_s: float = Field(5.0, ge=0)
+    alternatives_max: int = Field(3, ge=0)
+    # the viewer's words and the description are quoted to the model cut to this length
+    text_max_chars: int = Field(300, ge=1)
+    # the unit the explanation and the confirmation question use for long skips
+    seconds_per_minute: float = Field(60.0, gt=0)
+    # the model call deadline; an answer is due within 8 s of the request
+    model_deadline_s: float = Field(6.0, gt=0)
+    intro_words: list[str] = Field(
+        default_factory=lambda: ["intro", "opening", "welcome", "giriş", "açılış", "inleiding"]
+    )
+    recap_words: list[str] = Field(
+        default_factory=lambda: [
+            "recap",
+            "previously",
+            "last time",
+            "özet",
+            "eerder",
+            "samenvatting",
+        ]
+    )
+    credits_words: list[str] = Field(
+        default_factory=lambda: ["credits", "outro", "jeneriğ", "aftiteling", "end card"]
+    )
+    # routes (playback/routes.py): a whole resolve answers within this, else "gave up"
+    resolve_timeout_s: float = Field(8.0, gt=0)
+    # a resolve body (JSON) above this many bytes is refused with 413
+    resolve_body_max_bytes: int = Field(4096, ge=256)
+    # the same video asks for its transcript job at most once in this window
+    no_text_job_cooldown_s: float = Field(600.0, ge=0)
+    # the boundaries route: at most this many candidates in one answer, one span at most this long
+    boundaries_max: int = Field(200, ge=1)
+    boundaries_span_max_s: float = Field(3600.0, gt=0)
+    sponsor_words: list[str] = Field(
+        default_factory=lambda: ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
+    )
+
+
 class Config(BaseModel):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -1535,6 +1935,8 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    researchmode: ResearchModeConfig = Field(default_factory=ResearchModeConfig)
+    intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
@@ -1546,6 +1948,7 @@ class Config(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
+    playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)
     users: list[UserConfig] = Field(default_factory=list)
     config_path: str = ""

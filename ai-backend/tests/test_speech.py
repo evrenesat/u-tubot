@@ -24,7 +24,7 @@ async def test_a_recording_becomes_text_through_the_alias(env):
     )
 
     assert r.status_code == 200, r.text
-    assert r.json() == {"text": env.llm.audio_text}
+    assert r.json() == {"text": env.llm.audio_text, "language": "en"}
     assert env.llm.audio_calls[-1]["model"] == "stt"
 
 
@@ -37,7 +37,11 @@ async def test_the_configured_language_rides_along(env):
     )
 
     assert r.status_code == 200, r.text
-    assert env.llm.audio_calls[-1] == {"model": "stt", "language": "en"}
+    assert env.llm.audio_calls[-1] == {
+        "model": "stt",
+        "response_format": "verbose_json",
+        "language": "en",
+    }
 
 
 async def test_the_file_field_name_is_also_accepted(env):
@@ -60,7 +64,11 @@ async def test_the_client_language_hint_overrides_the_server_language(env):
     )
 
     assert r.status_code == 200, r.text
-    assert env.llm.audio_calls[-1] == {"model": "stt", "language": "en"}
+    assert env.llm.audio_calls[-1] == {
+        "model": "stt",
+        "response_format": "verbose_json",
+        "language": "en",
+    }
 
 
 async def test_without_a_hint_the_server_language_still_rides(env):
@@ -70,7 +78,11 @@ async def test_without_a_hint_the_server_language_still_rides(env):
     r = await env.client.post("/v1/speech", files={"audio": ("clip.webm", b"bytes", "audio/webm")})
 
     assert r.status_code == 200, r.text
-    assert env.llm.audio_calls[-1] == {"model": "stt", "language": "de"}
+    assert env.llm.audio_calls[-1] == {
+        "model": "stt",
+        "response_format": "verbose_json",
+        "language": "de",
+    }
 
 
 async def test_without_an_alias_it_says_not_configured_and_calls_nothing(env):

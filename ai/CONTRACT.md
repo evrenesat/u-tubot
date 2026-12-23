@@ -524,12 +524,14 @@ contract is built for both. Exceptions, each with its reason:
 - The cut model choice (`models`, `model` on `POST /v1/videos/{id}/cuts` and `PUT /v1/cut-requests/{id}`): TV and phone sheet now. The extension
   has the background plumbing (`cuts.request` takes `model`, the list is parsed) but no cut request UI yet, so its Model select is a
   follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 18.
-- Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches YouTube through the screen state the TV
-  already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
+- Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches what the TV plays (a video, a film or episode, another
+  titled player) through the screen state the TV already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
   in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
   extension's tab is a later step.
 - Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
 - The browse cache: TV only. YouTube's site owns its own loading.
+  A refreshed row takes the id of its cached row by title and position, then by title and first video, and by title alone only
+  when the title is not empty; a cached row is taken by one new row only, so rows sharing a title keep their own cards.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
 - Caption upload (`POST /v1/videos/{id}/captions/client`): TV only for now. The TV player is handed YouTube's caption tracks with
@@ -554,7 +556,9 @@ contract is built for both. Exceptions, each with its reason:
   (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, fetched on the same
   `GET /v1/me/screen/frame` route. The extension has no second-screen
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
+  The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
+- Phone updates: see "Phone updates" below (the phone is not the TV; `GET /app/phone.json` is its feed).
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
   (app versions, backend deploys) are in the extension options page too; until the options page exists, that is row `whats-new` of the
@@ -674,7 +678,11 @@ unavailable still reports its rule but runs `quick`.
   or applies a cut by itself.
   `selection` is what the video opens with: the viewer's choice for this video (a preset, a typed
   request, or `off`), else the preset they used last when it has a ready cut here; `null` when
-  neither does, so a client offers the ready cuts instead of picking one. Fields:
+  neither does, so a client offers the ready cuts instead of picking one. A cut a request built by
+  the server itself is never a selection (UTB-1251): the video opens uncut and the cut is offered,
+  so it plays only when the viewer picks it; a choice the viewer made is theirs whatever built the
+  cut, and a viewer asking for an automatic cut takes it over, so both still open with it.
+  Fields:
   `{"source":"chosen"|"last"|"off","off":bool,"preset_id"?,"request_id"?,"state","cut"?}`;
   `cut` rides once the selection is ready.
 - `GET /v1/videos/{id}/cuts` also carries a strong ETag (`etag`, echoed in the body and the `ETag` header; a hash of the whole answer, so it changes when a preset's state, a ready cut, the selection or the modes change) and `Cache-Control: max-age` (the backend's `[cuts] cache_max_age_s`, 900 s). A client that serves the menu from a local cache re-validates it with `If-None-Match` and gets `304` (carrying the same `ETag`) when nothing changed, so the menu opens instantly from that cache while the backend is slow or down and refreshes in the background; the cut document on the wire is unchanged, so this is backward with earlier backends (offline-first, issue 146).
@@ -926,6 +934,10 @@ inbox. A viewer asking for the same cut while it waits takes it over (the reques
 any cut (building, ready, failed). Limits in `[cuts.auto]` (`enabled`, `max_age_h`, `max_duration_s`, `max_per_request`,
 `max_pending_per_user`, `trailer_story_frac`).
 
+- **Generated, not applied** (UTB-1251): a cut the server asked for itself is never what the video opens with. `GET /v1/videos/{id}/cuts`
+  returns no `selection` for it (also when the preset used last is that preset), the video starts uncut and the cut is offered — the picker
+  row and the ready-cut offer — so it plays only when the viewer picks it. The TV's "Apply ready cuts automatically" (`ai.auto_cuts`,
+  default off) stays the one switch that applies a ready cut on its own.
 - **Trailer** (`cut-trailer`, label "Trailer"): a built-in preset for films only (a YouTube video is not offered it, a request for it is
   `409`). About 3 minutes (`[cuts] preset_target_s`): a hook, the tone, the key characters, no ending, stop on a cliff. The model picks only
   from the first `trailer_story_frac` (0.7) of the film, so the ending cannot be shown whatever it picks. Like the other built-in presets it is
@@ -960,6 +972,7 @@ the route answers `503 {"error":"Speech is not configured on this server; type t
 and `GET /v1/me` features carries `"speech": false`.
 
 - `GET /v1/speech/backends`: `{"listed", "default", "current", "backends":[{"id","class","balanced","targets":[{"engine","role"}]}]}`, the speech aliases the user may choose (`voice.speech_alias`); `POST /v1/speech` uses the user's choice, else `[speech] alias`.
+- `POST /v1/speech` answers `{"text","language"}` (`language` is the recogniser's code, from the `verbose_json` response, or null). The web page's voice does not yet pass it on as `question_language`; the native phone voice path does not either (its `speech` returns only the text).
 - `POST /v1/speech`: `multipart/form-data` with one recording in the field `audio` (the field
   name `file` is accepted too) and an optional `language` hint (the caller's language; it overrides
   `[speech] language` for that request). Authenticated like every `/v1` route. It has its own body cap,
@@ -1183,6 +1196,81 @@ reads `features.voice`.
 - Clients: the TV app is the screen and, later, a controller; this checkpoint adds no TV code (it ignores the new keys). The
   extension's row is `voice-control` in the plan's parity matrix.
 
+**What is stored, where it is processed and how voice is turned off** (checkpoint 11, plan section 2.13). Stored: the command
+records only — the heard text, the tool, its arguments, the outcome, the timing marks and the timestamps, per device. No audio
+is stored anywhere: `POST /v1/speech` answers and forgets, the live server holds an utterance in memory until the engine
+answered, writes no file and logs no audio (its statistics carry marks, not sound). Retention is the user's (`retention_days`,
+default `[voice] retention_days` = 30, 0 keeps nothing): a job started with the app (`[voice] prune_interval_s`, a day by
+default) walks every user's history and drops the expired rows; lowering the retention or choosing 0 deletes at once, and a
+record filed by a user who keeps nothing is gone before the request answers. Processed: the gateway's own engines — the TV's
+"Describe by voice…" and the phone app post their recording to `POST /v1/speech` (`[speech] alias`); the cloud alias never
+receives audio. The platform recogniser (Google's) is a per-device choice of voice control, off by default and labelled as
+Google's; it belongs to the checkpoint that delivers the TV microphone (checkpoint 9, #185), and the "Record for evaluation"
+switch of the plan belongs to the checkpoint that delivers the recording flow (checkpoint 4, #182) — until then neither
+exists and nothing records audio for evaluation. The listening indicator: the phone app shows it in the app and in its
+microphone foreground notification; the TV's mic symbol belongs to checkpoint 3 (#183). Voice is turned off three ways, each
+reaching the live server within its 60 s identity-cache window: per device (the Devices page switch, or
+`PUT /v1/me/devices/{id}/voice`), for every device at once (`PUT /v1/me/voice {"all_off":true}`, after which switching one
+on asks for consent again), and for the whole server (`[voice] enabled = false`: every voice route answers 404 and
+`/setup.json` has no `realtime_url`). The live server closes a switched-off device's sockets, ends its open utterance at
+once (the user's other devices are told `heard failed`, so no indicator stays on) and refuses its next `hello`.
+
+## Playback control (addendum, 2026-12-03, UTB-765)
+
+Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
+(default `false`): with it off both routes answer `404 {"error":"voice is not enabled on this server"}` after authentication, and
+no other route changes. Auth is the same as the other `/v1/me` routes (the device's own token or a web session; the user's config token too).
+
+**No URL.** The API never accepts an address. The video is the one the device had focused or playing at the moment the owner started
+to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the caller names. A URL in any field is `400`.
+
+- `POST /v1/me/playback/resolve` body (JSON, at most `[playback] resolve_body_max_bytes`, else `413`):
+  `{"text": string (required, at most `[playback] text_max_chars`), "video_id"?: 11-char id, "device"?: a paired device id of the caller
+  (`404` otherwise), "position_s"?: seconds (overrides the TV's position), "kind"?: "scene"|"intro"|"recap"|"credits"|"sponsor"|"until"|"to"
+  (default scene), "hint"?: string, "mode"?: "dry_run"|"execute" (default dry_run), "idempotency_key"?: string (at most 64 chars, echoed),
+  "onset_ago_ms"?: number, "onset_source"?: string}`. Any other field is `400`.
+  - `dry_run` answers `200`: the Resolution object (below) plus `"mode","heard","video_id"` (null when no video),`"position_s"`,
+    `"latency_ms"`. `Cache-Control: no-store`.
+  - `execute` answers `409 {"error":"no push channel to the TV exists yet, so only the dry run works. Nothing was skipped.","code":"no_push_channel"}`.
+    No channel to the TV exists yet; execute and undo arrive with checkpoint 14.
+  - A resolve already running for the same user answers `409 {"error":"...","code":"busy"}`. One at a time per user.
+  - The resolve is limited per user by `[voice] commands_per_min` (`429` with `Retry-After`) and answers within `[playback] resolve_timeout_s`
+    (8 s): after that the Resolution is `gave_up: true`, `reason_code: "timeout"`, `explanation` "I ran out of time, so nothing was skipped.".
+  - No video at speech start: `reason_code: "no_video"`, no action, the explanation says no video is playing.
+  - No transcript for the video: `reason_code: "no_text"`, `needs_transcript: true`, and the transcript job is queued through the
+    existing job queue with trigger `{"kind":"playback"}`, at most once per video per `[playback] no_text_job_cooldown_s` (600 s).
+- `GET /v1/me/playback/boundaries?video_id=<id>&from_s=<s>&to_s=<s>` (`to_s` after `from_s`, span at most
+  `[playback] boundaries_span_max_s`, else `400`) -> `{"video_id","from_s","to_s","reason_code":"ok"|"no_text","cached":bool,"truncated":bool,
+  "candidates":[{"time_s","kind":"sentence_gap"|"chapter","strength","detail"}]}`. At most `[playback] boundaries_max` candidates, sorted by time.
+  The full list of a video is cached in `playback_boundaries` keyed by a hash of the transcript (text, segments, words, source, caption kind),
+  the chapters and the `[playback]` settings; a changed transcript or chapter list recomputes it.
+
+**Resolution object** (the resolver's, `playback/resolver.py`, `to_dict`):
+`actions`: `[{"tool":"seek","args":{"to_s"}}]` or `[{"tool":"next_part","args":{}}]` (a cut's part end), or `[]`;
+`explanation`: one line for the owner; `confidence`: 0..1 (rounded to 3 places; chapter and no-text answers have fixed values);
+`alternatives`: `[{"to_s","why"}]` (at most `[playback] alternatives_max`); `evidence`: `[{"kind","at_s","detail"}]`;
+`gave_up`: bool; `reason_code`; `needs_transcript`: bool; `needs_confirmation`: bool with `question` (a skip over
+`ask_over_s` or `ask_over_frac` of the video); `show_more_hint`: bool (the "Right = more, Back = undo" case).
+
+**Reason codes:** `ok` (a jump at or above `jump_conf`, or a chapter kind), `no_text`, `no_match` (the description does not match what is
+said; nothing jumps), `low_confidence` (below `ask_conf`: jump to the next chapter or `no_text_jump_s` ahead, and say so),
+`unparsed` and `model_unavailable` (nothing skipped), `not_supported_yet` (`until`, `to`), `no_video`, `timeout`, `busy`.
+
+**Confidence rules** (the resolver's, in order): at or above `jump_conf` (0.7) the chosen candidate is taken; from `ask_conf` (0.4) up to
+`jump_conf` the earliest plausible candidate is taken and "Right = more" is offered; below `ask_conf` nothing is guessed. The model answers
+a candidate index, never a time.
+
+**Confirmation:** a skip longer than `ask_over_s` (300) or over `ask_over_frac` (15%) of the video sets `needs_confirmation`; the client
+asks before it applies the action.
+
+**Voice history:** every call files one `voice_commands` row (see "Voice control") with `tool: "skip"`, the heard text, `args`
+(`kind`, `mode`, `reason`, `video_id`), the outcome (`ok` | `none` | `clarify` | `failed` | `refused`) and `marks.resolve_ms`. No audio is
+involved. Under the user's retention; `retention_days` 0 keeps nothing.
+
+**Clients:** the phone page (dry run only, behind the Settings switch "Show playback tools") and the TV app (its own resolve through the
+live server, later). The browser extension can call these two routes later (its parity row is checkpoint 14 of the plan); until then
+they are not part of the extension.
+
 ## Live server (addendum, 2026-11-27)
 
 The real-time half of `ai/VOICE_CONTROL_PLAN.md` (checkpoint 2): the Go service in `realtime/` (`utubot-rt`). Not the Python backend: its
@@ -1256,9 +1344,10 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 - `ping`/`pong`: either side sends `{"t":"ping","ts"}` and the other answers `{"t":"pong","ts"(echoed),"server_ms"}`; a device answers the server's
   ping (every 20 s) with `{"t":"pong","ts":<its clock ms>}`, from which the server keeps the clock offset. A socket silent for 45 s is dropped
   (`idle_timeout`).
-- A device whose token is revoked, or whose voice switch is turned off, is closed within the cache window (`revoked`, `voice_off`). The server
-  shutting down closes with `shutdown`; clients reconnect with backoff (1 s to 30 s, jitter). A backend that cannot be reached does not
-  close sockets: the last good answer stays in use.
+- A device whose token is revoked, or whose voice switch is turned off, is closed within the cache window (`revoked`, `voice_off`);
+  the close removes the device at once: its open utterance ends (the user's other devices are told `heard failed`) and no audio
+  frame of it is accepted afterwards. The server shutting down closes with `shutdown`; clients reconnect with backoff (1 s to 30 s,
+  jitter). A backend that cannot be reached does not close sockets: the last good answer stays in use.
 - After a command ends the server files one record with `POST /v1/voice/commands` using the speaker's own token (outcome mapped to the
   route's vocabulary, `marks` of `server_ms`, `push_ack_ms`, `act_ms`, `total_ms`, `queue_ms`). Best effort: filing goes through a bounded queue and a record is dropped when it is full, a failure is logged only. The `queue`/`server` hops stop when the frame is queued for the socket's writer, not when it is written.
 - Clients: the TV app is the screen (checkpoint 3), the phone page, the phone app and later the extension are controllers. Server only in this
@@ -1268,9 +1357,14 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
 
 `POST /v1/device/screen` (bearer token, the device's own token). The TV tells the backend what it shows. Body (JSON, at most 64 KiB):
 `{"screen":"browse|search|channel|player|film|settings|other","query"?,"at":<seconds since epoch>,"focused"?:{"video_id","title"?,"thumbnail"?},
-"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?},"position_s","duration_s","paused"}`.
+"visible":[{"video_id","title"?}] (at most 30),"video_id"?,"title"?,"film"?:{"id","name"?,"stream_url"?,"source_kind"?,"source_key"?,"release_key"?,"release_duration_ms"?,"file_name"?,"stream_size"?,"stream_fps"?,"sub_lang"?},"position_s","duration_s","paused"}`.
 `position_s`, `duration_s` and `paused` are present only with a player or film. Empty text is left out. Answer `204`; the state is kept
 per device, the latest one wins. A failed post is silent: the next change sends the state again.
+The film's release facts (`source_kind`, `source_key`, `release_key`, `release_duration_ms`, `file_name`, `stream_size`, `stream_fps`, `sub_lang`) are optional: the TV sends the same facts as the cut routes, an unknown one is left out, and the server ignores them when absent. The stream address stays only in `stream_url`, never a key.
+
+Film subtitle lines (UTB-1013): a film's `film` object may carry `"subtitles_near":[{"t_s","text"}]`, at most 30 entries in time order. These are the cues of the subtitle track selected on the TV (embedded or from the internet, whatever the player holds) whose start lies in `[position_s - 20, position_s + 5]`. `text` has its markup and `{...}` tags removed, white space collapsed and is cut to 200 characters. The field is omitted when no subtitle track is selected, nothing is loaded yet, or no cue falls in the window. The TV reads the lines from memory on the scheduler thread, never from disk. Not sent for a YouTube video.
+
+Film subtitles near the position (`film.subtitles_near`, UTB-1012): an optional list, at most 40 items, of `{"t_s":<seconds>,"text":<line>}` (text at most 300 characters) that the TV reported for the lines around the paused position. The server keeps the well-formed items and drops the others without refusing the post; an absent or empty list is left out. A research question on a film puts them in the context and in the vision prompt as `Subtitles near the position:` (only the lines inside the vision window: from `[research] vision_transcript_before_s` (20) before the position to `vision_transcript_after_s` (5) after it; a watch-along question keeps only those before it). In the vision prompt the times are relative to the pause (`[-2.4 s] ...`).
 
 Sent on every change (screen, focus, play, pause, seek) after a debounce of about 1 s, with a heartbeat every 30 s while the player runs.
 With the device setting `screen.share` off the TV sends one `{"screen":"other"}` and stops. The setting is device scope, default on.
@@ -1479,7 +1573,12 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
 - `GET /v1/updates` -> `{"channel":{"published":true,"version_name","version_code","changelog","files":{"arm64-v8a":{"file","size"}},
   "published_at"},"github":{"configured":true,"repo","checked_at","latest":{"tag","version","published_at","url"}|"error":"..."},
   "behind":true,"last_sync":{"checked_at","status","version_name","error"}|null,"update_url"}`. `last_sync` is the last real
-  `utubot app sync-github` run. `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  `utubot app sync-release` run (`sync-github` is its alias). `POST /v1/updates/refresh` asks GitHub again (cached otherwise for 10 minutes).
+  The sync reads the forge chosen by `[app] forge` / `UTUBOT_FORGE` (`github` default, or `forgejo` with `forgejo_url`); this status
+  route still reads GitHub only, and no wire field changes with the forge. GitHub calls carry only `[app] github_token_env`
+  (never `UTUBOT_FORGE_TOKEN`); a Forgejo token goes only to the Forgejo scheme, host and port. GitHub check runs are read 100 per page across every page, so a failed run past the first 30 is seen. Forge code: `src/utubot/forge.py`.
+  CLI: `utubot app ci-state --sha <sha> [--repo OWNER/NAME] [--forge github|forgejo]` prints `success|pending|failure` and exits
+  `0|2|1` (unreachable forge `75`, configuration error `1`) for the deploy script.
 
 - `GET /v1/changelog?kind=app|backend&limit=50` (any signed-in user; `kind` defaults to `backend`) -> `{"kind","current":"<backend version>"|null,
   "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null}]}]}`,
@@ -1520,13 +1619,48 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   The page's wake label reads `wakePhrase()` when present and keeps its generic text otherwise.
 - Clients: phone only. The TV has no wake word and the extension has no microphone loop; not an AI feature of either.
 
+### Phone wake word diagnostics and input (addendum, 2026-12-02, UTB-675)
+
+- Phone only, on device: no wire change. Thresholds per level are `low 0.6`, `medium 0.4`, `high 0.25` in the model's meta file;
+  the sliders change the live detector (sensitivity and gain) while dragged and are saved on release, without a restart. The Settings
+  screen shows `Wake word diagnostics: rms, peak, best score` at 2 Hz while open and resumed; the best score is held for 3 s after it is
+  reached so a short flash stays readable. With the wake word off or no detector loaded it shows `Wake word off` and the screen does not
+  tick. The log (tag `UtubotVoice`) gets one `wake levels (5 s)` line every 5 s (only with a detector), naming the honoured source and the
+  gain. Levels are raw PCM16, before the input gain; the score is the wake word's best score in the window.
+- Input: the models take the PCM16 values as float32 on the int16 scale (not divided by 32768). A user gain (0.5x to 4x, default
+  1x, clamped to the PCM16 range) is applied to those values before the detector. A hidden microphone source (`VoiceRecognition`
+  default, `Mic`, `Unprocessed`) is read by the capture on the next start and logged; its picker shows in debug builds only. A source the
+  device refuses falls back to `VoiceRecognition`, logs it, and the stored value is reset to the source that opened (the reset is a
+  single write of the source only, so a failed write is logged and does not stop the listening).
+- Settings: "Back" (not "Back without saving"): the sliders are saved as they are moved, the other fields on "Save". The Settings
+  line's first reading starts from the last tick (the window is not the whole session). The log line reads the live gain of the detector.
+- Clients: phone only (the TV has no wake word, the extension has no microphone loop); not an AI feature of either.
+
+### Prompt timeout and spoken-answer level (addendum, 2026-12-03, UTB-760)
+
+- Phone app only (the TV has no microphone; the extension has no phone app): not an AI feature of either.
+- Prompt timeout: `VoiceSettings.promptTimeoutS`, 0 to 300 s, default 0 = off (the recording ends only by a tap, the wake phrase
+  again, a cancel or the cap). Stored as `prompt_timeout_s`; a stored 15 (the old default) is read as not set until the setting is
+  saved once (`prompt_timeout_set`), so existing installs get off. A value above 0 ends a tap-started recording as if tapped
+  (`EndReason.TIMEOUT`) and a wake-started one as a draft the page sends or cancels. The cap `max_record_s` (240 s, the upload
+  limit) wins when smaller. The green timer shows `mm:ss / mm:ss` (elapsed / limit) while a timeout is on. Settings: a slider with
+  "Off" at 0 and "<n> s" otherwise, help "Stop and send after this many seconds of recording. Off means you stop it yourself."
+- Spoken answers: `spoken_detail` (`off`, `short`, `medium`, `full`; default `medium`), replacing the `read_aloud` switch. Migrated
+  from `read_aloud` (true = medium, false = off) when `spoken_detail` is not stored. Settings shows the selector with one-line
+  explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer.
+- Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
+  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
+  `off`, and the phone's own text-to-speech fallback is silent too. The server parameter is read by UTB-761; older servers ignore it.
+- Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
+  and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge).
+
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
 
 What the owner's TV shows, a picture of it and questions about it. Settings in `[screens]` (`docs/server.md`). Built in
 `src/utubot/screens.py`.
 
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
-  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}`,
+  `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}` (optional release facts as in "Screen state" above),
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
   `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
@@ -1539,13 +1673,36 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - `GET /v1/me/screen/frame?device=` -> a JPEG of what is on screen, `Cache-Control: max-age=5`:
   - `player` with a `video_id`: the stream address through yt-dlp (`YoutubeGate.run`, class `media`, paced like every YouTube request),
     one frame at `position_s` rounded down to 5 s, scaled to `[screens] frame_width` (1280) px by ffmpeg.
-  - `film` with a `stream_url`: the first `[screens] frame_film_max_bytes` (256 MiB) of that address are downloaded to a scratch file
-    with the film download's guarded client (host rule `[cuts.watched] film_stream_hosts`, the public-address rule otherwise; the
-    address is pinned and every redirect hop is checked) and ffmpeg reads only that local file. A playlist (HLS or DASH, by path,
-    content type or first bytes) is refused (404). Only the first `frame_film_max_bytes` of the stream are read, so a position beyond
-    that (or an MP4 with its index at the end) returns 404. The head is kept on disk per address (`frame_film_cache_files` 4,
-    `frame_film_cache_bytes` 1 GiB, least recently used evicted) and one frame is given up after `frame_total_timeout_s` (180 s).
-    ffmpeg opens it with `-protocol_whitelist file -format_whitelist mov,matroska,mpegts,avi`; a YouTube stream gets no `file` protocol.
+  - `film` with a `stream_url`: one frame at `position_s` rounded down to 5 s (a research question on a film takes it at the exact
+    position instead: see "Film frames at the exact onset" below), taken by ffmpeg that SEEKS the film over HTTP range
+    requests and never downloads it. The server starts a loopback proxy (`FilmSeekProxy`, `127.0.0.1`, a random path per grab);
+    ffmpeg reads `-ss <position>` from it. Each range ffmpeg asks for is one request of the film download's guarded client (the
+    address pinned, every redirect hop checked, the host rule `[cuts.watched] film_stream_hosts`, the public-address rule otherwise).
+    The proxy forwards only the range ffmpeg asked for (`206`); an origin that ignores the range (`200`) is refused, so a seek never
+    silently reads from byte 0. A playlist (HLS or DASH, by path, content type) is refused (404). ffmpeg gets
+    `-protocol_whitelist http,tcp -format_whitelist mov,matroska,mpegts,avi`, so it can open nothing but the proxy. The JPEG is capped at
+    `[screens] frame_max_bytes` (8 MiB). The frame is cached per film (its `film.id`, or the address when the id is missing, so a
+    re-signed address of the same film shares it) and 5 s bucket. One frame is given up after `frame_total_timeout_s` (180 s).
+    Subtitle sync (checkpoint 3, `subsync_audio.py`): `FilmSeekProxy(max_bytes=...)` caps the film bytes one proxy may pass on; the
+    default is none (frames unchanged). When the cap is spent the proxy stops the read and records `reason` `budget`; a client
+    disconnect (ffmpeg dropping a seek) is never an origin failure and never sets a reason. `plan_windows` gives the sample windows of
+    a film (4 at 10/35/60/85 % under an hour, 6 at 8/24/40/56/72/88 % from an hour; 90 s shrunk by the 2 GiB budget to 40..90 s);
+    `extract_window` cuts one into a 16 kHz mono WAV (centre channel for 6+ channels, else downmix; `aresample=first_pts=0` on both
+    chains so a late-starting audio stream starts at the window's zero). The WAV's frames are counted: fewer than 90 % of the planned
+    length raises `AudioWindowTruncated` (`reason` `budget` when the byte cap was spent, else `short`; `seconds` is what arrived);
+    an empty window is truncated with 0 seconds. Other failures raise `AudioWindowError`.
+    `extract_window` deletes the target before ffmpeg runs, so a WAV left by an earlier cut is never returned as success. The
+    spent cap is recorded before the chunk that uses it is written, so a client that drops on that chunk still gets `budget`.
+    Every request the proxy makes to the film host carries browser headers (`User-Agent` as the research fetches, `Accept: */*`,
+    `Accept-Language`) and the `Range` ffmpeg asked for; the TV's own headers and no cookie are never forwarded (`browser_headers.py`).
+    When the origin's answer is not the expected one, the grab records one reason code on the frame error (`FrameUnavailable.reason`),
+    logged once per grab with the host name only (never a path or an address):
+    `origin_403` (the host answered 403), `origin_not_range` (200 to a range request), `origin_timeout` (the host did not answer
+    in time), `origin_refused_host` (the address was refused by the host rule or the public-address rule, or the connection failed),
+    `not_media` (a playlist or a non-media content type).
+    A seek that fails, a missing ffmpeg, a refused origin or a frame over the cap: 404 `the frame could not be grabbed`; the research
+    vision step then says `The picture of the film could not be taken (the film host refused the request)` when a reason code is known
+    and `The picture of the film could not be taken` otherwise, for a film (see below) and `No picture of the screen is available` otherwise.
   - any other screen with a `focused.video_id`: that card's YouTube thumbnail.
   - anything else, or a frame that cannot be grabbed: 404 with a fixed reason. Offline: 404.
   Frames are cached by source and position bucket, least recently used first, in at most `frame_cache_mb` (64) MB; a hit runs no
@@ -1637,12 +1794,20 @@ All routes take a user token or browser session (a state-changing call from a se
   `{"type":"text","markdown"}` (Markdown subset; `[n]` cites item n of the links block), `{"type":"heading","text"}`,
   `{"type":"image","url","caption","source_url"}`, `{"type":"card","title","subtitle","image","url","facts":[[label,value]]}`,
   `{"type":"links","items":[{"title","url","site","snippet"}]}` (the sources, numbered; at most one block), `{"type":"video","youtube_id","start_s","title"}`,
-  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`.
+  `{"type":"timeline","items":[{"t","label"}]}`, `{"type":"quote","text","source_url"}`, `{"type":"table","columns","rows"}`,
+  `{"type":"spoiler","warning","markdown"}` (see "Spoilers" below).
   Clients render text as text (never as markup) and open `video` as a YouTube link.
-- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name); vision (the frame from
+- Film frames at the exact onset (UTB-736): a research question on a `film` screen takes its frame at the exact playback position of
+  the onset (`_onset`, the moment the user started speaking), not rounded to `frame_position_step_s`. The cache key of such a frame is
+  the film and the 0.5 s bucket of the position (`@exact<bucket>`), so it never shares an entry with the rounded watch-along frame.
+  When that frame cannot be taken (no ffmpeg, an origin that ignores ranges, a timeout), `research_tasks.frame` stays empty, the vision
+  step says so, and the writer is told the picture is missing: its spoken answer must contain the sentence "I could not get the picture
+  from the film." and must not name or guess the person shown (a reply without it gets one repair call). Frames are kept for
+  `[research] frame_keep_days` (7): a daily job sets `research_tasks.frame` to NULL for tasks created before that; the answer stays.
+- Pipeline: context (screen state, transcript lines within `transcript_window_s` of the position, film name, episode name and neighbours when the kept list knows them); resolve (the spoken question read against the screen, UTB-1239 addendum); vision (the frame from
   `ScreenFrames`, accurate mode or a question like "who is this"); plan (1 query quick, up to `accurate_queries` 4); search (SearXNG
   `format=json`, categories `general` and `images`); read (accurate: the top `read_pages` 3, main text by stdlib HTML parsing, `page_max_chars`);
-  write (one model call returning `{"spoken","blocks"}`). The answer is validated: known block types and keys only, every links `url` must be a
+  write (one model call returning `{"spoken","blocks"}`, and one more round when the answer gives up, UTB-1239 addendum). The answer is validated: known block types and keys only, every links `url` must be a
   source that was found, every image `url` a listed image, every `[n]` must exist, a links block is required when sources were found. One repair
   call names the problems; a second failure gives a single text block (tags stripped) plus the sources. Each stage appends a step.
 - Durable: the task row is written before any work, `working` tasks are queued again at start, finished ones are deleted after `keep_days`
@@ -1653,6 +1818,76 @@ All routes take a user token or browser session (a state-changing call from a se
 - Page bridge for the native shell (all optional): `window.UtubotNative` `speak(text)`, `stopSpeaking()`, `startVoice()`, `voiceState()`; the shell
   calls `window.utubotPhone.ask(text, mode)` and `window.utubotPhone.setVoiceState(idle|listening|recording|transcribing|asking|speaking|error)`.
   The page speaks `answer.spoken` when an answer it asked for is done, and reloads once (at most once a minute) when a call answers 401.
+
+### Phone research: resolve the on-screen subject (addendum, 2026-12-19, UTB-1239)
+
+- A dictated question is often garbled and names nothing ("...the message eventually will be enough from the future..."), yet it is about the paused film. Whenever a screen state exists, one model call (`RESOLVE_SYSTEM`, `[research] resolve_model`/`resolve_max_tokens`, empty = `[llm.summary]`) reads the question against the screen lines, the subtitles, the episode fields and the earlier conversation and returns `{"about_screen","confidence","question","subject","related","asks_future"}`. The repaired `question` is used for the planner and the writer (the raw words stay in `research_tasks.raw_question`); `subject` goes to the planner, which must name it (title, season, episode, episode name) in every query, one for the plot or ending and one for related episodes; `asks_future` adds one line to the writer context. The `refers_to_screen`/`is_visual` regex stays only as a fast path to `about_screen=true`; unusable JSON takes the question to the screen when a film or video is on it; a model failure keeps the regex gate. A `context` step ("Resolved the question: ...") appears only when the resolver changed something.
+- A follow-up carries the thread (UTB-1240): the resolver runs whenever a screen state exists **or** the question follows an earlier one (`parent_id`, or the automatic follow-up link), and `RESOLVE_SYSTEM` merges the thread — a follow-up that only adds context or corrects the subject ("I mean this episode", "it continues the 2010 episode") is the earlier unanswered question restated with that context, a follow-up after a give-up answer re-asks that earlier question, and the repaired question is one self-contained question naming the title and the episode, never the follow-up alone. `about_screen` is inherited from the thread: true when a screen exists and a turn of the chain described the scene or gave up (`thread_about_screen`, the chain bounded by `followup_depth`). `PLAN_SYSTEM` builds the queries from the resolved question. No wire change.
+- The writer never asks the viewer to name the film or episode when the context names one (`WRITE_SYSTEM`); with thin evidence it gives the most likely answer and says what is uncertain. The accurate no-source prompt no longer says "answer from the context only and say so" (quick keeps it).
+- Accurate rounds: an answer that gives up (`is_giveup`: the sources do not tell, or the viewer is asked to name the film or episode) triggers one more round of wider queries (series + episode name, wiki, episode guide, related episodes), a read and a write, up to `[research] accurate_rounds` (2, live) in all. A give-up answer is marked `giveup` in the stored answer and is never served from the cache (like a fallback answer).
+- The cache key (`cache_key`) holds the screen (video or film and position bucket) whenever a screen exists; this supersedes UTB-1115's keying of a non-deictic question on no screen.
+- Settings: `[research] resolve_model`, `resolve_max_tokens`, `accurate_rounds` (all live, in the server settings schema).
+- Tests: `tests/test_research_resolve.py` (the UTB-1238 regression: SG-1 S05E10 "2001" paused at 848 s is searched under its own name; the bad-JSON fallback; the second round; the give-up answer never cached; the episode fields; the two-turn thread of UTB-1240: the earlier question and the screen reach the resolver and the planner and the writer get the resolved question, a follow-up with no deictic word inherits the screen of its thread, a follow-up with no screen still merges it, and the prompt rules).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
+### Phone research: short plain queries and plot pages first (addendum, 2026-12-19, UTB-1241)
+
+- The third checkpoint for owner bug UTB-1238 (the resolver names the episode but retrieval fails): generated queries were long, quoted and stuffed and SearXNG returned junk, the answer hedged, and a follow-up said the answer was "behind a spoiler" with no spoiler block.
+- Query style: `PLAN_SYSTEM` asks for short plain keyword queries (3 to 7 words, no quotes, no question words or abstract phrasing, an `S05E10`-style code only when it stands alone in one query). A canonical plot query (`plot_queries`, built from the screen's own fields — the series and the episode name from the resolver's subject or the screen title, never from the planner — `<series> <episode name> episode plot`, a film `<title> <year> film plot`) and one per related episode always join the planner's queries (`_plan_and_search`), so a bad planner cannot lose them; `wider_queries` (the round-2 and give-up set) carries them too.
+- Source quality: pages are read plot-first. `[research] preferred_source_hosts` (host suffixes: fandom.com, wikipedia.org, imdb.com, gateworld.net, tvtropes.org, reddit.com by default) are read before the rest; `low_quality_source_hosts` (facebook.com, instagram.com, tiktok.com, twitter.com, x.com, pinterest.com, t.me, telegram.me, podcasts.apple.com, spotify.com by default) only while no better result exists. `_read` ranks `found.sources` by these lists (a stable sort, each group keeping its search rank) before it reads the top `read_pages`, so the plot pages are the ones read and the ones the writer sees first. The lists are settings, not code paths.
+- Evidence judge: in accurate mode, after the first read, when no read page's text carries both the series and the episode name (`subject_terms`, `any_mentions_subject`), one more round runs the wider plot queries (`wider_queries`) and reads again before writing; `subject_first` then puts the pages that name the episode first for the writer.
+- Answer consistency: `consistency_problems` flags an answer whose text points at a spoiler block it does not carry (`BELOW_SPOILER_RE`: "behind a spoiler", "the answer is below", "hidden") or a spoken give-up while a read page names the episode. `_write` rewrites once with the problem named (`CONSISTENCY_NOTE`); the second answer is kept as is.
+- Settings: `[research] preferred_source_hosts`, `low_quality_source_hosts` (both live lists, in the server settings schema). No wire change: the task view, the steps and the answer shape are as UTB-1240 left them.
+- Tests: `tests/test_research_queries.py` (the canonical plot query is built from the fields and searched; the plot page is read and cited while the junk social page is not; the evidence round fires when no read page names the episode; `rank_sources`, `subject_first`, `consistency_problems`; an answer that points at a missing spoiler and a hedge that a read page contradicts are each rewritten once).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
+### Phone research: the review follow-ups of the spoiler repair (addendum, 2026-12-19, UTB-1243)
+
+- Two follow-ups of the UTB-1238 final review (PR 723), both server side, no wire change: the answer shape, the task view and the steps are as UTB-1241 left them.
+- Language: `GIVEUP_RE` and `BELOW_SPOILER_RE` were English only, so a Turkish give-up ("Kaynaklar ... bilgi vermiyor", "yeterli bilgi yok", "hangi film olduğunu bilemiyorum") was neither searched again nor kept out of the cache (`_reuse`, `thread_about_screen`), and a Turkish pointer at a spoiler the answer does not carry ("spoiler'ın arkasında") was not a consistency problem. Both regexes carry Turkish forms next to the English ones (as `DEICTIC_RE`, `VAGUE_RE` and `MULTI_CUE_RE` already do); the other answer languages keep the English shapes until a card names them. The Turkish give-up shapes read the common give-ups ("Kaynaklarda bu konuda bilgi yok", "Kaynaklar bunu söylemiyor", "bundan bahsetmiyor", "bilgi bulamadım", "yeterli bilgi bulunmuyor", "hangi bölümü kastettiğinizi", "dizinin adını söyler misiniz"); "bilinmiyor/bilmiyorum/bilemiyorum/söylemiyor" count only with a source or subject word near them (a bare one is a fact of a good answer) and the verbs the viewer is asked to act with reject their infinitive ("filmi söylemek gerekirse" is no give-up). The Turkish pointer shapes cover "spoiler içinde", "spoiler olarak aşağıda" and "spoiler bölümünde". The two lines a spoiler repair puts in are in the answer language: `SPOILER_WARNING_DEFAULTS` and `SPOILER_SPOKEN_DEFAULTS` (one per answer language, informal, the English as the fallback, the shape of `CHATTER_ANSWERS`), and `validate_answer`, `redact_spoiler_leaks`, `fallback_answer` and `_kept_spoilers` take the language.
+- The leak exemption reads the viewer's own words: a run of a spoiler that the viewer already said is not a leak, and the words meant are the `research_tasks.raw_question` of this turn and of the earlier turns it follows, never the resolver's rewrite, which names the subject and the topic and would exempt a real leak. `validate_answer` takes them as `known` and falls back to `question`.
+- The PR 725 review round, server side only: a give-up is searched again only for a question about the screen (never for a paused film the question is not about), each extra round searches queries no earlier round searched and stops when none are left, a YouTube video gets no plot/wiki/episode-guide wider queries, and the episode name drops a spelled-out "Season N, Episode N" and the quotes so the canonical plot query and the subject terms stay short.
+- Tests: `tests/test_research_final_review.py` (a Turkish give-up and a Turkish pointer; the review's Turkish give-ups read and the good Turkish answers not; the repair lines in every answer language and the English fallback; the exemption on the viewer's words of the thread and not on the rewrite; a Turkish give-up searched again and not cached; a leak the rewrite would hide is repaired end to end; the give-up round rules above), `tests/test_research_resolve.py` (the give-up answer is searched again and never cached).
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
+### Phone research: general questions (addendum, 2026-12-08, UTB-1115)
+
+- A research question is a general assistant question when the TV has no usable screen: no report, a report older than `[research] screen_max_age_s` (default 600 s), or screen `away`. The answer then comes from the question and the sources alone; the steps say `No screen is in use; answering from the question alone`. The writer is a research assistant; the screen context is optional and is given only to a question that points at the screen (`refers_to_screen` or a visual question).
+- The cache key (`cache_key`) includes the screen position bucket only for a question that points at the screen. A general question has the same key at any position, so it is answered from the cache at any position. Superseded by UTB-1239: the key holds the screen whenever a screen exists; a question with no screen keys on no screen.
+- Sessions and follow-ups work with no screen: a general question joins the `other` session of its day; a vague follow-up with no screen links to the last general question of that session within `followup_window_min`, without a position check.
+- Settings: `[research] screen_max_age_s` (`research.screen_max_age_s` in the server settings, live).
+- Tests: `tests/test_research_general.py`.
+- Clients: phone only (the TV does not ask questions). Browser extension: n/a; the `phone-research` row of the parity matrix covers it.
+
+### Phone research: spoilers (addendum, 2026-12-06, UTB-1014)
+
+- A film or series answer: the writer is told the viewer's position is the present (`SPOILER_RULE`, next to the screen rule).
+  Anything after the position is a spoiler and stays out unless the question clearly asks about the future. A spoiler goes ONLY in
+  `{"type":"spoiler","warning","markdown"}` (`warning` one short line with no spoiler words, at most `SHORT_MAX_CHARS` 120; `markdown`
+  at most `text_max_chars`). When the subject is ambiguous (for example "that device") the writer names in one line which one it means.
+- Validation: the block is accepted in its own position and kept whole. `spoiler_leaks` rejects the answer when any run of
+  `SPOILER_NGRAM` (5) words of a spoiler block (a spoiler of 3 to 4 words: the whole text and its 3-word runs; 1 to 2 words: the whole text) shows in `spoken`, a text, the document, a card, a quote or the warning; the reply is
+  repaired once, like any schema problem. The spoken answer is never built from a spoiler block (`speakable` reads the text blocks
+  only); the article (`document_from_blocks`) and the fallback text skip it too.
+- Clients: the phone page renders a spoiler as a blurred box "Spoiler: tap to show" with its warning; a tap shows the text, a tap again
+  hides it. An answer with a spoiler opens with a toast "This answer has a hidden spoiler" that leaves after 4 s (no button, not
+  blocking). The toast's motion is the page's reduced-motion rule (durations near zero).
+- Browser extension: n/a. The extension does not render research answers yet (`phone-research` in `ai/BROWSER_EXTENSION_PLAN.md` is
+  the page in a tab; the extension side is its row), so the spoiler box comes with that tab, not in this change.
+- Tests: `tests/test_research_spoiler.py`, `tests/js/spoiler.test.mjs`.
+
+### Phone research: the picture strip and the subtitles (addendum, UTB-1012)
+
+- The picture of a question is a strip of frames, not one: the paused moment (0 s) and the offsets in `[research] vision_offsets_s` (default `[-3.0, -1.5, 0.0, 1.0]`, at most 8) around the position, clamped to 0 and to the duration when known, fetched concurrently by the existing frame cache keys. A `no_future` (watch-along) question asks only the offsets at or before the position.
+- The strip's offsets are exact for a YouTube video too (`@exact<bucket>` keys, the 0.5 s bucket, no rounding to `frame_position_step_s`), so each offset is its own frame; watch-along keeps the rounded step.
+- The moment must arrive (it is the stored `research_tasks.frame`); a failed offset is left out and the others are kept. A failed moment says what it said before (no picture, or the film could not be taken).
+- The vision model gets the strip as several images in time order, each text-labelled `Frame at <offset> s`, with the note that the viewer paused at 0 s and may mean anything in the strip. With `vision_multi_image = false` (a model that takes one image) the strip is one labelled contact sheet, side by side, no wider than `[screens] frame_width` (`vision_strip.py`, Pillow).
+- The research tool `frames(start_s, end_s, count)` (`ai-backend/src/utubot/research_tools.py`): `count` pictures at exact positions spread evenly over the range (first and last included), clamped to 0, to the duration and, for a `no_future` question, to the pause. At most `[research] frames_max_count` (default 6) are taken; a request for more is capped and says so. Grab failures are reported per position (`failed_s`); with no picture the model is not called. One vision call describes all pictures (several images, or one labelled contact sheet with `vision_multi_image = false`) and returns each picture's time and description, or the reply text when it is not a JSON list.
+- The research tools are one registry, `TOOLS` in `research_tools.py` (name, description, JSON schema): `captions`, `search_web`, `read_page`, `screen`, `transcribe`, `frames`. A `ToolSession` is one question: its own reach and its own transcription budget (`transcribe_total_s`, shared by that question's slices only). A film's `captions` reads the TV's `film.subtitles_near` lines (nothing is stored); a YouTube video's reads the transcript (condensed notes are stored by span, in characters, apart from the whole video's tokens rows).
+- The research tool `transcribe(start_s, end_s)` (`research_transcribe.py`): a film slice is read as one mono 16 kHz WAV from the viewer's track; the question's budget is taken only after the source is checked, and given back when the source is refused.
+- The YouTube transcript in the vision prompt is the lines from `vision_transcript_before_s` (20) before to `vision_transcript_after_s` (5) after the position. The writer's context keeps `transcript_window_s` as before.
+- A film's `film.subtitles_near` (see "Screen state, frame and asks") goes into the vision prompt and the context as `Subtitles near the position:`, only the lines in the vision window (-20..+5 s). The vision prompt's transcript and subtitle times are relative to the pause (`-2.4 s`); a pause in a silent gap gets no transcript section (no fallback to the start of the transcript).
+- Tests: `tests/test_research_vision_strip.py`. Clients: server only (parity n/a); the TV's `subtitles_near` report is a separate task.
 
 ### Phone research: documents, sessions, server speech (addendum, 2026-12-02)
 
@@ -1673,6 +1908,8 @@ All routes take a user token or browser session (a state-changing call from a se
   a follow-up joins its parent's session whatever the TV shows, is never answered from the cache of the same words, and its planner and writer
   get the thread so far (`followup_depth` 4 answers: question, spoken, start of the article; at most `followup_context_chars`).
   `202` also returns `mode_reason` and `session_id`. `session_id` without `parent_id` is 400. `utc_offset_min` (minutes east of UTC, default 0) sets the day of the `other` session.
+- Scene brief (UTB-1073): for a question about the screen, after vision and before the plan, one model call (`[research] scene_model`, empty = the plan model; `scene_max_tokens`, `scene_max_chars`) writes a short brief from the screen title and episode, the captions near the position and the picture description. It is a step (`context`, `Scene: ...`), stored in `research_tasks.scene`, given to the planner and the writer (a person on screen is named with his role in THIS title, never another), and a failure only drops it (`The scene could not be described`). Search queries about the screen carry the title and episode tag (`S01E03`) once (`with_screen_names`).
+- Vague follow-ups (UTB-1073): a question with no subject of its own (a pronoun such as he, this, it, or why, or at most 3 words) on a title (video or film) that has a question asked within `followup_window_min` (default 10) minutes in the same session, and whose playback position is within `followup_position_s` (default 120) seconds of that question's, becomes a follow-up of that question (`parent_id`); a watch-along or background question never links, nor is one linked to; the thread (question, scene, answer, article start) reaches the planner and writer. An explicit question is not linked.
 - `GET /v1/me/research/sessions?limit=&before=` (newest `updated_at` first; `before` is the `next` of the previous page) -> `{"next","items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
   "created_at","updated_at"}]}` newest first; `GET /v1/me/research/sessions/{id}` -> the session with `tasks` as a tree (`id`, `parent_id`, `question`,
   `mode`, `status`, `error`, `created_at`, `spoken`, `document_title`, `children`); failed and working tasks are in it. `GET /v1/me/research` still works
@@ -1680,18 +1917,77 @@ All routes take a user token or browser session (a state-changing call from a se
 - Server speech: after the answer is stored, a background job sends `spoken` sentence by sentence to `[research] tts_url` (OpenAI-compatible
   `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
   `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
-  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The service is English only. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+  `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The voice is `[research] tts_voices[answer_lang]` (default `{en = "Jasper"}`); a language with no voice gets no audio: `speech` is `none` and `speech_reason` is `no voice for <Language>` (the phone shows it, never its own voice). Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+- One language end to end (`ai-backend/src/utubot/research_lang.py`, `research.py`). Each task has `answer_lang` (a code of `[research] answer_languages`) and `lang_source`: `asked` (the speech recogniser's language, sent as `question_language` on `POST /v1/me/research`; no client sends it yet), `typed` (the `lingua-language-detector` library on the question, restricted to `answer_languages`, unsure below a confidence floor, offline), `last` (the user's last answer's language, for a short or unclear question) or `default` (`[research] answer_default_lang`, English). The writer is told `Write every field (spoken, blocks, document) in <Language>.` Its reply is checked on its prose (quotes, citations, links and marks ignored): a field not in `answer_lang` gets one repair round naming it; if still foreign, only the conforming parts are published (a foreign text block and sentences dropped), never a mixed answer. Spoken sentences not in the language are dropped before synthesis (logged). The view carries `answer_lang` and `speech_reason`. Chatter acknowledgements are kept in English and the languages listed in `CHATTER_ANSWERS`.
 - Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
   The document view has a follow-up input that posts with `parent_id`. Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)
+
+- Voice input that is accidental or partial is held before anything thinks or speaks. `source: "voice"` or `"listen"` on `POST /v1/me/research`
+  and `POST /v1/me/watch/ask` runs the gate; typed text (`source` absent or `text`) is never gated; `force: true` skips it.
+- The gate (`intentgate.py`): rules first, no model: empty text, filler and greetings, speech-engine filler on silence (`thank you`, `you`,
+  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). Then clear by rule
+  (no model call): a text that starts with a question word or a command verb (`question-start`) or ends with a question mark (`question-mark`), with at
+  least `[intent] min_words` (3) words; a text of 2 words that starts with one is also clear (`question-start`). Texts longer than `judge_max_words`
+  (8) are clear (`long`). Texts shorter than `min_words` are held (`short`). Then, for the rest, one fast-tier call with timeout `judge_timeout_s`
+  (3 s) answering `{"clear": true|false, "why": "..."}`. The judge holds only when it says `clear: false`, the text has at most
+  `judge_hold_max_words` (5) words and no question word or command verb; otherwise the text is clear (`judge-clear`).
+  A failed or timed-out judgement is clear.
+- Held: `200 {"held": true, "text": <the text>, "reason": <code>}`. No task, no answer model call, no speech, no utterance. Reason codes:
+  `empty`, `wake`, `filler`, `short`, `question-start`, `question-mark`, `long`, `judge-clear`, `judge-unclear`, `judge-timeout`, `judge-error`.
+  The kind is `clear`, `unclear` or `accidental`.
+- Counters: table `intent_verdicts(day, kind, reason, n)`, counted per verdict. Read with `GET /v1/admin/status` (`intent`: the last 7 days). The text is
+  never logged or stored. A held verdict is logged as `intent held kind=<kind> reason=<reason> words=<n> source=<voice|listen>
+  start=<question|command|other>`: the decision context, never the text.
+- The page (`/phone/`): a held card "I wasn't sure this was a question" with the text in quotes, "Ask anyway" (the same request with `force: true`) and
+  "Dismiss". Nothing is spoken, no sound, no navigation; the card lasts 24 h and at most the last 5 are kept in page state.
+- Config: `[intent]` in `config.example.toml`, `docs/server.md` ("Intent gate"). Off with `enabled = false`.
+
+### Acknowledged input and blank questions (addendum, 2026-12-04, UTB-786)
+
+- Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
+  model call) unless the body has `default_question: true`. Only the page's "What am I seeing?" chip sends that flag.
+- Ignored input is never silent. The page shows its notice for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
+  gate's reason codes (`held` replies from PR 495 reuse them): `filler` maps to `sounds like background noise`, `judge-unclear` to `didn't sound like a finished question`, and `short` to
+  `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
+  least 3 words, at least 80% of them appear in order (whole words) in the spoken text, and that speech started within the last 120 s. Only
+  audio that actually started playing counts (phone answer, the "Listen to the answer" replay, or watch-along remark; a silent answer records nothing). An echo keeps the
+  "Ask anyway" card (the watch view, the answer view, the document view and the Conversation view too: every ignored turn draws its card where the notice shows, `heldSection` in `main.js`). Nothing is sent to the research engine for these.
+- "Ask anyway" sends the held text as a voice turn (`source: "voice"`) with `force: true`. A forced turn skips the own-voice check (`turnCheck` takes `force`), so it is not ignored a second time.
+- A blank voice or typed turn shows `I didn't catch any words` (6 s, the same notice as UTB-783) and sends nothing.
+- Clients: phone page (the decision lives in `logic.js` `turnCheck`, the text in `ignoredNotice`, shown by `showNotice` in `main.js`); the held card shows on the home, answer, document and Conversation views and in watch along.
+  Extension parity: not applicable, the browser extension has no phone page.
+
+### Phone research: the words lead, chatter, clean transcripts (addendum, 2026-12-02, UTB-758)
+
+- The question is cleaned before anything else (`clean_question`): a phrase of 2 to 8 words repeated 3 or more times in a row
+  (ignoring case and punctuation) keeps one copy, a trailing "..." and a cut-off last word that prefixes the word it repeats are dropped,
+  leading filler ("um", "uh", "okay so") is stripped. `research_tasks.raw_question` keeps the text as said; `question` is the cleaned one.
+  A transcript made only of repetitions of one phrase is stored with `research_tasks.asr_loop = 1` (kept for evaluation) and treated as that phrase.
+- Chatter: a cleaned question made only of `[research] chatter_phrases` (default: testing, test, i'm just testing, hello, hi, hey, can you hear
+  me, are you there, one two three, okay) is answered with one fixed sentence and `spoken` equal to it, with no planner, search, vision, card or
+  link, and no model call. The writer prompt carries the same rule for other remarks.
+- The screen is background: the screen context (and the picture) reaches the planner and the writer only when the question refers to it
+  (deictic words such as this, he, she, it, here, now, scene, episode, film, movie, show, video, character, actor, song, ending, plus "what am I
+  watching" and "who is that" by the vision cues; `refers_to_screen`, `is_visual`). A question without such a reference gets no screen subject.
+  The planner returns no queries when no search is needed; then no search runs (step "No web search is needed for this question").
+- The writer's rules: answer exactly what the user said, in their language; the screen context is background, never described unless asked;
+  the document title comes from the question or its answer, not from the screen.
+- Page: the answer title is the document title, else the question (`answerTitle`); the screen line is labelled "Context" and collapsed under the question.
+- Clients: phone page only (the TV app has no research UI; extension row `phone-research`).
+
 ### Phone push to talk: turns and playback (addendum, 2026-12-02)
 
-- The mic is turn-based. Page views (label, mic look): `idle` "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
-  mic"; `recording` "Listening... tap to send" with seconds, a level meter and a cancel control; `transcribing` "Got it, transcribing..." (mic disabled);
-  `thinking` "Thinking..." (page side, while the answer runs); `speaking` "Speaking... tap to stop". Priority: recording, transcribing, speaking, thinking, wake, idle.
+- The mic is turn-based. Page views (label, mic look): `idle` neutral mic "Tap the mic to ask"; `wake` (wake word on, the only ambient state) "Say R2T4 or tap the
+   mic"; `recording` the mic turns green with a live level ring, a red stop square inside, a running timer (mm:ss) and the caption "Listening. Tap to send.", with a small
+   separate Cancel control; after the second tap `transcribing` "Understanding..." (a spinner, mic disabled) until the transcript arrives; `draft` "The recording hit its
+   limit. Tap to send." (a wake recording that reached the cap, sent by a tap or discarded by Cancel); `thinking` "Thinking..." (page side, while the answer runs);
+   `speaking` "Speaking... tap to stop". Priority: recording, draft, transcribing, speaking, thinking, wake, idle. The state names the shell sends (`voiceState` in bridge.js)
+   are these views; the page maps them, no second channel is invented.
 - Shell to page (all optional): `window.utubotPhone.setVoiceState(...)` as above, where `listening` now means only "wake word active" (without one the shell
   rests in `idle`); `setVoiceLevel(level 0..1, elapsedS)` while recording; `stopPlayback()`.
 - Page to shell (feature-detected, an older shell keeps working): `UtubotNative.playbackStarted()` and `playbackEnded()` bracket every sound the page
@@ -1704,6 +2000,34 @@ All routes take a user token or browser session (a state-changing call from a se
   shell that has `playbackStarted` (an older shell says `listening` without a wake word). The watch-along view has the same mic and label.
 - The page never starts a sound while the user records or waits for the transcript: an answer's voice or a watch-along remark that becomes ready is held
   and played after the turn; after 30 s of waiting it stays text only.
+- Microphone release (addendum, 2026-12-02, UTB-715): `UtubotNative.micPause()` is called when a text input or textarea gains focus and
+  `UtubotNative.micResume()` 1 s after it loses focus (both feature-detected, no-ops without the shell; a page keeps one pending resume at a time).
+  The shell releases the microphone while any reason holds: the page (reason `page`) or another app recording (`AudioManager` recording callback, reason
+  `other-app`; a silenced recording of ours counts as taken). The voice loop goes to `idle` while paused; after the other app stops recording the
+  shell waits 2 s and reopens the microphone, retrying with back-off 2 s, 4 s, ... up to 30 s while it is still busy. The shell also drops the page's
+  reason when the WebView is disposed or a new page starts (a reload leaves no blur). Clients: the browser extension has no phone app or microphone (`n/a`).
+- Explicit recording (UTB-740). Every user-started recording (a mic tap, a wake word, or a follow-up) runs until the user ends it: nothing ends it on silence, so a
+  thinking pause never cuts a sentence. `PromptRecorder` counts samples, not time, so it needs no clock and has no energy gate and no `NO_SPEECH_TIMEOUT` end; energy
+  feeds only the level ring and the voiced count. It ends on a second tap (`USER_DONE`), a Cancel (`USER_CANCEL`, discards), the wake phrase said again
+  (`WAKE_STOP`, the last 1.5 s are trimmed so the phrase is not sent), or the cap. A wake-started recording ignores the wake word for the first 3 s (the start phrase
+  itself); a tap-started recording ignores the wake word entirely. The cap is the phone's Settings setting `max_record_s` (default 240 s): 240 s of 16 kHz mono is about
+  7.7 MB, under the server's 8 MiB WAV upload cap (`[speech] max_upload_bytes`). At the cap a tap-started recording is sent as if tapped, a wake-started one is kept as a `draft` the page sends (tap) or discards (Cancel). The old
+  silence-based stop is gone and no setting adds it.
+- Empty audio is refused, not sent. When a recording ends and its voiced frames are under a minimum, the page shows "I didn't hear anything" and does not call the speech
+  route; this text is never spoken aloud. No status or error text anywhere in the page or shell is passed to `speak` — only the final answer (and a watch-along remark) is.
+  Clients: phone only (the browser extension has no microphone loop); not an AI feature of either.
+
+### Phone listening starts by itself (addendum, 2026-12-03, UTB-759)
+
+- The phone listens for the wake word as soon as the app opens (after pairing, with the wake word on and the microphone granted), and again when the app
+  returns to the foreground. `ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, alreadyRunning)` decides; a second start is ignored. A missing
+  microphone permission is requested at the first open; a denial leaves the wake word off until the next app open (no restart loop).
+- Settings: turning the wake word on starts listening at once, off stops it (after a capture the user started, once that capture ends). The home screen
+  label follows the service state (`Listening` = "Say <phrase> or tap the mic"), never the last tap.
+- A tap never changes the wake state: it starts a capture directly; when the capture ends or is cancelled the loop returns to Listening.
+- The service is sticky, and `onTaskRemoved` restarts it when the wake word is on. There is no boot receiver: Android 14 forbids a microphone service started
+  from boot or the background, so the Settings help reads "The wake word listens while the app is running. Open the app once after a restart."
+- Clients: phone only (the TV has no microphone loop; the extension has no phone app); not an AI feature of either.
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
@@ -1715,6 +2039,101 @@ All routes take a user token or browser session (a state-changing call from a se
   as the film cuts. The add-on's lists and files are cached in memory for an hour (64 entries), shared with the cut builder.
 - The TV (`UtubotFilmSubtitlesController`) side-loads the file as a text track merged with the stream, applies the viewer's delay by shifting
   the cues of its copy, and keeps the choice and the delay per title on the TV. Clients: TV only (no film player in the browser extension).
+
+### Film subtitles: remembered choice, request and every track (addendum, 2026-12-03, UTB-770)
+
+- `GET /v1/films/prefs/subtitles` -> `{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`. `last` is `null` or
+  `{"kind":"embedded"|"addon","lang","release"}` (`release` is a short label, never an address). A new user reads `{"on":true,"lang":"","last":null}`:
+  an empty `lang` is "no language of its own", so subtitles are on in the language of the TV that reads the document (UTB-1246).
+  `PUT` the same document keeps the whole document (the newest wins); `400 {"error"}` for a value that is not valid (a bad code, kind, flag, size or
+  more than 500 titles). Stored in `film_prefs.subtitle_json` (additive column, `''` until the first save). Signed-in users only.
+- `GET /v1/films/subtitles` takes `fresh=true` to ask the add-on again instead of its one-hour cache (the TV's "Request subtitles").
+- TV: the remembered choice is kept per release, per series or film (an episode with no choice of its own takes the one of its series) and as the
+  account default, which is on until the viewer turns it off. Its language is the one the viewer chose; with none it is the player's subtitle
+  language of the settings (the device's), else English. A film opens with that track on as soon as the track exists (the file's own first, then
+  the internet's); the TV reads the embedded text tracks of the stream (all of them, forced and SDH flags, codec; PGS is listed as "image
+  subtitles (not supported)") on track change and again at 5 s and 20 s.
+  The Subtitles menu entry of the u-tubot menu opens the list, "Request subtitles" asks with `fresh=true`, "Off" turns the track off. The film is
+  not paused by any of it. Clients: TV only; the browser extension has no film player (see the parity matrix in `ai/BROWSER_EXTENSION_PLAN.md`).
+
+### Subtitles for every episode (addendum, 2026-12-03, UTB-771)
+
+- `[films] subtitles_urls` is the ordered list of subtitles sources (Stremio add-on style, `<base>/subtitles/<movie|series>/<id>.json`);
+  `subtitles_url` stays the first one. The same sources serve the picker and the cut builder.
+- Per source the queries go in this order, and a query is made only while the ones before it found nothing usable (a subtitle with an
+  address, the episode asked for, the viewer's language then English): (1) the id form `tt..:S:E`; (2) the OpenSubtitles file hash, sent as
+  `videoHash=<16 hex>&videoSize=<n>` when the cut builder can read the stream (two 64 KiB range reads through the film seek proxy, the
+  film's guards, cached per release, never stored); (3) the neighbour episode `tt..:S:E-1`, whose release must name the catalogue title of
+  the episode asked for (whole words, in order); (4) the episode's own IMDb id from the catalogue, `/subtitles/series/tt<episode>.json`;
+  (5) the absolute order number `tt..:1:<n>` for a season after the first. A timed subtitle must still fit the release (`check_timing`).
+- The catalogue is `[films] meta_url` `/meta/series/<imdb>.json` (`meta.videos[]`: season, episode, name, the episode's id); read only when the
+  id form fails; specials (season 0) are not numbered. Only the series' IMDb id leaves the server for it.
+- `GET /v1/films/subtitles` answers `{"subtitles":[...],"attempts":[{"source","how","count"}],"reason"?}`. `how` is `id`, `hash`, `neighbour`,
+  `episode_id` or `absolute`; `count` is the usable subtitles of that query. `reason` is set when the list is empty, in plain words: "No
+  subtitles found: tried <source> by id, <source> by neighbour episode, ..." (or "Subtitles were found but none fits this stream. <why>").
+  Optional `duration_ms` (the release length) applies the timing check to the list; `show_all=true` lists the subtitles whose timing does
+  not fit with `may_be_out_of_sync` (the TV never switches such a subtitle on by itself). Without `duration_ms` only the address and the
+  language are checked. The file route `GET /v1/films/subtitles/{id}.vtt` searches every query the same way.
+- Clients: TV only (the film player). Parity: not applicable to the browser extension.
+
+### Episode names (addendum, 2026-12-03, UTB-772)
+
+- `GET /v1/films/episode-title?imdb=tt..&season=S&episode=E` -> `{"name":"..."}`: the episode's name from the series meta of `[films] meta_url`
+  (Cinemeta by default; `meta.videos[]` with `season`, `episode`, `name` or `title`), kept in `film_episode_titles(title_id,season,episode,name,updated_ms)`.
+  `""` when the meta has no name for it (not stored). `400` for a bad id or numbers, `502` when the meta cannot be read. The TV asks it only
+  when its own names give none.
+- `POST /v1/films/episode-title` `{"imdb","season","episode","name"}` keeps a name the TV found (trimmed, at most 200 characters) and answers
+  `{"name"}` with the name kept. The same user-token rule as the other film routes.
+- Title of an episode: `"<Series> · S01E22 · <Episode name>"` (`EpisodeTitle.format`, zero-padded, no double spaces; the name is left out
+  only when unknown). The TV's chain: the series meta in memory, the name kept on the TV per episode, the server (one call, then kept), the
+  release file name after its SxxEyy tag, else no name. The player title, the phone's "Now on TV" `film.name` and the research subject use it.
+- Clients: TV only (films play in the TV app). The extension has no film player; its row is in the plan's parity matrix.
+
+### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
+
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still"}]}`.
+  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still)` with one row per
+  series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`. Specials (season 0) are left out, as on the TV.
+  A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
+- The per-episode details (`synopsis`, `imdb_id`, `runtime_min`, `still`, UTB-1255) come from the same catalogue answer: `meta.videos[]` `description` (or `overview`),
+  `imdb_id`, `runtime` ("45", 45, "45 min" or "1h 5min" are whole minutes) and `thumb`. A field the catalogue leaves empty is kept empty; `still` is kept only as an
+  https address with a host (a screen may load it on its own). `synopsis` is cut to `[films] episode_synopsis_chars` (500). The columns are additive (nullable); a list
+  refreshed without them keeps them empty.
+- Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
+  the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
+  `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at
+  most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
+- A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
+  `ok_ms` and the episodes.
+- Clients: the server half (the route) only. The TV's series screens show the same four details, but they read them from the catalogue answer
+  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads `synopsis`, `imdb_id`, `runtime_min` and `still`
+  from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
+
+### Episode details on the TV (addendum, 2026-12-20, UTB-1255)
+
+- The series details screen (`FilmDetailsActivity`) shows, for the selected episode, its name (the card's title without its own "Episode N:"), its air date
+  (`released_ms` as "Mar 1, 2020"), its runtime ("45 min"), a short synopsis (at most 4 lines) and a still, each shown only when the catalogue has it. The episode
+  picker cards carry the same air date and runtime under the title.
+- The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), which stays
+  `[[season,number,title,releasedMs],...]`: the episode details are not kept in the prefs (nothing reads them back and the list is never pruned); a list
+  an earlier build of this feature stored with details reads as well. The details come from
+  `UtubotFilmsCatalog.meta("series", id)` (`meta.videos[]` with `description`/`overview`, `released`, `runtime`, `thumb`), the same catalogue the server's
+  `GET /v1/films/episodes/{title_id}` reads; the server keeps the same details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`,
+  additive), and no client reads them from that route yet.
+- A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown, and an address that is not a readable web
+  address is dropped without costing the rest of the episode list. The air date is the catalogue's day (UTC), never the device's. No new endpoint and no new
+  request: the screen reads what the catalogue answer already carried.
+- Clients: TV only (films and series play in the TV app). Parity: not applicable to the browser extension (no film player, no series screen); the row is in the
+  plan's parity matrix (`ai/BROWSER_EXTENSION_PLAN.md`).
+
+### Continue watching on the server (UTB-1055, checkpoint 3 of the watch-progress design)
+
+- `GET /v1/films/continue` (signed in; another user's rows never appear) -> `{"seq","generated_ms","more","items","hidden"}`. The answer is `derive_continue` (`film_continue.py`) over the user's `film_progress` rows, `film_states` watched rows and the stored episode lists, at the server clock.
+- `seq` is the top progress seq the list was computed from. `ETag` is a strong hash of the answer without `generated_ms`; `If-None-Match` with the same ETag (or `*`) answers `304` with the ETag and no body.
+- `items` (at most 100, newest first; `more` is true when cards were left out): `{"title_id","type","name","poster","kind":"resume"|"next"|"finished_unknown","id","season","episode","episode_title","position_ms","duration_ms","updated_ms","device","reason"}`. `reason` is `episodes_unknown` on a `finished_unknown` card and `null` otherwise.
+- `hidden`: every other title with a live row, `{"title_id","name","reason"}` with a reason from `dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`.
+- A series whose list is missing or a day old starts one background fetch per call (at most `[films] episodes_kick_max`); the answer never waits for it. Until the list exists a finished anchor is `finished_unknown`.
+- Clients: the server half only. The TV and the web render it in checkpoint 7 and later (the TV keeps its local rule as the offline fallback). Parity: not applicable to the browser extension (no Continue watching).
 
 ### Stremio library import (addendum, 2026-11-28, issue 308)
 
@@ -1746,6 +2165,28 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
   - `DELETE /v1/films/states/{title_id}?origin=` turns off every state of the title and its episodes -> `{"ok","cleared"}`.
   - `GET /v1/films/states/titles` -> `{"titles":[{title_id,type,name,poster,changed_ms,states:[..],watched_episodes:[..]}]}`: the library for the web page (Films, under More).
   - TV: a copy in `utubot_film_states` shows a toggle at once and queues it; each films sync round sends the queue then takes the feed. The details screen and the poster menu carry Want to watch, Watched (the shown episode for a series), Like and Dislike; the Films section adds the rows Want to watch, Watched and Liked; disliked titles are hidden from catalog and search rows unless the device setting `films_show_disliked` is on (device-only, not synced). Stremio has no like or dislike, so those stay in u·tubot.
+- **Watch progress (UTB-801, TV half step 1; the server half is UTB-801 on the backend).** A resume position per playable id (a film's IMDb id, an episode `tt...:season:episode`) is kept on the server and shared by every TV, Stremio and the web. TV: `UtubotFilmsProgress` keeps an `Entry` with `device` and `removed`; a local save or removal is queued (`pending`) and `merge` takes the server's copy without queuing it; `UtubotFilmProgressSync.sync(store, source, deviceName)` sends the queue in batches of 50 (a 400 drops that batch and logs), then pages the feed from the stored `seq`; `UtubotProgressSendPolicy` sends while playing at most every 20 s and every other reason at once. The wire of the endpoints (`PUT`/`GET /v1/films/progress`, `DELETE /v1/films/progress/{id}`) is the one in the server half; the TV's HTTP client and the player wiring come in step 2.
+- **Watch progress (UTB-801, TV half step 2).** HTTP: `UtubotClient.putProgress` (`PUT /v1/films/progress`, body `{"items":[{id,title_id,type,name,poster,season?,episode?,position_ms,duration_ms,updated_ms,device}]}`, season and episode only for an episode), `progress(since)` (`GET /v1/films/progress?since=`, one page of `{seq,more,items}`; the items carry `removed` and `seq`), `deleteProgress(id)` (`DELETE /v1/films/progress/{id}`, the server keeps the row as a removal). The same auth and timeouts as the other calls; a 400 is `UtubotFilmProgressSync.Refused` (through `UtubotFilmProgressSource`, the real `Source`). A removal is sent only as the DELETE, never as a PUT item. `UtubotFilmProgressSync.runInApp(context, minAgeMs)` runs one round (not before `minAgeMs` since the last one) and `flushAsync` sends the queue now on the IO executor. The device label is `UtubotFilmProgressSync.deviceName(context)`: `<model> (<4 hex of the token hash>)`, not the bare model.
+- **Watch progress removal (UTB-816).** Removing a title from Continue watching never touches a finished entry. `UtubotFilmsProgress.removeFromContinue` makes every in-progress entry of the title (above `MIN_RESUME_MS`, not watched) a removal (position 0, new `updatedAt`, queued), and stores and queues a title-level removal whose id is the title's IMDb id. The row hides a title whose title-level removal is newer than the title's anchor (its newest entry that is finished or at or above the 30 s floor; UTB-1018), so a "Next:" card is hidden by it alone, a later start under the floor does not bring it back, and progress newer than the removal does. A remote removal never overwrites a watched entry (merge returns false), and a film marked watched keeps its mark when removed.
+- Send floor (UTB-821): `UtubotFilmProgressSync` does not send an unwatched position below `MIN_RESUME_MS` (30 s); such an entry leaves the queue and the local copy stays as it was. A watched mark, whatever its position, and a removal are always sent. So a 3 s start cannot overwrite the 40:00 another TV stored.
+- Continue watching, finished series (UTB-1004, review UTB-1009). One anchor per title: its newest started or finished entry; an entry under 30 s that is not finished never anchors, so it never hides a title. A started anchor is a resume card (kind `resume`). A finished episode keeps its series with the first aired episode after it that is not finished (kind `next`, subtitle `Next: S01E13 ...`, skipping finished episodes); with no list, the card is kind `finished_unknown`, subtitle `S02E12 finished`. The series leaves when no unfinished episode is left or none has aired. A removed title stays out. Missing or stale (older than 24 h) lists are fetched in the background from the catalogue's series meta (`UtubotFilmsCatalog.meta("series", id)`), at most one request per title per 10 min (`UtubotFilmsProgress.claimEpisodeRequest`; an interrupted request gives its slot back, `releaseEpisodeRequest`), off the main thread through `UtubotRx`. The Films episode fetch runs after the sync round outcome (`BrowsePresenter.updateFilmsRows`), so a series that arrives by sync gets its list in the same open. The list is `utubot_films_episodes[titleId]` as a plain array `[[season,number,title,releasedMs],...]` (what an older build reads); its time is `utubot_films_episode_times[titleId]`. The wrapped format `{"at","episodes"}` of an earlier build is read and migrated on read. Each title the row considers logs one line, tag `UtubotFilms`, format `continue: <title_id> "<name>" shown kind=<resume|next|finished_unknown> anchor=<SxxEyy|film|none> episodes=<n> [next=<SxxEyy|none|unknown>] source=local` or `continue: <title_id> "<name>" hidden reason=<dismissed|below_floor|film_finished|series_complete|waiting_for_air_date> anchor=<...> episodes=<n> source=local`.
+- Old dismissals (UTB-821, fixed UTB-830): the old `utubot_films_dismissed` store is migrated once (flag in the sync prefs) to title-level removals dated by the old removal and queued. A title is skipped when any stored entry of it, episodes included, is newer than the old removal, or it has a finished mark. A migrated removal is flagged in the queue; before it is sent the round pulls the feed (`pull`), and the removal is dropped when the merged store holds anything newer than it for the title or its episodes. The DELETE is dated by the server, so a removal sent without this check would hide newer progress. Ordinary removals are never flagged and are sent at once. The store is then cleared.
+- Stremio rows (UTB-821): a Stremio Continue row whose title has a title-level removal newer than the row's `lastWatched` is hidden (`UtubotFilmsProgress.dismissedAfter`), like the progress rows.
+- Triggers: a film's save in `VideoStateController.saveFilmProgress` asks `UtubotProgressSendPolicy.sendNow` with PLAYING on each tickle (the existing minute tick, no new timer), PAUSED from `onPause`, FINISHED from `onPlayEnd`, EXIT from the engine release; a due send is `flushAsync`. Pulls: `UtubotFilmsLibrarySync.outcomeInApp` runs the progress round after the states round (at most every 5 minutes on the settings cycle, at once on the films browse after its 60 s age); a failed round is logged (`UtubotFilms` tag) and retried at the next one. Removal and "Mark watched" in `UtubotFilmMenu` flush at once.
+- Resume: the details line reads `Resumed from <device> at mm:ss` when the entry's `device` is another TV (`UtubotFilmsProgress.resumedFrom`); the same device or an unknown device keeps `Resume mm:ss`. The device label is `<model> (<4 hex>)`: the TV model and the first 4 hex characters of the SHA-256 of its pairing token (the pairing reply has no device id; the token itself is never sent). Two TVs of one model get different labels; the label shows both. The Continue watching row reads the merged store.
+- **Films stream prefs (UTB-769, version 1, 2026-12-03).** The stream a viewer uses for a series is kept per user on the server. `GET /v1/films/stream-prefs/{series}` -> `{"signature":{...}|null,"updated_ms"}`; `PUT` `{"signature":{...}}` -> `{"ok","signature","updated_ms"}` replaces it; `DELETE` -> `{"ok","forgotten"}`. `series` is the IMDb id of the series (`tt` plus 5 to 10 digits, else `400`). A signature is a JSON object of the keys `addon`, `provider`, `resolution` (height, 0 to 4320), `codec`, `group`, `pattern` (file name with the episode number masked as `S##E##`), `pack` (bool); any other key or type is `400`, strings at most 200 characters, the whole at most 2000. Storage: table `film_stream_prefs(user, series, signature, updated_ms)`, additive.
+  - TV: the signature is kept in the settings (`films_stream_prefs`, device only) and rules are in `UtubotStreamChoice` (score, signature, match) and `UtubotStreamPrefs`/`UtubotStreamKeeper` (after `STICKY_AFTER_S` 60 s of playback with no error the play counts as started; only a stream the viewer picked by hand from the list is stored, with `manual: true`, and it replaces the stored signature; an automatic pick is never stored). A stored signature applies unless a cached stream this TV decodes is taller than its resolution (`UtubotStreamChoice.outranks`): a manual one always applies, so a manual 720 pick sticks even when a 2160 stream exists. A series episode whose list arrives uses the applicable signature's match first (exact addon, provider and group, else resolution, codec and provider; packs match packs, uncached never), else the playable order. The details path (Play) plays the same remembered stream when it is available (`UtubotStreamPrefs.preferred`) and the "Using your usual stream" line shows only then; a missing remembered stream plays the ranked first with no line.
+  - Playable order: the best stream the TV can play, never "play safe". Cached before uncached; then a codec the TV has no decoder for last; then a height above the display's own height (`UtubotFilmFormat.Device.maxHeight()`, the largest physical mode, 2160 on a 4K TV) lower; then a bitrate above `SPEED_SHARE` (0.8) of `ASSUMED_BITS_PER_S` (200 Mbit/s, a 1 Gbit link); then the higher resolution first (2160 > 1080 > 720 > 480), then the larger file first within a resolution, then the list order. A Remux or a file over 25 GB is not demoted: it is ranked by the same rules. A stream the TV cannot show in colour still ranks last (`sortedFor` tier). Constants live in `UtubotStreamChoice`.
+  - Not done in this version: the TV does not push the stored signature to `PUT /v1/films/stream-prefs/{series}` yet and does not read it back at start (the local store is the only copy); the start timeout of `START_TIMEOUT_S` (15 s) and the one-line "fell back" message are not wired to the player; the `[films] max_height`, `sticky_after_s` and `start_timeout_s` config keys are not read by the server (the TV uses the constants). The browser extension: Not applicable (TV films only).
+
+- **Films progress (UTB-794, version 1, 2026-12-05).** The resume position of a film or episode is kept per user on the server, so every TV of the user and Stremio share it. A playable `id` is a film's IMDb id (`tt` plus 5 to 10 digits) or an episode `<imdb>:<season>:<episode>` (the same id the TV store uses). Table `film_progress(user, id, title_id, type, name, poster, season, episode, position_ms, duration_ms, updated_ms, device, removed, seq)`, primary key `(user, id)`, index `(user, seq)`; additive.
+  - `PUT /v1/films/progress` `{"items":[{"id","title_id","type":"movie"|"series","name","poster"?,"season"?,"episode"?,"position_ms","duration_ms","updated_ms","device"}]}` (1 to 50 items) -> `200 {"ok","stored","ignored","seq"}`. Per item: `id` and `title_id` are IMDb ids (the id of an episode belongs to its title); `duration_ms` > 0; `0 <= position_ms <= duration_ms * 1.1`; `updated_ms` is the client time, clamped to the server clock plus 5 minutes. The newest `updated_ms` wins; an older item is `ignored`; an equal `updated_ms` keeps the larger position. A bad item is `400 {"error"}` naming its id, and nothing in the request is stored. The batch is one transaction: every item is checked first, then all are written in one commit or none. `duration_ms` is at most 100 hours; text that cannot be encoded as UTF-8 and a `poster` that does not parse are 400. A poster outside `[films] poster_origins` is not kept.
+  - `GET /v1/films/progress` -> `{"seq","items"}`: every title with a position (not removed), newest first, at most 500. With `?since=<seq>` -> `{"seq","more","items"}`: the changes after that seq, removals included, at most 200 per page (`more` true when cut; ask again from `seq`).
+  - `DELETE /v1/films/progress/{id}` ("remove from continue watching") -> `{"ok","seq"}`: the item keeps its row as a removal (`removed:true`, position 0) with a new seq, so every TV drops it. The removal is dated `max(server clock, stored updated_ms)`, so a replayed fast-clock write stays ignored. A later older PUT does not bring it back; a newer PUT does.
+  - Item shape: `{"id","title_id","type","name","poster","season","episode","position_ms","duration_ms","updated_ms","device","watched","removed","seq"}`. `watched` is `position_ms >= 0.9 * duration_ms` (`WATCHED_SHARE` in the TV) and never true for a removal.
+  - Stremio (UTB-796): the position travels both ways with the library (`stremio_sync.py`, `FilmProgress`). Pull: a Continue-watching item (stremio-core rule, `timeOffset` >= `MIN_RESUME_MS`, `duration` > 0) whose `lastWatched` is newer than the stored `updated_ms` (5 s tolerance) is stored with device `Stremio`; an episode uses `state.video_id`. Push: a row newer than Stremio's `lastWatched` (5 s tolerance) is written into `state.timeOffset`, `duration`, `video_id`, `lastWatched`, plus `timesWatched`/the episode bit when watched (>= 0.9 duration; offset 0). A removal writes offset 0. A title Stremio lacks is added only when it is wanted or the position is >= `MIN_RESUME_MS`. A watched state changed after the row's `updated_ms` wins: the row does not re-mark the film or episode nor overwrite its offset and lastWatched. A push waiting for its timer (progress or state) is dropped when the switch is off by then; the sync re-reads the server's states after pulling Stremio's, so a state Stremio changes in the same sync wins over an older position; an undecryptable Stremio key is logged and never fails the PUT. A TV PUT schedules one push for the user at most every 60 s, only with the switch on, off the request path; a Stremio error is recorded in `last`, never fails the PUT. The sync result gains `progress_pulled` and `progress_pushed`.
+  - Not done yet: the TV does not push or read these routes (its local `utubot_films_progress` is still the only copy until the TV task lands). The browser extension: Not applicable (TV films only).
+
 - **Stremio sync of the library states (issue 351 part 2).** A per-user switch (`film_prefs.stremio_sync`, off until the owner turns it on; with it off the server alone is the truth). `GET /v1/films/stremio/sync` -> `{"enabled","connected","synced_at","last":{pulled,pushed,skipped,error}|null,"local_only":["liked","disliked"]}`; `PUT` `{"enabled":bool}` (`400` without a connected account); `POST` syncs now (`400` while off). A sync runs on the daily refresh, on a web import, on Films open (`GET /v1/films/library`, when the last sync is older than `[films.stremio] open_sync_min_age_s`, 300 s) and a few seconds (`push_delay_s`) after a TV or web change.
   - Mapping (`stremio_sync.py`; stremio-core `src/models/ctx/update_library.rs`, `src/types/library/library_item.rs`, `src/types/api/request.rs`, `stremio-watched-bitfield`): `want_to_watch` is `libraryItem.removed == false` (`AddToLibrary` sets `removed=false, temp=false`, `RemoveFromLibrary` sets `removed=true`). `watched` of a film is `state.timesWatched > 0` (or `flaggedWatched`); marking adds 1, sets `lastWatched`, zeroes `timeOffset` (`mark_as_watched`); unmarking sets `timesWatched` and `flaggedWatched` to 0. `watched` of an episode is a bit of `state.watched` (`{anchor}:{anchor_length}:{base64(zlib(bits))}`, bit `i` is `values[i/8] >> i%8`); the video list is not known here, so a bit is placed only relative to the anchor inside the anchor's season (or in a new field) and any other episode stays in u·tubot (`skipped`); Stremio's other bits are kept. Liked and disliked never leave the server.
   - Write: `POST https://api.strem.io/api/datastorePut` `{"authKey","collection":"libraryItem","changes":[LibraryItem..]}` -> `{"result":{"success":true}}`. Each change is the whole item as read with only `removed`/`temp`/`state.timesWatched`/`flaggedWatched`/`lastWatched`/`timeOffset`/`state.watched` and `_mtime` changed; a title Stremio lacks is created as a `LibraryItem::from(MetaItemPreview)` (`removed=false, temp=false, posterShape "poster"`, default state), and skipped when its name is unknown.
@@ -1753,6 +2194,97 @@ secret store as `films_stremio_auth`, server-side only, never delivered to a TV 
 - `GET /v1/films/stremio/status` (signed-in users only) -> `{"set":true|false}`: whether the account is connected.
 - Clients: TV + web UI + backend. The browser extension shows no films section (a watchlist is IMDb titles, not a YouTube video), so it has no row; see
   the parity matrix in `ai/STREMIO_PLAN.md` and the contract's "Clients" section.
+
+### Films progress conflicts (addendum, 2026-12-05, UTB-831 part A)
+
+A conflict is two independent changes of the same title since the last state both sides knew. Sequential progress (a TV resumed from another's position and went on) is no conflict. Part A is the server rule for the TV and web writes. Part B is the Stremio pull rule (below).
+
+- Rule (`film_progress.classify_write`, one pure function): a write conflicts when ALL hold: it carries `base_updated_ms` > 0 (the `updated_ms` of the row the writer started from; 0 or missing means no base known, then the old rule applies), the stored row's `updated_ms` > that base, both positions >= 30 000 ms, they differ by >= 60 000 ms, neither is a removal, and they are not both watched (>= 0.9 duration). Otherwise the old rule applies (newest `updated_ms` wins, equal time keeps the larger position).
+- Setting `film_prefs.progress_conflict` (default `ask`; column added to `film_prefs`): `ask` parks the conflict, `furthest` resolves at once to the larger position, `newest` is the old rule and never asks. `GET /v1/films/prefs/progress` -> `{"progress_conflict"}`; `PUT` with `{"progress_conflict"}` -> the same, any other value `400 {"error"}`.
+- Table `film_progress_conflicts(user, id, mine_json, theirs_json, created_ms, resolved_ms, resolution)`, primary key `(user, id)`, index `(user, resolved_ms)`; additive. One open conflict per id: a new parking replaces the older row.
+- `PUT /v1/films/progress`: an item may carry `base_updated_ms` (int >= 0; a bad value is `400` naming the id, like every other check). The batch is still one transaction. In `ask` a conflicting item is not stored: the row is untouched, the item counts as `ignored` and the reply gains `"conflicts":[{"id","mine","theirs"}]` (`mine` = the incoming write, `theirs` = the stored row, both in item shape). In `furthest` the larger position is stored with `updated_ms` = server now and the winner's device, nothing is parked. `newest`: old rule. `conflicts` is `[]` when there is none.
+- `GET /v1/films/progress/conflicts` -> `{"items":[{"id","title_id","name","type","season","episode","mine":{...},"theirs":{...},"created_ms"}]}`: the unresolved ones, newest first, at most 50.
+- `POST /v1/films/progress/conflicts/{id}/resolve` `{"choice":"furthest"|"mine"|"theirs"}` -> `{"ok","seq","item"}`. The choice is written as a NEW row (`updated_ms` = server now, device `resolved`, seq bump) and the conflict is marked resolved (`resolved_ms`, `resolution`). `furthest` takes the largest position of mine, theirs and the current row. `mine`/`theirs` never overwrite a row written after the parking: a row is written after the parking when its `seq` differs from the `seq` of `theirs` (the parked snapshot; decided by sequence, never by the TV clock dates). Such a row stays and only the conflict closes (`resolution` `kept`). The resolved row is dated `max(server now, stored updated_ms + 1)`, so a replayed older write stays ignored. Resolving an already resolved conflict is a 200 no-op returning the stored row. Unknown id, or another user's: `404`. A bad choice: `400`.
+- A newer normal write after the parking does not delete the conflict; it stays in the list until resolved.
+- Clients: the TV (`stutubot`) shows the dialog; the browser extension has no films section (Not applicable). Until the TV lands, nothing reads these routes.
+- Stremio pull (part B, `stremio_sync.py`): a Stremio position is a conflict when all hold: a base row exists for its playable id, Stremio's `lastWatched` or `timeOffset` changed since the base, the server row's `updated_ms` changed since the base, the rule of `classify_write` holds (both >= 30 s, gap >= 60 s, no removal, not both watched). The base is `film_progress_stremio_base(user, id, stremio_last_watched, stremio_offset_ms, server_updated_ms, seen_ms)`, primary key `(user, id)`, written at the end of each successful sync for the ids it saw (a parked id keeps its old base); a Stremio error restores the base it had. `ask` parks the Stremio position as `mine` (device `Stremio`) with the server row as `theirs` and leaves both sides untouched; `furthest` stores the larger position on the server (`updated_ms` = now, the winner's device) and pushes it to Stremio through the normal push even if the server row is dated within the tolerance; `newest` is the old rule. No base (first sync) is the old rule.
+- A resolve moves the base to the row as it now stands (and, for a parked Stremio position, to the Stremio side as parked), so the next sync pushes the choice to Stremio and does not park the same divergence again.
+- A position parked by a Stremio pull is never pushed in the same sync, and its base is kept. A failed sync (Stremio error) restores only the base rows of the titles its failed put carried, and only those that are still its own write (`seen_ms` is the sync's start and the content is what it wrote); a playable id the pull also stored (a Stremio move that landed before the failed put; the pulled set and the rollback key by playable id, a film or one episode, never by title) gets Stremio's fetched copy and the pulled server row as its base, since the push did not land. A stored row counts as pulled when its `seq` changed, its device is `Stremio` and its `position_ms` equals Stremio's position, so a furthest conflict that Stremio wins (stamped with the current time) counts too, while a server win that keeps the row labelled `Stremio` at the server's own position does not (its base keeps the copy from before). Any other title's base is left as it stands, and a resolve made while the sync waited (during the Stremio fetch or the failing put) is always kept. The base is read after the Stremio fetch, so a resolve made during the fetch is part of the snapshot; a successful push then leaves the base equal to Stremio. A failed library fetch writes nothing and does not restore.
+- Clients: the TV (`stutubot`) shows the dialog; the browser extension has no films section (Not applicable).
+- TV half (UTB-845, 2026-12-05). The reply shapes above are the truth: `resolve` answers `{"ok","seq","item"}` and the TV reads the row from `item` (`UtubotClient.resolveProgressConflict`). The rule is `GET`/`PUT /v1/films/prefs/progress` (`UtubotClient.progressConflictMode` / `setProgressConflictMode`): each sync round reads it into `films_progress_conflict` (device copy; a failed read keeps it), and saving it in the films settings sends it. `films_progress_conflict` is device-only in the schema lists (its own route, not the settings sync).
+  - Base: a title's base is the `updatedAt` of the last server copy the TV received (`merge`) or sent (`parkConflicts`). It only moves forward; a local write or a playback start never replaces it. A write carries it as `base_updated_ms` (0 when none).
+  - Dialog "Different progress for <title>": Furthest (focused), This TV, Other. Only Furthest asks again with "Remember my choice" (it sets the rule to `furthest`); This TV and Other answer at once and never change the rule (`UtubotProgressConflicts.rememberedRule`). Back snoozes that conflict until the films browse opens or the app starts (`UtubotProgressConflictDialog.wake`). A single resolve runs at a time on its own subscription and the dialog is not shown while it runs.
+  - When it shows: on the films browse open, after a sync round (in front, not in the player), and on resume outside the player. Never during playback.
+  - Resume (UTB-865): a conflicted title resumes from the furthest of the local entry and both parked sides (`UtubotFilmPlay.resumeFrom`). A write of this TV that passes the parked pair (`UtubotProgressConflicts.passes`: watched, or at or beyond both positions while neither parked side is watched) makes the TV ask the server to resolve `furthest` (`UtubotFilmProgressSync.passedConflicts`), even when the server parks that write again, so the conflict does not stay open and the other TVs get the position. Every resolve (the automatic one and the dialog's answer) sets the id's base from the reply's `updated_ms` (the server's clock; no TV-clock comparison). The reply row replaces the local row only when the local row is not queued and not further than the reply (`UtubotFilmsProgress.takeResolved`); a queued local row (a removal, or a position that is further, by `UtubotProgressConflicts.furthest`) is kept queued and the conflict closes. A kept row that is not newer than the reply is re-dated to `reply.updated_ms + 1` (device cleared), so the server accepts it as newer than the resolved row and the next pull's `merge()` does not overwrite it. Only the base moves to the reply's time. A row changed after the request was sent (the snapshot compare) is never replaced.
+  - Round order (`UtubotFilmProgressSync.round`): the rows and removals queued before the round are sent first; the automatic path compares each passed row against the snapshot taken when its batch was built; the resolves that failed on the network in an earlier round (`resolve_due`, read at the start of the round) are retried after the writes, removals, the pull and the conflict list. A refused batch leaves the base unchanged.
+  - Server (`film_progress.py`, UTB-926): `furthest` ranks a watched mark first, then the larger position, the same as the TV (`_furthest_key`).
+  - A watched mark wins over positions in `furthest`, on the TV (`UtubotProgressConflicts.furthest`) and on the server (`film_progress._furthest_key`): a finished title is stored as 1 of 1 and must not lose to a parked position.
+  - The dialog gate is one choke point: `UtubotProgressConflictDialog.showNext` checks foreground and the player flag itself (`mayShow`). The films browse sync callback is ignored once the browse view paused.
+
+### Watch progress: removal identity and clock correction (addendum, 2026-12-06, UTB-1007 checkpoint 5)
+
+Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9. Server only; the TV is a later checkpoint and keeps working unchanged.
+
+- Removal identity (`FilmProgress.remove`): a removal keeps the type, name and device of the stored row. A title with no stored row takes the hints the DELETE carries (`kind`, `name`, `device`); without hints it is as before (`movie`, empty name and device). Before, every removal lost its name and device (design row 17).
+- Removal time (R5): `DELETE /v1/films/progress/{id}` takes optional `at_ms` (the TV clock when the viewer removed the title, corrected by `sent_ms`). The removal is dated `min(server now, at_ms corrected)`. Progress stored after that time is newer and is kept, so a removal sent late does not hide what was watched later on another TV (design row 8). A removal without `at_ms` keeps the old rule (the stored `updated_ms` or server now, whichever is later).
+- Clock correction (R9): `PUT /v1/films/progress` takes optional `sent_ms` (the TV clock at send). Each item's `updated_ms` is shifted by `server now - sent_ms` when the two differ by more than 5 s (`film_progress.clock_shift`), then clamped to server time + 5 min as before. A TV whose clock is slow is no longer ignored; a small skew (5 s or less) is kept as sent. Without `sent_ms` the old behaviour holds.
+- Wire: optional fields only. Query of the DELETE: `sent_ms`, `at_ms`, `device`, `name`, `kind` (`movie|series`, anything else is `400` naming the id; `name` and `device` are cut to 300 and 100 characters). A bad `sent_ms` or `at_ms` (negative, not a whole number, bool) is `400`. Old TVs send none of them and keep working.
+- Tests: `ai-backend/tests/test_film_progress_removal_clock.py` (29 tests, 23 of them red on the code before this checkpoint).
+- Clients: the TV and the browser extension have no change in this checkpoint (the TV sends the fields in a later checkpoint). Not applicable for the extension: it has no Continue watching row.
+
+### Films Continue watching, the pure rule (addendum, 2026-12-06, UTB-1003 checkpoint 2)
+
+- `derive_continue(progress_rows, watched_states, episode_lists, dismissals, now_ms)` in `ai-backend/src/utubot/film_continue.py` returns `(items, hidden)`. No route yet; checkpoint 3 serves it as `GET /v1/films/continue`. Pure: no clock, database or network. The design is `watch-progress-stable-design.md`, sections C and D.
+- R1 finished: a row with duration >= 120 000 ms and position >= 90 %, or a mark (position 1 of 1), or the id is in `watched_states` (`film_states` `watched`). R2 started: position >= 30 000 ms (1 000 ms for device `Stremio`) and not finished.
+- R3 anchor: the started or finished live row with the largest `(updated_ms, seq)`; a row under the floor is never the anchor. R4 card: a started anchor is `resume`; a finished film leaves (`film_finished`); a finished series anchor gives `next` (the first aired, unfinished episode after the anchor in season and episode order), or leaves (`series_complete`, `waiting_for_air_date`); a missing list, or an anchor absent from it, or a season-0 anchor with no other, gives `finished_unknown` with reason `episodes_unknown` and is never dropped.
+- R5: a title-level removal (id equal to title_id) hides the title while no anchor is newer than it; dismissals (`dismissals`, title id to ms) hide it the same way. R6 order: `updated_ms` descending, then `seq`, then `title_id`. R8: every other title with a live row is in `hidden` with a reason from `HIDDEN_REASONS` (`dismissed`, `film_finished`, `series_complete`, `waiting_for_air_date`, `below_floor`, `unsupported_id`).
+- Tests: `tests/test_film_continue_table.py` on the synthetic fixtures in `tests/fixtures/film_continue/` (titles and names invented, times fixed by `now_ms`).
+
+### Scores of a title: IMDb and Rotten Tomatoes (addendum, 2026-12-20, UTB-1256)
+
+The score of a film or series (IMDb out of ten, Rotten Tomatoes in percent) is asked by IMDb id from one public ratings service
+(`[films.ratings] url`, OMDb by default) and kept on the server, so the films cards and the details screen only read it. The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (never the key itself, never in the tree, never in a
+log line and never in an answer); the key is read when a title is fetched and goes only to that host. Without the variable the feature is
+off and every answer says `enabled: false`.
+
+- `GET /v1/films/ratings?ids=<comma-separated IMDb ids>` (any signed-in user; at most `[films.ratings] max_ids` ids, a title asked twice
+  once, an id that is not an IMDb id `400 {"error":"unknown title"}`, more ids `400 {"error":"too many titles"}`) ->
+  `{"enabled","items":[{"id","type","imdb","imdb_votes","rt_critics","rt_audience","year","runtime","fetched_ms","ok_ms","error"}]}`.
+  `imdb` is the IMDb score out of ten and `rt_critics`/`rt_audience` whole percents; each is null when the service names none and `error`
+  says why a title has none. Only the IMDb id leaves the server: no user, no title name, nothing about the viewer.
+- Kept in `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per
+  title, additive. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
+  asked again after `retry_s` (a day), so a row is never fetched twice in a row. One call fetches at most `max_ids` titles, `max_parallel`
+  at a time; the rest are answered from what is stored. One call never waits longer than `timeout_s`: the fetches that
+  did not finish are asked again at the next open.
+- The service is asked at `[films.ratings] url` with `?apikey=<key>&i=<imdb id>&plot=no`, through the address guard like every other
+  outside call. The Rotten Tomatoes scores are the entries of the answer's `Ratings` list whose source names a tomato: the critics' one,
+  and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
+- TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
+  so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
+  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed; the details
+  screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it) and the Rotten
+  Tomatoes ones as chips.
+- Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
+  `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
+  it shows no score.
+
+### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
+
+TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 7, 14, 30, 60; 14 by default; a stored 7, 14, 30 or 60 keeps its value) is synced like the other UI settings. The usage is per device (`utubot_sidebar_usage`, not synced) and never reaches the server.
+
+- Hidden: an enabled section not opened for the setting's days, counted from the later of its first sight and its last use. Settings and Search are never hidden; the section open and the focused one are protected too. Pinned ids (Search, Settings) don't take one of the three most recent slots: the three most recently used other sections stay visible.
+- Usage counts only when the viewer enters the section (UTB-1035): the focus moves from the rail into the section's content (`ModernBrowseFragment.routeKey`, DPAD right) or OK on the section (`onSectionClicked`), through `BrowsePresenter.onSidebarSectionEntered`. A focus resting on the rail item does not count, however long, and neither does the section selected by itself when the screen opens. No timer. Opening a hidden section from elsewhere (`selectSection`) shows it in the list at once; the use counts when the viewer enters it.
+- More and Less (negative ids -2 and -3) toggle on OK only, never on focus. Leaving the rail collapses the hidden sections again.
+- The modern skin only (`ModernBrowseFragment`, the rail; Hybrid uses the same fragment). The classic skin (`BrowseFragment`) is unchanged: every section is shown, More is never added, nothing collapses. The presenter asks its view `BrowseView.hidesUnusedSections()` (default false; the modern fragment returns true), so a classic view never hides anything.
+- OK on More or Less toggles (`onSectionClicked`). Collapse: on Back (`onBackPressed`, before the rail takes the focus) and on leaving the rail (`onFocusLeft`). More, Less and the account item never count a use.
+- The rail is updated in place (`rebuildSections(false)`, `updateRail`): the replacement More or Less is added before the stale one is removed, so the rail keeps the focused item, and nothing is cleared or reloaded when only More or Less changes. The modern rail restores the focus on the replacement after its single rebuild. The open section stays selected, so the content is not reloaded.
+- Focus on More or Less is never reported as a section and never toggles; moving onto More, Less or the account item cancels the pending use of the section left.
+- Classic skin (`BrowseFragment`): unchanged from main. `BrowsePresenterSidebarTest.theClassicSkinShowsEverySectionAndNoMore` pins that a view without the modern flag gets every section and no More.
+- The requested start section (`selectSection` before the screen exists) and the configured boot section are never hidden. The start section counts nothing until the viewer enters it.
+- Timing: the presenter's sidebar clock is one `LongSupplier` (`System::currentTimeMillis` in the app, set by tests only), which stamps the use; `BrowsePresenterSidebarTest` pins the entry rules through the presenter.
+- Clients: the TV (`stutubot`) only, the modern skin. The browser extension has no sidebar, so it is Not applicable; the rule is not part of the parity matrix.
 
 ### Devices, prompts, videos
 
@@ -1805,7 +2337,12 @@ read from the archive first and download only when the media is missing, so a vi
 
 ### Watch along (version 1, 2026-12-02, UTB-651/652)
 
-A persona watches a YouTube video with the viewer, from the screen state the TV sends (`POST /v1/device/screen`). Off until
+A persona watches what the TV plays with the viewer (a YouTube video, a film or series episode, or another player with a title), from the
+screen state the TV sends (`POST /v1/device/screen`). `ai-backend/src/utubot/playback_subject.py` `subject_of(state)` turns that state into one
+`PlaybackSubject` (`kind` video|film|other, `key`, `title`, `position_s`, `duration_s`, `paused`, `speed`, `media_id`): a `player` with a video id is
+`video:<video_id>` (unchanged), a `film` is `film:<film.id>` or `film:imdb:<tt>:<season>:<episode>` when the TV sends `imdb`, `season` and `episode`,
+any other screen with a title and a duration is `other:<16 hex of sha256(title)>`, and a menu, `away` or a screen without a position is no subject.
+The context store and the notes use `subject.context_key`; the playhead, the frame request, captions and onset all go through the subject. Off until
 `[watchalong] enabled`; `features.watchalong` of `GET /v1/me` says so, and every route below answers 404 while it is off. Plan:
 `ai/WATCH_ALONG_PLAN.md` (checkpoints 1 and 2, with checkpoint 0's cache probe built into the product).
 
@@ -1820,7 +2357,8 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   (`humor`, `skepticism`, `warmth`, `formality` 0-100; `expertise`, `catchphrases` lists), `voice_id` (a built-in voice), `research`
   (`per_hour`, `fact_check`), `talkativeness` 0-100, `cooldown_s`, `language`, `depth` (`""`, `listen`, `glance`; `follow` and
   `next_to_me` are refused until a later version), `strategy` (`""`, `auto`, `prewatch`, `live`), `frame_s`, `roles` (`watcher`, `planner`,
-  `talker` aliases). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
+  `talker` aliases), `no_gap_mode` (`speak` default, `text`: used only when a transcript exists and no quiet gap is found within
+  `gap_wait_s`; never speaks without a transcript). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
   `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`) and whether the server speaks.
 - **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
   `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
@@ -1828,11 +2366,42 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   `prewatch` progress, `budget`, `busy_s`, `gate`), the user's settings and the budget. A session follows the TV's video; a restart keeps it. A TV state older than three report intervals (`tv_report_s` x `tv_stale_reports`, not while
   paused) counts as no TV, and a session whose page has not asked for events for `poll_idle_end_s` ends (the page also ends it on `pagehide`). Quiet drops
   waiting remarks and starts no research; only answers still come.
+- **Hearing.** No remark is made without understanding. The session view carries `heard` {`state`: `none`, `waiting`, `partial`, `ready`,
+  `blocked`; `heard_until_s`; `reason`; `text`; `gate_text`}: `ready` while the playhead is within `gap_tolerance_s` (20 s) of the heard point,
+  `partial` beyond it (reason `not_heard`), `waiting` when captions exist but no spoken line has been heard yet (`Captions found: waiting for
+  the first spoken line`, reason `not_heard`), `blocked` while YouTube limits the server (`Blocked: ... retrying in MM:SS`, a countdown from the
+  caption breaker), `none` with `No captions found` or no transcript (`Listening to the video: no transcript`). No video playing: empty text.
+  `gate_text` is the page line for the gate reason. The gate refuses a decision unless `heard` is ready, so no talker call is made without
+  captions; its reasons are `quiet`, `paused`, `heard` (`not_heard`, `no_transcript`, `no_captions`, `blocked`), `cooldown`, `interval`,
+  `nothing_new`, `budget`, `busy`. A text remark has `drop_reason` `no_gap_text`; a waiting remark `late`, a held one `below_threshold`.
+  Persona version changes take effect at the next tick and the view shows `persona.notice` (`Updated to vN`) for `watchalong.reload_notice_s`
+  (300 s), then the page drops it.
+- **Status line (UTB-701).** `heard.line` is the 2.4 line from the cached transcript: `Hearing the video: captions (Turkish, automatic)`,
+  `Hearing the video: captions from the TV (...)` (client upload), `Listening to the video: transcribed until 12:30 (Turkish, speech to text)`,
+  and `Catching up: transcribed until 41:00, you are at 43:10. Quiet until then.` when the playhead is past the heard point. `heard.text`
+  stays the short reason text. `persona.language` is the language name; `persona.rules` {`threshold`, `gap`} are the gate's threshold and
+  gap in words (`remarks need interest 0.40 or more`, `at most one remark every 90 s of video`). The page prints both under the status line.
+  While pieces arrive the line reads from the stored piece (speech to text, its language). The view reads no database: the source of the lines
+  is kept when they load and the resolver's `transcript_requests` row once per run. Its states give `Getting the captions from the TV` (waiting
+  for the TV), `Cannot hear this video yet: <reason>. No remarks.` (unavailable) and `Could not hear this video: <reason>. Remarks pause there.` (failed).
+  The session view has `subject` {`kind`, `title`} and `note`: the note is the heard text (`heard.text`), so a picture alone never
+  produces a remark. A film or episode without captions reads `Listening to the video: no transcript` (`heard.reason` `no_transcript`);
+  another player reads `No transcript for this player`; the resolver's line replaces either once a transcript is being asked for.
+- **Film context.** A film or episode gets what the film pipeline has, in this order: its captions (`transcripts` keyed by the film id, which
+  the cut pipeline already uses), the scene analysis a Watched cut stored for that release id (read even before captions arrive), and a
+  picture: the frame request for a film carries the stream address from the TV's latest state; with no stream there is no picture and no
+  failure is counted. Every note keeps `knows_until_s`, so the spoiler rule is the same. The system prompt of a film or other subject adds
+  the guard "You may only use what you have seen up to the current position, from the notes below. Do not use your own memory of the plot,
+  cast changes or later episodes." (`prompts.SPOILER_GUARD`; not added to a YouTube video).
+  The film's `imdb`, `season` and `episode` in the screen state are accepted and used only for the episode key (`film:imdb:<tt>:<season>:<episode>`);
+  the TV does not send them yet, so an episode is keyed by its film id until it does.
 - **Remarks.** Gate (quiet, paused, cooldown, interval, nothing new, budget, busy) then one talker decision `{"interest","say","note",
   "research","fact_check"}` (one repair). It speaks when `interest >= threshold`, linear from 0.95 (talkativeness 0) to 0.35 (100), moved by
   More/Less (15 each) and by `bad`/`late` feedback. A weaker remark is stored `dropped` (shown under "Held back"). A remark is placed in a
-  gap between spoken lines (`state: scheduled`, then `released`), as `text` when there is no gap or no timings, `dropped` (`late`) when its
-  gap passes. Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
+  gap between spoken lines (`state: scheduled`, then `released`). A remark with no gap within `gap_wait_s` (4 s) is spoken at the playhead in
+  mode `speak` (the persona's `no_gap_mode`, default) or shown as `text` in mode `text` (`no_gap_text`); it never speaks over a line in mode
+  `text`. A remark with no timings at all is shown as text (the gate makes no remark without captions). A scheduled remark whose gap
+  passes is `dropped` (`late`). Voice: `[research] tts_*` behind a `VoiceEngine`; a remark waits `speech_wait_s` for its audio.
 - `GET /v1/me/watch/events?after=<seq>&have=<rev>&wait_ms=` (long poll): `{"rev","items","last","session"}`; an item has `id`, `seq`, `kind`
   (`remark`, `answer`, `research`, `question`, `note`), `role`, `text`, `state`, `drop_reason`, `position_s`, `interest`, `speech`
   (`none|pending|ready|failed`), `research_task_id`, `reply_to`, `feedback`. Audio: `GET /v1/me/watch/utterances/{id}/speech` (MP3).
@@ -1857,7 +2426,25 @@ A persona watches a YouTube video with the viewer, from the screen state the TV 
   remarks stop; questions always pass. A busy answer or a queue wait over `busy_queue_ms` pauses background work for `busy_pause_s`; there is
   no retry on another engine. The model client gains `stream_complete` (time to first token, queue wait, `cached_tokens`).
 - Tables (additive): `personas`, `persona_versions`, `room_sessions`, `context_items`, `prewatch_jobs`, `utterances`, `role_calls`, `alias_probes`,
-  `watch_settings`; `research_tasks` gains `no_future` and `background`.
+  `watch_settings`, `transcript_requests`; `research_tasks` gains `no_future` and `background`.
+- **Transcript resolver** (`transcript_source.py`, UTB-698). When a session meets a video without timed lines, the resolver runs once per
+  `caption_retry_s` in the background: (1) the cache, (2) while a TV plays the video, the TV's own caption upload, waited for
+  `[watchalong] client_captions_wait_s` (120) before YouTube is asked, (3) YouTube captions, one request per video and only while the metadata
+  class is healthy and the captions class is neither open nor probing (no server caption request while blocked), (4) speech to text of the audio,
+  queued at background priority with trigger `{"kind": "watchalong"}`
+  (from the media archive when the audio is kept, else downloaded). Captions without timings never count. A refused caption request
+  waits `[watchalong] transcript_retry_s` (or the TTL of the refusal); a failed speech job is retried after the same time. Each step is
+  recorded in `transcript_requests` (`video_id`, `user`, `source`, `state` `ready|transcribing|failed|unavailable`, `reason`,
+  `captions_next_at`, `next_at`); the status line reads the row's state and reason (`Getting the captions from the TV`, `Cannot hear this video
+  yet: <reason>. No remarks.`, `Could not hear this video: <reason>. Remarks pause there.`); the page shows only the status line, not the row.
+- **Pieces and coverage** (task 4 of the watch-along review). Speech to text of a video longer than `[captions] asr_part_min_s` (3600) is stored in pieces of `asr_part_s` (600) seconds; a shorter video keeps the one run that HQ captions and cuts reuse (see above)
+  in table `transcript_parts` (`video_id`, `start`, `end`, `lang`, `engine`, `model`, `segments` as `[start, end, text]` on the video's timeline, `job_id`;
+  additive). A piece is stored when it finishes; the pieces are done from the viewer's position forward (a seek sets the running job's `focus_s`),
+  then the pieces before it. The whole transcript (`transcripts`, source `asr`) is written when every piece exists, as before. A watch-along session
+  reads the stored pieces while the whole transcript has no timed lines, and the status line reads the stored piece (speech to text,
+  its language). A piece with no speech (music, silence) is stored with `speechless` = 1 and no lines, and the job goes on; an engine
+  error still fails the piece, and a failed piece is not stored.
+  A video over `asr_part_min_s` asked for HQ captions later does not reuse the pieces: the whole speech to text runs again (pieces use `want_words=False` and per-piece cache keys, so the word-timed run of the HQ captions is not made from them).
 - Configuration changes are explicit actions (the form's Save, the Switch confirmation, PUTs); no model call changes a setting.
 
 ### Feature models (admin only)
@@ -1893,3 +2480,131 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
+
+## Phone updates (addendum, 2026-12-02, UTB-750)
+
+- Feed: `GET /app/phone.json`, public, no auth, `Cache-Control: no-cache`. Shape:
+  `{"package":"dev.utubot.phone","versionCode":11,"versionName":"0.3.8","file":"utubot-phone-0.3.8.apk","sha256":"<64 lower hex>","size":31316901}`.
+  The server validates it on every read: package equals `dev.utubot.phone`, `versionCode` an int > 0, `file` matches the APK name
+  pattern (no path), `sha256` 64 lower hex, `size` an int > 0. Anything else, or a missing file, answers `404 {"error":"not found"}`.
+- The APK is `GET /app/<file>` (same route as the other APKs). All phone builds are signed with the same key, so Android accepts
+  them as updates of each other.
+- The phone checks the feed through its paired server (the URL is `<server>/app/phone.json`; never logged with a query or token),
+  compares `versionCode` with its own, downloads the APK to `cacheDir/updates/`, checks size and sha256 against the feed before
+  use, and deletes older downloads. One download at a time: a process mutex plus a `download.lock` file in that folder; each download
+  writes its own uniquely named `.part` file.
+- Install: `PackageInstaller` session with `setRequireUserAction(USER_ACTION_REQUIRED)` on Android 12+, so the system installer prompt
+  always appears and the user confirms every install (no silent install; the manifest has no `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
+  The prompt is started from an Activity, never from a broadcast receiver. Without "install unknown apps" for the app
+  the Settings row says "Allow installs from this app" and opens that system page. The main screen asks, once per newer version and
+  in this order, "Update notifications" (only when notifications are not allowed; "Allow" requests POST_NOTIFICATIONS) and "Install
+  updates" (only when installs are not allowed; "Allow" opens the system page). "Not now" and "Allow" both record the answer for that version
+  (`UpdateHub.answerPrompt`); the question is never marked asked before it is shown (state flow `UpdateHub.prompt`). Notifications are skipped
+  when the app may not post them; the banner and the Settings row still show the update. The notification question is asked once, ever;
+  "Allow" then opens the app's notification page where the system prompt cannot appear (before Android 13, or after the first request on 13+,
+  `notificationAction`). Install without the install permission opens the install question even when it was answered before, and the install
+  continues when the app is resumed with the permission (`pending_install`).
+- Banner: while a newer version is known than the installed `versionCode` the main screen shows its state with an "Install" button
+  (`bannerText`): "Update X available", "Update X ready (tap Install)", "Downloading update X, n%", "Installing update X", "Confirm update X to
+  install it", or "Update X: <reason>" after a failure. It is hidden during a voice turn (Recording, Draft, Transcribing, Asking, Speaking)
+  and comes back after it. "Install" runs the same pass as Settings' "Install" (mobile-data question first when it applies).
+- Status is saved (`UpdateHub.attach(context)`, `UpdateStatusStore.kt`): the stable state (Idle, UpToDate, Available, Ready, Failed with its reason),
+  the latest feed and the last check time are kept in `utubot_update` preferences. Transient states (Checking, Downloading, Installing,
+  AwaitingConfirm) are not saved. Every process that records a result (the app, the worker, the install receiver) attaches first. A restart
+  computes the state from the feed against the installed version (`restoredState`): a feed not newer than installed is UpToDate (a restart
+  after an install); a newer one is Available unless the saved state is Ready or Failed (kept with its reason).
+- Settings state text: "Update X available (tap Install to install it)"; "Update X ready (tap Install)"; "waiting for your confirmation" when the
+  install prompt waits for the user; a failed check with no network says "No connection" (`failureText`, and `Check now` while offline sets it at
+  once without a pass). The Settings "Install" button shows while a newer version is known, whatever the state.
+- Results (success, failure text, signature mismatch) show in the Settings row and the banner, never spoken; the install receiver saves the
+  result in its own process (`UpdateHub.attach`), so a success is not offered again after the package is replaced. The notification tap runs
+  only for a new intent: not on a restored Activity (`savedInstanceState`), not from history, and once per intent (`UPDATE_INSTALL_CONSUMED_EXTRA`).
+- Schedule: periodic check every 6 h (WorkManager, connected network) plus one check 60 s after app start; "Check now" runs it at once and,
+  when a newer build is found, downloads it and opens the installer prompt (a manual install: it ignores the 30 s background rule, but never a
+  voice turn). Network use per path: the feed check (a few hundred bytes) runs on any network, mobile data included, and "Check now" never asks
+  before it. Only the APK download obeys "Only on Wi-Fi" (`downloadAllowed`): a scheduled pass that must wait queues a one-time pass that
+  requires an unmetered network (`scheduleOnUnmetered`); "Check now" and Install (banner, Settings, notification tap) ask once ("Download over
+  mobile data?") when no unmetered network is up and no verified APK is cached (`needsMobileConfirm`). "Not now" still runs the check
+  (without the download), and an install of a cached APK never asks. A download already cached and verified is not downloaded again, and a
+  second caller waiting for the lock reuses it.
+- Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when
+  the voice loop is idle (no recording, transcribing, asking, speaking or capturing), retry in 10 minutes otherwise, and never before the
+  app has been in the background for 30 s (the time since the app last left the foreground, stored in `utubot_update` preferences, so a
+  restarted process keeps counting; a manual install ignores the 30 s). Manual: one notification "Update X available" (channel `updates`, low importance, once per
+  version); its tap downloads and installs. The tap follows "Only on Wi-Fi" as Install does: it asks "Download over mobile data?" once, never silently.
+- Parity: not applicable (phone only).
+
+## Phone microphone (addendum, UTB-773)
+
+- One capture per phone: the voice service owns the microphone through `ListeningMachine` (Stopped, Starting, Listening, Capturing, Paused). The app launch, the mic tap, the Settings toggle and the release of a pause are requests to it; a request while the microphone is open is refused and logged, never a second capture.
+- Logs (`UtubotVoice`): each transition once with its reason (`listen: A -> B (reason)`), each capture `capture#n start|stop reason`, and the live count every 5 s next to the wake levels line.
+- Explicit capture: no noise floor and no voice gate while recording; a tap starts it at the tap, a wake word starts it with the audio from 1.5 s before the hit (the 3 s pre-roll minus the phrase tail). Only the wake phrase's own audio is dropped.
+- Microphone release for other apps is ON by default (UTB-867; setting `mic_release_off`, stored only when the owner turns it off; Settings: "Release the microphone when another app records", help "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself."). With it off no `AudioRecordingCallback` is registered, and the page's and other apps' pauses and the call or screen-off release are dropped by `VoiceHub.pause`; `MicPauseControl` still runs and applies the pauses that remain (silence, the pause button).
+- With it on (UTB-776): a recording counts as another app's only when its `clientAudioSessionId` is not one of our `AudioRecord` session ids (`FrameCapture.ownSessionIds()`); `MicPausePolicy` needs 2 s of foreign recording to pause, 2 s free to resume, and allows at most one pause or resume per 10 s (a held one logs `mic release: transition held`).
+- Self-check (UTB-776): 15 s after the launch the log has `selfcheck OK: captures live=<n> loops=<n> pausesLast60s=<n> rms>0=<true|false>` when exactly one capture is live, else `selfcheck FAIL: ...` at warning level.
+- One open per start (UTB-779): every open has a generation from the machine; `release()` and shutdown cancel the in-flight open, and an open that is no longer current creates no loop, detector or capture. `wakeOn()` never reopens while Starting; it reopens only a Listening loop without a detector (`wakeOnAction`). The app sends the start once (`VoiceHub.startSent`) even when the launch and the resume both ask. `FrameCapture.start` on a live capture logs `capture refused: already live` and throws; it never opens a second `AudioRecord`.
+- Quiet microphones (UTB-783): voicing is relative to the recording. The noise floor is the 20th percentile of its frame energies (the pre-roll included), at least 3; a frame is voiced at energy >= max(4 x floor, 40). The fixed 500 is gone. The live `level` is relative to that threshold. Frames stay 80 ms.
+- Normalising (UTB-783): when a recording has voice, the PCM sent to `api.speech` is scaled so its loudest second has rms 2000 (gain at most 30x, never below 1x, clamped to 16 bit). The kept draft is the same audio. Silence is never sent: a recording with less than 300 ms of voice is dropped.
+- Never silent (UTB-783): a dropped recording shows "I didn't hear words. Level <rms> (needs <threshold>). Speak closer or raise Input gain." in the page and the notification for at least 5 s. A sent recording shows "Heard: <transcript>" for 6 s before its answer. A blank transcript shows "I didn't catch any words" and the page submits nothing (the default question "What am I seeing?" is only for the chip). A server or network error shows its message for at least 5 s. All of these use the one page notice (`showNotice`, `NOTICE_MS` 6 s, UTB-790): ignored input and blank turns show one notice each, never a second chip.
+- Log (UTB-783, tag `UtubotVoice`): one line per recording, `recording end reason=<user|cap|timeout|cancel> ms=<n> voicedMs=<n> rms=<n> floor=<n> threshold=<n> peak=<n> -> <sending|dropped:<why>>`, then `speech: <chars> chars in <ms> ms` or `speech error: <message>`.
+- Clients: the phone app only (the browser extension has no microphone): not applicable.
+
+## Phone microphone: coexist with other apps (addendum, UTB-867)
+
+- Release by default: see the release bullet above. Other apps (keyboard dictation, calls, recorders) get the microphone; listening resumes by itself. Every guard of UTB-776 stays (own sessions ignored, 2 s debounce, one transition per 10 s, guarded unregister).
+- Silenced microphone (`SilenceWatch`, `SILENCE_WINDOW_MS` = 3 s): Android 10+ feeds zeros to the apps that lose the microphone. A live capture whose frames are all exactly zero for 3 s is released (`PAUSE_REASON_SILENT`) and logged as `mic silent 3s -> released`. A real quiet room has rms of a few units, never exactly 0, so it never trips this. A gap of more than 1 s resets both the run of zeros and the run of signal. The page shows "Microphone in use by another app. Retrying in <n> s." (`onSilence` sets this text once per silent release, with that retry's delay, and does not count down); the notification shows the fixed text "Microphone in use by another app" for the whole silent state and never the delay. The service stays up with the wake word off too (`idleAction`, `VoiceIdle.kt`). The retry reopens the microphone after 10 s, then 20 s, 40 s, 60 s at most (`silenceRetryDelayMs`); the back-off restarts only after 5 s of sustained signal (`SIGNAL_SUSTAIN_MS`), so one frame of signal between two silences does not reset it. When the retry delivers signal the microphone is listening again and the log says `mic retry ok`. A retry that is still silent is released again. The frame path allocates nothing (plain longs with a NOT_SET sentinel; `HotPathAllocationTest`).
+- A tap (push-to-talk) while the microphone is given up never starts a recording: the loop refuses and the page says "Microphone <status>. Recording did not start." (`VoiceHub.pausedText`); the notification shows its fixed silent text while the status is silent, so the refusal text is on the page only then. It holds for every pause kind (silent, courtesy, user, page, other app; `VoiceLoopTest`). A wake word is refused the same way. A refused tap during playback leaves the loop Idle, not Speaking, once the page confirms the stop; `resume()` then recovers and the wake word is scored again (`aRefusedTapDuringPlaybackRecoversAfterThePauseEnds`). A tap in Idle or Listening while the page plays stops the page once (`onStopPlayback`) and then refuses with one message (`aTapAfterAPauseStopsThePagePlaybackOnceAndSaysSoOnce`).
+- Every error is an event: `VoiceHub.fail` gives each message an id (`VoiceError`), and the page dismisses by that id, so a repeated identical message shows again (`VoiceHubErrorTest`).
+- Shutdown rule (`idleAction`, `VoiceIdle.kt`, `VoiceIdleTest`): when a capture ends and whenever a pause starts or ends, the service stays up through any pause while the wake word is on. With the wake word off, only a silent pause with no other pause keeps it up; any other pause shuts it down. A pending stop (wake word turned off mid-recording, `stopWhenIdle`) always shuts it down; turned on mid-recording (`reopenWhenIdle`) reopens once nothing pauses. A tap that started the service holds the decision off while it is undelivered (`tapPending`); a refused tap is shown first, then `ServiceIdle` settles and, with the wake word off, the service shuts down and the notification goes away. A tap accepted in Speaking is not settled by the tap itself, but it waits up to 1.5 s (`STOP_WAIT_MS`) for the page to stop; a pause that arrives while it waits drops it: a silent pause shows the retry message and keeps the service up, any other pause drops it with no message, and with the wake word off the service then shuts down (5 of 5 on the real service). The pause watch is wired in `ServiceIdle.attach` (`ServiceIdleTest` covers a pause held before the watch and a call pause before the tap).
+- Courtesy (`releaseForCourtesy`): while the phone is in a call (`AudioManager.mode` IN_CALL or IN_COMMUNICATION), or the screen is off and the wake word is off, the microphone is released (`PAUSE_REASON_COURTESY`) and resumed when neither holds. Polled every second. The setting "Release the microphone when another app records" gates it too: with the setting off the call and screen-off release does not happen (`VoiceHub.pause` drops it).
+- Pause for 10 minutes: the notification action "Pause 10 min" and the Settings button "Pause listening for 10 minutes" hold `PAUSE_REASON_USER` for 10 minutes (`USER_PAUSE_MS`), then listening resumes by itself. Without a running service the button does nothing.
+- Visible status: one line, "Microphone: listening | released for another app | released (paused by you) | silent (another app has priority) | off", on the main page overlay, in Settings and in the foreground notification text. It is driven by the real states (`ListeningMachine` through `VoiceHub.listenChanged`, the silence and every pause reason) and updates live. Its logs: `mic state <old>-><new> reason=<reason>` once per change, tag `UtubotVoice`, with the keys `off`, `listening`, `released`, `paused-by-you`, `silent`.
+- Pauses owned by the service (silent, courtesy, user) end with the service's capture (`VoiceHub.clearServicePauses`); the page's and other apps' pauses keep their setting. A pause the owner asked for shows over a silence ("released (paused by you)") and keeps showing after the silence's retry clears.
+- The status line always shows, "Microphone: off" included (main page overlay, not hidden when off).
+- Clients: the phone app only (the browser extension has no microphone): not applicable.
+
+## Phone voice end-to-end test (addendum, UTB-788, UTB-810)
+
+- A real phone runs the real voice path with only the microphone replaced by a file: the debug build's fourth source `Injected` (`mic_source = Injected`, Settings "Injected file" under "Microphone source (debug build)") reads 16 kHz mono PCM16 from `Android/data/dev.utubot.phone/files/inject/current.wav` (app-private `files/inject/current.wav` as a fallback). Until the PLAY control it delivers room noise (rms 8); a PLAY starts the file from its first frame, in real time (80 ms frames 80 ms apart), then noise again. Everything else is the real code (wake word, ListeningMachine, PromptRecorder, VoiceLoop, upload, page).
+- Debug only: `Injected` is a debug-source class (`phone/app/src/debug/`), found by name from `deviceMicOpener`; `MicSource.fromParam` reads `Injected` as VoiceRecognition in a non-debuggable build; the release APK has neither the reader nor the receivers.
+- Debug broadcasts (debug manifest only, exported for `adb`, each ignored unless the app is debuggable): `dev.utubot.phone.debug.SET_MIC_SOURCE` to `SetMicSourceReceiver` (`--es source Injected`) stores the source; `dev.utubot.phone.debug.PLAY_INJECTED` to `PlayInjectedReceiver` starts the file in the running injected recording. Nothing plays before PLAY, so a case sends it only after the app shows "Listening. Tap to send." (the tap case) or right before the wake phrase (the wake case).
+- How to run it: `phone/scripts/voice-e2e.sh <serial> <wav> <expected-substring>` (one tap case) or `phone/scripts/voice-e2e.sh <serial> --all` (tap speech, wake phrase, room noise, 12 s silence inside a tap). Every recording ends only by the user (a tap, Cancel, the wake phrase again or the cap): there is no silence endpoint, so the silence case asserts the capture is still open after 12 s and ends on the explicit tap. The serial is always passed in. Prints PASS or FAIL with the evidence; exits 1 on FAIL. The script reads the previous source (`mic_source`, with run-as) once, before the first `Injected`, and restores it in one EXIT trap (also INT and TERM) on every path (single case, `--all`, failure, Ctrl-C); after the restore it reads the source back and prints a loud warning and exits non-zero if it is not the previous one. `phone/scripts/voice-e2e.sh --self-test` (no phone; `ADB=<fake adb>` override) proves the restore after `--all` with a failing case and after a success, and the warning when the phone does not confirm.
+- Script checks: the WAV is pushed to the external path and copied to the app's private files; both copies must have the WAV's byte size, or the case FAILs (a stale file never passes). A failed read of the pairing or of `GET /v1/me/research` FAILs the case with the error printed; it never reads as "no new task".
+- What it asserts: logcat `UtubotVoice` has `recording end ... -> sending` and `speech: <n> chars`; the page (uiautomator dump) shows `Heard: <text>` with the expected substring; a new research task (`GET /v1/me/research`, the app's own pairing read with run-as, token never printed) has that question. Room noise: `-> dropped`, the page shows "I didn't hear words", no new research task.
+- Wake case: the wake phrase starts a recording (`capture#<n> start`, then the page shows "Listening. Tap to send."); a tap ends it (`recording end reason=user ... -> sending`) and the page shows `Heard: <text>`. It needs a synthetic wake fixture (`wake-capital.wav` in `$FIXTURES`); with none the case prints `SKIP` with the reason and the run lists it under `SKIPPED:`, never PASS.
+- Notices and log lines are the ones on main (UTB-783): `Heard: <text>`, "I didn't hear words. ...", `recording end reason=<user|cap|timeout|cancel> ... -> sending|dropped:<why>`.
+- Clients: the phone app only (the extension has no microphone): not applicable.
+
+### Phone research: research browser reader (addendum, UTB-1030, checkpoints B1 to B3)
+
+- Outbound only; the phone wire does not change. `ai-backend/src/utubot/web_reader.py` uses the official MCP Python SDK (`mcp`) over Streamable HTTP at `[research] browser_mcp_url` (no default host), with `Authorization: Bearer <token>` read from the environment variable `[research] browser_token_env` (default `RESEARCH_MCP_TOKEN`).
+- One MCP session per read: `initialize` (protocol `2025-06-18`), `notifications/initialized`, then the calls; the session ends when the read finishes (the SDK sends `DELETE`). A 404 mid-read reopens the session once; a second loss is `failed`.
+- Only two tools are sent: `browser_navigate` with `{"url"}` and `browser_snapshot` with `{}` (no filename). A tool result with `isError` is `failed`.
+- The page URL is the `Page URL:` line of the snapshot; if the snapshot has none the read is `failed` (never the requested URL).
+- One process-wide lock: a caller waits `reader_wait_s` (20) for it, then gets `busy`; a read is cut at `reader_timeout_s` (30) with `timeout`. An answer larger than `browser_snapshot_max_bytes` (256 KiB) is refused while it is read (`failed`).
+- Outcomes of the client: `ok`, `busy`, `timeout`, `unavailable` (no URL or token, refused token, no answer), `failed`.
+- `read_page(url, user=...)` (B3) wraps the client: the browser is used only for a user with `research_browser = true` in `users.toml` (default off; others and no user get `unavailable`); the URL is checked before the browser navigates (http(s) only, public addresses only) and the final page URL is checked the same way (`unsafe`); a snapshot whose host is neither the requested host nor its registrable domain (public suffix list, `publicsuffix2`, offline) is discarded and retried once; a cross-domain redirect that persists is `login_required`.
+- Outcome names: `unsafe` is a URL refused by the safety check, so it does not collide with the research pipeline's `blocked` page outcome.
+- Not in this checkpoint: use from the research pipeline (B4).
+- CLI: `utubot reader-check <url>` prints `final url: ...`, `outcome: ok` and the first 300 characters of the snapshot; on error prints `outcome: <name>` and exits 1.
+- Second driver, `GatewayReader` (UTB-1061): the read-only research gateway on VM104 (evreniops PR 289). `GET {[research] browser_gateway_url}/page?url=<URL>` returns the page text with a `Page URL:` line; no token is sent; the request has a 30 s client timeout. `browser_gateway_url` has no default host in code.
+- `WebReader.from_config` picks the MCP driver when `RESEARCH_MCP_TOKEN` (`browser_token_env`) is set and `browser_mcp_url` is set, else the gateway when `browser_gateway_url` is set, else `unavailable`.
+- Gateway outcomes: a `403` whose body says `host not allowed` is `not_allowed` (the caller falls back to a plain fetch); `5xx` and no answer are `unavailable`; a timeout is `timeout`; other `4xx`, an oversized answer or no `Page URL:` line is `failed`. `read_page` runs the same final-URL and same-site checks on the gateway's answer (the gateway checks only the requested host, not redirects).
+- Clients: backend-only (the research browser reader); the phone and the extension see nothing new: not applicable.
+
+## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
+
+- Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.
+- A reply's `choices[0].message.tool_calls` is parsed into `Completion.tool_calls` and `ChatResult.tool_calls`: a list of `ToolCall(id, name, arguments, raw_arguments, error)`, in the order the model sent them. `arguments` is the parsed JSON object; when it is not valid JSON or not an object, `arguments` is None, `raw_arguments` keeps the string and `error` says why. The call is kept, not dropped, so the caller can answer it with the error. An entry without a function name is ignored. A `tool_calls` value that is not a list is a malformed reply (`LLMError`), as before.
+- A reply with `tool_calls` and no text is no longer an error in `chat_result()` ("model returned no answer" is raised only when there is neither text nor tool calls). Callers that never pass `tools` see no change.
+- Clients: backend-only plumbing for the research agent (checkpoint A2 of the research agent plan); the phone and the extension see nothing new in this checkpoint: not applicable.
+
+### Server settings (addendum, UTB-1081)
+
+- Plan model: `ai/MCP_CONFIG_PLAN.md` (layers, audit, restart flags). Built here only for `[research]`, admin only, no per-user scopes yet.
+- Schema: `ai/settings/server_schema.json` (one entry per `[research]` field, with `title`, `description`, `apply` `live` or `restart`). The loader is `ai-backend/src/utubot/server_settings.py`. `tts_key_file` and `browser_token_env` are never in the schema, the document or a write (a file path and an env name, not values).
+- `GET /v1/admin/server-settings` -> `{"groups","settings":[{key,value,default,from:"config|overlay",apply,restart_needed,...}],"restart_needed"}`.
+- `PUT /v1/admin/server-settings` `{"settings":{key: value | null}}`: all changes validated as one configuration, then one transaction; `null` removes the overlay and the file's value applies again. `400` names the key. Non-admin: `403`.
+- `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
+- Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
+- Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.

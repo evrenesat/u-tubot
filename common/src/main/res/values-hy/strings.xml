@@ -1,5 +1,6 @@
 <resources>
-    <string name="header_home">Գլխավոր էջ</string>
+    <string name="header_home">YouTube գլխավոր էջ</string>
+    <string name="search_films_series_youtube_hint">Ֆիլմեր, սերիալներ և YouTube</string>
     <string name="title_search">Որոնում</string>
     <string name="header_subscriptions">Բաժանորդագրություններ</string>
     <string name="header_history">Պատմություն</string>

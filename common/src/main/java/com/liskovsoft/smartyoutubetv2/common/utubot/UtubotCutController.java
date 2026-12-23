@@ -69,6 +69,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     private final Set<String> mLocalOffs = new HashSet<>();
     @Nullable
     private Cut mCut;
+    /**
+     * The last cut that was applied to this video and then turned off, so the one-press button can turn it back on. {@link #turnOff()}
+     * remembers it; a different video ({@link #onNewVideo}) or a new apply ({@link #apply}) clears it.
+     */
+    @Nullable
+    private Cut mLastCut;
     @Nullable
     private Cut mOfferingCut;
     @Nullable
@@ -100,9 +106,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         mReadyCuts = null;
 
         // A pick that never got the backend's confirmation only guarded the open it was made for
-        if (mVideo != null && !Helpers.equals(mVideo.videoId, item != null ? item.videoId : null)) {
+        boolean newVideo = mVideo != null && !Helpers.equals(mVideo.videoId, item != null ? item.videoId : null);
+
+        if (newVideo) {
             mLocalPicks.remove(mVideo.videoId);
         }
+
         mOfferingCut = null;
 
         // A cut that waits to be applied is re-armed too: stopSkipping clears it, and a reload of the same video comes before the length
@@ -133,8 +142,16 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
 
         mVideo = item;
+
+        // After the old video's cut is disposed of above: a turnOff on the way out would otherwise remember it for the video that
+        // just ended, and the one-press button would show "Cut on" for a cut that is not this video's
+        if (newVideo) {
+            mLastCut = null;
+        }
+
         showMenuCutLabel();
         updateCutSkipButton();
+        updateCutOnButton();
         updateEndingTime();
 
         if (item != null && item.videoId != null && UtubotSettings.instance(getContext()).isConfigured()) {
@@ -186,6 +203,11 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         updateBadge();
         updateEndingTime();
+    }
+
+    @Override
+    public void onControlsShown(boolean shown) {
+        updateCutChip(shown);
     }
 
     /**
@@ -422,6 +444,8 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             UtubotMenu.showCuts(getContext(), video);
         } else if (buttonId == R.id.action_utubot_cut_skip) {
             toggleSkipping();
+        } else if (buttonId == R.id.action_utubot_cut_on) {
+            toggleCut();
         }
     }
 
@@ -495,6 +519,69 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         updateCutSkipButton();
         updateEndingTime();
         return true;
+    }
+
+    /**
+     * The one-press button in the control bar: with a cut applied it turns the cut off (keeping the playback position); with no cut
+     * applied but a last cut remembered it turns that cut back on. The remembered cut waits for the length like any pending cut and
+     * stays remembered until it applies or the video changes; a length that no longer matches drops it and hides the button. Returns
+     * false when the button cannot act.
+     *
+     * @return true when the button acted (cut turned off, turned back on, or waiting for the length)
+     */
+    public boolean toggleCut() {
+        if (mCut != null) {
+            turnOff();
+            return true;
+        }
+
+        if (mLastCut != null) {
+            Video video = getVideo();
+
+            if (video == null || !Helpers.equals(video.videoId, mLastCut.videoId)) {
+                // The remembered cut is not the video that plays: the button must not stay a press that does nothing
+                mLastCut = null;
+                updateCutOnButton();
+                return false;
+            }
+
+            if (!isLivePlayer()) {
+                // The engine is released for a moment (a format change, the fixer's restart): the video is the same, so the memory
+                // stays and the press works once the engine is back
+                return false;
+            }
+
+            long durationMs = getPlayer().getDurationMs();
+
+            if (durationMs <= 0) {
+                // Length not known yet: the remembered cut waits for it, the button stays visible until the cut applies (apply
+                // clears mLastCut) or the video changes (onNewVideo clears it)
+                mPendingCut = mLastCut;
+                startPolling();
+                return true;
+            }
+
+            if (UtubotCutSkipper.matchesDuration(mLastCut, durationMs, UtubotCutSkipper.toleranceFor(video))) {
+                Cut cut = mLastCut;
+                noteLocalPick(cut);
+                rememberCutChoice(cut);
+                apply(cut); // clears mLastCut once the cut is on; a player gone by then keeps it for a retry
+                return true;
+            }
+
+            // The video plays another length now: the remembered cut can never come back, so the button goes away instead of a
+            // press that does nothing. The cut that waited for the length as this remembered one goes with it; a different cut
+            // that waits for its own apply stays pending
+            if (isQueued(mLastCut)) {
+                mPendingCut = null;
+            }
+
+            mLastCut = null;
+            updateCutOnButton();
+            MessageHelpers.showLongMessage(getContext(), getContext().getString(R.string.utubot_cut_other_length));
+        }
+
+        return false;
     }
 
     /**
@@ -674,13 +761,20 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     }
 
     private void turnOff() {
+        if (mCut == null) {
+            // Nothing applied: no off to write and no cut to remember; a stray call must not wipe mLastCut either
+            return;
+        }
+
         stopSkipping();
         FilmCache.onCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.setCut(mVideo != null ? mVideo.videoId : null, null);
         UtubotCutSeekBar.paint(getPlayer());
+        mLastCut = mCut;
         mCut = null;
         showMenuCutLabel();
         updateCutSkipButton();
+        updateCutOnButton();
         updateEndingTime();
 
         if (mVideo != null && mVideo.videoId != null && UtubotSettings.instance(getContext()).isConfigured()) {
@@ -708,6 +802,8 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
 
         mCut = cut;
+        mLastCut = null;
+        mPendingCut = null; // the cut is on: a press that waited for the length must not apply it a second time
         mSkipActive = true;
         FilmCache.onCut(cut.videoId, keptRanges(cut));
         mSkipper = new UtubotCutSkipper(cut, activeSponsorSegments(), this::isSponsorSegmentSkipped);
@@ -717,6 +813,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         mLastCutLabel = null;
         refreshCutLabel();
         updateCutSkipButton();
+        updateCutOnButton();
         startPolling();
         showLegendOnce();
 
@@ -895,12 +992,26 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     }
 
     /**
-     * The small "Cut: name" label over the video while a cut plays, so the state shows without opening the menu
+     * The small "Cut: name" label over the video while a cut plays. It shows only with the controls overlay and only when the
+     * setting is on, so it does not sit over the video while the controls are hidden.
+     *
+     * @param controlsShown whether the controls overlay is up now: the player's callback passes what it delivered, the other
+     *                      paths read the player's own flag
      */
-    private void updateCutChip() {
+    private void updateCutChip(boolean controlsShown) {
         Cut cut = mCut;
+        PlaybackView player = getPlayer();
+        Context context = getContext();
 
-        if (cut == null || !mSkipActive || getPlayer() == null || getContext() == null) {
+        if (cut == null || !mSkipActive || player == null || context == null) {
+            if (mChip != null) {
+                mChip.hide();
+            }
+
+            return;
+        }
+
+        if (!UtubotSettings.instance(context).isCutIndicatorEnabled() || !controlsShown) {
             if (mChip != null) {
                 mChip.hide();
             }
@@ -909,13 +1020,22 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
 
         if (mChip == null) {
-            mChip = UtubotCutBadge.attachTopEnd(getContext());
+            mChip = UtubotCutBadge.attachTopEnd(context);
         }
 
         if (mChip != null) {
-            String name = cut.label != null ? cut.label : getContext().getString(R.string.utubot_cut);
-            mChip.show(getContext().getString(R.string.utubot_cut_chip, name));
+            String name = cut.label != null ? cut.label : context.getString(R.string.utubot_cut);
+            mChip.show(context.getString(R.string.utubot_cut_chip, name));
         }
+    }
+
+    /**
+     * The chip follows the setting and the overlay from outside the player's events: the settings write (the cut indicator switch)
+     * calls this, so turning the setting off hides a showing chip at once.
+     */
+    public void refreshCutChip() {
+        PlaybackView player = getPlayer();
+        updateCutChip(player != null && player.isOverlayShown());
     }
 
     private void updateBadge() {
@@ -1278,7 +1398,22 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         player.setButtonState(R.id.action_utubot_cut_skip, mSkipActive ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
         player.setCutSkipActive(mCut != null);
-        updateCutChip();
+        updateCutChip(player.isOverlayShown());
+    }
+
+    /**
+     * The player's one-press cut on/off button: ON while a cut is applied (label "Cut off"), OFF while no cut is applied but the
+     * last cut is remembered (label "Cut on"). The button is shown in both states; hidden when neither holds.
+     */
+    private void updateCutOnButton() {
+        PlaybackView player = getPlayer();
+
+        if (player == null) {
+            return;
+        }
+
+        player.setButtonState(R.id.action_utubot_cut_on, mCut != null ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
+        player.setCutOnActive(mCut != null || mLastCut != null);
     }
 
     /**

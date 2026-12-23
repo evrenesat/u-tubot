@@ -4,6 +4,9 @@
 - ``PUT    /v1/films/states``           ``{"title_id","state","on","video_id"?,"type"?,"name"?,"poster"?,"origin"?,"at_ms"?}``.
 - ``DELETE /v1/films/states/{title_id}`` turn off every state of the title (and its episodes).
 - ``GET    /v1/films/states/titles``    the library for the web page: one entry per title with its states.
+- ``GET    /v1/films/stream-prefs/{series}`` the stream signature the viewer uses for a series: ``{"signature": {...}|null, "updated_ms"}``.
+- ``PUT    /v1/films/stream-prefs/{series}`` ``{"signature": {...}}`` stores it (replaces the one kept).
+- ``DELETE /v1/films/stream-prefs/{series}`` forgets it.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from .film_states import IMDB_RE, ORIGINS, FilmStates, StateError
+from .film_stream_prefs import FilmStreamPrefs, StreamPrefError
 from .stremio_sync import StremioStateSync
 
 MS_PER_S = 1000
@@ -25,6 +29,7 @@ def install_film_state_routes(app: FastAPI, d: Any) -> None:
     svc = d.svc
     current_user = d.current_user
     states = FilmStates(svc.db)
+    stream_prefs = FilmStreamPrefs(svc.db)
 
     def now_ms() -> int:
         return int(time.time() * MS_PER_S)
@@ -113,3 +118,30 @@ def install_film_state_routes(app: FastAPI, d: Any) -> None:
     @app.get("/v1/films/states/titles")
     async def films_state_titles(user=Depends(current_user)) -> dict[str, Any]:
         return {"titles": states.titles(user.name)}
+
+    @app.get("/v1/films/stream-prefs/{series}")
+    async def films_stream_pref_get(series: str, user=Depends(current_user)) -> dict[str, Any]:
+        if not IMDB_RE.match(series):
+            return bad("The series id is not an IMDb id.")
+
+        return stream_prefs.get(user.name, series) or {"signature": None, "updated_ms": 0}
+
+    @app.put("/v1/films/stream-prefs/{series}")
+    async def films_stream_pref_set(
+        series: str, body: dict[str, Any], user=Depends(current_user)
+    ) -> dict[str, Any]:
+        try:
+            FilmStreamPrefs.check_series(series)
+            return {
+                "ok": True,
+                **stream_prefs.set(user.name, series, body.get("signature"), now_ms()),
+            }
+        except StreamPrefError as exc:
+            return bad(str(exc))
+
+    @app.delete("/v1/films/stream-prefs/{series}")
+    async def films_stream_pref_forget(series: str, user=Depends(current_user)) -> dict[str, Any]:
+        if not IMDB_RE.match(series):
+            return bad("The series id is not an IMDb id.")
+
+        return {"ok": True, "forgotten": stream_prefs.forget(user.name, series)}

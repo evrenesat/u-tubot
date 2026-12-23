@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="header_home">Home</string>
+    <string name="header_home">Home di YouTube</string>
+    <string name="search_films_series_youtube_hint">Film, serie e YouTube</string>
     <string name="title_search">Ricerca</string>
     <string name="header_subscriptions">Iscrizioni</string>
     <string name="header_history">Cronologia</string>

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Beranda</string>
+  <string name="header_home">Beranda YouTube</string>
+  <string name="search_films_series_youtube_hint">Film, serial, dan YouTube</string>
   <string name="title_search">Telusuri</string>
   <string name="header_subscriptions">Subscription</string>
   <string name="header_history">Histori</string>

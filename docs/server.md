@@ -46,9 +46,17 @@ utubot user pair NAME               one-time 6-digit code (15 minutes) for a TV
 utubot user devices [NAME]          list paired devices (id, user, name)
 utubot user revoke DEVICE_ID        revoke one device token
 utubot app publish APK... --version-name V --version-code N [--changelog TEXT] [--abi ABI]
-utubot app sync-github [--repo OWNER/NAME] [--prerelease] [--dry-run]
-                                    publish the newest GitHub Release of the app (see Updates)
+utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]
+                                    publish the newest release of the app from GitHub or Forgejo (see Updates)
+utubot app sync-github ...          alias of sync-release --forge github (the CD script's name)
+utubot app ci-state --sha SHA [--repo OWNER/NAME] [--forge github|forgejo]
+                                    print a commit's CI state: success, pending or failure (exit 0, 2, 1)
 utubot prompts validate FILE        check a prompt set file
+utubot research-probe "QUERY"       run one research-mode search and read its top pages: hosts, sizes,
+                                    times and cache state, never page text. Owner only, like
+                                    youtube-record: it reaches your search engine and the open web
+                                    (needs [researchmode] enabled, [researchmode.search] url and
+                                    `uv sync --extra research`); it refuses under tests and CI
 ```
 
 ## Configuration reference
@@ -148,9 +156,23 @@ inputs, see [captions.md](captions.md). Also `asr_unhealthy_s` (`300`), `asr_fai
 the app applies on import (`assess`, `mark_only`, `answer_in_menu`, `summary_panel`, `auto_captions`).
 
 **`[app]`**: `downloader_codes = { arm64-v8a = "12345", armeabi-v7a = "67890" }` shown on the landing page when non-empty.
-Updates from GitHub ([Updates](#updates)): `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
+Updates from GitHub ([Updates](#updates)): `forge` (`github` or `forgejo`), `forgejo_url`, `github_repo`, `signing_cert_sha256`, `apksigner_path`, `github_token_env`,
 `keep_versions`, `apksigner_timeout_s`, `sync_timeout_s`, `sync_releases_per_page`, `sync_max_apk_bytes`; for the web UI's update
 page `release_check_ttl_s` (600), `release_check_error_ttl_s` (60), `release_check_min_interval_s` (30).
+
+**`[researchmode]`**: research mode — answers about a video looked up on the open web, with sources
+(`ai/RESEARCH_MODE_PLAN.md`); off until `enabled`, and nothing is fetched while it is off. `[researchmode.search]`: `url` (your own
+SearXNG JSON endpoint, no default; empty = not configured), `language`, `timeout_s`, `max_bytes`, `max_redirects`, `min_interval_s`
+(at most one search in flight and this long between two searches). `[researchmode.urls]`: `deny_hosts` (suffix matches; the YouTube
+hosts are in the default list — every YouTube access stays behind the gate — and shorteners and the sign-in hosts of large providers
+are yours to add) and `allow_hosts` (empty: every public host; when filled, only these are fetched, on the URL asked for and on the
+final URL of a redirect). Then the bounds: `results_per_query`, `max_pages`, `max_pages_per_host`, `query_max_chars`, `fetch_timeout_s`,
+`page_max_bytes` (the streamed read is cut here), `page_max_redirects`, `host_min_interval_s` (one request per host at a time and this
+long between their starts), `min_text_chars` (a page under it counts as refused), `page_store_chars`, and the cache lifetimes
+`search_ttl_h`, `page_ttl_d`, `page_fail_ttl_h` (refused, skipped and failed pages are retried after this long), `robots_ttl_h`.
+Reading pages needs the optional extra: `uv sync --extra research` (trafilatura, Apache-2.0); without it every page reports
+`not installed`. Check the setup with `utubot research-probe "QUERY"` (below), which prints hosts, sizes, times and cache state and
+never page text.
 
 **`[default_policy]`** and **`[[users]]`**: see [policy.md](policy.md). They also carry the defaults of the [per-user
 settings](#per-user-settings): `models`, `auto_transcribe`, `auto_transcribe_max_minutes`, `cut_mode`, `summary_delay_ms`, `update_checks`,
@@ -556,6 +578,8 @@ cut presets of a channel's rule for its new videos (web Settings, Director's cut
 cut a viewer asked for, give their model slot to a waiting viewer between two model calls, hold no build seat and do not count against
 `max_queued_per_user`. New videos are found when a device first shows them (a feed answer or an opened video), because the server never
 polls YouTube; `GET|PUT|DELETE /v1/auto-cuts/channels` edit the rules, `POST /v1/videos/{id}/auto-cuts` asks for a film's Trailer.
+They are generated, not applied (UTB-1251): a cut built by one of them is never the `selection` of a video, so the video starts uncut and
+the cut is offered until the viewer picks it.
 
 - Requests are rows in `cut_requests` (`waiting` → `building`/`needs_transcript` → `ready`/
   `failed`, or `dismissed`); the phone queue is `GET /v1/cut-requests`, the TV long-polls
@@ -564,9 +588,11 @@ polls YouTube; `GET|PUT|DELETE /v1/auto-cuts/channels` edit the rules, `POST /v1
 - The viewer's choice is kept per `(user, video)` in `cut_choices` (a preset, a typed request, or
   `off`); the preset used last is kept per user in `cut_last_presets`. A video opens with the
   choice, else with the last-used preset when it has a ready cut here; otherwise
-  `GET /v1/videos/{id}/cuts` returns no `selection` and the TV offers the ready cuts. A cut
-  request created or filled remembers its preset/request as the choice; the TV records a cut
-  applied from its player or picker with `PUT /v1/videos/{id}/cut-choice`.
+  `GET /v1/videos/{id}/cuts` returns no `selection` and the TV offers the ready cuts. Only a cut
+  request **the viewer made** remembers its preset/request as the choice (and a preset as the preset
+  used last); a background (automatic) request remembers neither, so a cut it built is never a
+  selection: the video opens uncut and the cut is offered until the viewer picks it (UTB-1251). The
+  TV records a cut applied from its player or picker with `PUT /v1/videos/{id}/cut-choice`.
 - Builds are their own async tasks (never the caption worker's queue) with a per-user cap
   (`[cuts] max_active_per_user`). A missing timed transcript queues a transcript job and the
   build shows `needs_transcript` until it lands (10 min, then it fails with a plain reason).
@@ -722,6 +748,33 @@ off, and opens with the cut the viewer chose for that video (or the preset used 
 ready cut here); with no such cut it offers every ready director's cut with one Apply each (the
 player's cut controller, as at any video start).
 
+## Episode lists of a series
+
+The server keeps the episode list of each series it is asked about (`GET /v1/films/episodes/{title_id}`), read from the same
+catalogue as the TV (`[films] meta_url`). Each row carries the episode's name, air date, a short synopsis, its own IMDb id, its
+runtime in minutes and a still address (the synopsis is cut to `[films] episode_synopsis_chars`, 500, and 0 keeps it whole; a still is
+kept only as an https address). The TV's series screens show the same details, but they read them from the catalogue answer itself
+([../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode details on the TV"); no client reads the four detail fields of this route yet. The
+list is refreshed when a series progress
+row is written and the list is missing or a day old, and by the daily pass that also refreshes the library. A failed fetch keeps the
+list that was there. Tunables:
+`[films] episodes_max_age_s` (a day), `episodes_retry_s` (an hour) and `episodes_kick_max` (5 background fetches per progress write). The tables are in the one database file, so the backups
+above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
+
+## Continue watching
+
+`GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
+
+## Scores of a film or series
+
+`GET /v1/films/ratings?ids=<IMDb ids>` answers the IMDb score (out of ten) and the Rotten Tomatoes ones (whole percents) of the titles a
+screen shows, read from one public ratings service (`[films.ratings] url`, OMDb by default) by IMDb id and kept in `film_ratings` for
+`ttl_s` (a month); a title the service does not know, or one whose fetch failed, is asked again after `retry_s` (a day). The service needs
+an API key: `[films.ratings] api_key_env` names the environment variable that holds it (`UTUBOT_OMDB_API_KEY` by default) — the key is
+never in the config, never logged and never sent to a client, and without it the route answers `{"enabled":false,"items":[]}` and the films
+screens show no score. Only the IMDb id leaves the server. Tunables: `[films.ratings] max_ids` (120 per call), `max_parallel` (6 at a
+time), `timeout_s` (10 s). Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Scores of a title: IMDb and Rotten Tomatoes".
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan
@@ -778,50 +831,96 @@ that switch or reverting the revision: the three new tables (`device_voice`, `us
 and nothing reads them while voice is off, so no database step is needed either way.
 
 - Config: `[voice] enabled`, `realtime_path` (`/rt`; `/setup.json` gets `realtime_url` = `public_base_url` + this), `retention_days`
-  (30), `max_text_chars`, `max_args_bytes`, `history_page_max`, `commands_per_min` (see `config.example.toml`).
+  (30), `max_text_chars`, `max_args_bytes`, `history_page_max`, `commands_per_min`, `prune_interval_s` (see `config.example.toml`).
 - A device is off until its owner switches it on in the web UI (TVs page, Voice control) after reading the consent text the server
   serves (`consent.version` must be sent back). The all-off button switches every device off and the next switch-on asks again.
 - The history is text only (what was said, the tool, its arguments, the outcome, timing marks), kept `retention_days` (the user may
-  choose 0 to keep nothing) and read and deleted on the Voice page. No audio is stored by this backend or, by design, by anything else.
+  choose 0 to keep nothing) and read and deleted on the Voice page. A job started with the app (`prune_interval_s`, a day by
+  default) walks every user's history and drops the expired rows. No audio is stored by this backend or, by design, by anything else.
 - The live server that carries audio is a later checkpoint; until it exists the switches and the history are all that does anything.
+
+## Playback control
+
+Plan: `ai/PLAYBACK_CONTROL_PLAN.md`; wire: `ai/CONTRACT.md` ("Playback control"). Behind `[voice] enabled` (off by default, `404`
+otherwise). Two routes for the signed-in user: `POST /v1/me/playback/resolve` (a dry run of "where would a skip go?"; `mode:
+execute` answers `409 no_push_channel` until a push channel to the TV exists) and `GET /v1/me/playback/boundaries` (the candidate
+boundaries of a span, cached per transcript). The API takes no URL: the video is the focused one at speech start or a `video_id`.
+
+- Config: `[playback] resolve_timeout_s` (8), `resolve_body_max_bytes` (4096), `no_text_job_cooldown_s` (600), `boundaries_max` (200),
+  `boundaries_span_max_s` (3600), plus the resolver settings already in `config.example.toml`.
+- A video with no transcript answers `no_text` and queues the transcript job (trigger `playback`), at most once per video per cool-down.
+- Every call files one voice history row (`tool: skip`). The model is the `playback_boundary` task (`[llm.playback_boundary]`, fast tier).
 
 ## What the TV shows
 
 Plan: `ai/CONTRACT.md` ("Screen state, frame and asks"). A paired TV reports its screen (`POST /v1/device/screen`), the owner reads
 it with a long poll, gets a JPEG of what is on screen (`GET /v1/me/screen/frame`: a player or film frame, else the focused card's
 thumbnail) and asks about it as a durable task (`POST /v1/me/screen/ask`). A frame of a YouTube video goes through the same paced
-yt-dlp path as every YouTube request; a film frame downloads the first `frame_film_max_bytes` of the stream through the guarded client (pinned
-address, every redirect checked; playlists refused) and ffmpeg reads only that local file. Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_film_max_bytes`, `frame_film_cache_files`, `frame_film_cache_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
+yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: ffmpeg reads the film through a loopback range proxy (`FilmSeekProxy`) whose every range is fetched by the guarded client (pinned address, every redirect checked, the `film_stream_hosts` rule; playlists refused). Config: `[screens]` (`max_state_bytes`, `history_keep_s`, `history_keep_bytes`, `stale_s`, `resolve_slack_s`, `one_way_delay_s`, `frame_width`, `frame_cache_mb`, `frame_max_concurrent`, `frame_max_bytes`, `frame_total_timeout_s`, `ask_timeout_s`,
 `ask_workers`, `ask_keep_days`; see `config.example.toml`). Tables `screen_state`, `screen_history` and `screen_asks` are
 `CREATE IF NOT EXISTS`: a rollback to the previous revision needs no database step. Asks still `working` at a restart are queued again.
+
+## Intent gate
+
+Voice questions that are accidental or partial are held: `POST /v1/me/research` and `POST /v1/me/watch/ask` answer `200 {"held": true, "text", "reason"}`
+with no task, no answer, and no speech, and the phone shows a quiet card with "Ask anyway" (the same text with `force: true`) and "Dismiss". Contract:
+`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone, short fragments, and a question (a question word or command verb first, or a
+question mark, with `min_words` words) with no model; a fast-tier call judges up to `judge_max_words` (8) words, with
+`judge_timeout_s` (3 s), and holds only a short text (up to `judge_hold_max_words`, 5) with no question or command cue.
+A failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
+
+Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (8), `judge_hold_max_words` (5), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
+and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
+The eval against the fixture is `ai-backend/scripts/eval_intent.py` (opt-in, calls the fast tier, not run in CI).
 
 ## Phone research
 
 Plan: `ai/CONTRACT.md` ("Phone research"). The phone page (`/phone/`, static, signs in with the session cookie like the control page) asks a question
 about what the TV shows (`POST /v1/me/research`) and shows the answer as rich blocks (card, text with numbered sources, pictures, timeline, table).
 Each question is a durable task (`research_tasks`, stored before any work, queued again at a restart) that runs a fixed pipeline: screen context
-(and the transcript lines near the position), the frame described by the vision model (accurate mode, or a question like "who is this"), one model
-call that writes the search queries (1 quick, up to 4 accurate), SearXNG at `[research] search_url`, the top pages read (accurate only), and one
-model call that writes the answer as JSON. The JSON is checked against the block schema (every link must be a source that was found, every outside
+(and the transcript lines near the position, the episode name and its neighbours when the kept list knows them), the spoken question read against
+the screen and the thread it follows and repaired (`resolve`), the frame described by the vision model (accurate mode, or a question like "who is this"), one model
+call that writes the search queries (1 quick, up to 4 accurate, each naming the resolved subject), SearXNG at `[research] search_url`, the top pages read (accurate only), and one
+model call that writes the answer as JSON (accurate runs one more round of wider queries and a write when the answer says the sources do not
+tell, up to `accurate_rounds`). The JSON is checked against the block schema (every link must be a source that was found, every outside
 fact must cite a links item), repaired once, and otherwise shown as one text block. Search, pages and pictures are fetched only through the guarded
 client (public addresses only, redirects checked, byte caps, timeouts); the search host alone may be private. Pictures reach the phone only through
 `GET /v1/me/research/image`, which serves just the addresses that appeared in that user's results.
 
+Queries are short plain keyword searches (3 to 7 words, no quotes, no question words, an `S05E10` code only on its own); a canonical plot query
+(`<series> <episode name> episode plot`, a film `<title> <year> film plot`) and one per related episode are built from the screen's own fields and always
+join the planner's, so a poor planner cannot lose them. Pages are read plot-first: hosts in `[research] preferred_source_hosts` (fandom, wikipedia, imdb,
+gateworld, tvtropes, reddit by default) are read before the rest and hosts in `low_quality_source_hosts` (facebook, instagram, tiktok, twitter, x,
+pinterest, telegram and podcast or music services) only while no better result exists; the lists are yours to edit. After the first read, when no read page
+names the episode (the series and the episode name), accurate mode searches the wider plot queries once more before writing, and the pages that name the
+episode go to the writer first. An answer is rewritten once when it points at a spoiler block it does not carry ("the answer is behind a spoiler") or says
+the sources do not cover the episode while a page that was read names it.
+
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
-queries `plan_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
-modelgate aliases. Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match.
+queries `plan_model` and the resolve `resolve_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). Set them to
+modelgate aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer when the question refers to it (this, he, the episode, what am I watching, ...), the resolver says it is about the screen, or a turn of the thread it follows was about it. `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.
+Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match. The screen is in the key whenever a screen exists; a question with no screen keys on no screen, so it is reused at any position. A give-up answer (one that says the sources do not tell or asks the viewer to name the film) is never served from the cache. The TV's screen counts only when it reported within `screen_max_age_s` (600) and the app is in front (`away` is no screen); otherwise the question is answered from the question alone.
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
+
+The answer's language follows the question (`[research] answer_languages`, default `en tr de fr es it pt nl`): the speech recogniser's
+language when the phone sends it, else the typed question judged offline by the `lingua-language-detector` library (installed with the
+`research` extra, Apache-2.0, no network at runtime), else the user's last answer when the question is short or unclear, else
+`answer_default_lang` (default `en`). A language the library is not sure of, or one not listed, keeps that fallback; it is never forced into English.
+The spoken answer uses `tts_voices` (a map from language to voice, default `{en = "Jasper"}`); a language with no entry uses `tts_voice`
+only for `answer_default_lang`, and any other language gets no spoken audio with the reason "no voice for <Language>".
 
 Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks are grouped in sessions (one per video or film, one `other` per day;
 follow-ups form a tree), and the spoken answer is made on the server: `[research] tts_url` (an OpenAI-compatible
 `/audio/speech` service such as KittenTTS; English only; off until `tts_enabled = true` and the url are set in the server's own config, then the page uses the phone's voice), `tts_model`, `tts_voice` (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo), `tts_speed`, `tts_key_file` (the bearer key, read
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
-and goes with the task after `keep_days`. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
+
+Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
 
 ## Watch along
 
-Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches a YouTube video with the viewer on the phone page (`/phone/#/w`). Off by default:
+Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:
 set `[watchalong] enabled = true` (see `config.example.toml`). It needs the TV to send its screen state, cached captions for the video (the TV
 uploads them), and, for the picture, the stream lookup that phone research already uses.
 
@@ -835,7 +934,8 @@ uploads them), and, for the picture, the stream lookup that phone research alrea
   a pre-watch job holds one request at a time.
 - **Measuring.** `POST /v1/me/watch/probe` (or a session on `strategy = auto`) sends one 2,000 token prefix twice and once extended to the talker alias and
   stores whether it remembers prompts and the first-token times (`alias_probes`); the Engines card shows live per-role numbers.
-- A film has no transcript on this path, so version 1 is YouTube only. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
+- A film or series episode follows the TV's playhead too: it takes its captions (keyed by the film id) and the picture from the TV's stream address, and
+  has no YouTube caption request or speech to text of its own. Everything it stores is local: notes (`context_items`), utterances, speech MP3s in
   `<data_dir>/watchalong-speech/` (mode 0700), removed after `keep_days`.
 
 ## Reverse proxy and TLS
@@ -902,7 +1002,7 @@ server {
     server_name utubot.example.com;
     ssl_certificate     /etc/letsencrypt/live/utubot.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/utubot.example.com/privkey.pem;
-    client_max_body_size 1m;
+    client_max_body_size 10m;
 
     location / {
         proxy_pass http://127.0.0.1:8790;
@@ -955,7 +1055,7 @@ signing out at *Account* clears it until the next load.
 
 ```sh
 cd /opt/utubot/ai-backend
-uv sync --frozen --extra asr
+uv sync --frozen --extra asr --extra research
 install -d -m 0750 /etc/utubot /var/lib/utubot /var/lib/utubot/app
 cp config.example.toml /etc/utubot/config.toml        # edit; set data_dir = "/var/lib/utubot"
 install -m 0600 /dev/null /etc/utubot/env             # NAME=value lines: provider keys, UTUBOT_HF_TOKEN
@@ -965,7 +1065,7 @@ UTUBOT_CONFIG=/etc/utubot/config.toml .venv/bin/utubot user add owner --admin
 ```
 
 The unit runs the venv binary (nothing downloads at start), keeps model caches under `/var/lib/utubot/cache`, and needs
-`ffmpeg` in `/usr/bin`. Logs: `journalctl -u utubot`. After updating the checkout run `uv sync --frozen --extra asr` and restart.
+`ffmpeg` in `/usr/bin`. Logs: `journalctl -u utubot`. After updating the checkout run `uv sync --frozen --extra asr --extra research` and restart.
 
 ### Updating and rolling back
 
@@ -990,13 +1090,19 @@ TVs poll `/app/update.json` on your server, so the update channel is whatever is
 
 ### From GitHub Releases (automatic)
 
+The same sync reads a Forgejo server's releases when `[app] forge = "forgejo"` (or `UTUBOT_FORGE=forgejo`) and `forgejo_url` is set.
+GitHub takes its token only from `[app] github_token_env`; the Forgejo token is `UTUBOT_FORGE_TOKEN` and goes only to the Forgejo
+host and port (also for asset downloads). The variables for the deploy script are in `ai-backend/deploy/README.md`, "Forge switch".
+The default stays GitHub.
+
 The project's release workflow publishes a GitHub Release for every app change merged to `main` (tag `utubot-v<major>.<minor>.<patch>`):
 signed APKs per ABI, `SHA256SUMS` and `release.json` (version, versionCode, ABIs, SHA-256 per file). One command pulls the newest
 release into your channel:
 
 ```sh
-utubot app sync-github --repo OWNER/NAME          # or set [app] github_repo and omit --repo
-utubot app sync-github --dry-run                  # say what would happen; no APK is downloaded, nothing is written
+utubot app sync-release --repo OWNER/NAME        # or set [app] github_repo and omit --repo
+utubot app sync-release --dry-run                 # say what would happen; no APK is downloaded, nothing is written
+utubot app sync-release --forge forgejo --repo OWNER/NAME   # a Forgejo server: set [app] forgejo_url or UTUBOT_FORGEJO_URL
 ```
 
 ```toml
@@ -1013,7 +1119,8 @@ What a run does:
    variable named by `github_token_env`, `UTUBOT_GITHUB_TOKEN` by default, is the preferred setup because it raises the rate limit)
    and takes the highest `utubot-vX.Y.Z` that is not a draft (prereleases only with `--prerelease`). The request carries the last
    ETag (`If-None-Match`), so an unchanged list answers `304` and does not count against the rate limit. The ETag, the last list and
-   GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json`; while a reset is in the future the command exits `75`
+   GitHub's `X-RateLimit-Reset` are kept in `app_dir/sync-state.json` (GitHub at the top level; each other forge and repository under
+   `sources`, so one forge's backoff never blocks another); while a reset is in the future the command exits `75`
    without asking GitHub and prints one warning when the limit is first hit, not on every run.
    GitHub's release list can lag a freshly published release, so the sync also asks for the latest release and for the tags a few
    steps after the channel's current one (`/releases/latest`, `/releases/tags/<tag>`) and takes the newest of everything by version;
@@ -1068,6 +1175,9 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 - `/app/update.json`, `/app/<file>.apk`
 - `/app/latest/<abi>.apk`: stable redirect to the newest file, for Downloader codes
 - `/app/info.json` and the Download section of `/`: version, links, checksums and your `[app] downloader_codes`
+- `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). Written next to the APK by the phone
+  publish tooling; served with `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
+  name, `sha256`, `size`) answers 404 like a missing one.
 
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).
@@ -1076,3 +1186,12 @@ Publish APKs signed with the same key as the installed app. TVs compare the mani
 
 Back up `data_dir`: `utubot.sqlite` (caches, jobs, prompt sets, device token hashes, password hashes, web sessions, per-user settings) and `users.toml`; plus
 `config.toml`, the env file and `app_dir`. Caches can be rebuilt; losing `users.toml` or the database means re-pairing.
+
+## Server settings (`[research]` without editing the file)
+
+Admins change `[research]` settings through `PUT /v1/admin/server-settings` (`{"settings":{"research.read_pages":2}}`; `null` removes the
+change and the `config.toml` value applies again). `GET /v1/admin/server-settings` lists every key with its value, its source
+(`config` or `overlay`) and whether it needs a restart. Changes are stored in the database, validated together and audited
+(`GET /v1/admin/server-settings/history`, the token id only). A restart key (`workers`, `image_cache_mb`, the browser addresses)
+is saved and marked `restart_needed` until the server restarts. Secrets and file paths (`tts_key_file`, `browser_token_env`) are
+not settings here. Plan and contract: `ai/CONTRACT.md` ("Server settings").

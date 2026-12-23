@@ -12,7 +12,7 @@
     "melspectrogram": "melspectrogram.onnx",
     "embedding": "embedding_model.onnx"
   },
-  "thresholds": { "low": 0.7, "medium": 0.5, "high": 0.35 },
+  "thresholds": { "low": 0.6, "medium": 0.4, "high": 0.25 },
   "patience": { "window": 3, "required": 2 },
   "refractory_ms": 2000
 }

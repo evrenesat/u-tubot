@@ -23,10 +23,12 @@ class PreTriggerBuffer(seconds: Int = TRIGGER_CLIP_SECONDS) {
         size = minOf(ring.size, size + count)
     }
 
-    fun snapshot(): ShortArray {
-        val out = ShortArray(size)
+    /** The buffered audio, oldest first, without its last [dropTailMs] (the wake phrase itself). */
+    fun snapshot(dropTailMs: Long = 0): ShortArray {
+        val keep = maxOf(0, size - (dropTailMs * SAMPLE_RATE / 1000).toInt())
+        val out = ShortArray(keep)
         val start = (next - size + ring.size) % ring.size
-        for (i in 0 until size) out[i] = ring[(start + i) % ring.size]
+        for (i in 0 until keep) out[i] = ring[(start + i) % ring.size]
         return out
     }
 

@@ -4,9 +4,9 @@ A paired TV reports its screen (`POST /v1/device/screen`); the owner reads the l
 gets a JPEG of what is on screen (`GET /v1/me/screen/frame`) and asks about it as a task the backend answers in the background
 (`POST /v1/me/screen/ask`). See `ai/CONTRACT.md` ("Screen state, frame and asks").
 
-YouTube is reached only inside `YoutubeGate.run` (the stream lookup); a film address is fetched like a film download
-(`guarded_get`: pinned address, every redirect checked) into a bounded local file that ffmpeg reads, never the address itself.
-Stream addresses never reach a log line or an error message.
+YouTube is reached only inside `YoutubeGate.run` (the stream lookup). A film is never downloaded for a frame: ffmpeg seeks it
+through `FilmSeekProxy`, a loopback server whose every range request is fetched with the film download's guarded client
+(`guarded_get`: pinned address, every redirect checked). Stream addresses never reach a log line or an error message.
 """
 
 from __future__ import annotations
@@ -16,8 +16,7 @@ import hashlib
 import json
 import logging
 import math
-import os
-import stat
+import secrets
 import tempfile
 import threading
 import time
@@ -31,6 +30,7 @@ import yt_dlp
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from .browser_headers import browser_headers
 from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
@@ -55,24 +55,34 @@ TIMING_KEYS = ("changed_ago_ms", "sampled_ago_ms")
 ONSET_SOURCES = ("wake", "tap", "typed", "page", "voice")
 ABOUT_TEXT_MAX = 120
 ONSET_KEY = "_onset"
+FILM_EXACT_BUCKET_S = 0.5
 VISIBLE_MAX = 30
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
+IMDB_MAX_CHARS = 20
+SUBTITLE_LINES_MAX = 40
+SUBTITLE_CHARS_MAX = 300
+EPISODE_MAX = 10**4
 SECONDS_MAX = 10**10
 HTTP_OK = 200
-DOWNLOAD_CHUNK_BYTES = 256 * 1024
+STREAM_CHUNK_BYTES = 256 * 1024
 PLAYLIST_SUFFIXES = (".m3u8", ".mpd")
 PLAYLIST_TYPE_MARKERS = ("mpegurl", "dash+xml")
 PLAYLIST_SIGNATURES = (b"#EXTM3U", b"<MPD", b"<?xml")
-SNIFF_BYTES = 512
-LOCAL_PROTOCOLS = "file"
 REMOTE_PROTOCOLS = "http,https,tcp,tls,crypto"
-LOCAL_FORMATS = "mov,matroska,mpegts,avi"
-FILM_SCRATCH_NAME = "screen-films"
-FILM_SCRATCH_MODE = 0o700
-FILM_FILE_SUFFIX = ".bin"
-FILM_PART_SUFFIX = ".part"
+FILM_PROTOCOLS = "http,tcp"
+FILM_FORMATS = "mov,matroska,mpegts,avi"
+LOOPBACK = "127.0.0.1"
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+FILM_SEEK_TOKEN_BYTES = 16
+FILM_SEEK_HEAD_END = b"\r\n\r\n"
+FILM_SEEK_HEAD_TIMEOUT_S = 10.0
+HTTP_OK = 200
+HTTP_PARTIAL = 206
 LONG_POLL_STEP_S = 0.2
 SECONDS_PER_DAY = 86400
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
@@ -92,6 +102,12 @@ ASK_SCREEN_SYSTEM = (
 )
 NO_PICTURE = "nothing on the screen has a picture"
 FRAME_FAILED = "the frame could not be grabbed"
+ORIGIN_403 = "origin_403"
+ORIGIN_NOT_RANGE = "origin_not_range"
+ORIGIN_TIMEOUT = "origin_timeout"
+ORIGIN_REFUSED_HOST = "origin_refused_host"
+NOT_MEDIA = "not_media"
+BUDGET = "budget"
 NOT_OFFLINE = "the frame is not available offline"
 ASK_TOO_LONG = "the answer took too long"
 ASK_FAILED_TEXT = "the answer could not be made"
@@ -107,7 +123,12 @@ class ScreenRefused(ValueError):
 
 
 class FrameUnavailable(RuntimeError):
-    """No picture of this screen; the message is fixed and safe to show."""
+    """No picture of this screen; the message is fixed and safe to show. `reason` is a short code (`ORIGIN_403`, ...)
+    saying why a film's host did not give the picture; it never holds an address."""
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
@@ -125,6 +146,14 @@ def _video_id(value: Any) -> str | None:
     return text
 
 
+def _episode_number(value: Any, name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not (0 <= value <= EPISODE_MAX):
+        raise ScreenRefused(400, f"{name} must be a whole number")
+    return value
+
+
 def _seconds(value: Any, name: str) -> float | None:
     if value is None:
         return None
@@ -136,6 +165,29 @@ def _seconds(value: Any, name: str) -> float | None:
     ):
         raise ScreenRefused(400, f"{name} must be a number of seconds")
     return float(value)
+
+
+def _subtitle_lines(value: Any) -> list[dict[str, Any]]:
+    """The subtitle lines the TV reports near a film's position: `{t_s, text}`; a malformed line is left out."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for line in value[:SUBTITLE_LINES_MAX]:
+        if not isinstance(line, dict):
+            continue
+        t_s, text = line.get("t_s"), line.get("text")
+        if (
+            isinstance(t_s, bool)
+            or not isinstance(t_s, int | float)
+            or not math.isfinite(t_s)
+            or not 0 <= t_s <= SECONDS_MAX
+            or not isinstance(text, str)
+            or not text
+            or len(text) > SUBTITLE_CHARS_MAX
+        ):
+            continue
+        out.append({"t_s": float(t_s), "text": text})
+    return out
 
 
 def _speed(value: Any) -> float | None:
@@ -208,7 +260,14 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "id": _text(film.get("id"), ID_MAX_CHARS),
             "name": _text(film.get("name")),
             "stream_url": _text(film.get("stream_url"), URL_MAX_CHARS),
+            "imdb": _text(film.get("imdb"), IMDB_MAX_CHARS),
+            "season": _episode_number(film.get("season"), "season"),
+            "episode": _episode_number(film.get("episode"), "episode"),
         }
+        out["film"] = {k: v for k, v in out["film"].items() if v is not None}
+        near = _subtitle_lines(film.get("subtitles_near"))
+        if near:
+            out["film"]["subtitles_near"] = near
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")
@@ -519,6 +578,11 @@ def bucket_of(position_s: float, step_s: int) -> float:
     return float(int(position_s // step_s) * step_s)
 
 
+def exact_bucket_of(position_s: float) -> float:
+    """The start of the 0.5 s bucket holding `position_s`: the exact moment, never rounded to a step."""
+    return max(0.0, math.floor(position_s / FILM_EXACT_BUCKET_S) * FILM_EXACT_BUCKET_S)
+
+
 class StreamSource(NamedTuple):
     """A direct media address and the request headers its server expects."""
 
@@ -532,13 +596,14 @@ def grab_frame(
     width: int,
     timeout_s: float,
     *,
-    local: bool = False,
     headers: dict[str, str] | None = None,
+    film: bool = False,
+    out_max_bytes: int | None = None,
 ) -> bytes:
     """One JPEG of `source` at `position_s`, scaled to `width`. Blocking; ffmpeg's stderr never leaves here.
 
-    A `local` source is a file this module wrote: ffmpeg may open nothing but files then, and only plain media
-    containers (never a manifest that names other inputs).
+    A `film` source is a loopback `FilmSeekProxy` address: ffmpeg may speak only http and tcp to it, read only the
+    plain containers of a film (never a manifest that names other inputs), and write at most `out_max_bytes`.
     """
     with tempfile.TemporaryDirectory(prefix="screen-frame-") as scratch:
         target = Path(scratch) / "frame.jpg"
@@ -550,8 +615,8 @@ def grab_frame(
             "-ss",
             f"{position_s:.3f}",
             "-protocol_whitelist",
-            LOCAL_PROTOCOLS if local else REMOTE_PROTOCOLS,
-            *(["-format_whitelist", LOCAL_FORMATS] if local else []),
+            FILM_PROTOCOLS if film else REMOTE_PROTOCOLS,
+            *(["-format_whitelist", FILM_FORMATS] if film else []),
             *(["-headers", _header_block(headers)] if headers else []),
             "-i",
             source,
@@ -568,7 +633,11 @@ def grab_frame(
             ffmpeg.run(args, threads=FFMPEG_THREADS, timeout_s=timeout_s)
         except ffmpeg.FfmpegError:
             raise FrameUnavailable(FRAME_FAILED) from None
+        except OSError:
+            raise FrameUnavailable(FRAME_FAILED) from None
         if not target.is_file() or target.stat().st_size == 0:
+            raise FrameUnavailable(FRAME_FAILED)
+        if out_max_bytes is not None and target.stat().st_size > out_max_bytes:
             raise FrameUnavailable(FRAME_FAILED)
         return target.read_bytes()
 
@@ -577,7 +646,7 @@ def _header_block(headers: dict[str, str]) -> str:
     return "".join(f"{name}: {value}\r\n" for name, value in headers.items())
 
 
-def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
+def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> StreamSource:
     """The direct address of a YouTube video's stream, with the headers yt-dlp says it needs, through yt-dlp.
     Blocking; failures are classified."""
     opts = {
@@ -585,7 +654,7 @@ def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
-        "format": YOUTUBE_FORMAT,
+        "format": fmt,
         "socket_timeout": cfg.screens.frame_timeout_s,
     }
     try:
@@ -606,135 +675,206 @@ def youtube_stream(cfg: Config, video_id: str) -> StreamSource:
     return StreamSource(url, headers)
 
 
-def film_scratch_dir(cfg: Config) -> Path:
-    return cfg.data_dir / FILM_SCRATCH_NAME
+class FilmSeekProxy:
+    """A loopback HTTP server that ffmpeg seeks through: each request for a byte range of the film is one guarded GET of
+    that range from the stream address (`guarded_get`: pinned, every redirect hop checked, the host rule applied).
 
-
-class FilmFiles:
-    """Downloaded heads of films on disk, one file per stream address, least recently used first.
-
-    Held to `max_files` and `max_bytes`; an evicted file is deleted, a file in use is never evicted, and the
-    directory is emptied at start so a killed run leaves nothing behind.
+    Only `GET` on the random path of one film is answered; ffmpeg's own redirect following never reaches a private host
+    because the proxy never hands ffmpeg a `Location`. A playlist (by path, content type or first bytes) is refused with
+    a 404 and ffmpeg fails. Requests are served only while the frame grab runs.
     """
 
     def __init__(
-        self, directory: Path, max_files: int, max_bytes: int, download_timeout_s: float = 180.0
+        self, source: str, watched, resolver=system_resolver, *, max_bytes: int | None = None
     ):
-        self.directory, self.max_files, self.max_bytes = directory, max_files, max_bytes
-        self.download_timeout_s = download_timeout_s
-        self._items: OrderedDict[str, list] = OrderedDict()
-        self._downloads: dict[str, list] = {}
-        self.sweep()
+        self.source = source
+        self.watched = watched
+        self.resolver = resolver
+        self.max_bytes = max_bytes
+        self.sent = 0
+        self.token = secrets.token_urlsafe(FILM_SEEK_TOKEN_BYTES)
+        self.port = 0
+        self.reason: str | None = None
+        self._server: asyncio.AbstractServer | None = None
 
-    def sweep(self) -> None:
-        """Create the directory private to this user (refusing a symlink or another owner's) and empty it of regular files."""
-        self.directory.mkdir(mode=FILM_SCRATCH_MODE, parents=True, exist_ok=True)
-        info = self.directory.lstat()
-        if (
-            stat.S_ISLNK(info.st_mode)
-            or not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != os.geteuid()
-        ):
-            raise RuntimeError("the film scratch directory is not a private directory of this user")
-        self.directory.chmod(FILM_SCRATCH_MODE)
-        with os.scandir(self.directory) as entries:
-            for entry in entries:
-                if entry.is_file(follow_symlinks=False):
-                    os.unlink(entry.path)
+    @property
+    def url(self) -> str:
+        return f"http://{LOOPBACK}:{self.port}/{self.token}/film.mp4"
 
-    def _path(self, key: str) -> Path:
-        return self.directory / (key + FILM_FILE_SUFFIX)
+    async def __aenter__(self) -> FilmSeekProxy:
+        self._server = await asyncio.start_server(self._serve, LOOPBACK, 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self
 
-    def acquire(self, key: str) -> Path | None:
-        item = self._items.get(key)
-        if item is None:
-            return None
-        self._items.move_to_end(key)
-        item[1] += 1
-        return item[0]
+    async def __aexit__(self, *exc) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
 
-    def release(self, key: str) -> None:
-        item = self._items.get(key)
-        if item is not None:
-            item[1] -= 1
-        self._evict()
-
-    async def fetch(self, key: str, download) -> Path:
-        """The file of `key` (marked in use: `release` it), downloaded by `download(path)` once for concurrent callers.
-
-        The download runs while at least one caller waits for it: when the last one leaves, it is cancelled.
-        """
-        while True:
-            have = self.acquire(key)
-            if have is not None:
-                return have
-            entry = self._downloads.get(key)
-            if entry is None:
-                task = asyncio.ensure_future(self._download(key, download))
-                entry = self._downloads[key] = [task, 0]
-                task.add_done_callback(lambda done, k=key: self._downloaded(k, done))
-            task = entry[0]
-            entry[1] += 1
-            try:
-                await asyncio.wait({task})
-            finally:
-                entry[1] -= 1
-                if entry[1] == 0 and not task.done():
-                    task.cancel()
-                    if self._downloads.get(key) is entry:
-                        del self._downloads[key]
-            if task.cancelled():
-                continue
-            task.result()
-
-    async def _download(self, key: str, download) -> Path:
-        path = self._path(key)
-        part = path.with_suffix(FILM_FILE_SUFFIX + FILM_PART_SUFFIX)
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            async with asyncio.timeout(self.download_timeout_s):
-                await download(part)
-            part.replace(path)
-        except BaseException:
-            part.unlink(missing_ok=True)
-            raise
-        self._items[key] = [path, 0, path.stat().st_size]
-        self._evict(keep=key)
-        return path
-
-    def _downloaded(self, key: str, done: asyncio.Future[Path]) -> None:
-        entry = self._downloads.get(key)
-        if entry is not None and entry[0] is done:
-            del self._downloads[key]
-        if not done.cancelled():
-            done.exception()
-
-    def _partial_bytes(self) -> int:
-        total = 0
-        for key in self._downloads:
-            part = self._path(key).with_suffix(FILM_FILE_SUFFIX + FILM_PART_SUFFIX)
-            try:
-                total += part.stat().st_size
-            except OSError:
-                continue
-        return total
-
-    def _evict(self, keep: str | None = None) -> None:
-        def total() -> int:
-            return sum(item[2] for item in self._items.values()) + self._partial_bytes()
-
-        for key in list(self._items):
-            if len(self._items) <= self.max_files and total() <= self.max_bytes:
+            head = await asyncio.wait_for(
+                reader.readuntil(FILM_SEEK_HEAD_END), FILM_SEEK_HEAD_TIMEOUT_S
+            )
+            lines = head.decode("latin-1").split("\r\n")
+            method, target, _ = (lines[0].split(" ") + ["", ""])[:3]
+            headers = {}
+            for line in lines[1:]:
+                name, _, value = line.partition(":")
+                headers[name.strip().lower()] = value.strip()
+            if method not in ("GET", "HEAD") or not target.startswith(f"/{self.token}/"):
+                await self._respond(writer, 404, b"")
                 return
-            path, users, _ = self._items[key]
-            if users == 0 and key != keep:
-                del self._items[key]
-                path.unlink(missing_ok=True)
+            if urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
+                self._refuse(NOT_MEDIA)
+                await self._respond(writer, 404, b"")
+                return
+            await self._forward(writer, method, headers.get("range", ""))
+        except (
+            asyncio.IncompleteReadError,
+            asyncio.LimitOverrunError,
+            TimeoutError,
+            OSError,
+            FrameUnavailable,
+        ):
+            await self._respond(writer, 404, b"")
+        finally:
+            writer.close()
+
+    async def read_range(self, start: int, length: int) -> bytes:
+        """`length` bytes of the film from `start`, one guarded range GET (the same guards as the frame proxy).
+
+        Only a 206 answer is trusted; anything else (or a playlist, or a refused address) reads as nothing, and
+        the caller then gives up the hash. The bytes are never stored or logged.
+        """
+        room = self._room()
+        if room is not None:
+            length = min(length, room)
+        if length <= 0 or urlsplit(self.source).path.lower().endswith(PLAYLIST_SUFFIXES):
+            return b""
+        watched = self.watched
+        headers = {"Range": f"bytes={start}-{start + length - 1}", "User-Agent": BROWSER_USER_AGENT}
+        try:
+            async with guarded_get(
+                self.source,
+                allow_hosts=watched.film_stream_hosts,
+                max_redirects=watched.film_max_redirects,
+                timeout_s=watched.film_timeout_s,
+                resolver=self.resolver,
+                headers=headers,
+            ) as resp:
+                kind = resp.headers.get("content-type", "").lower()
+                if resp.status_code != HTTP_PARTIAL or any(
+                    m in kind for m in PLAYLIST_TYPE_MARKERS
+                ):
+                    return b""
+                body = bytearray()
+                async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                    body.extend(chunk)
+                    if len(body) > length:
+                        break
+                data = bytes(body[:length])
+                self.sent += len(data)
+                if self.max_bytes is not None and self.sent >= self.max_bytes:
+                    self._spent()
+                return data
+        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
+            return b""
+
+    def _room(self) -> int | None:
+        """Bytes the byte cap still allows (None without a cap)."""
+        if self.max_bytes is None:
+            return None
+        return max(self.max_bytes - self.sent, 0)
+
+    def _spent(self) -> None:
+        self._refuse(BUDGET)
+
+    async def _forward(self, writer: asyncio.StreamWriter, method: str, range_header: str) -> None:
+        watched = self.watched
+        if self._room() == 0:
+            self._spent()
+            await self._respond(writer, 404, b"")
+            return
+        request_headers = (
+            {**browser_headers(), "Range": range_header} if range_header else browser_headers()
+        )
+        try:
+            async with guarded_get(
+                self.source,
+                allow_hosts=watched.film_stream_hosts,
+                max_redirects=watched.film_max_redirects,
+                timeout_s=watched.film_timeout_s,
+                resolver=self.resolver,
+                headers=request_headers,
+            ) as resp:
+                kind = resp.headers.get("content-type", "").lower()
+                expected = HTTP_PARTIAL if range_header else HTTP_OK
+                if any(m in kind for m in PLAYLIST_TYPE_MARKERS):
+                    self._refuse(NOT_MEDIA)
+                    await self._respond(writer, 404, b"")
+                    return
+                if resp.status_code != expected:
+                    self._refuse(_origin_code(resp.status_code, range_header))
+                    await self._respond(writer, 404, b"")
+                    return
+                try:
+                    await self._respond_head(writer, resp)
+                    if method == "HEAD":
+                        return
+                    async for chunk in resp.aiter_bytes(STREAM_CHUNK_BYTES):
+                        room = self._room()
+                        if room is not None:
+                            chunk = chunk[:room]
+                        self.sent += len(chunk)
+                        last = room is not None and len(chunk) >= room
+                        if last:
+                            self._spent()
+                        writer.write(chunk)
+                        await writer.drain()
+                        if last:
+                            break
+                except ConnectionError:
+                    return
+        except httpx.TimeoutException:
+            self._refuse(ORIGIN_TIMEOUT)
+            await self._respond(writer, 404, b"")
+        except UrlRejected:
+            self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+        except (httpx.HTTPError, httpx.InvalidURL, OSError):
+            self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+
+    def _refuse(self, reason: str) -> None:
+        """The first reason the origin's answer was not the expected one; later requests of the same grab keep it."""
+        if self.reason is None:
+            self.reason = reason
+
+    async def _respond_head(self, writer: asyncio.StreamWriter, resp: httpx.Response) -> None:
+        lines = [f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}", "Connection: close"]
+        for name in ("content-type", "content-length", "content-range", "accept-ranges"):
+            if name in resp.headers:
+                lines.append(f"{name.title()}: {resp.headers[name]}")
+        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        await writer.drain()
+
+    async def _respond(self, writer: asyncio.StreamWriter, status: int, body: bytes) -> None:
+        reason = "OK" if status == HTTP_OK else "Not Found" if status == 404 else "Partial Content"
+        lines = [f"HTTP/1.1 {status} {reason}", "Connection: close", f"Content-Length: {len(body)}"]
+        try:
+            writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body)
+            await writer.drain()
+        except ConnectionError:
+            return
 
 
-def _refuse_playlist(head: bytes, *, final: bool) -> None:
-    """A playlist's entries would be opened by ffmpeg; judged on the first bytes once enough have arrived."""
-    if (final or len(head) >= SNIFF_BYTES) and head.lstrip().startswith(PLAYLIST_SIGNATURES):
-        raise FrameUnavailable(NO_PICTURE)
+def _origin_code(status: int, range_header: str) -> str:
+    if status == HTTP_OK and range_header:
+        return ORIGIN_NOT_RANGE
+    if status == 403:
+        return ORIGIN_403
+    return ORIGIN_REFUSED_HOST
 
 
 class ScreenFrames:
@@ -747,24 +887,22 @@ class ScreenFrames:
         self.cache = FrameCache(cfg.screens.frame_cache_mb * 1024 * 1024)
         self._inflight: dict[str, asyncio.Future[bytes]] = {}
         self._grabs = asyncio.Semaphore(cfg.screens.frame_max_concurrent)
-        self.film_files = FilmFiles(
-            film_scratch_dir(cfg),
-            cfg.screens.frame_film_cache_files,
-            cfg.screens.frame_film_cache_bytes,
-            cfg.screens.frame_total_timeout_s,
-        )
 
-    async def frame(self, state: dict[str, Any]) -> bytes:
+    async def frame(self, state: dict[str, Any], *, exact: bool = False) -> bytes:
+        """The picture of `state`. `exact` (a research question) takes a film or a YouTube video at its exact position
+        (films and videos in `FILM_EXACT_BUCKET_S` buckets); otherwise the position is rounded to `frame_position_step_s`
+        (watch-along, the TV)."""
         screens = self.cfg.screens
         step = screens.frame_position_step_s
         position = state.get("position_s") or 0.0
         if state.get("screen") == "player" and state.get("video_id"):
-            return await self._video(state["video_id"], position)
+            return await self._video(state["video_id"], position, exact=exact)
         film = state.get("film") or {}
         if state.get("screen") == "film" and film.get("stream_url"):
             source = film["stream_url"]
-            key = "film:" + hashlib.sha256(source.encode()).hexdigest()
-            return await self._film(key, source, position, step)
+            identity = film.get("id") or source
+            key = "film:" + hashlib.sha256(identity.encode()).hexdigest()
+            return await self._film(key, source, position, step, exact=exact)
         focused = (state.get("focused") or {}).get("video_id")
         if focused:
             return await self._thumbnail(focused)
@@ -797,23 +935,18 @@ class ScreenFrames:
             done.exception()
 
     async def _grab(
-        self,
-        source: str,
-        position: float,
-        *,
-        local: bool = False,
-        headers: dict[str, str] | None = None,
+        self, source: str, position: float, *, headers: dict[str, str] | None = None
     ) -> bytes:
         async with self._grabs:
-            return await self._run_grab(source, position, local=local, headers=headers)
+            return await self._run_grab(source, position, headers=headers)
 
     async def _run_grab(
         self,
         source: str,
         position: float,
         *,
-        local: bool = False,
         headers: dict[str, str] | None = None,
+        film: bool = False,
     ) -> bytes:
         screens = self.cfg.screens
         return await asyncio.to_thread(
@@ -822,14 +955,17 @@ class ScreenFrames:
             position,
             screens.frame_width,
             screens.frame_timeout_s,
-            **({"local": True} if local else {}),
             **({"headers": headers} if headers else {}),
+            **({"film": True, "out_max_bytes": screens.frame_max_bytes} if film else {}),
         )
 
-    async def _video(self, video_id: str, position: float) -> bytes:
-        step = self.cfg.screens.frame_position_step_s
-        bucket = bucket_of(position, step)
-        key = f"yt:{video_id}@{bucket}"
+    async def _video(self, video_id: str, position: float, *, exact: bool = False) -> bytes:
+        if exact:
+            bucket = round(max(0.0, position), 3)
+            key = f"yt:{video_id}@exact{exact_bucket_of(position):.1f}"
+        else:
+            bucket = bucket_of(position, self.cfg.screens.frame_position_step_s)
+            key = f"yt:{video_id}@{bucket}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
@@ -850,9 +986,15 @@ class ScreenFrames:
 
         return await self._shared(key, make)
 
-    async def _film(self, source_key: str, source: str, position: float, step: int) -> bytes:
-        bucket = bucket_of(position, step)
-        key = f"{source_key}@{bucket}"
+    async def _film(
+        self, source_key: str, source: str, position: float, step: int, *, exact: bool = False
+    ) -> bytes:
+        if exact:
+            at = round(max(0.0, position), 3)
+            key = f"{source_key}@exact{exact_bucket_of(position):.1f}"
+        else:
+            at = bucket_of(position, step)
+            key = f"{source_key}@{at}"
         cached = self.cache.get(key)
         if cached is not None:
             return cached
@@ -861,49 +1003,17 @@ class ScreenFrames:
 
         async def make() -> bytes:
             async with self._grabs:
-                path = await self.film_files.fetch(
-                    source_key.removeprefix("film:"),
-                    lambda target: self._download_film(source, target),
-                )
-                try:
-                    return await self._run_grab(str(path), bucket, local=True)
-                finally:
-                    self.film_files.release(source_key.removeprefix("film:"))
+                async with FilmSeekProxy(source, self.cfg.cuts.watched, self.resolver) as proxy:
+                    try:
+                        return await self._run_grab(proxy.url, at, film=True)
+                    except FrameUnavailable as exc:
+                        if proxy.reason is None:
+                            raise
+                        host = urlsplit(source).hostname or "unknown"
+                        log.info("film frame refused: %s (host %s)", proxy.reason, host)
+                        raise FrameUnavailable(str(exc), reason=proxy.reason) from None
 
         return await self._shared(key, make)
-
-    async def _download_film(self, source: str, target: Path) -> None:
-        """The first `frame_film_max_bytes` of the film into `target`, fetched like a film download: the address is
-        pinned and every redirect is checked. A playlist is refused: its entries would be opened by ffmpeg."""
-        watched = self.cfg.cuts.watched
-        limit = self.cfg.screens.frame_film_max_bytes
-        try:
-            async with guarded_get(
-                source,
-                allow_hosts=watched.film_stream_hosts,
-                max_redirects=watched.film_max_redirects,
-                timeout_s=watched.film_timeout_s,
-                resolver=self.resolver,
-            ) as resp:
-                kind = resp.headers.get("content-type", "").lower()
-                if resp.status_code != HTTP_OK or any(m in kind for m in PLAYLIST_TYPE_MARKERS):
-                    raise FrameUnavailable(NO_PICTURE)
-                done = 0
-                head = b""
-                with target.open("wb") as out:
-                    async for chunk in resp.aiter_bytes(DOWNLOAD_CHUNK_BYTES):
-                        if len(head) < SNIFF_BYTES:
-                            head = (head + chunk)[:SNIFF_BYTES]
-                            _refuse_playlist(head, final=False)
-                        out.write(chunk[: limit - done])
-                        done += len(chunk)
-                        if done >= limit:
-                            break
-                if done == 0:
-                    raise FrameUnavailable(NO_PICTURE)
-                _refuse_playlist(head, final=True)
-        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
-            raise FrameUnavailable(NO_PICTURE) from None
 
     async def _thumbnail(self, video_id: str) -> bytes:
         key = f"thumb:{video_id}"

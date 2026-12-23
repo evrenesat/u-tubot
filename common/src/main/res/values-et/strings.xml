@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="title_search">Otsing</string>
-  <string name="header_home">Avaleht</string>
+  <string name="header_home">YouTube\'i avaleht</string>
+  <string name="search_films_series_youtube_hint">Filmid, sarjad ja YouTube</string>
   <string name="header_subscriptions">Tellimused</string>
   <string name="header_history">Ajalugu</string>
   <string name="history_videos">Videote ajalugu</string>

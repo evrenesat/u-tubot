@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -22,6 +23,9 @@ import com.bumptech.glide.Glide;
 import android.widget.Toast;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.EpisodeTitle;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Episode;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Item;
@@ -32,8 +36,14 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAutoCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmProgressSync;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmRatings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStremioClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStreamPick;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStatesSync;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
@@ -41,6 +51,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -56,9 +67,14 @@ public class FilmDetailsActivity extends Activity {
     static final String EXTRA_NAME = "name";
     static final String EXTRA_POSTER = "poster";
     private static final String TAG = "UtubotFilmDetails";
+    private static final int EPISODE_TITLE_TIMEOUT_MS = 8_000;
     private static final int BACKDROP_ALPHA = 90;
     private static final int PLOT_LINES = 4;
     private static final int EPISODE_W = 160;
+    private static final int EPISODE_DETAIL_W = 640;
+    private static final int EPISODE_STILL_W = 240;
+    private static final int EPISODE_STILL_H = 135;
+    private static final int EPISODE_SYNOPSIS_LINES = 4;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService mIo = Executors.newFixedThreadPool(2);
@@ -70,6 +86,10 @@ public class FilmDetailsActivity extends Activity {
     private String mName;
     private String mPoster;
     private Item mItem;
+    /** The scores of this title as the server states them (see {@link UtubotFilmRatings}), null until they land */
+    private java.util.Map<String, UtubotFilmRatings.Score> mScores;
+    private TextView mFacts;
+    private LinearLayout mScoresRow;
     private int mSeason = 1;
     private boolean mFocusEpisode; // the first view of a series: focus the current or next episode, not the first
     private View mSelectedEpisodeCard;
@@ -80,8 +100,10 @@ public class FilmDetailsActivity extends Activity {
     private LinearLayout mContent;
     private LinearLayout mEpisodeSlot;
     private LinearLayout mSeasonSlot;
+    private LinearLayout mEpisodeDetail;
     private LinearLayout mStreamList;
     private TextView mStreamStatus;
+    private LinearLayout mUsualRow;
     private TextView mPlay;
     private static final java.util.Map<String, String> STATE_LABELS = new java.util.HashMap<>();
     private static final java.util.Map<String, Integer> STATE_ICONS = new java.util.HashMap<>();
@@ -145,6 +167,54 @@ public class FilmDetailsActivity extends Activity {
 
         buildHeader(null);
         loadMeta();
+        loadScores();
+    }
+
+    /**
+     * The scores of this title (IMDb, Rotten Tomatoes) from the server, kept on this TV; the facts line and the
+     * score chips are drawn again when they land. A server that cannot be reached or holds no key leaves the
+     * catalogue's own IMDb score in the facts line and no chips.
+     */
+    private void loadScores() {
+        mIo.execute(() -> {
+            try {
+                UtubotStremioClient client = new UtubotStremioClient(mSettings.getUrl(), mSettings.getToken());
+                mScores = UtubotFilmRatings.refresh(this, client, java.util.Collections.singletonList(mId));
+            } catch (Exception e) {
+                com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.failed("film scores", null, e);
+            }
+
+            mHandler.post(this::drawScores);
+        });
+    }
+
+    /** The facts line and the Rotten Tomatoes chips of the scores this title has */
+    private void drawScores() {
+        if (mDestroyed || mItem == null || mFacts == null) {
+            return;
+        }
+
+        UtubotFilmRatings.Score score = mScores == null ? null : mScores.get(mId);
+        mFacts.setText(mItem.facts(score));
+        mScoresRow.removeAllViews();
+
+        if (score == null) {
+            mScoresRow.setVisibility(View.GONE);
+            return;
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipChildren(false);
+
+        for (String text : new String[]{score.criticsText(), score.audienceText()}) {
+            if (!text.isEmpty()) {
+                row.addView(FilmsUi.chip(this, text, false));
+            }
+        }
+
+        mScoresRow.setVisibility(row.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        mScoresRow.addView(row);
     }
 
     private void loadMeta() {
@@ -185,6 +255,17 @@ public class FilmDetailsActivity extends Activity {
         }
     }
 
+    /**
+     * Back goes to the screen that opened this one, as it was (UTB-1258): left to the system it ended the app on the owner's TV, the
+     * way the player's did before #310. With no screen to go back to it is the system's own.
+     */
+    @Override
+    public void onBackPressed() {
+        if (!UtubotFilmsBrowse.goBack(this, getIntent().getStringExtra(UtubotFilmsBrowse.EXTRA_PARENT))) {
+            super.onBackPressed();
+        }
+    }
+
     private void onMeta(Item item) {
         if (mDestroyed) {
             return;
@@ -193,6 +274,7 @@ public class FilmDetailsActivity extends Activity {
         mItem = item;
         mContent.removeAllViews();
         buildHeader(item);
+        drawScores();
 
         if (!item.background.isEmpty()) {
             Glide.with(getApplicationContext()).load(item.background).into(mBackdrop);
@@ -234,9 +316,15 @@ public class FilmDetailsActivity extends Activity {
         info.addView(FilmsUi.text(this, item != null ? item.name : mName == null ? "" : mName, 30, FilmsUi.TEXT, true));
 
         if (item != null) {
-            TextView facts = FilmsUi.text(this, item.facts(), FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
-            facts.setPadding(0, FilmsUi.dp(this, 4), 0, FilmsUi.dp(this, 10));
-            info.addView(facts);
+            mFacts = FilmsUi.text(this, item.facts(), FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
+            mFacts.setPadding(0, FilmsUi.dp(this, 4), 0, FilmsUi.dp(this, 10));
+            info.addView(mFacts);
+            mScoresRow = new LinearLayout(this);
+            mScoresRow.setOrientation(LinearLayout.HORIZONTAL);
+            mScoresRow.setClipChildren(false);
+            mScoresRow.setVisibility(View.GONE);
+            info.addView(mScoresRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
 
             TextView plot = FilmsUi.text(this, item.plot, FilmsUi.BODY_SP, FilmsUi.TEXT, false);
             plot.setMaxLines(PLOT_LINES);
@@ -276,6 +364,10 @@ public class FilmDetailsActivity extends Activity {
         mEpisodeSlot = new LinearLayout(this);
         mEpisodeSlot.setOrientation(LinearLayout.VERTICAL);
         mContent.addView(mEpisodeSlot);
+        // The details of the selected episode sit under the episode pickers, as the docs say
+        mEpisodeDetail = new LinearLayout(this);
+        mEpisodeDetail.setOrientation(LinearLayout.VERTICAL);
+        mContent.addView(mEpisodeDetail);
 
         // A film has no pickers, so its streams sit beside the poster, under the Play button; a series lists them below the episodes
         LinearLayout streamHost = UtubotRealDebridClient.TYPE_SERIES.equals(mType) ? mContent : info;
@@ -285,6 +377,11 @@ public class FilmDetailsActivity extends Activity {
         mStreamStatus = FilmsUi.text(this, item == null ? "Loading..." : "", FilmsUi.BODY_SP, FilmsUi.WARN, false);
         mStreamStatus.setVisibility(item == null ? View.VISIBLE : View.GONE);
         streamHost.addView(mStreamStatus);
+        mUsualRow = new LinearLayout(this);
+        mUsualRow.setOrientation(LinearLayout.HORIZONTAL);
+        mUsualRow.setGravity(Gravity.CENTER_VERTICAL);
+        mUsualRow.setVisibility(View.GONE);
+        streamHost.addView(mUsualRow);
         mStreamList = new LinearLayout(this);
         mStreamList.setOrientation(LinearLayout.VERTICAL);
         streamHost.addView(mStreamList, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -301,10 +398,13 @@ public class FilmDetailsActivity extends Activity {
         List<Integer> seasons = UtubotFilmsCatalog.seasons(mItem.episodes);
 
         if (seasons.isEmpty()) {
+            mEpisodeDetail.setVisibility(View.GONE);
             return;
         }
 
-                LinearLayout seasonRow = new LinearLayout(this);
+        mEpisodeDetail.setVisibility(View.VISIBLE);
+
+        LinearLayout seasonRow = new LinearLayout(this);
         seasonRow.setClipChildren(false);
         seasonRow.setPadding(FilmsUi.dp(this, 4), FilmsUi.dp(this, 14), 0, 0);
 
@@ -346,6 +446,78 @@ public class FilmDetailsActivity extends Activity {
         episodeScroll.addView(row);
         mEpisodeSlot.addView(episodeScroll);
         showSelectedEpisode(episodeScroll);
+        buildEpisodeDetail();
+    }
+
+    /** What the selected episode is: its name, air date, runtime, a short synopsis and a still where the catalogue has them */
+    private void buildEpisodeDetail() {
+        mEpisodeDetail.removeAllViews();
+        Episode episode = mEpisode;
+
+        if (episode == null) {
+            mEpisodeDetail.setVisibility(View.GONE);
+            return;
+        }
+
+        mEpisodeDetail.setVisibility(View.VISIBLE);
+        mEpisodeDetail.addView(FilmsUi.text(this, "Episode details", FilmsUi.ROW_HEADER_SP, FilmsUi.TEXT, false));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, FilmsUi.dp(this, 4), 0, 0);
+        mEpisodeDetail.addView(row);
+
+        String still = Episode.httpsOnly(episode.still);
+
+        if (!still.isEmpty()) {
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackground(FilmsUi.rounded(this, FilmsUi.CARD, android.graphics.Color.TRANSPARENT, 0));
+            Glide.with(getApplicationContext()).load(still).into(image);
+            row.addView(image, new LinearLayout.LayoutParams(FilmsUi.dp(this, EPISODE_STILL_W), FilmsUi.dp(this, EPISODE_STILL_H)));
+        }
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        if (!still.isEmpty()) {
+            texts.setPadding(FilmsUi.dp(this, 16), 0, 0, 0);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        String name = episode.shortTitle();
+        TextView title = FilmsUi.text(this, name.isEmpty() ? "Episode " + episode.number : name, FilmsUi.TITLE_SP, FilmsUi.TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(title);
+
+        StringBuilder facts = new StringBuilder();
+        appendFact(facts, episode.airDate());
+        appendFact(facts, episode.runtime());
+        String line = facts.toString();
+
+        if (!line.isEmpty()) {
+            TextView date = FilmsUi.text(this, line, FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
+            date.setPadding(0, FilmsUi.dp(this, 2), 0, 0);
+            texts.addView(date);
+        }
+
+        String synopsis = episode.synopsis == null ? "" : episode.synopsis.trim();
+
+        if (!synopsis.isEmpty()) {
+            TextView plot = FilmsUi.text(this, synopsis, FilmsUi.BODY_SP, FilmsUi.TEXT, false);
+            plot.setMaxLines(EPISODE_SYNOPSIS_LINES);
+            plot.setEllipsize(TextUtils.TruncateAt.END);
+            plot.setLineSpacing(0, 1.1f);
+            plot.setPadding(0, FilmsUi.dp(this, 6), 0, 0);
+            texts.addView(plot, new LinearLayout.LayoutParams(FilmsUi.dp(this, still.isEmpty() ? EPISODE_DETAIL_W : EPISODE_DETAIL_W - EPISODE_STILL_W),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private static void appendFact(StringBuilder text, String part) {
+        if (part != null && !part.isEmpty()) {
+            text.append(text.length() > 0 ? "  |  " : "").append(part);
+        }
     }
 
     /** The selected episode is the first card in view; on the first view of the screen it also has the focus */
@@ -384,12 +556,27 @@ public class FilmDetailsActivity extends Activity {
         texts.setPadding(pad, pad, pad, pad);
         texts.addView(FilmsUi.text(this, "E" + episode.number + (watched ? "  \u2713" : ""), FilmsUi.BODY_SP, FilmsUi.TEXT, true));
         String shortTitle = episode.shortTitle();
+        String date = episode.airDate();
+        String runtime = episode.runtime();
+        StringBuilder facts = new StringBuilder();
+        appendFact(facts, date);
+        appendFact(facts, runtime);
 
         if (!shortTitle.isEmpty()) {
             TextView title = FilmsUi.text(this, shortTitle, FilmsUi.CHIP_SP, selected ? FilmsUi.TEXT : textColor, false);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             texts.addView(title);
+        }
+
+        String line = facts.toString();
+
+        if (!line.isEmpty()) {
+            TextView info = FilmsUi.text(this, line, FilmsUi.CHIP_SP - 2, FilmsUi.TEXT_DIM, false);
+            info.setMaxLines(1);
+            info.setEllipsize(TextUtils.TruncateAt.END);
+            info.setPadding(0, FilmsUi.dp(this, 2), 0, 0);
+            texts.addView(info);
         }
 
         card.addView(texts, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -401,7 +588,7 @@ public class FilmDetailsActivity extends Activity {
                     android.view.Gravity.BOTTOM | android.view.Gravity.START));
         }
 
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(FilmsUi.dp(this, EPISODE_W), FilmsUi.dp(this, 92));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(FilmsUi.dp(this, EPISODE_W), FilmsUi.dp(this, 112));
         params.setMargins(FilmsUi.dp(this, 4), FilmsUi.dp(this, 8), FilmsUi.dp(this, 8), FilmsUi.dp(this, 8));
         card.setLayoutParams(params);
         FilmsUi.clipRounded(card);
@@ -487,7 +674,7 @@ public class FilmDetailsActivity extends Activity {
             try {
                 UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(mItem.isSeries() ? UtubotRealDebridClient.TYPE_SERIES
-                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice, mSettings.getFilmsPreferredSizeBytes());
+                        : UtubotRealDebridClient.TYPE_MOVIE, videoId, mSettings.getFilmsFewStreams()), mDevice, runningSeconds());
                 mHandler.post(() -> {
                     if (!mDestroyed && videoId.equals(videoId())) {
                         onStreams(streams);
@@ -516,6 +703,7 @@ public class FilmDetailsActivity extends Activity {
         mStreams = streams;
         mStreamList.removeAllViews();
         setStreamStatus(streams.isEmpty() ? "The addon returned no playable streams." : "");
+        showUsualStream();
         boolean anyCached = firstCached() != null;
         mPlay.setEnabled(anyCached);
         mCuts.setEnabled(anyCached);
@@ -525,6 +713,7 @@ public class FilmDetailsActivity extends Activity {
             Stream stream = streams.get(i);
             mStreamList.addView(FilmsUi.streamRow(this, stream, i == 0 && !stream.isUncached(), mDevice, v -> {
                 mChosen = stream.isUncached() ? mChosen : stream;
+                rememberManual(stream);
                 play(stream);
             }));
         }
@@ -651,11 +840,52 @@ public class FilmDetailsActivity extends Activity {
         Entry entry = mProgress.get(videoId());
         boolean resume = entry != null && entry.resumeMs() > 0;
         String episode = mItem.isSeries() && mEpisode != null ? "S" + mEpisode.season + " E" + mEpisode.number + "  " : "";
-        mPlay.setText("▶  " + (resume ? "Resume " + episode + FilmsUi.clock(entry.resumeMs()) : "Play " + episode).trim());
+        String from = UtubotFilmsProgress.resumedFrom(entry, UtubotFilmProgressSync.deviceName(this));
+        String label = !from.isEmpty() ? episode + from : resume ? "Resume " + episode + FilmsUi.clock(entry.resumeMs()) : "Play " + episode;
+        mPlay.setText("▶  " + label.trim());
+    }
+
+    /** A stream the viewer picked from the list replaces the series' stored signature (a manual choice wins); films keep nothing */
+    private void rememberManual(Stream stream) {
+        if (mItem == null || !mItem.isSeries() || stream.isUncached()) {
+            return;
+        }
+
+        UtubotStreamPrefs.put(mSettings, mItem.id,
+                UtubotStreamChoice.Signature.of(stream, UtubotStreamKeeper.addonId(mSettings.getFilmsAddonUrl()), true));
+        showUsualStream();
+    }
+
+    /** The series' kept signature, or null for a film, a series without one, or none stored */
+    private UtubotStreamChoice.Signature usualSignature() {
+        return mItem != null && mItem.isSeries() ? UtubotStreamPrefs.get(mSettings, mItem.id) : null;
+    }
+
+    /** "Using your usual stream for this series", with Choose another and Forget; hidden when no signature matches the list */
+    private void showUsualStream() {
+        mUsualRow.removeAllViews();
+        Stream match = UtubotStreamPrefs.remembered(mStreams, usualSignature(), UtubotStreamChoice.limitsFor(mDevice));
+
+        if (match == null || mChosen != null) {
+            mUsualRow.setVisibility(View.GONE);
+            return;
+        }
+
+        mUsualRow.addView(FilmsUi.text(this, "Using your usual stream for this series", FilmsUi.BODY_SP, FilmsUi.TEXT, false));
+        mUsualRow.addView(FilmsUi.button(this, "Choose another", FilmsUi.BODY_SP, v -> {
+            mChosen = null;
+            showUsualStream();
+            mStreamList.requestFocus();
+        }));
+        mUsualRow.addView(FilmsUi.button(this, "Forget", FilmsUi.BODY_SP, v -> {
+            UtubotStreamPrefs.put(mSettings, mItem.id, null);
+            showUsualStream();
+        }));
+        mUsualRow.setVisibility(View.VISIBLE);
     }
 
     private void playBest() {
-        Stream best = mChosen != null ? mChosen : firstCached();
+        Stream best = mChosen != null ? mChosen : UtubotStreamPrefs.preferred(mStreams, usualSignature(), UtubotStreamChoice.limitsFor(mDevice));
 
         if (best != null) {
             play(best);
@@ -703,7 +933,7 @@ public class FilmDetailsActivity extends Activity {
         String videoId = videoId();
 
         mIo.execute(() -> {
-            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice, mSettings.getFilmsPreferredSizeBytes());
+            List<Stream> merged = UtubotRealDebridClient.sortedFor(UtubotRealDebridClient.merge(mStreams, client.uncachedStreamsOrEmpty(type, videoId)), mDevice, runningSeconds());
 
             mHandler.post(() -> {
                 if (!mDestroyed && videoId.equals(videoId())) {
@@ -735,7 +965,41 @@ public class FilmDetailsActivity extends Activity {
         UtubotFilmPlay film = newFilm(stream);
         Log.i(TAG, "Chosen stream: " + stream.format.describe() + " verdict=" + stream.format.verdict(mDevice) + " resolution=" + stream.resolution);
         com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager.instance(this).setFilmParent(getClass()); // Back from the player lands here
-        PlaybackPresenter.instance(this).openVideo(Video.fromFilm(film));
+        mIo.execute(() -> {
+            String name = episodeNameFromServer(film);
+
+            mHandler.post(() -> {
+                if (!mDestroyed) {
+                    film.setCatalogue(film.year(), EpisodeTitle.chain(film.episodeTitle(), "", () -> name, film.streamName, film.season, film.episode));
+                    PlaybackPresenter.instance(this).openVideo(Video.fromFilm(film));
+                }
+            });
+        });
+    }
+
+    /** The episode's name the server knows (asked once and kept on the TV); null when the server cannot answer */
+    private String episodeNameFromServer(UtubotFilmPlay film) {
+        if (!film.isSeries() || film.season <= 0 || !film.titleId.startsWith("tt")) {
+            return null;
+        }
+
+        try {
+            UtubotClient client = new UtubotClient(mSettings.getUrl(), mSettings.getToken());
+            String name = client.filmEpisodeTitle(film.titleId, film.season, film.episode, EPISODE_TITLE_TIMEOUT_MS);
+
+            if (!name.isEmpty()) {
+                mProgress.rememberEpisodeName(film.titleId, film.season, film.episode, name);
+            }
+
+            return name;
+        } catch (IOException e) {
+            Log.w(TAG, "Episode title lookup failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private long runningSeconds() {
+        return UtubotStreamChoice.runningSecondsFor(UtubotFilmsCatalog.runtimeMs(mItem.runtime), mItem.isSeries());
     }
 
     private UtubotFilmPlay newFilm(Stream stream) {
@@ -745,7 +1009,9 @@ public class FilmDetailsActivity extends Activity {
                 mItem.id, mItem.name, mItem.poster, mItem.isSeries() && mEpisode != null ? mEpisode.season : 0,
                 mItem.isSeries() && mEpisode != null ? mEpisode.number : 0, stream.url, stream.name, entry == null ? 0L : entry.resumeMs(),
                 stream.sizeBytes);
-        film.setCatalogue(mItem.year, mItem.isSeries() && mEpisode != null ? mEpisode.shortTitle() : "");
+        String episodeName = mItem.isSeries() && mEpisode != null ? EpisodeTitle.chain(mEpisode.shortTitle(),
+                mProgress.episodeName(mItem.id, mEpisode.season, mEpisode.number), null, stream.name, mEpisode.season, mEpisode.number) : "";
+        film.setCatalogue(mItem.year, episodeName);
 
         return film;
     }

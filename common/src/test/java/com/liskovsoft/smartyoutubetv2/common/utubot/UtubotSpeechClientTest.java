@@ -8,6 +8,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -110,5 +111,23 @@ public class UtubotSpeechClientTest {
         } catch (IOException expected) {
             assertNotNull(expected.getMessage());
         }
+    }
+
+    @Test
+    public void aNoSpeechAnswerIsTheFriendlyEmptyMessageAndIsNotRetried() {
+        AtomicInteger calls = new AtomicInteger();
+        mServer.on("/v1/speech", request -> {
+            calls.incrementAndGet();
+            return new TinyHttpServer.Response(422, "{\"error\":\"no_speech\"}");
+        });
+
+        try {
+            new UtubotClient(base(), TOKEN).speech(recording(), "recording.wav", "audio/wav", null);
+            fail("Expected an IOException for the silent recording");
+        } catch (IOException expected) {
+            assertEquals(UtubotSpeechInput.ERROR_EMPTY, expected.getMessage());
+        }
+
+        assertEquals(1, calls.get());
     }
 }

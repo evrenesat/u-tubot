@@ -193,15 +193,15 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     }
 
     /**
-     * @return the key was used here
-     */
-    /**
      * Whether the Summary view is open: the focus may rest on the card under it, which a remote key must not open
      */
     public boolean isSummaryViewOpen() {
         return mOverlay != null && mOverlay.isOpen();
     }
 
+    /**
+     * @return the key was used here
+     */
     public boolean dispatchKeyEvent(KeyEvent event) {
         boolean isUsed = handleKey(event);
 

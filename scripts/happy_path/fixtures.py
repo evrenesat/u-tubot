@@ -1,5 +1,6 @@
 """Stremio's HTTP, replaced for the happy-path suite: answers shaped like the real ones (stremio-core types, the Cinemeta manifest),
-for a made-up account. Nothing here reaches the internet; the backend gets this transport instead of its real one."""
+for a made-up account. The ratings service of the films scores (`[films.ratings] url`) is answered here too, from the made-up
+`SCORES` table. Nothing here reaches the internet; the backend gets this transport instead of its real one."""
 import json
 import pathlib
 
@@ -27,6 +28,30 @@ def item(i, kind, name, mtime, offset=0, duration=0):
 
 LIBRARY = [item("tt0000003", "movie", "Paper Moons", "2026-11-27T20:00:00.000Z", 1_500_000, 7_560_000)]
 
+# The scores of the made-up titles, as the ratings service states them: (imdbRating, critics, audience). The real
+# service names the critics' score of Rotten Tomatoes only; the audience one is here to exercise that path too.
+RATINGS_HOST = "www.omdbapi.com"
+SCORES = {
+    "tt0000001": ("8.1", "94%", "88%"), "tt0000002": ("7.4", "81%", "76%"), "tt0000003": ("7.9", "92%", "85%"),
+    "tt0000004": ("6.8", "64%", "58%"), "tt0000005": ("7.2", "77%", "71%"), "tt0000006": ("8.4", "96%", "90%"),
+    "tt0000007": ("7.6", "85%", "80%"), "tt0000008": ("7.0", "70%", "66%"), "tt1000001": ("8.6", "97%", "93%"),
+    "tt1000002": ("8.0", "88%", "84%"), "tt1000003": ("7.7", "79%", "75%"), "tt1000004": ("7.3", "68%", "72%"),
+}
+
+
+def ratings(title_id):
+    found = SCORES.get(title_id)
+
+    if not found:
+        return {"Response": "False", "Error": "Movie not found!"}
+
+    imdb, critics, audience = found
+    return {"Response": "True", "Type": "series" if title_id.startswith("tt1") else "movie",
+            "Year": "2026", "Runtime": "126 min", "imdbRating": imdb, "imdbVotes": "123,456",
+            "Ratings": [{"Source": "Internet Movie Database", "Value": imdb + "/10"},
+                        {"Source": "Rotten Tomatoes", "Value": critics},
+                        {"Source": "Rotten Tomatoes audience", "Value": audience}]}
+
 
 def metas(kind, cid, skip):
     pool = MOVIES if kind == "movie" else SERIES
@@ -49,6 +74,8 @@ def handler(request: httpx.Request) -> httpx.Response:
              "flags": {"official": True, "protected": True}}], "lastModified": "2026-11-29T10:00:00.000Z"}})
     if url == "https://v3-cinemeta.strem.io/manifest.json":
         return httpx.Response(200, json=CINEMETA)
+    if host == RATINGS_HOST:
+        return httpx.Response(200, json=ratings(request.url.params.get("i", "")))
     parts = path.strip("/").split("/")
     if len(parts) >= 3 and parts[0] == "catalog":
         kind, cid = parts[1], parts[2].removesuffix(".json")

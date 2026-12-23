@@ -49,6 +49,7 @@ public class UtubotSettings {
     private static final String KEY_AUTO_TRAILER = "auto_trailer";
     private static final String KEY_CUT_JUMP = "cut_jump";
     private static final String KEY_CUT_LEGEND_SHOWN = "cut_legend_shown";
+    private static final String KEY_CUT_INDICATOR = "cut_indicator";
     private static final String KEY_WAIT_MS = "wait_ms";
     private static final String KEY_PANEL_DELAY_MS = "panel_delay_ms";
     private static final String KEY_AUTO_SCROLL_SPEED = "auto_scroll_speed";
@@ -67,7 +68,9 @@ public class UtubotSettings {
     private static final String KEY_FILMS_ADDON = "films_addon_url";
     private static final String KEY_FILMS_RD_TOKEN = "films_rd_token";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
+    private static final String KEY_FILMS_PROGRESS_CONFLICT = "films_progress_conflict";
     private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
+    private static final String KEY_FILMS_STREAM_PREFS = "films_stream_prefs";
     private static final String KEY_SEARCH_FIXTURE = "search_fixture_url";
     private static final String KEY_FILMS_IMDB = "films_imdb_id";
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
@@ -530,6 +533,17 @@ public class UtubotSettings {
     }
 
     /**
+     * Whether the cut indicator ("Cut: name" over the video) is shown while the controls are visible. On by default.
+     */
+    public boolean isCutIndicatorEnabled() {
+        return mPrefs.getBoolean(KEY_CUT_INDICATOR, true);
+    }
+
+    public void setCutIndicatorEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_CUT_INDICATOR, enabled).apply();
+    }
+
+    /**
      * The pairing dialog was shown (and closed or used) once: it doesn't open by itself again
      */
     public boolean isPairPromptDone() {
@@ -870,6 +884,21 @@ public class UtubotSettings {
         mPrefs.edit().putInt(KEY_FILMS_FEW_STREAMS, Math.max(1, value)).apply();
     }
 
+    /**
+     * What to do when the server reports that two sources changed the same progress: {@code ask} (the default), {@code furthest} or
+     * {@code newest}. Mirrors the account setting {@code progress_conflict} (the server keeps it per user; the TV reads it here).
+     */
+    public String getFilmsProgressConflict() {
+        String mode = mPrefs.getString(KEY_FILMS_PROGRESS_CONFLICT, UtubotProgressConflicts.MODE_ASK);
+
+        return UtubotProgressConflicts.MODE_FURTHEST.equals(mode) || UtubotProgressConflicts.MODE_NEWEST.equals(mode) ? mode
+                : UtubotProgressConflicts.MODE_ASK;
+    }
+
+    public void setFilmsProgressConflict(String mode) {
+        mPrefs.edit().putString(KEY_FILMS_PROGRESS_CONFLICT, mode).apply();
+    }
+
     /** The size in GB above which a film stream is not the default one (kept on this TV, not synced) */
     public long getFilmsPreferredSizeBytes() {
         long gb = mPrefs.getInt(KEY_FILMS_PREFERRED_GB, (int) (UtubotRealDebridClient.PREFERRED_SIZE_DEFAULT_BYTES >> 30));
@@ -879,6 +908,15 @@ public class UtubotSettings {
 
     public void setFilmsPreferredSizeGb(int gb) {
         mPrefs.edit().putInt(KEY_FILMS_PREFERRED_GB, Math.max(1, gb)).apply();
+    }
+
+    /** The stream signature per series, as a JSON object of series id to signature (kept on this TV and on the server, see {@link UtubotStreamPrefs}) */
+    public String getFilmsStreamPrefs() {
+        return mPrefs.getString(KEY_FILMS_STREAM_PREFS, "{}");
+    }
+
+    public void setFilmsStreamPrefs(String json) {
+        mPrefs.edit().putString(KEY_FILMS_STREAM_PREFS, json == null ? "{}" : json).apply();
     }
 
     /**

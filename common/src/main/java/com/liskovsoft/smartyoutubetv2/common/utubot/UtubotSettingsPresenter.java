@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCatego
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore.Usage;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
@@ -109,7 +110,8 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
     }
 
     /**
-     * The AI features, always in this order: the switches, Summary delay, Auto captions, Auto cuts, Cut jump, Prompts, Caption storage
+     * The AI features, always in this order: the switches, Summary delay, Auto captions, Auto cuts, Cut indicator, Cut jump,
+     * Prompts, Caption storage
      */
     List<OptionCategory> buildCategories() {
         Context context = getContext();
@@ -137,6 +139,11 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 option -> mSettings.setAutoCaptionsEnabled(option.isSelected()), mSettings.isAutoCaptionsEnabled())));
         categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_auto_cuts), context.getString(R.string.utubot_auto_cuts_desc),
                 option -> mSettings.setApplyReadyCutsEnabled(option.isSelected()), mSettings.isApplyReadyCutsEnabled())));
+        categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_cut_indicator), context.getString(R.string.utubot_cut_indicator_desc),
+                option -> {
+                    mSettings.setCutIndicatorEnabled(option.isSelected());
+                    refreshCutChip(context);
+                }, mSettings.isCutIndicatorEnabled())));
         categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_screen_share), context.getString(R.string.utubot_screen_share_desc),
                 option -> mSettings.setScreenShareEnabled(option.isSelected()), mSettings.isScreenShareEnabled())));
         categories.add(OptionCategory.singleSwitch(UiOptionItem.from(context.getString(R.string.utubot_auto_trailer), context.getString(R.string.utubot_auto_trailer_desc),
@@ -159,6 +166,18 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         }
 
         return categories;
+    }
+
+    /**
+     * The cut indicator switch writes the setting and refreshes the chip of the video that plays, so turning it off hides a
+     * showing chip at once (no player: nothing to refresh)
+     */
+    private static void refreshCutChip(Context context) {
+        UtubotCutController cutController = PlaybackPresenter.instance(context).getController(UtubotCutController.class);
+
+        if (cutController != null) {
+            cutController.refreshCutChip();
+        }
     }
 
     static String formatFilmCache(Context context, FilmCache.Usage usage) {

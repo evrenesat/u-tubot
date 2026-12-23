@@ -44,6 +44,16 @@ class OpenWakeWordDetector(
 
     @Volatile var sensitivity: Sensitivity = sensitivity
 
+    /** The input gain applied to the samples before the models (the user's setting, 0.5 to 4). */
+    var gain: Float
+        get() = chunker.gain
+        set(value) {
+            chunker.gain = value
+        }
+
+    /** Receives the microphone and score counts for the diagnostics (null when nobody looks). */
+    @Volatile var meter: WakeMeter? = null
+
     private class Decision {
         val recent = ArrayDeque<Boolean>()
         var quietChunks = 0
@@ -119,6 +129,7 @@ class OpenWakeWordDetector(
         if (tookMs > slowestChunkMs) slowestChunkMs = tookMs
         if (tookMs > CHUNK_BUDGET_MS) overruns++
         lastScore = scores[0]
+        meter?.score(scores.max())
         val suppressed = suppressChunks > 0
         if (suppressed) suppressChunks--
         var fired: String? = null

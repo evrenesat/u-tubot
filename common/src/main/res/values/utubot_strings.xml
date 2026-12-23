@@ -71,6 +71,17 @@
     <string name="utubot_films_few_streams_desc">When the addon returns fewer cached streams than this, the films list also asks for the uncached ones.</string>
     <string name="utubot_films_few_streams_value">%1$d streams</string>
     <string name="utubot_films_stremio_sync">Stremio sync</string>
+    <string name="utubot_films_progress_conflict">When progress differs</string>
+    <string name="utubot_films_progress_conflict_ask">Ask me</string>
+    <string name="utubot_films_progress_conflict_furthest">Always the furthest</string>
+    <string name="utubot_films_progress_conflict_newest">Always the newest</string>
+    <string name="utubot_progress_conflict_title">Different progress for %1$s</string>
+    <string name="utubot_progress_conflict_furthest">Furthest: %1$s</string>
+    <string name="utubot_progress_conflict_this_tv">This TV: %1$s</string>
+    <string name="utubot_progress_conflict_other">Other: %1$s</string>
+    <string name="utubot_progress_conflict_remember">Remember my choice</string>
+    <string name="utubot_progress_conflict_apply">Use the furthest</string>
+    <string name="utubot_progress_conflict_badge">Progress differs</string>
     <string name="utubot_films_stremio_sync_off">Not signed in to your u\u00b7tubot server</string>
     <string name="utubot_films_stremio_sync_none">Not synced yet</string>
     <string name="utubot_films_stremio_sync_ok">Synced %1$s</string>
@@ -120,6 +131,16 @@
     <string name="utubot_clock_off">Clock and end time off</string>
     <string name="utubot_films_subtitles">Subtitles</string>
     <string name="utubot_films_subtitles_loading">Looking for subtitles...</string>
+    <string name="utubot_films_subtitles_menu">Subtitles</string>
+    <string name="utubot_films_subtitles_request">Request subtitles</string>
+    <string name="utubot_films_subtitles_requesting">Asking for subtitles from every source...</string>
+    <string name="utubot_films_subtitles_request_found">Found %d subtitles from the internet</string>
+    <string name="utubot_films_subtitles_request_none">None found: the subtitle service has none for this release</string>
+    <string name="utubot_films_subtitles_request_failed">Subtitle request failed. Try again later.</string>
+    <string name="utubot_films_subtitles_image">image subtitles (not supported)</string>
+    <string name="utubot_films_subtitles_embedded_group">In the stream</string>
+    <string name="utubot_films_subtitles_internet_group">From the internet</string>
+    <string name="utubot_films_subtitles_requested_group">Requested</string>
     <string name="utubot_films_subtitles_off">Off</string>
     <string name="utubot_films_subtitles_file">In the file:</string>
     <string name="utubot_films_subtitles_internet">From the internet:</string>
@@ -303,6 +324,8 @@
     <string name="utubot_cut_skip_show">Show cut-out parts</string>
     <string name="utubot_cut_skip_skip">Skip cut-out parts</string>
     <string name="utubot_cut_skip_hint">The cut skips its cut-out parts. Turn skipping off to watch them, and it resumes when you turn it back on. Seeking stays inside the kept parts.</string>
+    <string name="utubot_cut_on_off">Cut off</string>
+    <string name="utubot_cut_off_on">Cut on</string>
     <string name="utubot_cut_force_off">Transcribe with u·tubot</string>
     <string name="utubot_cut_force_on">Transcribe with u·tubot (on)</string>
     <string name="utubot_cut_describe_on_phone">Describe on phone…</string>
@@ -341,6 +364,8 @@
     <string name="utubot_cut_legend_jump_left_right">\u0020Double-press Left or Right to jump between kept parts.</string>
     <string name="utubot_cut_legend_jump_up_down">\u0020Double-press Up or Down to jump between kept parts.</string>
     <string name="utubot_cut_jump">Jump between kept parts</string>
+    <string name="utubot_cut_indicator">Cut indicator</string>
+    <string name="utubot_cut_indicator_desc">Shows the \"Cut: name\" label over the video while the controls are shown</string>
     <string name="utubot_cut_jump_value_left_right">Double-press Left / Right</string>
     <string name="utubot_cut_jump_value_up_down">Double-press Up / Down</string>
     <string name="utubot_cut_jump_value_off">Off</string>
@@ -425,6 +450,9 @@
     <string name="utubot_search_failed">Could not load</string>
     <string name="utubot_search_more">More</string>
     <string name="utubot_search_more_of">All %1$s</string>
+    <string name="utubot_search_no_results">No results</string>
+    <string name="utubot_search_no_results_signed_out">YouTube returned nothing</string>
+    <string name="utubot_search_no_results_signed_in">YouTube returned nothing for this account</string>
     <string name="utubot_films_no_addon">Set the stream addon in your u·tubot web settings (Accounts and services), or in Settings, Updates, Films developer entry</string>
     <string name="utubot_films_title">Films</string>
     <string name="utubot_films_turn_on">Turn on Settings, Updates, Films developer entry to use Films</string>
@@ -462,4 +490,9 @@
     <string name="utubot_remote_learned_remove">Remove</string>
     <string name="utubot_remote_learned_none">None yet</string>
     <string name="utubot_remote_key_invalid">This key cannot open the menu</string>
+    <string name="utubot_settings_search">Search settings</string>
+    <string name="utubot_settings_search_title">Search settings</string>
+    <string name="utubot_settings_search_results">Results</string>
+    <string name="utubot_settings_search_no_results">No setting matches</string>
+    <string name="utubot_settings_search_not_ready">Settings are still loading, try again</string>
 </resources>

@@ -16,6 +16,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.DebuggingSe
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.MainUISectionSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.PlayerSectionSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SearchSectionSettingsPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SettingsIndex;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SettingsSearchPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.SystemSectionSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.UpdatesSettingsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.DataSubmitter;
@@ -45,6 +47,8 @@ public class AppDataSourceManager {
     public List<SettingsItem> getSettingItems(Context context) {
         List<SettingsItem> settingItems = new ArrayList<>();
 
+        settingItems.add(new SettingsItem(
+                context.getString(R.string.utubot_settings_search), () -> showSettingsSearch(context), R.drawable.settings_search));
         settingItems.add(new SettingsItem(
                 context.getString(R.string.settings_accounts), () -> AccountSettingsPresenter.instance(context).show(), R.drawable.settings_account));
         settingItems.add(new SettingsItem(
@@ -84,6 +88,13 @@ public class AppDataSourceManager {
         }
 
         return settingItems;
+    }
+
+    /**
+     * The search reads the index shipped in the app (see SettingsIndex); nothing is walked here.
+     */
+    public void showSettingsSearch(Context context) {
+        SettingsSearchPresenter.show(context, SettingsIndex.loadFromAssets(context));
     }
 
     public VideoPreset[] getVideoPresets() {

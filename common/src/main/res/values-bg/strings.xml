@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Начало</string>
+  <string name="header_home">Начало в YouTube</string>
+  <string name="search_films_series_youtube_hint">Филми, сериали и YouTube</string>
   <string name="title_search">Търсене</string>
   <string name="header_subscriptions">Абонаменти</string>
   <string name="header_history">История</string>

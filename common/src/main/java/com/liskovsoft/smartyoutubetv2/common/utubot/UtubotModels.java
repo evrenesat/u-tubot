@@ -7,6 +7,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -52,6 +53,55 @@ public final class UtubotModels {
         public String poster;
         /** The stream address, for a Watch it job only: sent so the server can download the release, never stored or logged */
         @Nullable public transient String streamUrl;
+
+        /** The facts of the release as the backend takes them (ai/CONTRACT.md, "Cuts of films and episodes"); the poster and the stream address are not facts */
+        public static FilmMeta of(UtubotFilmPlay film) {
+            FilmMeta facts = new FilmMeta();
+            facts.sourceKey = film.sourceKey();
+            facts.releaseKey = film.releaseKey();
+            facts.releaseDurationMs = film.releaseDurationMs();
+            facts.fileName = film.streamName;
+            facts.streamSize = film.sizeBytes;
+            facts.streamFps = film.streamFps();
+            facts.subtitleLanguage = film.subtitleLanguage();
+            facts.poster = film.poster;
+            facts.streamUrl = film.streamUrl;
+            return facts;
+        }
+
+        /**
+         * The facts in the wire names, the one place they are spelled: a cut's query and a screen state's film object both take this map.
+         * An unknown fact is left out, never sent empty; the values are a String, a Long or a Float.
+         */
+        public Map<String, Object> facts() {
+            Map<String, Object> facts = new LinkedHashMap<>();
+            facts.put("source_kind", UtubotFilmPlay.SOURCE_KIND);
+            putKnown(facts, "source_key", sourceKey);
+            putKnown(facts, "release_key", releaseKey);
+
+            if (releaseDurationMs > 0) {
+                facts.put("release_duration_ms", releaseDurationMs);
+            }
+
+            putKnown(facts, "file_name", fileName);
+
+            if (streamSize > 0) {
+                facts.put("stream_size", streamSize);
+            }
+
+            if (streamFps > 0) {
+                facts.put("stream_fps", streamFps);
+            }
+
+            putKnown(facts, "sub_lang", subtitleLanguage);
+            return facts;
+        }
+
+        private static void putKnown(Map<String, Object> facts, String key, @Nullable String value) {
+            if (value != null && !value.isEmpty()) {
+                facts.put(key, value);
+            }
+        }
     }
 
     public static final class VideoMeta {
