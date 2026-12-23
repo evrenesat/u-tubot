@@ -107,12 +107,42 @@ class RunStepsTests(unittest.TestCase):
         self.assertIn("1 flaky tests", results[0]["note"])
         self.assertIn("tests/test_a.py::test_x", results[0]["note"])
 
+    def test_a_heavy_step_runs_under_the_android_build_lease(self):
+        run = fake_run([0])
+        which = lambda name: f"/usr/local/bin/{name}"
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "gradlew").write_text("")
+            with unittest.mock.patch.dict(os.environ, {check.LEASE_WAIT_ENV: "42"}):
+                results = check.run_steps(tmp, [step("app", argv=("./gradlew", "test"), heavy=True)], True, run=run, which=which, out=lambda _t: None)
+        self.assertEqual(results[0]["status"], "pass")
+        self.assertEqual(run.calls[0], ["conduktor-lease", "--wait", "42", "android-build", "--", "./gradlew", "test"])
+
+    def test_a_light_step_never_takes_the_lease(self):
+        run = fake_run([0])
+        self.run_steps([step("a", argv=("tool",))], run, which=lambda name: f"/usr/local/bin/{name}", heavy=True)
+        self.assertEqual(run.calls[0], ["tool"])
+
+    def test_without_a_lease_program_a_heavy_step_runs_directly(self):
+        self.assertEqual(check.leased_argv(("./gradlew", "x"), which=lambda _n: None), ["./gradlew", "x"])
+
+    def test_exit_75_from_the_lease_is_no_verdict_not_a_product_failure(self):
+        run = fake_run([check.EXIT_LEASE_BUSY])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "gradlew").write_text("")
+            results = check.run_steps(tmp, [step("app", argv=("./gradlew",), heavy=True)], True, run=run, which=lambda n: "/bin/" + n, out=lambda _t: None)
+        self.assertEqual(results[0]["status"], "lease-busy")
+        self.assertEqual(check.verdict(results), "fail")
+
+    def test_exit_75_of_a_step_that_holds_no_lease_is_a_plain_failure(self):
+        results, _ = self.run_steps([step("a")], fake_run([check.EXIT_LEASE_BUSY]))
+        self.assertEqual(results[0]["status"], "fail")
+
     def test_verdict(self):
         def v(*statuses):
             return check.verdict([{"status": s} for s in statuses])
 
         self.assertEqual(v("pass", "skipped-heavy"), "pass")
-        for bad in ("fail", "timeout", "missing-tool"):
+        for bad in ("fail", "timeout", "missing-tool", "lease-busy"):
             self.assertEqual(v("pass", bad), "fail")
         self.assertEqual(v(), "pass")
 
@@ -186,6 +216,56 @@ class MainTests(unittest.TestCase):
         self.assertIn("skipped-heavy", [s["status"] for s in data["steps"]])
         self.assertEqual(lines[-1], "check: pass (1 heavy steps skipped)")
         self.assertTrue(any(line.startswith("NOT RUN: app-unit-tests") for line in lines))
+
+    def test_heavy_with_no_app_change_passes_at_once_and_runs_nothing(self):
+        for names in (["docs/a.md"], ["ai-backend/ai/x.py"], ["extension/src/a.js"], []):
+            code, lines = self.main(names, "--heavy")
+            self.assertEqual((code, lines), (0, ["check: pass (no heavy step needed)"]), names)
+
+    @unittest.mock.patch.object(check, "missing_siblings", return_value=["SharedModules"])
+    def test_heavy_lists_only_the_gradle_steps_the_change_needs(self, _missing):
+        code, lines = self.main(["phone/src/A.kt"], "--heavy", "--list")
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split(":")[0] for line in lines], ["phone-unit-tests"])
+        code, lines = self.main(["common/A.java", "phone/src/A.kt"], "--heavy", "--list")
+        self.assertEqual([line.split(":")[0] for line in lines], ["app-unit-tests", "phone-unit-tests"])
+
+    def test_heavy_without_the_sibling_repositories_says_so_and_builds_nothing(self):
+        with unittest.mock.patch.object(check, "missing_siblings", return_value=["SharedModules"]):
+            code, lines = self.main(["phone/src/A.kt"], "--heavy")
+        self.assertEqual(code, check.EXIT_SETUP)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("settings.gradle needs SharedModules", lines[0])
+
+    def test_heavy_runs_the_steps_in_one_row_and_ends_with_the_verdict(self):
+        order = []
+
+        def fake_run_steps(root, steps, heavy, **kwargs):
+            order.append([(s.name, s.group, s.gate) for s in steps])
+            return [{"name": s.name, "group": s.group, "status": "pass", "seconds": 0.0, "tail": "", "note": ""} for s in steps]
+
+        with unittest.mock.patch.object(check, "missing_siblings", return_value=[]), unittest.mock.patch.object(check, "run_steps", fake_run_steps):
+            code, lines = self.main(["common/A.java", "phone/src/A.kt"], "--heavy")
+        self.assertEqual(code, 0)
+        self.assertEqual(order, [[("app-unit-tests", "android-gate", True), ("phone-unit-tests", "android-gate", True)]])
+        self.assertEqual(lines[-1], "check: pass")
+
+    def test_a_busy_lease_ends_with_exit_75_and_says_to_run_again(self):
+        def fake_run_steps(root, steps, heavy, **kwargs):
+            return [{"name": s.name, "group": s.group, "status": "lease-busy", "seconds": 0.0, "tail": "", "note": ""} for s in steps]
+
+        with unittest.mock.patch.object(check, "missing_siblings", return_value=[]), unittest.mock.patch.object(check, "run_steps", fake_run_steps):
+            code, lines = self.main(["phone/src/A.kt"], "--heavy")
+        self.assertEqual(code, check.EXIT_LEASE_BUSY)
+        self.assertIn("no verdict", lines[-1])
+
+    def test_missing_siblings_looks_next_to_the_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            repo.mkdir()
+            self.assertEqual(check.missing_siblings(str(repo)), ["SharedModules", "MediaServiceCore"])
+            Path(tmp, "SharedModules").mkdir()
+            self.assertEqual(check.missing_siblings(str(repo)), ["MediaServiceCore"])
 
     def test_an_unknown_base_is_a_usage_error(self):
         from io import StringIO

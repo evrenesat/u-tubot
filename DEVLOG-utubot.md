@@ -1,3 +1,13 @@
+## 2026-12-23 (ci: `scripts/check.sh --heavy` is the Android gate)
+
+- Why: a pull request that changes Kotlin or Java ended `check: pass (1 heavy steps skipped)` on Forgejo, so no change to the app was ever compiled or
+  unit tested before merge. Conduktor now runs a project's test commands on the worker (p100), which has the SDK.
+- `--heavy` now means the gate: only the Gradle steps the changed files need (`app-unit-tests`, `phone-unit-tests`), in one row, the first failure stops
+  the rest, each under `conduktor-lease --wait N android-build`. Nothing heavy changed: `check: pass (no heavy step needed)`, exit 0 at once. A busy
+  lease is exit 75 and "no verdict" (a status of its own, not a product failure); missing sibling repositories is exit 3. The app step now runs with
+  `--no-daemon` so a finished gate leaves no Gradle daemon behind.
+- Tests: `scripts/tests/test_check.py` (lease wrapping, exit 75, fast pass, one row, siblings).
+
 ## 2026-12-23 (UTB-1354: the phone build names its JDK, so a host with only a JRE builds it)
 
 - Why: the acceptance run (`cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`) failed on the runner with "Toolchain installation

@@ -327,8 +327,7 @@ choice is applied by `VideoStateController`, which only the unit tests (`UtubotC
 areas side by side, then prints `check: pass` or `check: fail` as its last line. Forgejo runs it on every pull request
 (`.forgejo/workflows/check.yml`, runner `prx-ci-light` on VM 108); a push to `main` checks what the push changed and every night it runs `--all`.
 
-- Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (also the Android Gradle
-  tests), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
+- Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (the Android gate, below), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
 - Steps: scripts (`scripts/tests`, the happy-path shell tests, the watchdog tests); backend (`uv sync`, ruff check and format, `pytest -n`, the web
   module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
   changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests (`--heavy` only).
@@ -339,6 +338,12 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
 - A step ends as `fail`, `timeout` or `missing-tool` (all fail the check), `pass`, or `skipped-heavy`. Skipped steps are named on `NOT RUN:` lines and
   counted in the last line, so a partial pass is never read as a full one. What the Forgejo run does not check: the app and phone Gradle tests, Kotlin,
   the emulator suite (it stays the release check) and the pull request parity box (`utubot-parity.yml` reads the GitHub API).
+- The Android gate, `sh scripts/check.sh --base origin/main --heavy`: runs only the Gradle steps the changed files need (the app and the phone tests),
+  one after the other, and nothing else. When nothing heavy changed it ends at once with `check: pass (no heavy step needed)`. Each Gradle run holds the
+  host lease `android-build` (`conduktor-lease`, installed on p100) so two builds never share the host; it waits up to `CHECK_LEASE_WAIT_S` seconds
+  (default 300). Exit 75 and `check: no verdict` mean the lease was not free in time: run it again, nothing was judged. Exit 3 means `settings.gradle`
+  cannot find `SharedModules` or `MediaServiceCore` next to the checkout. `JAVA_HOME` and `ANDROID_HOME` default to `/opt/jdk-25` and `/opt/android-sdk`.
+  Conduktor's gate on the worker runs this command. Forgejo does not: `prx-ci-light` has no SDK.
 - Which file needs which step: `scripts/utubot_ci_changes.py` (shared with the GitHub workflow) and `scripts/check_plan.py`.
 
 ### Happy-path suite (the gate before a release reaches a TV)

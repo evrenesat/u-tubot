@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -75,7 +75,7 @@ APP_STEPS = (
         "app-unit-tests",
         "app",
         ".",
-        ("./gradlew", "--console=plain", ":common:testStutubotDebugUnitTest", ":smarttubetv:compileStutubotDebugJavaWithJavac"),
+        ("./gradlew", "--no-daemon", "--console=plain", ":common:testStutubotDebugUnitTest", ":smarttubetv:compileStutubotDebugJavaWithJavac"),
         heavy=True,
         why_not_run="needs the Android SDK and Gradle",
     ),
@@ -145,6 +145,14 @@ def steps_for(root: Path, files: list[str] | None) -> list[Step]:
     if result.phone:
         steps += PHONE_STEPS
     return steps
+
+
+GATE_GROUP = "android-gate"
+
+
+def gate_steps(steps: list[Step]) -> list[Step]:
+    """Only the heavy steps, one after the other in a single group; the first failure stops the rest."""
+    return [replace(step, group=GATE_GROUP, gate=True) for step in steps if step.heavy]
 
 
 def describe(steps: list[Step]) -> list[str]:

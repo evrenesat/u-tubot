@@ -4,7 +4,11 @@
     sh scripts/check.sh --base origin/main        # what this branch changed
     sh scripts/check.sh --all                     # everything (nightly, main)
     sh scripts/check.sh --list                    # only list the steps
-    sh scripts/check.sh --heavy                   # also the Android Gradle tests (needs the SDK)
+    sh scripts/check.sh --base origin/main --heavy   # the Android gate: only the Gradle tests, under the host lease
+
+`--heavy` is the gate Conduktor runs on the worker for a change that touches the app: it runs only the Gradle steps
+the changed files need (and ends `check: pass (no heavy step needed)` at once when none), one after the other, each
+holding the `android-build` host lease. Exit 75 means the lease was not free in time: no verdict, run it again.
 
 Steps of one area run one after the other, areas run side by side. Standard library only.
 """
@@ -29,14 +33,21 @@ import check_plan  # noqa: E402
 EXIT_PASS = 0
 EXIT_FAIL = 1
 EXIT_USAGE = 2
+EXIT_SETUP = 3
+EXIT_LEASE_BUSY = 75
 STEP_TIMEOUT_S = 2700
 HEAVY_TIMEOUT_S = 3600
 OUTPUT_TAIL_LINES = 40
 DEFAULT_JAVA_HOME = "/opt/jdk-25"
 DEFAULT_ANDROID_HOME = "/opt/android-sdk"
+LEASE_PROGRAM = "conduktor-lease"
+LEASE_NAME = "android-build"
+LEASE_WAIT_ENV = "CHECK_LEASE_WAIT_S"
+DEFAULT_LEASE_WAIT_S = 300
+SIBLING_REPOS = ("SharedModules", "MediaServiceCore")
 RERUN_LINE = re.compile(r"^RERUN (\S+)", re.MULTILINE)
 RERUN_NAMES_SHOWN = 5
-FAILING = ("fail", "timeout", "missing-tool")
+FAILING = ("fail", "timeout", "missing-tool", "lease-busy")
 NOT_RUN = ("skipped-heavy", "not-run")
 
 
@@ -64,6 +75,23 @@ def _env() -> dict[str, str]:
     return env
 
 
+def lease_wait_seconds() -> int:
+    raw = os.environ.get(LEASE_WAIT_ENV, "")
+    return int(raw) if raw.isdigit() else DEFAULT_LEASE_WAIT_S
+
+
+def leased_argv(argv: tuple[str, ...], which=shutil.which) -> list[str]:
+    """`argv` run while holding the android-build lease; unchanged on a host that has no lease program."""
+    if which(LEASE_PROGRAM) is None:
+        return list(argv)
+    return [LEASE_PROGRAM, "--wait", str(lease_wait_seconds()), LEASE_NAME, "--", *argv]
+
+
+def missing_siblings(root: str) -> list[str]:
+    """The repositories settings.gradle reads next to this one that are not there."""
+    return [name for name in SIBLING_REPOS if not (Path(root).resolve().parent / name).exists()]
+
+
 def run_step(root: str, step, heavy: bool, run=subprocess.run, which=shutil.which) -> dict:
     result = {"name": step.name, "group": step.group, "status": "", "seconds": 0.0, "tail": "", "note": step.note}
     cwd = Path(root) / step.cwd
@@ -80,10 +108,11 @@ def run_step(root: str, step, heavy: bool, run=subprocess.run, which=shutil.whic
         result["status"] = "missing-tool"
         result["tail"] = f"{tool} is not installed here"
         return result
+    argv = leased_argv(step.argv, which) if step.heavy else list(step.argv)
     started = time.monotonic()
     try:
         done = run(
-            list(step.argv),
+            argv,
             cwd=str(cwd),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -91,7 +120,8 @@ def run_step(root: str, step, heavy: bool, run=subprocess.run, which=shutil.whic
             timeout=HEAVY_TIMEOUT_S if step.heavy else STEP_TIMEOUT_S,
             env=_env(),
         )
-        result["status"] = "pass" if done.returncode == 0 else "fail"
+        leased = argv[0] == LEASE_PROGRAM
+        result["status"] = "pass" if done.returncode == 0 else "lease-busy" if leased and done.returncode == EXIT_LEASE_BUSY else "fail"
         output = done.stdout or ""
     except subprocess.TimeoutExpired as exc:
         result["status"] = "timeout"
@@ -153,7 +183,7 @@ def read_files(path: str) -> list[str]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="check.sh", description="Run the checks the changed files need.")
     parser.add_argument("--base", default="origin/main")
-    parser.add_argument("--heavy", action="store_true", help="also run the Android Gradle tests")
+    parser.add_argument("--heavy", action="store_true", help="the Android gate: only the Gradle tests the change needs, under the host lease")
     parser.add_argument("--list", action="store_true", help="list the steps and exit")
     parser.add_argument("--all", action="store_true", help="check everything, ignore the diff")
     parser.add_argument("--result", help="write a JSON result file")
@@ -172,9 +202,19 @@ def main(argv: list[str]) -> int:
             return EXIT_USAGE
 
     steps = check_plan.steps_for(root, files)
+    if args.heavy:
+        steps = check_plan.gate_steps(steps)
+        if not steps and not args.list:
+            print("check: pass (no heavy step needed)")
+            return EXIT_PASS
     if args.list:
         print("\n".join(check_plan.describe(steps)))
         return EXIT_PASS
+    if args.heavy and steps:
+        missing = missing_siblings(str(root))
+        if missing:
+            print(f"check: fail (settings.gradle needs {', '.join(missing)} next to {root}; nothing was built)")
+            return EXIT_SETUP
     if not steps:
         print("check: pass (nothing to check)")
         return EXIT_PASS
@@ -200,6 +240,10 @@ def main(argv: list[str]) -> int:
             encoding="utf-8",
         )
     suffix = f" ({len(skipped)} heavy steps skipped)" if skipped and result == "pass" else ""
+    busy = [r for r in results if r["status"] == "lease-busy"]
+    if busy:
+        print(f"check: no verdict, the {LEASE_NAME} lease was not free in {lease_wait_seconds()} s; run it again")
+        return EXIT_LEASE_BUSY
     print(f"check: {result}{suffix}")
     return EXIT_PASS if result == "pass" else EXIT_FAIL
 
