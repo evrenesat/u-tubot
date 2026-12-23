@@ -246,6 +246,23 @@ npm run build:firefox-unlisted                       # also firefox-listed, fire
 web-ext lint --source-dir dist/firefox-unlisted --self-hosted
 ```
 
+The `firefox-unlisted` variant takes its update address from the environment (`UTUBOT_EXT_UPDATE_URL`, an https URL of
+your server's `updates.json`); no server name is written in the tree. Without the variable the build has no `update_url`
+and prints one warning line: it is a hand-loaded development build. The release script (checkpoint e07) packages and signs
+the unlisted build; its dry run sends nothing anywhere:
+
+```sh
+cd extension
+UTUBOT_EXT_UPDATE_URL=https://updates.example.com/ext/updates.json \
+  node scripts/release.mjs --dry-run --out release/dry    # unsigned zip + SHA256SUMS + updates.json, no signing
+node scripts/release.mjs                                  # signs (AMO_JWT_ISSUER and AMO_JWT_SECRET in the
+                                                          # environment only) and writes the same three files;
+                                                          # --publish-dir DIR copies them there, newest five kept
+```
+
+Missing signing keys without `--dry-run` end with exit code 2 and the line "Signing keys are not in the environment;
+nothing was signed". The keys are never read from an argument or a file and never printed.
+
 The e2e suite drives the `firefox-test` build in the pinned Firefox against fixture pages on `127.0.0.1`, the mock backend on
 `127.0.0.2` and `127.0.0.3`, and a refusing proxy as the only route out. The committed `tests/e2e/user.js` turns off every Firefox
 service by name; the suite ends with a check that fails when the proxy recorded anything.

@@ -72,7 +72,7 @@ function near([r, g, b, a], [dr, dg, db]) {
 }
 
 test("the icon sizes are the ones the manifest asks for", () => {
-  const manifest = variantManifest("firefox-unlisted");
+  const manifest = variantManifest("firefox-unlisted", {});
   for (const size of SIZES) {
     assert.equal(manifest.icons[String(size)], `assets/icons/icon-${size}.png`, size);
     assert.equal(manifest.action.default_icon[String(size)], `assets/icons/icon-${size}.png`, size);

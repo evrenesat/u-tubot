@@ -1,5 +1,35 @@
 # u·tubot browser extension devlog
 
+## 2026-12-23 (checkpoint e07: release tooling — the update address from the environment, a release script with a dry run)
+
+- `build.mjs`: the constant that pointed at `raw.githubusercontent.com` is gone (that branch never existed; GitHub is only
+  a mirror now). The `firefox-unlisted` variant takes `gecko.update_url` from `UTUBOT_EXT_UPDATE_URL` in the environment;
+  it must be an https URL (anything else throws). Without the variable the build has no `update_url` and prints one
+  warning line — a hand-loaded development build. No server name is written in the tree; `variantManifest(variant, env)`
+  takes the environment so tests can pin both paths (`tests/unit/manifest.test.js`, `icons.test.js`).
+- `scripts/release.mjs` (new): reads `extension/version`; refuses when `UTUBOT_EXT_UPDATE_URL` is missing; builds
+  firefox-unlisted; runs `web-ext lint` and stops on any error. Without `--dry-run` it signs through the web-ext library's
+  `sign` command (`channel: unlisted`, approval timeout 15 minutes) with the keys from `AMO_JWT_ISSUER` and
+  `AMO_JWT_SECRET` in the environment only — never an argument, never a file, never printed. The result is named
+  `u-tubot-<version>.xpi`; `SHA256SUMS` and `updates.json` (`{addons: {<gecko id>: {updates: [{version, update_link,
+  update_hash: "sha256:<hex>", applications: {gecko: {strict_min_version}}}]}}}`, the `update_link` being the update
+  address with `updates.json` replaced by the file name) are written next to it in `--out` (default `release/`). With
+  `--publish-dir DIR` the package is copied first and `updates.json` last, each through a temporary name and a rename;
+  the newest five packages are kept. With `--dry-run` the unsigned zip stands in for the package and nothing is sent
+  anywhere. Missing keys without `--dry-run` end with exit code 2 and the line "Signing keys are not in the environment;
+  nothing was signed". Assumption: the approval timeout of 15 minutes goes to web-ext's `approvalTimeout` parameter (the
+  library default is the same 15 minutes, so it is passed explicitly).
+- `.gitignore`: `release/` joins `web-ext-artifacts/` and `dist/`. `package.json`: `npm run release` and
+  `npm run release:dry-run`. `docs/development.md`: the update address and the release script under "Extension build and
+  tests".
+- Evidence: `sh extension/scripts/check.sh` passes (117 unit tests, `web-ext lint` 0 errors, `check: ok`); the pipeline
+  dry run (`UTUBOT_EXT_UPDATE_URL=https://updates.example.invalid/ext/updates.json node scripts/release.mjs --dry-run
+  --out release/dry`) leaves a non-empty `updates.json` and `SHA256SUMS`; `grep -rn raw.githubusercontent.com
+  extension/build.mjs extension/src` finds nothing. New cases in `tests/unit/release.test.js` (13): the options, the
+  https-only address, the environment-only keys, the update link, the updates.json shape, the dry run's three files, the
+  refusal without the address, the exit-code-2 line without keys, the sign call with the environment keys, the lint
+  refusal, and publish (order, temporary names, newest five). No test or check contacts any real service.
+
 ## 2026-12-23 (checkpoint e01: typed errors, the Retry call, Retry-After, a cache-only summary read)
 
 - `src/background/client.js`: `HttpError` gains `retryAfterSec`, read from the `Retry-After` header (seconds; absent or

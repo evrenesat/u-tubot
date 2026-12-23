@@ -47,11 +47,31 @@ test("Firefox variants are event pages with the permanent id and consent categor
   }
 });
 
-test("the unlisted file updates from the extension-updates branch and the listed one does not", () => {
-  const unlisted = variantManifest("firefox-unlisted");
+test("the unlisted file updates from the environment address and the listed one does not", () => {
+  const unlisted = variantManifest("firefox-unlisted", { UTUBOT_EXT_UPDATE_URL: "https://updates.example.com/ext/updates.json" });
   const listed = variantManifest("firefox-listed");
-  assert.match(unlisted.browser_specific_settings.gecko.update_url, /extension-updates\/updates\.json$/);
+  assert.equal(unlisted.browser_specific_settings.gecko.update_url, "https://updates.example.com/ext/updates.json");
   assert.equal(listed.browser_specific_settings.gecko.update_url, undefined);
+});
+
+test("the unlisted build without the environment address has no update_url and warns once", () => {
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (line) => warnings.push(line);
+
+  try {
+    const manifest = variantManifest("firefox-unlisted", {});
+    assert.equal(manifest.browser_specific_settings.gecko.update_url, undefined);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /hand-loaded development build/);
+  } finally {
+    console.warn = original;
+  }
+});
+
+test("the environment address must be an https URL", () => {
+  assert.throws(() => variantManifest("firefox-unlisted", { UTUBOT_EXT_UPDATE_URL: "http://updates.example.com/updates.json" }), /https/);
+  assert.throws(() => variantManifest("firefox-unlisted", { UTUBOT_EXT_UPDATE_URL: "not a url" }), /valid URL/);
 });
 
 test("the test variant moves YouTube to optional and takes the fixture origin", () => {
