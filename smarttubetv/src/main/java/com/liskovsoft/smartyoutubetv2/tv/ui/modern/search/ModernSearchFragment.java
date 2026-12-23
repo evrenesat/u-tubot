@@ -70,6 +70,8 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     private LinearLayout mSuggestions;
     /** The category chips above the results (#392), shown once a search has started */
     private LinearLayout mChips;
+    /** The one-line hint under the query box: what the search covers; gone once the chips show */
+    private TextView mScope;
     /**
      * The previous searches or suggestions loaded for the query, shown as far as they fit (see showSuggestions)
      */
@@ -111,6 +113,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         mField = root.findViewById(R.id.modern_search_field);
         mSuggestions = root.findViewById(R.id.modern_search_suggestions);
         mChips = root.findViewById(R.id.modern_search_chips);
+        mScope = root.findViewById(R.id.modern_search_scope);
         mProgress = root.findViewById(R.id.modern_search_progress);
         ModernSpinner.apply((ProgressBar) mProgress);
 
@@ -315,6 +318,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
 
         if (!wasShown) {
             mChips.setVisibility(View.VISIBLE);
+            mScope.setVisibility(View.GONE);
             // The suggestions make room for the chips
             ((ViewGroup.MarginLayoutParams) mSuggestions.getLayoutParams()).topMargin = getSuggestionsTop();
             mSuggestions.requestLayout();

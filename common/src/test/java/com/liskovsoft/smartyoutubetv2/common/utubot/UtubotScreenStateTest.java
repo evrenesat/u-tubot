@@ -8,6 +8,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -187,5 +188,180 @@ public class UtubotScreenStateTest {
         assertEquals("away", doc.getString("screen"));
         assertFalse(doc.has("sampled_ago_ms"));
         assertFalse(doc.has("position_s"));
+    }
+
+    @Test
+    public void aFilmWithAllFactsCarriesThem() throws Exception {
+        UtubotFilmPlay film = new UtubotFilmPlay("tt0111161", "movie", "tt0111161", "The Film", null, 0, 0,
+                "https://host/secret-key/a.mkv", "a.mkv", 0, 1234);
+        film.setReleaseDurationMs(7_200_000);
+        film.setStreamFps(23.976f);
+        film.setSubtitleLanguage("tr");
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback(null, null, 5, 7200, false, film);
+
+        JSONObject out = UtubotScreenState.build(UtubotScreenState.FILM, null, null, new ArrayList<>(), playback, 1).getJSONObject("film");
+
+        assertEquals("film", out.getString("source_kind"));
+        assertEquals("imdb:tt0111161", out.getString("source_key"));
+        assertEquals("a.mkv|1234", out.getString("release_key"));
+        assertEquals(7_200_000L, out.getLong("release_duration_ms"));
+        assertEquals("a.mkv", out.getString("file_name"));
+        assertEquals(1234L, out.getLong("stream_size"));
+        assertEquals(23.976, out.getDouble("stream_fps"), 0.0001);
+        assertEquals("tr", out.getString("sub_lang"));
+        assertEquals("https://host/secret-key/a.mkv", out.getString("stream_url"));
+        assertFalse(out.has("poster"));
+    }
+
+    @Test
+    public void unknownFilmFactsAreOmittedNotSentEmpty() throws Exception {
+        UtubotFilmPlay film = new UtubotFilmPlay("tt0111161", "movie", "tt0111161", "The Film", null, 0, 0,
+                "https://stream.example/a.mkv", "", 0, 0);
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback(null, null, 5, 7200, false, film);
+
+        JSONObject out = UtubotScreenState.build(UtubotScreenState.FILM, null, null, new ArrayList<>(), playback, 1).getJSONObject("film");
+
+        assertEquals("film", out.getString("source_kind"));
+        assertEquals("imdb:tt0111161", out.getString("source_key"));
+        assertFalse(out.has("file_name"));
+        assertFalse(out.has("stream_size"));
+        assertFalse(out.has("stream_fps"));
+        assertFalse(out.has("sub_lang"));
+        assertFalse(out.has("release_duration_ms"));
+        assertFalse(out.has("release_key"));
+    }
+
+    @Test
+    public void theFilmFactsAreTheOnesTheCutQueryCarries() throws Exception {
+        UtubotFilmPlay film = new UtubotFilmPlay("tt0944947", "series", "tt0944947", "Show", null, 2, 5,
+                "https://host/k/ep.mkv", "ep.mkv", 0, 777);
+        film.setReleaseDurationMs(2_700_000);
+        film.setStreamFps(25f);
+        film.setSubtitleLanguage("de");
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback(null, null, 5, 2700, false, film);
+        JSONObject out = UtubotScreenState.build(UtubotScreenState.FILM, null, null, new ArrayList<>(), playback, 1).getJSONObject("film");
+
+        okhttp3.HttpUrl.Builder url = new okhttp3.HttpUrl.Builder().scheme("https").host("u.example").addPathSegment("x");
+        UtubotClient.addFilmFacts(url, UtubotModels.FilmMeta.of(film));
+        okhttp3.HttpUrl built = url.build();
+
+        java.util.Iterator<String> keys = out.keys();
+        int count = 0;
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (key.equals("stream_url") || key.equals("id") || key.equals("name")) {
+                continue;
+            }
+            count++;
+            assertEquals(key, String.valueOf(out.get(key)), built.queryParameter(key));
+        }
+        assertEquals(8, count);
+        assertEquals("imdb:tt0944947:S2E5", built.queryParameter("source_key"));
+    }
+
+    @Test
+    public void aNonFilmPlayerHasNoFilmObject() throws Exception {
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback("abcdefghijk", "A video", 1, 300, false, null);
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), playback, 1);
+
+        assertFalse(doc.has("film"));
+        assertEquals("abcdefghijk", doc.getString("video_id"));
+        assertEquals("A video", doc.getString("title"));
+    }
+
+    private static UtubotFilmPlay film() {
+        return new UtubotFilmPlay("tt0234456", "movie", "tt0234456", "Big Buck Bunny", null, 0, 0, "http://127.0.0.1/Big.mkv", "Big.mkv", 0, 1000000L);
+    }
+
+    private static UtubotScreenState.Line line(double startS, String text) {
+        return new UtubotScreenState.Line(startS, text);
+    }
+
+    private static JSONObject filmDoc(UtubotScreenState.Playback playback) throws Exception {
+        return UtubotScreenState.build(UtubotScreenState.FILM, null, null, new ArrayList<>(), playback, 1);
+    }
+
+    @Test
+    public void aFilmStateCarriesTheLinesInTheWindowAroundThePosition() throws Exception {
+        List<UtubotScreenState.Line> lines = new ArrayList<>();
+        lines.add(line(74.9, "too early"));
+        lines.add(line(75.0, "first"));
+        lines.add(line(90.0, "middle"));
+        lines.add(line(100.0, "last"));
+        lines.add(line(100.1, "too late"));
+
+        JSONObject doc = filmDoc(new UtubotScreenState.Playback(null, null, 95, 600, true, film()).withSubtitles(lines));
+
+        JSONArray near = doc.getJSONObject("film").getJSONArray("subtitles_near");
+        assertEquals(3, near.length());
+        assertEquals(75.0, near.getJSONObject(0).getDouble("t_s"), 0.0);
+        assertEquals("first", near.getJSONObject(0).getString("text"));
+        assertEquals("last", near.getJSONObject(2).getString("text"));
+    }
+
+    @Test
+    public void theLinesAreSentInTimeOrderWhateverTheOrderTheyWereRead() throws Exception {
+        List<UtubotScreenState.Line> lines = new ArrayList<>();
+        lines.add(line(12, "b"));
+        lines.add(line(10, "a"));
+
+        JSONObject doc = filmDoc(new UtubotScreenState.Playback(null, null, 12, 600, false, film()).withSubtitles(lines));
+
+        JSONArray near = doc.getJSONObject("film").getJSONArray("subtitles_near");
+        assertEquals("a", near.getJSONObject(0).getString("text"));
+        assertEquals("b", near.getJSONObject(1).getString("text"));
+    }
+
+    @Test
+    public void theLinesAreCappedAtThirtyAndTheirTextAtTwoHundredCharacters() throws Exception {
+        List<UtubotScreenState.Line> lines = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            lines.add(line(100 + i * 0.1, "line " + i));
+        }
+        String longText = "x";
+        for (int i = 0; i < 300; i++) {
+            longText += "y";
+        }
+        lines.add(line(99, longText));
+
+        JSONObject doc = filmDoc(new UtubotScreenState.Playback(null, null, 100, 600, false, film()).withSubtitles(lines));
+
+        JSONArray near = doc.getJSONObject("film").getJSONArray("subtitles_near");
+        assertEquals(UtubotScreenState.NEAR_MAX, near.length());
+        assertEquals(99.0, near.getJSONObject(0).getDouble("t_s"), 0.0);
+        assertEquals(UtubotScreenState.NEAR_TEXT_MAX, near.getJSONObject(0).getString("text").length());
+    }
+
+    @Test
+    public void markupIsStrippedAndWhiteSpaceCollapsed() throws Exception {
+        List<UtubotScreenState.Line> lines = new ArrayList<>();
+        lines.add(line(10, "<i>Hello</i>   {\\an8}there\n  friend"));
+        lines.add(line(11, "<font color=\"#fff\">  </font>"));
+
+        JSONObject doc = filmDoc(new UtubotScreenState.Playback(null, null, 10, 600, false, film()).withSubtitles(lines));
+
+        JSONArray near = doc.getJSONObject("film").getJSONArray("subtitles_near");
+        assertEquals(1, near.length());
+        assertEquals("Hello there friend", near.getJSONObject(0).getString("text"));
+    }
+
+    @Test
+    public void noLinesInTheWindowOrNoLinesAtAllOmitsTheField() throws Exception {
+        List<UtubotScreenState.Line> far = Collections.singletonList(line(500, "far away"));
+
+        assertFalse(filmDoc(new UtubotScreenState.Playback(null, null, 10, 600, false, film())).getJSONObject("film").has("subtitles_near"));
+        assertFalse(filmDoc(new UtubotScreenState.Playback(null, null, 10, 600, false, film()).withSubtitles(far))
+                .getJSONObject("film").has("subtitles_near"));
+    }
+
+    @Test
+    public void aNonFilmPlaybackNeverCarriesSubtitles() throws Exception {
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback("abcdefghijk", "A video", 10, 300, false, null)
+                .withSubtitles(Collections.singletonList(line(10, "hi")));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), playback, 1);
+
+        assertFalse(doc.has("film"));
     }
 }

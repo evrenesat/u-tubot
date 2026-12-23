@@ -101,7 +101,7 @@ public class UtubotFilmPlayTest {
 
         assertEquals("imdb:tt7654321:S1E2", episode.sourceKey());
         assertEquals("Show S01E02", episode.releaseKey()); // no size known: the name alone
-        assertEquals("Show  S1 E2", episode.title());
+        assertEquals("Show · S01E02", episode.title());
     }
 
     @Test
@@ -136,6 +136,21 @@ public class UtubotFilmPlayTest {
         assertEquals(40 * MINUTE, film(0).resumeFrom(mProgress));
         assertEquals(12 * MINUTE, film(12 * MINUTE).resumeFrom(mProgress));
         assertEquals(0, episode().resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aConflictedTitleResumesFromTheFurthestOfLocalAndBothSides() {
+        mProgress.merge(new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1000, "Hall", false, 1));
+        mProgress.conflicts().add(new UtubotProgressConflicts.Conflict("tt1234567",
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000, "Den", false, 0),
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 41 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1),
+                2000));
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 41 * MINUTE + 30_000, 100 * MINUTE, 3000);
+
+        assertEquals("the local 41:30 beats the parked 41:00", 41 * MINUTE + 30_000, film(0).resumeFrom(mProgress));
+
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 70 * MINUTE, 100 * MINUTE, 4000);
+        assertEquals(70 * MINUTE, film(0).resumeFrom(mProgress));
     }
 
     @Test

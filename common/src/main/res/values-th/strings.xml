@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">หน้าแรก</string>
+    <string name="header_home">หน้าแรก YouTube</string>
+    <string name="search_films_series_youtube_hint">ภาพยนตร์ ซีรีส์ และ YouTube</string>
     <string name="title_search">ค้นหา</string>
     <string name="header_subscriptions">การติดตาม</string>
     <string name="header_history">ประวัติการเข้าชม</string>

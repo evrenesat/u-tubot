@@ -160,7 +160,9 @@ async def test_auto_ranks_active_and_in_the_app_then_playing_then_newest(env, bo
     await den.post("/v1/device/screen", json={**PLAYER, "paused": True})
     box.t += 5
     await bed.post("/v1/device/screen", json={"screen": "browse"})
-    assert await auto_device(env) == bed_id  # a paused video does not count as playing: the newest report wins
+    assert (
+        await auto_device(env) == bed_id
+    )  # a paused video does not count as playing: the newest report wins
 
     await den.post("/v1/device/screen", json=PLAYER)
     box.t += 1
@@ -195,7 +197,9 @@ async def test_auto_and_the_list_never_use_a_revoked_tv(env, box):
     assert [t["device"] for t in await tvs(env)] == [den_id]
     pinned = await env.client.get("/v1/me/screen", params={"device": bed_id})
     assert pinned.status_code == 404
-    assert env.svc.db.one("SELECT COUNT(*) n FROM screen_state WHERE device_id=?", [bed_id])["n"] == 0
+    assert (
+        env.svc.db.one("SELECT COUNT(*) n FROM screen_state WHERE device_id=?", [bed_id])["n"] == 0
+    )
 
 
 async def test_auto_skips_a_state_row_left_behind_by_a_revoked_tv(env, box):

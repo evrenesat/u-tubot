@@ -4,7 +4,8 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,13 @@ CREATE TABLE IF NOT EXISTS transcripts(
   video_id TEXT PRIMARY KEY, lang TEXT, source TEXT NOT NULL, text TEXT NOT NULL,
   fetched_at REAL NOT NULL, engine TEXT, model TEXT, segments TEXT, job_id TEXT);
 CREATE INDEX IF NOT EXISTS transcripts_fetched ON transcripts(fetched_at);
+CREATE TABLE IF NOT EXISTS transcript_requests(
+  video_id TEXT PRIMARY KEY, user TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, captions_next_at REAL NOT NULL DEFAULT 0,
+  next_at REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS transcript_parts(
+  video_id TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL, lang TEXT, engine TEXT, model TEXT,
+  segments TEXT NOT NULL, job_id TEXT, speechless INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(video_id, start));
 CREATE TABLE IF NOT EXISTS no_captions(
   video_id TEXT PRIMARY KEY, checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS video_holds(
@@ -115,6 +123,12 @@ CREATE TABLE IF NOT EXISTS settings_audit(
   key TEXT NOT NULL, old_json TEXT, new_json TEXT, by_user TEXT, via TEXT NOT NULL,
   actor_device_id TEXT, at REAL NOT NULL, outcome TEXT NOT NULL DEFAULT 'applied');
 CREATE INDEX IF NOT EXISTS settings_audit_user ON settings_audit(user, id);
+CREATE TABLE IF NOT EXISTS server_settings(
+  key TEXT PRIMARY KEY, json TEXT NOT NULL, changed_at REAL NOT NULL, changed_by TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS server_settings_audit(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, old_json TEXT NOT NULL, new_json TEXT NOT NULL,
+  by_user TEXT NOT NULL, token_id TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS server_settings_audit_at ON server_settings_audit(at);
 CREATE TABLE IF NOT EXISTS user_secrets(
   user TEXT NOT NULL, key TEXT NOT NULL, nonce BLOB NOT NULL, ciphertext BLOB NOT NULL,
   key_id TEXT NOT NULL, last4 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, rev INTEGER NOT NULL,
@@ -257,6 +271,9 @@ CREATE TABLE IF NOT EXISTS voice_commands(
   at REAL NOT NULL, text TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL DEFAULT '',
   args TEXT NOT NULL DEFAULT '{}', outcome TEXT NOT NULL DEFAULT '', marks TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS voice_commands_user ON voice_commands(user, at DESC);
+CREATE TABLE IF NOT EXISTS playback_boundaries(
+  video_id TEXT PRIMARY KEY, source_sha TEXT NOT NULL, computed_at REAL NOT NULL,
+  candidates_json TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS failures(
    id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, component TEXT NOT NULL,
    operation TEXT NOT NULL, category TEXT NOT NULL, video_id TEXT, message TEXT NOT NULL,
@@ -272,6 +289,19 @@ CREATE TABLE IF NOT EXISTS film_titles(
    user TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
    name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', updated_ms INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, title_id));
+CREATE TABLE IF NOT EXISTS film_episode_titles(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL,
+   updated_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(title_id, season, episode));
+CREATE TABLE IF NOT EXISTS film_episodes(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '',
+   released_ms INTEGER, PRIMARY KEY(title_id, season, episode));
+CREATE TABLE IF NOT EXISTS film_episode_lists(
+   title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
+   episode_count INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS film_ratings(
+   title_id TEXT PRIMARY KEY, type TEXT NOT NULL DEFAULT '', imdb REAL, imdb_votes INTEGER,
+   rt_critics INTEGER, rt_audience INTEGER, year TEXT NOT NULL DEFAULT '', runtime TEXT NOT NULL DEFAULT '',
+   fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS film_states(
    user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
@@ -281,6 +311,26 @@ CREATE TABLE IF NOT EXISTS film_prefs(
    user TEXT PRIMARY KEY, stremio_sync INTEGER NOT NULL DEFAULT 0, synced_at REAL,
    last_json TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS film_states_seq ON film_states(user, seq);
+CREATE TABLE IF NOT EXISTS film_stream_prefs(
+   user TEXT NOT NULL, series TEXT NOT NULL, signature TEXT NOT NULL, updated_ms INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, series));
+CREATE TABLE IF NOT EXISTS film_progress(
+   user TEXT NOT NULL, id TEXT NOT NULL, title_id TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'movie',
+   name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '', season INTEGER, episode INTEGER,
+   position_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+   updated_ms INTEGER NOT NULL DEFAULT 0, device TEXT NOT NULL DEFAULT '',
+   removed INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(user, id));
+CREATE INDEX IF NOT EXISTS film_progress_seq ON film_progress(user, seq);
+CREATE TABLE IF NOT EXISTS film_progress_conflicts(
+   user TEXT NOT NULL, id TEXT NOT NULL, mine_json TEXT NOT NULL, theirs_json TEXT NOT NULL,
+   created_ms INTEGER NOT NULL DEFAULT 0, resolved_ms INTEGER, resolution TEXT NOT NULL DEFAULT '',
+   PRIMARY KEY(user, id));
+CREATE INDEX IF NOT EXISTS film_progress_conflicts_open ON film_progress_conflicts(user, resolved_ms);
+CREATE TABLE IF NOT EXISTS film_progress_stremio_base(
+   user TEXT NOT NULL, id TEXT NOT NULL, stremio_last_watched INTEGER NOT NULL DEFAULT 0,
+   stremio_offset_ms INTEGER NOT NULL DEFAULT 0, server_updated_ms INTEGER NOT NULL DEFAULT 0,
+   seen_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user, id));
 CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
@@ -315,6 +365,20 @@ CREATE TABLE IF NOT EXISTS research_steps(
 CREATE TABLE IF NOT EXISTS research_urls(
   user TEXT NOT NULL, url TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY(user, url));
 CREATE INDEX IF NOT EXISTS research_urls_task ON research_urls(task_id);
+CREATE TABLE IF NOT EXISTS intent_verdicts(
+  day TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(day, kind, reason));
+CREATE TABLE IF NOT EXISTS research_searches(
+  cache_key TEXT PRIMARY KEY, language TEXT NOT NULL DEFAULT '', results TEXT NOT NULL,
+  created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS research_pages(
+  cache_key TEXT PRIMARY KEY, url TEXT NOT NULL, final_url TEXT, status INTEGER,
+  state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'plain',
+  title TEXT, date TEXT, text TEXT, text_sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
+CREATE TABLE IF NOT EXISTS research_robots(
+  host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
 """
 
 JOB_COLUMNS = {
@@ -326,6 +390,7 @@ JOB_COLUMNS = {
     "priority": "INTEGER NOT NULL DEFAULT 1",
     "force": "INTEGER NOT NULL DEFAULT 0",
     "klass": "TEXT NOT NULL DEFAULT 'normal'",
+    "focus_s": "REAL",
 }
 POLICY_COLUMNS = {"version": "INTEGER NOT NULL DEFAULT 0", "updated_at": "REAL NOT NULL DEFAULT 0"}
 TRANSCRIPT_COLUMNS = {
@@ -338,9 +403,26 @@ TRANSCRIPT_COLUMNS = {
     "origin": "TEXT",
 }
 CAPTION_COLUMNS = {"job_id": "TEXT", "timing_version": "INTEGER", "timing": "TEXT"}
+CONDENSED_COLUMNS = {"unit": "TEXT NOT NULL DEFAULT 'tokens'"}
 ARCHIVE_COLUMNS = {"last_used_at": "REAL"}
+PART_COLUMNS = {"speechless": "INTEGER NOT NULL DEFAULT 0"}
+TRANSCRIPT_REQUEST_COLUMNS = {"attempts": "INTEGER NOT NULL DEFAULT 0"}
+FILM_PREFS_COLUMNS = {
+    "subtitle_json": "TEXT NOT NULL DEFAULT ''",
+    "progress_conflict": "TEXT NOT NULL DEFAULT 'ask'",
+}
+# The per-episode details a series screen shows (UTB-1255): a short synopsis, the episode's own IMDb id,
+# its runtime in minutes and a still image, all optional and read from the catalogue's `videos[]`.
+FILM_EPISODE_COLUMNS = {
+    "synopsis": "TEXT",
+    "imdb_id": "TEXT",
+    "runtime_min": "INTEGER",
+    "still": "TEXT",
+}
+PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 RESEARCH_COLUMNS = {
+    "asr_loop": "INTEGER NOT NULL DEFAULT 0",
     "onset_at": "REAL",
     "onset_source": "TEXT",
     "mode_reason": "TEXT",
@@ -350,6 +432,10 @@ RESEARCH_COLUMNS = {
     "speech_state": "TEXT",
     "no_future": "INTEGER NOT NULL DEFAULT 0",
     "background": "INTEGER NOT NULL DEFAULT 0",
+    "answer_lang": "TEXT",
+    "speech_reason": "TEXT",
+    "lang_source": "TEXT",
+    "scene": "TEXT",
 }
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",
@@ -426,8 +512,14 @@ class Database:
         self._add_missing_columns("policy_overrides", POLICY_COLUMNS)
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)
+        self._add_missing_columns("condensed", CONDENSED_COLUMNS)
         self._add_missing_columns("media_archive", ARCHIVE_COLUMNS)
+        self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
+        self._add_missing_columns("transcript_parts", PART_COLUMNS)
+        self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
+        self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
+        self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
         self._conn.execute(
             "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"
@@ -502,6 +594,17 @@ class Database:
                 " VALUES(?,?,?,?,?)",
                 [video_id, "asr", key, blob, created_at],
             )
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Several statements as one commit: all of them land, or none does (the lock is held throughout)."""
+        with self._lock:
+            try:
+                yield self._conn
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> None:
         with self._lock:

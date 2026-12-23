@@ -1,7 +1,9 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, wakePhrase } from "./bridge.js";
+import { createToast } from "./toast.js";
+import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
+import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
@@ -11,7 +13,8 @@ import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDev
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, HOLD_MAX_MS, QUICK, docHash, micAction, turnView, userHasTurn, wakeLabel, plural, sessionHash, mayReload, modeReasonText, modeToSend, onScreenTitle, parseRoute, progress, stateLine, stepLabel, suggestions } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
@@ -24,15 +27,25 @@ const stage = document.getElementById("stage");
 const askbar = document.getElementById("askbar");
 const shell = document.getElementById("phone");
 
+function browserStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 const app = {
   tv: null,
-  toggle: ACCURATE,
+  toggle: createAnswerModeStore(browserStorage()).load(),
+  spokenDetail: DEFAULT_SPOKEN_DETAIL,
   current: null,
   sessions: [],
   sessionsNext: null,
   session: null,
   collapsed: new Set(),
   speech: {},
+  speechReason: {},
   audioId: null,
   speechToken: 0,
   voice: "idle",
@@ -40,7 +53,7 @@ const app = {
   elapsed: 0,
   signedOut: false,
   token: 0,
-  frameKey: "",
+  broken: new Set(),
   route: parseRoute(""),
   inApp: false,
   features: {},
@@ -51,6 +64,8 @@ const app = {
   tvsBusy: false,
   tvsTried: 0,
   loop: 0,
+  held: [],
+  spoken: null,
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -62,9 +77,10 @@ const onsets = createOnsetTracker();
 // The TV an ask is about: the choice, else the TV the strip shows. The screen poll stays unpinned under Auto.
 const askDevice = () => askDeviceOf(app.choice, app.tv);
 const turnDevice = createTurnDevice(askDevice);
+const followUp = createFollowUp();
 playback.listen(() => refreshVoice());
 let duck = 1;
-const along = createWatchAlong({ voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, getDevice: () => askDevice(), toast: (message) => toast(message), back: () => home(), changed: () => renderStrip() });
+const along = createWatchAlong({ spoken: recordSpoken, voiceControls: () => watchControls, canPlay: () => !userHasTurn(currentView()), getTv: () => app.tv, getDevice: () => askDevice(), toast: (message) => toast(message), notice: (message) => showNotice(message), back: () => home(), changed: () => renderStrip() });
 const picker = createTvPicker({ host: strip, onChoose: (device) => chooseTv(device), onOpen: () => loadTvs(true) });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,38 +128,35 @@ function currentModel() {
   return pickerModel({ tvs: app.tvs, choice: app.choice, followed: app.tv && app.tv.device, fetchedAt: app.tvsAt, now: Date.now() });
 }
 
-// The video's own picture shows until the live frame arrives (YouTube's thumbnail host is allowed by the page's policy).
-function videoThumb(state) {
-  const id = state && (state.video_id || (state.focused && state.focused.video_id));
-  return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" : null;
-}
-
 function renderStrip() {
   const state = app.tv && app.tv.state;
   const frame = frameSrc(app.tv);
-  const hasPicture = !!(state && (state.video_id || (state.film && state.film.name) || (state.focused && state.focused.video_id)));
+  const filmFrame = state && state.screen === "film" && state.film && state.film.name && frame ? frame.url : null;
+  const content = stripContent(state, { frameUrl: filmFrame, broken: app.broken });
   let thumb = strip.querySelector(".thumb");
   if (!thumb) {
-    const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
-    img.addEventListener("error", () => thumb.classList.add("nopic"));
-    img.addEventListener("load", () => thumb.classList.remove("nopic"));
     const poster = h("img", { class: "poster", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
-    thumb = h("div", { class: "thumb nopic" }, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
+    const img = h("img", { class: "frame", alt: "", decoding: "async", referrerpolicy: "no-referrer" });
+    const card = h("div", { class: "card" }, h("span", { class: "card-icon" }), h("span", { class: "card-title" }));
+    poster.addEventListener("error", () => markBroken(poster));
+    img.addEventListener("error", () => markBroken(img));
+    thumb = h("div", { class: "thumb" }, card, poster, img, h("span", { class: "bar" }, h("span", { class: "fill" })));
     strip.appendChild(thumb);
     strip.appendChild(h("div", { class: "now" }, picker.root, h("strong", { class: "now-title" }), h("span", { class: "now-line" }), picker.hint, h("button", { class: "wa-pill", type: "button", hidden: true, onclick: openWatch })));
   }
-  const img = thumb.querySelector(".frame");
   const poster = thumb.querySelector(".poster");
-  const posterUrl = videoThumb(state);
-  if (posterUrl && poster.getAttribute("src") !== posterUrl) poster.setAttribute("src", posterUrl);
-  if (!posterUrl) poster.removeAttribute("src");
-  if (frame && hasPicture && frame.key !== app.frameKey) {
-    app.frameKey = frame.key;
-    img.setAttribute("src", frame.url);
-  } else if (!hasPicture) {
-    app.frameKey = "";
-    thumb.classList.add("nopic");
+  const img = thumb.querySelector(".frame");
+  const cardIcon = thumb.querySelector(".card-icon");
+  if (!cardIcon.firstChild || cardIcon.dataset.name !== (content.icon || "")) {
+    clear(cardIcon);
+    if (content.icon) cardIcon.appendChild(icon(content.icon));
+    cardIcon.dataset.name = content.icon || "";
   }
+  thumb.querySelector(".card-title").textContent = content.title;
+  thumb.hidden = content.kind === "none";
+  thumb.dataset.kind = content.kind;
+  setImage(poster, content.kind === "poster" ? content.image : null);
+  setImage(img, content.kind === "frame" ? content.image : null);
   const fill = thumb.querySelector(".fill");
   const fraction = progress(state);
   if (fill.style && fill.style.setProperty) fill.style.setProperty("--p", String(fraction));
@@ -151,13 +164,31 @@ function renderStrip() {
   picker.update(model);
   strip.classList.toggle("idle", !state);
   strip.classList.toggle("paused", !!(state && state.paused) && !model.quiet);
+  strip.classList.toggle("bare", content.kind === "none");
   strip.classList.toggle("quiet", !!model.quiet);
-  strip.querySelector(".now-title").textContent = onScreenTitle(state) || (app.tv ? "Nothing playing" : "Waiting for the TV");
-  strip.querySelector(".now-line").textContent = model.quiet ? quietLine(model.quiet) : stateLine(state);
+  const title = !state && !app.tv ? "Waiting for the TV" : content.title;
+  strip.querySelector(".now-title").textContent = title;
+  strip.querySelector(".now-line").textContent = model.quiet ? quietLine(model.quiet) : content.kind === "none" ? "" : content.line;
   const pill = strip.querySelector(".wa-pill");
   const live = along.state.session;
   pill.hidden = !(live && app.route.view !== "watch");
   if (live) pill.textContent = "Watching along with " + live.persona.name;
+}
+
+// An image has an address only while it should show: the card under it shows otherwise. The old picture stays
+// until the new one has loaded, so a frame refreshed every few seconds does not flash the card.
+function setImage(el, url) {
+  if (!url) el.removeAttribute("src");
+  else if (el.getAttribute("src") !== url) el.setAttribute("src", url);
+}
+
+function markBroken(el) {
+  const url = el.getAttribute("src");
+  if (!url) return;
+  if (app.broken.size > 50) app.broken.clear();
+  app.broken.add(url);
+  el.removeAttribute("src");
+  renderStrip();
 }
 
 function openWatch() {
@@ -230,7 +261,6 @@ function chooseTv(device, message) {
   app.choice = next;
   saveChoice(pageStorage(), next);
   app.tv = null;
-  app.frameKey = "";
   renderStrip();
   renderChips();
   if (!app.current && app.route.view === "home") renderStage();
@@ -242,9 +272,39 @@ function chooseTv(device, message) {
 // ---- asking --------------------------------------------------------------------------------------
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null } = {}) {
+// A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
+function holdQuestion(text, reason) {
+  app.held = addHeld(app.held, text, Date.now());
+  showNotice(ignoredNotice(text, reason));
+  if (["home", "doc", "session"].includes(app.route.view)) renderStage();
+}
+
+function heldSection() {
+  return heldCards(app.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard });
+}
+
+function askAnyway(card) {
+  app.held = dismissHeld(app.held, card.id);
+  ask(card.text, modeToSend(app.toggle, card.text), true, null, null, { force: true });
+}
+
+function dismissHeldCard(card) {
+  app.held = dismissHeld(app.held, card.id);
+  renderStage();
+}
+
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
+  if (check.action !== "send") {
+    onsets.take({ fromVoice, meta });
+    if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
+    else if (app.route.view === "watch" && along.active()) along.heldAsk(text, check.reason);
+    else holdQuestion(text, check.reason);
+    return;
+  }
+  if (fromVoice) showNotice(heardNotice(text));
   const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
   const device = fromVoice ? turnDevice.take() : askDevice();
   if (app.route.view === "watch" && along.active()) {
@@ -252,6 +312,8 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     return;
   }
   stopAudio();
+  const previous = parentId && app.current && app.current.id === parentId ? app.current : null;
+  const thread = previous ? { id: previous.id, question: asked(previous.question), line: previous.answer ? previous.answer.spoken || "" : "" } : null;
   if (app.route.view !== "home") {
     app.route = parseRoute("");
     shell.dataset.view = "home";
@@ -259,14 +321,18 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: { question: text, mode, device, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, ...onset } });
+    accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, default_question: defaultQuestion || undefined, ...onset }) });
+    if (isHeld(accepted)) {
+      holdQuestion(text, accepted.reason);
+      return;
+    }
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     app.current = { id: null, question: text || "What am I seeing?", mode: "accurate", status: "failed", error: err.message, steps: [], answer: null, speak: false };
     renderStage();
     return;
   }
-  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice };
+  app.current = { id: accepted.id, question: text || "What am I seeing?", mode: accepted.mode, status: accepted.status, steps: [], answer: null, error: null, seconds: 0, speak: true, voice: fromVoice, thread };
   renderStage();
   watch(accepted.id, true, true);
 }
@@ -297,10 +363,12 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
       cur.steps.push(s);
       after = Math.max(after, s.seq);
     }
-    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, session_id: view.session_id, parent_id: view.parent_id });
+    Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, speech_reason: view.speech_reason, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (view.status === "done" || view.status === "failed") {
-      if (view.status === "done" && speakWhenDone && view.answer) speakAnswer(id, view.answer.spoken, view.speech);
+      if (view.status === "done" && speakWhenDone && view.answer) {
+        speakAnswer(id, view.answer.spoken, view.speech, view.speech_reason);
+      }
       loadHistory();
       if (view.status === "done" && openWhenDone && app.route.view === "home") openDocument(id);
       return;
@@ -327,12 +395,28 @@ async function showDocument(id) {
     if (!app.current || app.current.id !== id) return;
     app.current = { ...view, speak: false };
     renderStage();
+    if (view.parent_id) {
+      const thread = await threadOf(view.parent_id);
+      if (app.current && app.current.id === id && thread) {
+        app.current.thread = thread;
+        renderStage();
+      }
+    }
     if (view.status !== "done" && view.status !== "failed") watch(id, false, false, Math.max(0, ...view.steps.map((s) => s.seq)));
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
     const gone = err instanceof ApiError && err.status === 404;
     Object.assign(app.current, { loading: false, status: "failed", error: gone ? "This research was not found. It may have expired." : "The research could not be loaded." });
     renderStage();
+  }
+}
+
+async function threadOf(parentId) {
+  try {
+    const parent = await api("/v1/me/research/" + encodeURIComponent(parentId));
+    return { id: parent.id, question: asked(parent.question), line: parent.answer ? parent.answer.spoken || "" : "" };
+  } catch {
+    return null;
   }
 }
 
@@ -356,6 +440,7 @@ async function showSession(id) {
 }
 
 function applyRoute() {
+  followUp.clear();
   app.route = parseRoute(location.hash);
   shell.dataset.view = app.route.view;
   if (app.route.view === "watch") {
@@ -426,16 +511,20 @@ function stopAudio() {
   updatePlayers();
 }
 
-function playSpeech(id) {
+// The spoken text is recorded only once the audio has really started, so its echo is caught as the page's own voice.
+function playSpeech(id, spoken) {
   if (app.audioId !== id) {
     audio.src = speechUrl(id);
     app.audioId = id;
   }
   playback.start("answer");
-  return audio.play().catch((err) => {
-    playback.end("answer");
-    throw err;
-  });
+  return audio.play().then(
+    () => recordSpoken(spoken),
+    (err) => {
+      playback.end("answer");
+      throw err;
+    },
+  );
 }
 
 // The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
@@ -449,7 +538,19 @@ async function untilUserDone(mine) {
   return mine === app.speechToken;
 }
 
-async function speakAnswer(id, spoken, state) {
+// What the page has just said aloud, for the own-voice check: only audio that started playing counts.
+function recordSpoken(text) {
+  app.spoken = { text, at: Date.now() };
+}
+
+async function speakAnswer(id, spoken, state, reason) {
+  if (!speaksAnswers(app.spokenDetail)) return;
+  if (reason) {
+    app.speech[id] = "none";
+    app.speechReason[id] = reason;
+    updatePlayers();
+    return;
+  }
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
   for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
@@ -458,9 +559,12 @@ async function speakAnswer(id, spoken, state) {
       if (!(await untilUserDone(mine))) return;
       try {
         spoke(spoken);
-        await playSpeech(id);
+        await playSpeech(id, spoken);
       } catch {
-        if (mine === app.speechToken) speak(spoken);
+        if (mine === app.speechToken) {
+          speak(spoken);
+          recordSpoken(spoken);
+        }
       }
       return;
     }
@@ -475,7 +579,10 @@ async function speakAnswer(id, spoken, state) {
   }
   if (mine === app.speechToken) {
     updatePlayers();
-    if (await untilUserDone(mine)) speak(spoken);
+    if (await untilUserDone(mine)) {
+      speak(spoken);
+      recordSpoken(spoken);
+    }
   }
 }
 
@@ -499,14 +606,14 @@ function updatePlayers() {
     const active = app.audioId === id;
     const playing = active && !audio.paused && !audio.ended;
     node.classList.toggle("pending", state === "pending");
-    node.hidden = !(state === "pending" || state === "ready");
+    node.hidden = !(state === "pending" || state === "ready" || app.speechReason[id]);
     const button = node.querySelector("button");
     button.disabled = state !== "ready";
     button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
     button.replaceChildren(icon(playing ? "pause" : "play"));
-    node.querySelector(".player-text").textContent = state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
-    const fraction = active && audio.duration ? audio.currentTime / audio.duration : 0;
-    node.querySelector(".fill").style.setProperty("--p", String(Math.max(0, Math.min(1, fraction))));
+    const reason = app.speechReason[id];
+    node.querySelector(".player-text").textContent = reason ? reason : state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
+    node.querySelector(".fill").style.setProperty("--p", String(playerFraction(audio, active)));
   }
 }
 
@@ -514,7 +621,7 @@ function renderPlayer(cur) {
   const node = h(
     "div",
     { class: "player", dataset: { id: cur.id } },
-    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id).catch(() => {})) }),
+    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {})) }),
     h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
   );
   if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;
@@ -569,9 +676,9 @@ function renderIdle() {
   return h(
     "div",
     { class: "idle-view rise" },
-    h("div", { class: "orb" }, icon("mic")),
+    heldSection(),
     h("h1", { text: state ? "Ask about what you see" : "Waiting for your TV" }),
-    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources and pictures." : "Open u·tubot on the TV and it shows up here." }),
+    h("p", { class: "muted", text: state ? "Who is that, where is this, is it true. Answers come with sources." : "Open u·tubot on the TV and it shows up here." }),
     app.features.watchalong
       ? h("button", { class: "wa-entry", type: "button", onclick: openWatch }, icon("eye"), h("span", { class: "wa-entry-text" }, h("strong", { text: along.state.session ? "Watching along with " + along.state.session.persona.name : "Watch along" }), h("span", { class: "muted", text: "A persona watches with you and speaks up when it matters" })), icon("chevron"))
       : null,
@@ -589,23 +696,33 @@ function renderSteps(cur) {
   );
 }
 
-// "About: <what the TV showed when the question started>", under the question; nothing when it is not known.
+// "Context: <what the TV showed when the question started>", collapsed under the question; nothing when it is not known.
 function aboutNode(about) {
   const text = aboutLine(about);
-  return text ? h("p", { class: "about muted", text }) : null;
+  return text ? h("details", { class: "about muted" }, h("summary", { text })) : null;
+}
+
+// An answer with a hidden spoiler says so once when it opens; the toast leaves by itself and blocks nothing.
+const spoilerNoted = new Set();
+function noteSpoiler(cur) {
+  if (cur.status !== "done" || !hasSpoiler(cur.answer) || spoilerNoted.has(cur.id)) return;
+  spoilerNoted.add(cur.id);
+  toast(SPOILER_TOAST, SPOILER_TOAST_MS);
 }
 
 function renderAnswer(cur) {
   const failed = cur.status === "failed";
   const done = cur.status === "done";
   const ctx = { links: linksOf(cur.answer && cur.answer.blocks) };
+  noteSpoiler(cur);
   const meta = [modePill(cur.mode)];
   if (done) meta.push(h("span", { class: "muted", text: (cur.cached ? "From cache" : Math.round(cur.seconds || 0) + " s") }));
   if (!done && !failed) meta.push(h("span", { class: "muted busy", text: "Working" }));
   return h(
     "article",
     { class: "answer" },
-    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: asked(cur.question) }), aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    h("div", { class: "answer-head rise" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: dismissAnswer }, icon("back")), h("div", { class: "answer-title" }, h("h1", { class: "q", text: answerTitle(cur.question, cur.answer) }), asked(cur.question) !== answerTitle(cur.question, cur.answer) ? h("p", { class: "doc-q", text: asked(cur.question) }) : null, aboutNode(cur.about), h("div", { class: "meta" }, meta))),
+    heldSection(),
     failed ? h("div", { class: "fail rise" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")) : null,
     !done && !failed ? renderSteps(cur) : null,
     done ? h("div", { class: "blocks" }, renderBlocks(cur.answer && cur.answer.blocks, ctx)) : null,
@@ -620,6 +737,8 @@ const TOAST_MS = 2400;
 function scrollToSource(n) {
   const el = document.getElementById(sourceId(n));
   if (!el) return;
+  const box = el.closest("details");
+  if (box) box.open = true;
   el.scrollIntoView({ behavior: "smooth", block: "center" });
   el.classList.add("flash");
   setTimeout(() => el.classList.remove("flash"), FLASH_MS);
@@ -637,15 +756,19 @@ function shareUrl(id) {
   return location.origin + location.pathname + docHash(id);
 }
 
-function toast(message) {
-  let el = document.getElementById("toast");
-  if (!el) {
-    el = h("div", { id: "toast", class: "toast", role: "status" });
-    document.body.appendChild(el);
-  }
-  el.textContent = message;
-  el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), TOAST_MS);
+const showToast = createToast(() => {
+  const el = h("div", { id: "toast", class: "toast", role: "status" });
+  document.body.appendChild(el);
+  return el;
+});
+
+function toast(message, ms = TOAST_MS) {
+  showToast(message, ms);
+}
+
+// A voice message (nothing heard, no words, an error) stays on screen at least this long.
+function showNotice(message) {
+  toast(message, NOTICE_MS);
 }
 
 async function share(cur, title) {
@@ -681,7 +804,7 @@ function renderDocument(cur) {
   const answer = cur.answer || {};
   const doc = answer.document;
   const links = linksOf(answer.blocks);
-  const title = (doc && doc.title) || asked(cur.question);
+  const title = answerTitle(cur.question, answer);
   const hero = doc && doc.hero_image;
   const bar = h(
     "div",
@@ -697,6 +820,7 @@ function renderDocument(cur) {
   );
   heroBox.querySelector("img") && heroBox.querySelector("img").addEventListener("error", () => heroBox.classList.add("plain"));
   const body = [];
+  noteSpoiler(cur);
   if (cur.status === "failed") {
     body.push(h("div", { class: "fail" }, h("strong", { text: "That did not work" }), h("p", { class: "muted", text: cur.error || "The research could not be completed." }), h("button", { class: "btn", type: "button", onclick: () => ask(cur.question, cur.mode, false, null, null, { snapshotOf: cur.id }) }, icon("refresh"), "Try again")));
   } else if (cur.status !== "done") {
@@ -704,11 +828,13 @@ function renderDocument(cur) {
   } else if (doc) {
     const shown = [hero, ...inlineImages(doc.markdown)];
     body.push(h("div", { class: "doc-body" }, renderArticle(doc.markdown, { links, cite: citeChip })), renderGallery(galleryImages(answer, shown)), renderSources(links));
+    if (hasSpoiler(answer)) body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks.filter((b) => b.type === "spoiler"), { links })));
   } else {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
-  const player = cur.status === "done" && cur.speech && cur.speech !== "none" ? renderPlayer(cur) : null;
-  const out = h("article", { class: "doc" }, bar, heroBox, docMeta(cur), player, body, cur.status === "done" ? renderFollowUp(cur) : null);
+  if (cur.speech_reason) app.speechReason[cur.id] = cur.speech_reason;
+  const player = cur.status === "done" && cur.speech && (cur.speech !== "none" || cur.speech_reason) ? renderPlayer(cur) : null;
+  const out = h("article", { class: "doc" }, bar, cur.thread ? renderThread(cur.thread) : null, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;
 }
@@ -744,11 +870,21 @@ function renderSession(session) {
     : session.missing
       ? h("div", { class: "fail" }, h("strong", { text: "This conversation was not found" }), h("p", { class: "muted", text: "It may have expired." }))
       : h("section", { class: "thread" }, h("h1", { class: "q", text: session.title }), h("p", { class: "muted", text: plural(session.count, "question", "questions") }), h("ul", { class: "tree root" }, session.tasks.map((t) => renderNode(t, 0))));
-  return h("article", { class: "session" }, bar, body);
+  return h("article", { class: "session" }, bar, heldSection(), body);
+}
+
+function renderThread(thread) {
+  return h(
+    "button",
+    { class: "thread-so-far", type: "button", onclick: () => openDocument(thread.id) },
+    h("span", { class: "muted", text: "Earlier in this thread" }),
+    h("strong", { text: thread.question }),
+    thread.line ? h("span", { class: "muted clamp", text: thread.line }) : null,
+  );
 }
 
 function renderFollowUp(cur) {
-  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask a follow-up", "aria-label": "Ask a follow-up" });
+  const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask a follow-up" });
   const send = () => {
     const value = field.value.trim();
     if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
@@ -759,7 +895,9 @@ function renderFollowUp(cur) {
       send();
     }
   });
-  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
+  const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText: () => wakeLabel(wakePhrase()), wakeStop: () => wakeStopText(wakePhrase()) }) : null;
+  followUpControls = mic;
+  return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
 function renderStage() {
@@ -795,16 +933,17 @@ let chipRow;
 let modeButtons;
 let askControls = null;
 let watchControls = null;
+let followUpControls = null;
 
 // `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
-function submit(text, fromVoice = false, fromField = false) {
+function submit(text, fromVoice = false, fromField = false, defaultQuestion = false) {
   const value = String(text || "").trim();
   const typedOnset = fromField ? onsets.take({ fromVoice: false }) : null;
   if (fromField) {
     input.value = "";
     autosize();
   }
-  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset });
+  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion });
 }
 
 function autosize() {
@@ -817,11 +956,14 @@ function autosize() {
 function renderChips() {
   if (!chipRow) return;
   const list = suggestions(app.tv && app.tv.state);
-  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text) }, text)));
+  mount(chipRow, list.map((text) => h("button", { class: "chip-btn", type: "button", onclick: () => submit(text, false, false, text === DEFAULT_QUESTION) }, text)));
 }
+
+const answerModes = createAnswerModeStore(browserStorage());
 
 function setToggle(mode) {
   app.toggle = mode;
+  answerModes.save(mode);
   for (const [value, button] of modeButtons) {
     button.setAttribute("aria-pressed", String(value === mode));
     button.classList.toggle("on", value === mode);
@@ -854,7 +996,8 @@ function setLevel(level, elapsed) {
 function refreshVoice() {
   const view = currentView();
   askbar.dataset.voice = view;
-  for (const controls of [askControls, watchControls]) if (controls) controls.update(view, app.elapsed, app.level);
+  const wakeStarted = view === "recording" && onsets.startedByWake();
+  for (const controls of [askControls, watchControls, followUpControls]) if (controls) controls.update(view, app.elapsed, app.level, wakeStarted);
 }
 
 // Everything the page plays stops, and what was waiting is dropped (a new turn, a tap to interrupt).
@@ -879,6 +1022,11 @@ function pauseSound() {
   stopSpeaking();
 }
 
+// The id of the answer on screen, or null on any other page.
+function openAnswerId() {
+  return app.route.view === "doc" && app.current && app.current.status === "done" ? app.current.id : null;
+}
+
 function onMic() {
   const action = micAction(currentView());
   if (action === "none") return;
@@ -888,6 +1036,14 @@ function onMic() {
     turnDevice.mark();
   }
   startVoice();
+}
+
+// The follow-up mic marks the answer on screen before it starts listening; its transcript becomes that answer's follow-up.
+function onFollowUpMic(cur) {
+  const action = micAction(currentView());
+  if (action === "none") return;
+  if (action !== "send" && cur.id) followUp.mark(cur.id);
+  onMic();
 }
 
 function buildAskbar() {
@@ -907,15 +1063,16 @@ function buildAskbar() {
     [QUICK, h("button", { type: "button", class: "seg", onclick: () => setToggle(QUICK) }, "Quick")],
     [ACCURATE, h("button", { type: "button", class: "seg", onclick: () => setToggle(ACCURATE) }, "Accurate")],
   ];
-  const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Mode" }, modeButtons.map(([, b]) => b));
+  const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Default answer mode" }, modeButtons.map(([, b]) => b));
   if (hasVoice()) {
     const wakeText = () => wakeLabel(wakePhrase());
-    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
-    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText });
+    const wakeStop = () => wakeStopText(wakePhrase());
+    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
+    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
   mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
-  setToggle(ACCURATE);
+  setToggle(app.toggle);
   renderChips();
   refreshVoice();
 }
@@ -928,7 +1085,7 @@ async function start() {
   buildAskbar();
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, mode, true, null, meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck });
+  const bridge = install({ ask: (text, mode, meta) => ask(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; } });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {
@@ -951,6 +1108,7 @@ async function start() {
   window.addEventListener("pagehide", (event) => {
     if (!event.persisted) along.endOnLeave();
   });
+  trackTextFocus(document);
   applyRoute();
   loadHistory();
   loadTvs(true);

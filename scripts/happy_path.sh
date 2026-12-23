@@ -9,11 +9,21 @@
 #   - scripts/emulator_mock_films.py: the catalogue, the streams add-on, subtitles, the film file and YouTube's search;
 #   - an Android TV emulator as uid nobody, with the loopback-only firewall rule of that uid (added if missing, removed again only
 #     when this run added it).
-# Everything runs under the Android lock (/tmp/utubot-android.lock). Exit 0 and a pass file only when every step passed.
+# Everything runs under the Android lock (/tmp/utubot-android.lock) and the emulator lock (/tmp/utubot-emulator.lock,
+# taken before the emulator and held for the run: one emulator at a time on this host). Both are taken before any work
+# and held on fds the children inherit. Exit 0 and a pass file only when every step passed; 5 when the emulator lock is
+# held by another run or cannot be opened; 7 when the Android lock is held past HP_LOCK_WAIT_S or cannot be opened;
+# 1 when the emulator did not boot or a step failed.
 #
-#   HP_WORK     working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
-#   HP_RESULTS  where the signed-off pass file goes (default /root/code/temp/happy-path)
-#   HP_AVD_PORT console port of the emulator (default 5554; adb serial emulator-<port>)
+#   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
+#   HP_RESULTS     where the signed-off pass file goes (default /root/code/temp/happy-path)
+#   HP_AVD_PORT    console port of the emulator (default 5554; adb serial emulator-<port>)
+#   HP_EMU_RETRIES boot attempts after the first (default 0; the release gate asks for one, scripts/happy_path/emulator_up.sh)
+#   HP_EMU_LOCKED  1 when the caller already holds the emulator lock on an inherited fd (the release gate does, and runs
+#                  the suite with it): the suite then keeps that lock instead of taking it again
+#   HP_LOCKED      1 when the caller already holds the Android lock on an inherited fd (the release gate does, and runs
+#                  the suite with it): the suite then keeps that lock instead of taking it again
+#   HP_LOCK_WAIT_S how long the Android lock may be waited for (default 3600)
 set -uo pipefail
 
 APK=${1:-}
@@ -30,11 +40,18 @@ while [ $# -gt 0 ]; do
 done
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+. "$REPO/scripts/happy_path/emulator_up.sh"
 LOCK=/tmp/utubot-android.lock
+# The Android lock is taken before any work and held for the run, on an fd the children inherit; the release gate
+# takes it before its build and hands it over (HP_LOCKED=1), so the suite keeps that lock instead of taking it a
+# second time. It is waited for, bounded: this is the run that may wait for the host.
 if [ -z "${HP_LOCKED:-}" ]; then
-  export HP_LOCKED=1
-  exec flock "$LOCK" "$0" "$APK" ${ONLY:+--only "$ONLY"} $([ "$KEEP" = 1 ] && echo --keep)
+  hp_lock 8 "$LOCK" "${HP_LOCK_WAIT_S:-3600}" || exit 7
 fi
+# The emulator lock is taken before any work: a host that already runs an emulator fails at once instead of
+# racing it for memory (UTB-1272). Order is always the Android lock, then this one. The release gate takes it
+# before its build and hands it over (HP_EMU_LOCKED=1 on the inherited fd 9), so hp_emu_lock keeps that instead.
+hp_emu_lock || { echo "this suite needs the emulator lock $HP_EMU_LOCK (the reason is above)"; exit 5; }
 
 W=${HP_WORK:-/tmp/utubot-happy-path}
 RESULTS=${HP_RESULTS:-/root/code/temp/happy-path}
@@ -89,7 +106,8 @@ if [ ! -d "$W/avdhome/tv.avd" ]; then
   echo no | ANDROID_AVD_HOME="$W/avdhome" JAVA_HOME=${JAVA_HOME:-/opt/jdk-25} $SDK/cmdline-tools/latest/bin/avdmanager create avd \
     -n tv -k "system-images;android-34;android-tv;x86" -d tv_1080p --force >/dev/null 2>&1 || { echo "cannot create the AVD"; exit 1; }
 fi
-adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1
+# The adb server must not inherit the two lock fds: a kept server would hold them after this run (UTB-1272).
+adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1 8>&- 9>&-
 chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
 
 # --- backend, model, film stubs (all on loopback)
@@ -98,25 +116,25 @@ sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256s
     "$REPO/scripts/happy_path/config.toml.in" > "$W/config.toml"
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml
-(cd "$REPO/ai-backend" && uv sync --quiet --offline >/dev/null 2>&1 || true)
+. "$REPO/scripts/happy_path/backend_up.sh"
+hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
 python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
 (cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
-(cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & PIDS+=($!)
-for _ in $(seq 60); do curl -sf -H "Authorization: Bearer happy-path-token" localhost:$BACKEND_PORT/v1/me >/dev/null && break; sleep 0.5; done
+(cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
+hp_wait_backend $BACKEND_PORT $BACKEND_PID $HP_BACKEND_START_TIMEOUT_S || { hp_fail_backend "$RUN/backend.log" "no answer on $HP_BACKEND_HEALTH_PATH within ${HP_BACKEND_START_TIMEOUT_S} s"; exit 1; }
 curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: application/json' \
   -d '{"email":"viewer@example.com","password":"fixture"}' localhost:$BACKEND_PORT/v1/films/stremio/login >/dev/null \
-  || { echo "backend did not come up or the Stremio fixture login failed"; exit 1; }
+  || { echo "the Stremio fixture login failed"; exit 1; }
 echo "stubs up after $(( $(ts) - START )) s"
 
-# --- the emulator, as uid nobody
-env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)" \
-  $SDK/emulator/emulator -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim \
-  -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect >"$RUN/emulator.log" 2>&1 & PIDS+=($!)
+# --- the emulator, as uid nobody, under the emulator lock (one emulator at a time on this host)
 SERIAL=emulator-$EMU_PORT
-for _ in $(seq 240); do
-  [ "$(adb -s $SERIAL shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1
-done
-[ "$(adb -s $SERIAL shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] || { echo "emulator did not boot"; exit 1; }
+HP_EMU_PORT=$EMU_PORT
+HP_EMU_LAUNCH=(env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)"
+  "$SDK/emulator/emulator" -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim
+  -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect)
+hp_emu_up "$SERIAL" "$RUN" || { echo "emulator did not boot"; exit 1; }
+PIDS+=("$HP_EMU_PID")
 echo "emulator booted after $(( $(ts) - START )) s"
 adb -s $SERIAL shell settings put global window_animation_scale 0
 adb -s $SERIAL shell settings put global transition_animation_scale 0

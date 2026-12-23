@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">Home</string>
+  <string name="header_home">YouTube-startpagina</string>
+  <string name="search_films_series_youtube_hint">Films, series en YouTube</string>
   <string name="title_search">Zoeken</string>
   <string name="header_subscriptions">Abonnementen</string>
   <string name="header_history">Geschiedenis</string>

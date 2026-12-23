@@ -8,7 +8,7 @@ class Node {
     this.attributes = {};
     this.listeners = {};
     this.dataset = {};
-    this.style = {};
+    this.style = { setProperty: (name, value) => { this.attributes["style:" + name] = String(value); } };
     this._class = new Set();
     this._text = null;
     this.value = "";
@@ -111,5 +111,13 @@ globalThis.Node = Node;
 globalThis.document = document;
 globalThis.window = window;
 globalThis.CustomEvent = CustomEvent;
+
+// A page timer must never hold a test process open: the stub's intervals are unref'd (a browser has no process to keep).
+const browserSetInterval = globalThis.setInterval;
+globalThis.setInterval = (...args) => {
+  const handle = browserSetInterval(...args);
+  if (handle && typeof handle.unref === "function") handle.unref();
+  return handle;
+};
 
 export { Node };

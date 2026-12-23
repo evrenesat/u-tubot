@@ -328,7 +328,7 @@ public class UtubotRealDebridClient {
         return new Stream(label.replace('\n', ' '), url, resolutionPixels(label), sizeBytes, uncached);
     }
 
-    private static int resolutionPixels(String text) {
+    static int resolutionPixels(String text) {
         String lower = text.toLowerCase();
 
         if (lower.contains("2160") || lower.contains("4k")) {
@@ -350,27 +350,24 @@ public class UtubotRealDebridClient {
         return 0;
     }
 
-    /** A file above this size is not the default stream (about a 2 h film at 4K WEB-DL or 1080p Blu-ray); it stays in the list */
+    /** The stored default of {@code films_preferred_gb}; the size no longer decides the order (see {@link #sortedFor}) */
     public static final long PREFERRED_SIZE_DEFAULT_BYTES = 25L * 1024 * 1024 * 1024;
-
-    /** {@link #sortedFor(List, UtubotFilmFormat.Device, long)} with the default preferred size */
-    public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device) {
-        return sortedFor(streams, device, PREFERRED_SIZE_DEFAULT_BYTES);
-    }
 
     /**
      * The one ranking of a film's streams (details list, player Streams dialog, Cuts question, Play), best first:
      * <ol>
      * <li>cached before uncached (an uncached entry only starts a download);</li>
      * <li>streams this TV can decode in colour before those it cannot (Dolby Vision profile 5 without a decoder, no codec);</li>
-     * <li>streams of a comfortable size before the heavy ones: a Remux, or a file above {@code preferredBytes};</li>
      * <li>by how the picture shows: full, then reduced (HDR10 layer of Dolby Vision, HDR on a TV that is not HDR), then Dolby Vision of
      * unknown profile without a decoder (may show wrong colours);</li>
-     * <li>comfortable ones by height then size, largest first; heavy ones by size, smallest first.</li>
+     * <li>the best playable one first ({@link UtubotStreamChoice#compare}): codec, height the display shows, bitrate over the running time,
+     * then the higher resolution and the larger file.</li>
      * </ol>
-     * Nothing is hidden: the heavy streams stay in the list after the others. The input list is not changed.
+     * Nothing is hidden. The input list is not changed.
+     *
+     * @param runningSeconds the title's running time for the bitrate check ({@link UtubotStreamChoice#runningSecondsFor})
      */
-    public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device, long preferredBytes) {
+    public static List<Stream> sortedFor(List<Stream> streams, UtubotFilmFormat.Device device, long runningSeconds) {
         List<Stream> cached = new ArrayList<>();
         List<Stream> uncached = new ArrayList<>();
 
@@ -382,28 +379,11 @@ public class UtubotRealDebridClient {
             (stream.isUncached() ? uncached : cached).add(stream);
         }
 
+        UtubotStreamChoice.Limits limits = UtubotStreamChoice.limitsFor(device);
         java.util.Comparator<Stream> order = (a, b) -> {
-            int tier = Integer.compare(a.tier(device, preferredBytes), b.tier(device, preferredBytes));
+            int colour = Integer.compare(a.tier(device), b.tier(device));
 
-            if (tier != 0) {
-                return tier;
-            }
-
-            int look = Integer.compare(a.lookRank(device), b.lookRank(device));
-
-            if (look != 0) {
-                return look;
-            }
-
-            if (a.isHeavy(preferredBytes)) {
-                int size = Long.compare(a.shownSizeBytes(), b.shownSizeBytes());
-
-                return size != 0 ? size : Integer.compare(b.resolution, a.resolution);
-            }
-
-            int resolution = Integer.compare(b.resolution, a.resolution);
-
-            return resolution != 0 ? resolution : Long.compare(b.shownSizeBytes(), a.shownSizeBytes());
+            return colour != 0 ? colour : UtubotStreamChoice.compare(a, b, limits, runningSeconds);
         };
 
         Collections.sort(cached, order);
@@ -449,20 +429,9 @@ public class UtubotRealDebridClient {
             this.format = UtubotFilmFormat.parse(name);
         }
 
-        /** A Remux or a file above the preferred size: available, never the default */
-        public boolean isHeavy(long preferredBytes) {
-            long shown = shownSizeBytes();
-
-            return "Remux".equals(format.source) || (shown > 0 && shown > preferredBytes);
-        }
-
-        /** 0 for a comfortable stream the TV shows in colour, 1 for a heavy one, 2 for one it cannot show in colour */
-        int tier(UtubotFilmFormat.Device device, long preferredBytes) {
-            if (format.verdict(device) == UtubotFilmFormat.Verdict.NO_COLOUR) {
-                return 2;
-            }
-
-            return isHeavy(preferredBytes) ? 1 : 0;
+        /** 0 for a stream the TV shows in colour, 1 for one it cannot show in colour */
+        int tier(UtubotFilmFormat.Device device) {
+            return format.verdict(device) == UtubotFilmFormat.Verdict.NO_COLOUR ? 1 : 0;
         }
 
         /** 0 full, 1 reduced, 2 Dolby Vision of unknown profile on a TV without a Dolby Vision decoder */

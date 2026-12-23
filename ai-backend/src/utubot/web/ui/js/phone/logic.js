@@ -4,6 +4,17 @@ export const QUICK = "quick";
 export const ACCURATE = "accurate";
 export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
+// Shown when the server understood no words in a voice turn; such a turn asks nothing.
+export const NO_WORDS_NOTICE = "I didn't catch any words";
+// What the voice turn understood, shown before its answer arrives.
+export const HEARD_MAX_CHARS = 140;
+export function heardNotice(text) {
+  const said = String(text || "").trim();
+  return `Heard: ${said.length > HEARD_MAX_CHARS ? said.slice(0, HEARD_MAX_CHARS).trimEnd() + "…" : said}`;
+}
+// How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
+export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
+export const DEFAULT_SPOKEN_DETAIL = "medium";
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -34,12 +45,66 @@ export function modeToSend(toggle, text) {
   return toggle === QUICK ? QUICK : AUTO;
 }
 
+// The mode a voice turn sends: the shell's named mode (quick or accurate) when it gives one, else the chosen default; a typed cue still wins.
+export function voiceMode(requested, toggle, text) {
+  return modeToSend(requested === QUICK || requested === ACCURATE ? requested : toggle, text);
+}
+
+export const ANSWER_MODE_KEY = "utubot_answer_mode";
+
+// The chosen default answer mode (Quick or Accurate), kept per device in the page's storage; anything else is Accurate.
+export function answerModeOf(value) {
+  return value === QUICK ? QUICK : ACCURATE;
+}
+
+// Reads and writes the default answer mode. A storage that refuses (private mode, full) keeps the choice for this page only.
+export function createAnswerModeStore(storage) {
+  return {
+    load() {
+      try {
+        return answerModeOf(storage && storage.getItem(ANSWER_MODE_KEY));
+      } catch {
+        return ACCURATE;
+      }
+    },
+    save(mode) {
+      try {
+        if (storage) storage.setItem(ANSWER_MODE_KEY, answerModeOf(mode));
+      } catch {
+        /* the choice lasts until reload */
+      }
+    },
+  };
+}
+
+// The level the shell or the stored setting names; anything else is the default.
+export function spokenDetailOf(value) {
+  return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
+}
+
+export function speaksAnswers(level) {
+  return spokenDetailOf(level) !== "off";
+}
+
+// The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
+export function askBody(question, mode, spokenDetail, extra = {}) {
+  return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
+}
+
 export function clock(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+// The title of an answer: the document's title, else the question (a short acknowledgement has no document). Never the screen.
+export function answerTitle(question, answer) {
+  const doc = answer && answer.document;
+  const title = doc && typeof doc.title === "string" ? doc.title.trim() : "";
+  const asked = String(question || "").trim();
+  return title || asked || DEFAULT_QUESTION;
 }
 
 export function onScreenTitle(state) {
@@ -69,9 +134,41 @@ export function stateLine(state) {
   return where;
 }
 
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const SCREEN_ICON = { browse: "films", search: "tv", channel: "tv", player: "play", film: "films", settings: "settings", other: "tv" };
+const SCREEN_NAME = { browse: "Browsing", search: "Searching", channel: "Channel", player: "Watching", film: "Watching", settings: "Settings", other: "On the TV" };
+const NOTHING = { kind: "none", title: "Nothing playing", line: "", icon: null, image: null };
+
+// What the "Now on TV" strip shows. "none": no box, one text line. "card": the icon and a title on a dark card.
+// "poster": a YouTube video's poster. "frame": the live frame of a film. `frameUrl` is the film frame's address;
+// an address in `broken` did not load, so the card shows instead.
+export function stripContent(state, { frameUrl = null, broken = new Set() } = {}) {
+  if (!state || state.screen === "away") return NOTHING;
+  const line = stateLine(state);
+  if (state.screen === "film" && state.film && state.film.name) {
+    if (frameUrl && !broken.has(frameUrl)) return { kind: "frame", title: state.film.name, line, icon: "films", image: frameUrl };
+    return { kind: "card", title: state.film.name, line, icon: "films", image: null };
+  }
+  if (state.screen === "player" && VIDEO_ID.test(state.video_id || "")) {
+    const title = state.title || "Video";
+    const image = "https://i.ytimg.com/vi/" + state.video_id + "/mqdefault.jpg";
+    if (broken.has(image)) return { kind: "card", title, line, icon: "play", image: null };
+    return { kind: "poster", title, line, icon: "play", image };
+  }
+  const title = state.screen === "player" || state.screen === "film" ? onScreenTitle(state) || "Playing" : SCREEN_NAME[state.screen] || "On the TV";
+  return { kind: "card", title, line, icon: SCREEN_ICON[state.screen] || "tv", image: null };
+}
+
 export function progress(state) {
   if (!state || !state.duration_s || state.position_s == null) return 0;
   return Math.max(0, Math.min(1, state.position_s / state.duration_s));
+}
+
+// The answer player's bar: the real audio time over its length, and only for the player that owns the audio element.
+// A paused or ended element keeps its position, so the bar stops with the sound.
+export function playerFraction(audio, active) {
+  if (!active || !audio || !audio.duration) return 0;
+  return Math.max(0, Math.min(1, audio.currentTime / audio.duration));
 }
 
 export function stepLabel(kind) {
@@ -178,8 +275,8 @@ export const HOLD_MAX_MS = 30_000;
 export const VOICE_VIEWS = {
   idle: { label: "Tap the mic to ask", icon: "mic", disabled: false, cancel: false },
   wake: { label: "Say R2T4 or tap the mic", icon: "mic", disabled: false, cancel: false },
-  recording: { label: "Listening… tap to send", icon: "stop", disabled: false, cancel: true },
-  transcribing: { label: "Got it, transcribing…", icon: "spinner", disabled: true, cancel: false },
+  recording: { label: "Listening. Tap to send.", icon: "stop", disabled: false, cancel: true },
+  transcribing: { label: "Understanding...", icon: "spinner", disabled: true, cancel: false },
   thinking: { label: "Thinking…", icon: "mic", disabled: false, cancel: false },
   speaking: { label: "Speaking… tap to stop", icon: "stop", disabled: false, cancel: false },
   error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
@@ -216,10 +313,19 @@ export function userHasTurn(view) {
   return view === "recording" || view === "transcribing";
 }
 
+// The running time of a recording as mm:ss (a recording can run for the whole cap).
 export function recordingText(elapsedS) {
   const s = Math.max(0, Math.floor(Number(elapsedS) || 0));
-  return `${s}s`;
+  const minutes = Math.floor(s / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// What a wake-started recording shows under its timer: the wake phrase ends it too, as well as a tap.
+export function wakeStopText(phrase) {
+  const text = typeof phrase === "string" ? phrase.trim() : "";
+  return text ? `Say ${text} again or tap to send` : "Say the wake phrase again or tap to send";
+}
+
 
 // A level from 0 to 1 as a count of lit meter bars.
 export function meterBars(level, bars = 5) {
@@ -230,4 +336,90 @@ export function meterBars(level, bars = 5) {
 // A spoken item that became ready while the user had the turn: play it after (`play`), or only show it (`text`) when it waited too long.
 export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
   return heldMs > maxMs ? "text" : "play";
+}
+
+// A question the intent gate held (`{held, text, reason}` from the server): the card's state, kept for the page.
+export const HELD_TTL_MS = 24 * 60 * 60 * 1000;
+export const HELD_KEEP = 5;
+
+export function addHeld(list, text, now) {
+  const card = { id: now + ":" + text, text: String(text || ""), at: now };
+  return [card, ...list.filter((c) => c.text !== card.text)].slice(0, HELD_KEEP);
+}
+
+export function liveHeld(list, now) {
+  return list.filter((c) => now - c.at < HELD_TTL_MS);
+}
+
+export function dismissHeld(list, id) {
+  return list.filter((c) => c.id !== id);
+}
+
+export function isHeld(reply) {
+  return Boolean(reply && reply.held === true);
+}
+
+// Input the page ignored (a held reason from the server, or the page's own voice): a notice that stays NOTICE_MS, never silence.
+export const NOTICE_MS = 6_000;
+// The spoiler toast of an answer with a hidden spoiler: it leaves by itself, no button, and blocks nothing.
+export const SPOILER_TOAST = "This answer has a hidden spoiler";
+export const SPOILER_TOAST_MS = 4_000;
+export const SPOILER_SHOW = "Spoiler: tap to show";
+export const SPOILER_HIDE = "Spoiler: tap to hide";
+export function hasSpoiler(answer) {
+  return (answer && answer.blocks || []).some((b) => b && b.type === "spoiler");
+}
+export const OWN_VOICE_MS = 120_000;
+export const BLANK_NOTICE = NO_WORDS_NOTICE;
+const IGNORED_REASON = {
+  filler: "sounds like background noise",
+  "judge-unclear": "didn't sound like a finished question",
+  short: "not a question",
+  empty: "empty",
+  wake: "empty",
+  "own-voice": "my own voice",
+};
+
+export function ignoredNotice(text, code) {
+  return `Heard "${String(text || "").trim()}" and ignored it (${IGNORED_REASON[code] || "not a question"})`;
+}
+
+export function normalizeSpeech(text) {
+  return String(text || "").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+export const OWN_VOICE_MIN_WORDS = 3;
+export const OWN_VOICE_SHARE = 0.8;
+
+function wordsOf(text) {
+  return normalizeSpeech(text).split(" ").filter(Boolean);
+}
+
+// The longest run of words that appear in order (not necessarily next to each other) in both lists.
+function inOrderCount(a, b) {
+  let prev = new Array(b.length + 1).fill(0);
+  for (const x of a) {
+    const row = [0];
+    for (let j = 0; j < b.length; j += 1) row.push(x === b[j] ? prev[j] + 1 : Math.max(prev[j + 1], row[j]));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// The page's own spoken answer, heard back as a turn: at least 3 words, and at least 80% of them appear in order in what it
+// said, within 120 s of the speech starting. Whole words only; a shorter turn is never the page's own voice.
+export function isOwnVoice(heard, spoken, now) {
+  if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
+  const words = wordsOf(heard);
+  if (words.length < OWN_VOICE_MIN_WORDS) return false;
+  return inOrderCount(words, wordsOf(spoken.text)) >= OWN_VOICE_SHARE * words.length;
+}
+
+// What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own
+// answer heard back: nothing sent), or "send". Only a chip asks for the default question, and it sends that text.
+export function turnCheck(text, { fromVoice = false, defaultQuestion = false, force = false, spoken = null, now = 0 } = {}) {
+  const value = String(text || "").trim();
+  if (!value && !defaultQuestion) return { action: "blank", reason: "empty" };
+  if (!force && fromVoice && isOwnVoice(value, spoken, now)) return { action: "ignored", reason: "own-voice" };
+  return { action: "send", reason: null };
 }

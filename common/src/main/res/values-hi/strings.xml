@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <string name="header_home">होम</string>
+  <string name="header_home">YouTube होम</string>
+  <string name="search_films_series_youtube_hint">फ़िल्में, सीरीज़ और YouTube</string>
   <string name="title_search">खोजे</string>
   <string name="header_subscriptions">सदस्यता</string>
   <string name="header_history">इतिहास</string>

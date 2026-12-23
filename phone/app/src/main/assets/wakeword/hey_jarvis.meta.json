@@ -1,0 +1,18 @@
+{
+  "phrase": "hey jarvis",
+  "keyword": "ask",
+  "version": "0.1",
+  "licence": "CC-BY-NC-SA-4.0",
+  "licence_source": "https://github.com/dscripka/openWakeWord#license",
+  "model": "hey_jarvis_v0.1.onnx",
+  "sha256": "94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb",
+  "input_shape": [1, 16, 96],
+  "feature_model_revision": "openWakeWord v0.5.1 (1eec2158c5c54150ac5f4c15065adacb1003b1e7)",
+  "feature_models": {
+    "melspectrogram": "melspectrogram.onnx",
+    "embedding": "embedding_model.onnx"
+  },
+  "thresholds": { "low": 0.6, "medium": 0.4, "high": 0.25 },
+  "patience": { "window": 3, "required": 2 },
+  "refractory_ms": 2000
+}

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="header_home">Startside</string>
+    <string name="header_home">YouTube-startside</string>
+    <string name="search_films_series_youtube_hint">Filmer, serier og YouTube</string>
     <string name="title_search">Søk</string>
     <string name="header_subscriptions">Abonnementer</string>
     <string name="header_history">Historikk</string>

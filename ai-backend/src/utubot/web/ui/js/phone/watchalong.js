@@ -5,7 +5,8 @@ import { ApiError, api, session } from "../api.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createOnsetTracker } from "./onset.js";
 import { hasVoice, playback, speak, spoke, stopSpeaking } from "./bridge.js";
-import { heldSpeechPlan } from "./logic.js";
+import { addHeld, dismissHeld, heldSpeechPlan, ignoredNotice, isHeld } from "./logic.js";
+import { heldCards } from "./held.js";
 import {
   DEPTHS,
   FRAME_CHOICES,
@@ -23,14 +24,23 @@ import {
   dropText,
   emptyForm,
   formErrors,
+  followingText,
   formFromPersona,
   mergeItems,
   moneyText,
   msText,
   percentText,
+  gateText,
+  heardText,
+  rulesText,
+  NO_GAP_MODES,
+  noGapLabel,
   personaFromForm,
+  personaHeader,
+  playingSubject,
   playPlan,
   prewatchShare,
+  reloadNotice,
   splitItems,
   stateLabel,
   strategyText,
@@ -54,10 +64,11 @@ function bar(share, thin) {
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
 // `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
-export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).device, toast, back, changed, canPlay = () => true, voiceControls = () => null }) {
+export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).device, toast, notice = toast, back, changed, spoken = () => {}, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
+    held: [],
     personas: [],
     voices: [],
     voiceOn: false,
@@ -104,8 +115,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
   const playingVideo = () => {
     const live = state.session;
     if (live) return !!(live.tv && live.video && live.video.id);
-    const tv = getTv();
-    return !!(tv && tv.state && tv.state.screen === "player" && tv.state.video_id);
+    return !!playingSubject(getTv()?.state);
   };
 
   // ---- calls -------------------------------------------------------------------------------------------------
@@ -252,6 +262,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     if (!next) return;
     if (next.plan === "native") {
       speak(next.text);
+      spoken(next.text);
       playing = null;
       playNext();
       return;
@@ -263,6 +274,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     audio.play().then(
       () => {
         state.soundBlocked = false;
+        spoken(next.text);
       },
       (err) => {
         playback.end("watch");
@@ -368,10 +380,37 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     if (text === undefined) onset = typed.take({ fromVoice: false }) || {};
     askField.value = "";
     const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text: value, source: text === undefined ? "text" : "voice", ...onset } }));
+    if (isHeld(reply)) {
+      holdAsk(value, reply.reason);
+      return;
+    }
     if (reply && reply.command) {
       await loadStatus().catch(() => {});
       render();
     }
+  }
+
+  // A voice question the intent gate held: a card here, nothing spoken, the view stays where it is.
+  function holdAsk(text, reason) {
+    state.held = addHeld(state.held, text, Date.now());
+    notice(ignoredNotice(text, reason));
+    render();
+  }
+
+  async function askAnyway(card) {
+    state.held = dismissHeld(state.held, card.id);
+    await sendForced(card.text);
+  }
+
+  async function sendForced(text) {
+    const reply = await guarded(() => api(WATCH_API + "/ask", { method: "POST", body: { text, source: "voice", force: true } }));
+    if (reply && reply.command) await loadStatus().catch(() => {});
+    render();
+  }
+
+  function dismissHeldCard(card) {
+    state.held = dismissHeld(state.held, card.id);
+    render();
   }
 
   async function feedback(item, value) {
@@ -509,7 +548,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
         : null,
       h("div", { class: "field-row" }, h("span", { class: "label", text: "How it keeps up" }), seg(STRATEGIES, strategy, (id) => ((state.options.strategy = id), render()), "Strategy")),
       h("button", { type: "button", class: "btn big", disabled: !persona || state.busy, onclick: begin }, icon("eye"), persona ? `Watch along with ${persona.name}` : "Pick a persona"),
-      waiting ? h("p", { class: "muted small", text: "Nothing is playing on the TV yet. The persona starts when a YouTube video does." }) : null,
+      waiting ? h("p", { class: "muted small", text: "Nothing is playing on the TV yet. The persona starts when something plays on it." }) : null,
       state.error ? h("p", { class: "muted small", text: state.error }) : null,
     );
   }
@@ -524,9 +563,13 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
         "div",
         { class: "wa-head" },
         h("span", { class: "avatar", text: s.persona.name.slice(0, 1).toUpperCase() }),
-        h("div", { class: "wa-who" }, h("strong", { text: s.persona.name }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) + (s.video && s.video.title ? " · " + s.video.title : "") })),
+        h("div", { class: "wa-who" }, h("strong", { text: personaHeader(s) }), h("span", { class: "muted", text: stateLabel(s, playingVideo()) }), s.video && s.video.title ? h("span", { class: "muted small", text: followingText(s.video.title, s.video.position_s) }) : null, s.note && s.note !== heardText(s) ? h("span", { class: "muted small", text: s.note }) : null),
         h("button", { type: "button", class: "mini danger", "aria-label": "Stop watching along", onclick: finish }, icon("close")),
       ),
+      reloadNotice(s) ? h("p", { class: "muted small", text: reloadNotice(s) }) : null,
+      heardText(s) ? h("p", { class: "muted small", text: heardText(s) }) : null,
+      gateText(s) ? h("p", { class: "muted small", text: gateText(s) }) : null,
+      rulesText(s) ? h("p", { class: "muted small", text: rulesText(s) }) : null,
       h(
         "div",
         { class: "wa-controls" },
@@ -688,6 +731,11 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
       el.addEventListener("change", () => (f[key] = el.value));
       return el;
     };
+    const noGapChoice = () => {
+      const el = h("select", { class: "field", "aria-label": noGapLabel() }, NO_GAP_MODES.map((o) => h("option", { value: o.id, selected: o.id === f.no_gap_mode }, o.label)));
+      el.addEventListener("change", () => (f.no_gap_mode = el.value));
+      return el;
+    };
     const fact = h("input", { type: "checkbox", checked: f.fact_check, "aria-label": "Fact-check claims" });
     fact.addEventListener("change", () => (f.fact_check = fact.checked));
     return h(
@@ -708,6 +756,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
       h("div", { class: "form-group" }, h("h3", { text: "Web checks" }), field("Checks a hour", number("per_hour", 0, 60), "0 keeps them offline"), h("label", { class: "check" }, fact, h("span", { text: "Fact-check claims they hear" }))),
       field("How closely", choice("depth", DEPTHS, "Depth")),
       field("How it keeps up", choice("strategy", STRATEGIES, "Strategy")),
+      field(noGapLabel(), noGapChoice(), "Used only when the captions are known but no quiet gap is found"),
       field("Language", text("language", { maxlength: 12 }), "A code such as en"),
       h("div", { class: "row end" }, f.id ? h("button", { type: "button", class: "linklike danger", onclick: archivePersona }, icon("trash"), "Remove") : null, h("button", { type: "button", class: "btn", onclick: savePersona }, icon("check"), "Save")),
       state.versions.length > 1
@@ -732,6 +781,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
       h("div", { class: "doc-bar inline" }, h("button", { class: "back", type: "button", "aria-label": "Back", onclick: back }, icon("back"), h("span", { text: "Back" })), h("strong", { text: "Watch along" })),
       state.session ? sessionView() : pickerView(),
       state.session ? askView() : null,
+      heldCards(state.held, { now: Date.now(), onAsk: askAnyway, onDismiss: dismissHeldCard }),
       threadView(),
       enginesView(),
     );
@@ -787,6 +837,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
       }
     },
     ask: (text, onset) => sendAsk(text, onset),
+    heldAsk: holdAsk,
     // The shell lowers the remark audio while it listens for a barge-in; 1 restores it.
     setDuck(level) {
       duck = level;

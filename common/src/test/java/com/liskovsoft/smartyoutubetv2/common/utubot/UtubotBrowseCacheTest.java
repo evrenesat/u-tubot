@@ -19,7 +19,9 @@ import org.robolectric.annotation.Config;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -258,6 +260,49 @@ public class UtubotBrowseCacheTest {
 
         assertEquals(oldSecond.getId(), UtubotBrowseCache.findOldId(oldGroups, group(section, "Subscriptions", 1, "ccc")));
         assertEquals(-1, UtubotBrowseCache.findOldId(oldGroups, group(section, "Watch later", 2, "ccc")));
+    }
+
+    @Test
+    public void rowsSharingATitleTakeDifferentOldIds() {
+        BrowseSection section = section();
+        List<VideoGroup> oldGroups = new ArrayList<>();
+        oldGroups.add(group(section, "", 0, "aaa"));
+        oldGroups.add(group(section, "", 1, "bbb"));
+        oldGroups.add(group(section, "", 2, "ccc"));
+        Set<Integer> used = new HashSet<>();
+
+        for (int position = 0; position < 4; position++) {
+            int oldId = UtubotBrowseCache.findOldId(oldGroups, group(section, "", position, "new" + position), used);
+
+            if (oldId != -1) {
+                assertFalse(used.contains(oldId));
+                used.add(oldId);
+            }
+        }
+
+        assertEquals(3, used.size());
+        assertEquals(-1, UtubotBrowseCache.findOldId(oldGroups, group(section, "", 9, "zzz"), used));
+    }
+
+    @Test
+    public void anEmptyTitleIsNotMatchedByTitleAlone() {
+        BrowseSection section = section();
+        List<VideoGroup> oldGroups = Collections.singletonList(group(section, "", 0, "aaa"));
+
+        assertEquals(-1, UtubotBrowseCache.findOldId(oldGroups, group(section, "", 3, "bbb")));
+    }
+
+    @Test
+    public void aRowIsFoundByItsFirstVideoAmongRowsSharingATitle() {
+        BrowseSection section = section();
+        VideoGroup oldFirst = group(section, "Shorts", 0, "aaa");
+        VideoGroup oldSecond = group(section, "Shorts", 1, "bbb");
+        List<VideoGroup> oldGroups = new ArrayList<>();
+
+        oldGroups.add(oldFirst);
+        oldGroups.add(oldSecond);
+
+        assertEquals(oldSecond.getId(), UtubotBrowseCache.findOldId(oldGroups, group(section, "Shorts", 5, "bbb"), Collections.<Integer>emptySet()));
     }
 
     @Test

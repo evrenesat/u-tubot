@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-REASON_QUIET = "quiet"
-REASON_COOLDOWN = "cooldown"
-REASON_NOTHING_NEW = "nothing_new"
-REASON_RUNNING = "decision_running"
-REASON_BUDGET = "budget"
-REASON_BUSY = "busy"
-REASON_PAUSED = "paused"
-REASON_OFF = "off"
-REASON_INTERVAL = "interval"
+from .hearing import (
+    REASON_BUDGET,
+    REASON_BUSY,
+    REASON_COOLDOWN,
+    REASON_INTERVAL,
+    REASON_NOTHING_NEW,
+    REASON_OFF,
+    REASON_PAUSED,
+    REASON_QUIET,
+    REASON_RUNNING,
+)
 
 
 def decide_gate(
@@ -27,13 +29,17 @@ def decide_gate(
     remarks_ok: bool,
     engine_busy: bool,
     video_paused: bool,
+    heard_reason: str | None = None,
 ) -> str | None:
     """The first reason not to decide now, or None when a decision may run. The cooldown counts video time,
-    so a paused video never earns a remark."""
+    so a paused video never earns a remark. `heard_reason` is set while the persona has not heard the speech up to
+    the playhead: no remark is made without understanding (`hearing.py`)."""
     if state != "watching":
         return REASON_OFF if state == "off" else REASON_QUIET
     if video_paused:
         return REASON_PAUSED
+    if heard_reason is not None:
+        return heard_reason
     if decision_running:
         return REASON_RUNNING
     if not remarks_ok:

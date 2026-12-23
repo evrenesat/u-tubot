@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_search">Поиск</string>
-    <string name="header_home">Главная</string>
+    <string name="header_home">Главная YouTube</string>
+    <string name="search_films_series_youtube_hint">Фильмы, сериалы и YouTube</string>
     <string name="header_subscriptions">Подписки</string>
     <string name="header_history">История</string>
     <string name="history_videos">История видео</string>

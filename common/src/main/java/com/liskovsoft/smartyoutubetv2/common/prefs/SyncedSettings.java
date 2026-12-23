@@ -306,6 +306,7 @@ public final class SyncedSettings {
         add("ui.menuOrderHistory", 28, Type.RAW, "History menu order");
         add("ui.menuOrderPlaylists", 29, Type.RAW, "Playlists menu order");
         add("ui.menuOrderSidebar", 30, Type.RAW, "Sidebar menu order");
+        add("ui.sidebarHideAfterDays", 33, Type.INT, "Hide unused sidebar items after (days)");
 
         section("SponsorBlock", SponsorBlockData.SPONSOR_BLOCK_DATA, true);
         add("sponsorBlock.enabled", 0, Type.BOOL, "SponsorBlock");
@@ -414,6 +415,7 @@ public final class SyncedSettings {
         choices("ui.channelCategorySorting", MainUIData.CHANNEL_SORTING_NEW_CONTENT, "New content", MainUIData.CHANNEL_SORTING_NAME,
                 "Alphabetically", MainUIData.CHANNEL_SORTING_LAST_VIEWED, "Last viewed", MainUIData.CHANNEL_SORTING_DEFAULT, "Default");
         choices("ui.playlistsStyle", MainUIData.PLAYLISTS_STYLE_GRID, "Grid", MainUIData.PLAYLISTS_STYLE_ROWS, "Rows");
+        choices("ui.sidebarHideAfterDays", 0, "Off", 7, "7 days", 14, "14 days", 30, "30 days", 60, "60 days");
         choices("ui.cardPreviewType", MainUIData.CARD_PREVIEW_DISABLED, "Off", MainUIData.CARD_PREVIEW_MUTED, "Video without sound",
                 MainUIData.CARD_PREVIEW_FULL, "Video with sound");
         choices("ui.thumbQuality", ClickbaitRemover.THUMB_QUALITY_DEFAULT, "Default", ClickbaitRemover.THUMB_QUALITY_START,
