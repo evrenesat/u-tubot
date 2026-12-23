@@ -64,7 +64,7 @@ function bar(share, thin) {
 
 // `canPlay` says whether the phone may make a sound now (false while the user records or waits for the transcript).
 // `voiceControls` gives the page's mic (the same turn logic as the ask bar); the ask bar is hidden in this view.
-export function createWatchAlong({ getTv, toast, notice = toast, back, changed, spoken = () => {}, canPlay = () => true, voiceControls = () => null }) {
+export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).device, toast, notice = toast, back, changed, spoken = () => {}, canPlay = () => true, voiceControls = () => null }) {
   const state = {
     entered: false,
     enabled: false,
@@ -110,7 +110,13 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
     }
   });
 
-  const playingVideo = () => !!playingSubject(getTv()?.state);
+  // A running session reports on its own TV (`tv`, `video`): the strip may show another one by now. Before a session starts,
+  // the TV it would start on is the one the strip shows.
+  const playingVideo = () => {
+    const live = state.session;
+    if (live) return !!(live.tv && live.video && live.video.id);
+    return !!playingSubject(getTv()?.state);
+  };
 
   // ---- calls -------------------------------------------------------------------------------------------------
 
@@ -325,8 +331,8 @@ export function createWatchAlong({ getTv, toast, notice = toast, back, changed, 
     state.busy = true;
     render();
     const body = { persona: persona.id };
-    const tv = getTv();
-    if (tv && tv.device) body.device = tv.device;
+    const device = getDevice();
+    if (device) body.device = device;
     for (const key of ["depth", "strategy"]) if (state.options[key]) body[key] = state.options[key];
     if (state.options.frame_s) body.frame_s = state.options.frame_s;
     const view = await guarded(() => api(WATCH_API, { method: "POST", body }), "Could not start");
