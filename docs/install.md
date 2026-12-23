@@ -1,6 +1,6 @@
-# Installing u·tubot on a TV
+# Installing u·tubot
 
-u·tubot is an Android TV app (package `dev.utubot.tv`, it installs next to SmartTube or Electric Eel). The AI features need a
+u·tubot is an Android TV app (package `dev.utubot.tv`, it installs next to SmartTube or Electric Eel) and a desktop Firefox extension. The AI features need a
 u·tubot backend that you or someone you trust runs: see [server.md](server.md). Without one the app still works as a
 YouTube client, with no marks, summaries or HQ captions.
 
@@ -105,3 +105,19 @@ repository, and the credit to Electric Eel and SmartTube.
   ready while the app is open, the TV asks **"Director's cut ready: <video title> (<length>). Play?"** wherever you are: **Yes**
   opens that video with the cut on, **No** leaves the screen and the playback position as they were. A cut that finished while the
   app was closed is waiting in the video's cut picker and the Processed section.
+
+## 6. Installing the Firefox extension (desktop)
+
+The extension is a signed unlisted Firefox build on the `extension-updates` branch. Download the current `u-tubot-<version>.xpi`
+(the `update_link` in <https://raw.githubusercontent.com/evrenesat/u-tubot/extension-updates/updates.json>); the first build is
+<https://raw.githubusercontent.com/evrenesat/u-tubot/extension-updates/u-tubot-0.1.0.xpi>. Open Firefox's Add-ons manager
+(`Ctrl+Shift+A`), the cog menu, **Install Add-on From File**, and choose the file. Firefox asks for permission to run on YouTube;
+allow it, or use the extension's **Allow on YouTube** button later.
+
+Open the extension's options page, import your server's setup (for example `utubot.example.com`) and pair with the code from
+your server operator. The toolbar button opens the popup; on a YouTube video the Summary panel sits above Up next, and the popup
+shows the short glance and the Summary view with your prompt list. Updates arrive through the manifest's `update_url` when a newer
+`updates.json` is published.
+
+On Android (after the Android release): save the `.xpi`, unlock Firefox's hidden menu (Settings, About Firefox, tap the logo five
+times), then Settings, **Install extension from file**.

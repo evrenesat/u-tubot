@@ -1,6 +1,6 @@
 # Privacy
 
-u·tubot has three parties: the TV app, your backend, and the services the backend calls. There is no u·tubot cloud: nothing is sent
+u·tubot has three parties: the TV app and Firefox extension, your backend, and the services the backend calls. There is no u·tubot cloud: nothing is sent
 to the authors.
 
 ## What leaves the TV
@@ -22,6 +22,25 @@ backend address, token and the backend's version, for 3 days; failures and pendi
 
 The app itself (Electric Eel / SmartTube) talks to YouTube as before and checks for updates at the address from your setup (and
 fetches `setup.json` once when you import it). With no setup imported it contacts no u·tubot server.
+
+## Browser extension
+
+The Firefox extension sends to **your backend** only, over the address in the imported setup:
+
+- Card metadata for assess (`POST /v1/assess`) on the pages where cards are assessed.
+- The video id with title, channel and duration when you open a video or use the Summary panel or popup, with the prompt you
+  picked.
+- Pairing: the 6-digit code and the device name.
+- The access token, in an `Authorization` header, only to the backend host.
+
+YouTube cookies, account and watch history are never read or sent; backend requests carry no cookies either.
+
+YouTube's own scripts run in the same page. They can see what the extension adds there: the mark labels, which cards are hidden,
+and the text of the HQ captions while they are shown. They cannot see your server's address, your token or your user name: those
+never enter the page.
+
+Thumbnails of the Processed page load from YouTube's image host. Nothing goes to the authors. The store listing (if any) links to
+this page.
 
 ## What the server stores
 

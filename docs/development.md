@@ -548,6 +548,22 @@ Everything in `main` that CI accepts is shipped, so protect `main` (pull request
 The workflows check out `SharedModules` and `MediaServiceCore` at the commits pinned in `.github/actions/android-env/action.yml`;
 update them when you merge the base app.
 
+### Releasing the Firefox extension
+
+The extension releases only on a deliberate version bump: a push to `main` whose `extension/version` has no `utubot-ext-v<version>`
+tag starts `.github/workflows/utubot-extension-release.yml` from CI once the extension tests pass and the backend tests did not fail,
+provided the repository variable `UTUBOT_EXTENSION_RELEASES` is `on`. Until the owner adds the signing secrets
+`AMO_JWT_ISSUER` and `AMO_JWT_SECRET` and switches that variable on, nothing tries to release. A normal run without the secrets ends
+successfully with the notice "Extension signing secrets are not configured; nothing was released".
+
+The workflow guards that the commit is on `main`, the version is untagged and higher than every existing `utubot-ext-v*` tag, and
+CI is green by `scripts/utubot_ci_changes.py ci-green`. It builds and tests the unlisted variant, signs it with
+`web-ext sign --channel=unlisted`, writes `SHA256SUMS` and `updates.json` (`scripts/utubot_extension_release.py`), replaces the
+single commit of the orphan `extension-updates` branch (the new files plus the newest four earlier `.xpi` files) and tags the
+released commit `utubot-ext-v<version>`. It never creates a GitHub Release. A dry run (`workflow_dispatch` with `sha` and
+`dry_run=true`) stops before publishing and uploads the unsigned package, checksums and `updates.json` as artifacts only. Install
+instructions are in [install.md](install.md).
+
 ### Fast dev install for the owner's devices
 
 The app already updates itself after a release (development mode), but right after a release the fastest way to get the new APK on your own

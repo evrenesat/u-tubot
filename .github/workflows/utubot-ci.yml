@@ -248,6 +248,28 @@ jobs:
         working-directory: extension/tests/e2e
         run: uv run pytest -q
 
+  extension-release:
+    # Starts the extension release workflow for a deliberate version bump on main. The variable is unset until the owner
+    # has added the signing secrets, so the merge of checkpoint 9 starts nothing. A red extension or backend blocks it;
+    # skipped jobs count as passed.
+    needs: [changes, backend, extension]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.repository == 'evrenesat/u-tubot'
+      && needs.changes.outputs.extension_release == 'true' && needs.extension.result == 'success'
+      && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
+      && vars.UTUBOT_EXTENSION_RELEASES == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the extension release workflow for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run utubot-extension-release.yml --ref main --field sha=$GITHUB_SHA
+
   realtime:
     # The live server of the voice plan (ai/VOICE_CONTROL_PLAN.md): Go, no models, no microphone, no YouTube.
     needs: changes

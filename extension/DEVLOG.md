@@ -1,5 +1,40 @@
 # u·tubot browser extension devlog
 
+## 2026-12-23 (checkpoints 6 and 9: R1 summary UI and extension release wiring)
+
+- R1 on desktop Firefox: the watch-page content script binds the main `<video>` in the player, reads the page metadata,
+  reports diagnostics to the background, and shows the Summary panel in a closed shadow root docked above Up next. The
+  panel and the toolbar popup share `panelmodel.js`, `statetext.js`, `countdown.js`, `autoscroll.js` and `summarysource.js`:
+  the panel prompt's short glance on top, the Summary view with the prompt list, the session prompt kept across tabs,
+  delayed/failed Retry, transcript states with Transcribe in background and follow-up, and the prompt-default fallback.
+- `src/content/site.js` keeps all YouTube page knowledge (URL/video id, main-video rule, metadata, ad marker, panel anchor,
+  navigation signals, diagnostics); `src/content/player.js` tracks the video element and navigation; `src/content/ui/host.js`
+  and `panel.js` render and control the panel. The popup and options pages import a setup, pair, show YouTube permission
+  buttons, settings and diagnostics; the background adds `retry`, `sessionPrompt.get/set`, `connection.read`, the six-poll
+  pending cap and pairing's pending prompt-set import.
+- Fixtures now have the desktop secondary column, owner channel and a real generated 240 s video served as `/fixture.mp4`;
+  `tests/e2e/test_summary.py` covers the panel, popup, Summary view, prompts/session, Retry, transcript states, auto-transcribe,
+  held-answer navigation and the popup metadata race. `tests/unit/site.test.js` covers URL/id parsing, the main-video rule
+  and the diagnostics lines.
+- Checkpoint 9 release wiring: `.github/workflows/utubot-ci.yml` gains the `extension-release` job gated by
+  `vars.UTUBOT_EXTENSION_RELEASES == 'on'`; `.github/workflows/utubot-extension-release.yml` checks the secrets, validates
+  the commit on main, guards the untagged version and green CI through `scripts/utubot_ci_changes.py ci-green`, builds/lints/
+  tests the unlisted variant, signs with `web-ext sign --channel=unlisted`, writes `SHA256SUMS` and `updates.json` through
+  `scripts/utubot_extension_release.py`, replaces the single orphan `extension-updates` commit keeping the newest four earlier
+  `.xpi` files, and tags `utubot-ext-v<version>` on main. It never creates a GitHub Release. A dry run publishes nothing and
+  uploads the unsigned package, checksums and `updates.json` as artifacts; missing secrets end a normal run successfully with
+  the notice "Extension signing secrets are not configured; nothing was released".
+- `docs/install.md` gains desktop Firefox install steps and the signed file/updates links, `docs/privacy.md` gains the
+  Browser extension section, `extension/README.md` describes the first release, and `docs/development.md` records the release
+  rules. `ai-backend/tests/test_extension_release.py` covers `updates.json`, the version guard and the workflow guards.
+- Evidence: extension `npm run lint` clean, `npm test` (104 pass), the five builds, `web-ext lint` on the three Firefox variants
+  (0 errors with `--self-hosted`); e2e suite (11 pass) behind the refusing proxy; backend `ruff check` and `ruff format --check`
+  clean for the new script/test, `pytest` on `test_extension_release.py`, `test_ci_changes.py` and `test_emulator_mock.py`
+  (66 pass). A local dry run produced the unsigned `u-tubot-0.1.0.xpi`, `SHA256SUMS` checked OK, and valid `updates.json` with
+  both minimum versions. `gh api repos/evrenesat/u-tubot/rulesets` returned `[]` (no ruleset blocks the `extension-updates`
+  push). The first signed release waits for the owner's Mozilla secrets/variable (D4) and the MVP review; no key is in the tree
+  or logs, and no signed file was published here.
+
 ## 2026-12-01 (cut-model: a model a cut builds with, parity)
 
 - A cut can now build on a model the viewer picks. `shared/models.js` parses the `GET /v1/videos/{id}/cuts` `models` list
