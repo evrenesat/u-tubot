@@ -297,7 +297,8 @@ public class PlaybackTransportRowPresenter extends PlaybackRowPresenter {
         long calculateSeekIncrement() {
             if (mSeekIncrementMs == -1) {
                 mSeekStartTimeMs = System.currentTimeMillis();
-                mSeekIncrementMs = PlayerData.effectiveSeekJumpMs(mPlayerData.getSeekIncrementMs(), mPlayerData.isSeekBoostEnabled());
+                // A d-pad seek counts as using the player: it keeps the fast seek from expiring
+                mSeekIncrementMs = mPlayerData.nextSeekJumpMs();
             } else {
                 // increase seek speed by 1.5 every 1 second
                 long timePassed = System.currentTimeMillis() - mSeekStartTimeMs;
