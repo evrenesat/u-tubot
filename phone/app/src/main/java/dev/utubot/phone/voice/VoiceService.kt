@@ -49,9 +49,9 @@ const val VOICE_OPEN_REQUEST = 0
 /** Foreground service that keeps the microphone open for the wake word and runs the voice loop. */
 class VoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var loop: VoiceLoop? = null
+    @Volatile private var loop: VoiceLoop? = null
     @Volatile private var capture: FrameCapture? = null
-    private var micControl: MicPauseControl? = null
+    @Volatile private var micControl: MicPauseControl? = null
     @Volatile private var retryJob: Job? = null
     @Volatile private var userPauseJob: Job? = null
     private var recordingWatch: OtherAppRecording? = null
@@ -64,7 +64,7 @@ class VoiceService : Service() {
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
-    private var starting: Job? = null
+    @Volatile private var starting: Job? = null
     private var messageJob: Job? = null
     @Volatile private var settings = VoiceSettings()
     @Volatile private var stopWhenIdle = false
