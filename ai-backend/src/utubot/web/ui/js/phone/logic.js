@@ -6,6 +6,12 @@ export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
 // Shown when the server understood no words in a voice turn; such a turn asks nothing.
 export const NO_WORDS_NOTICE = "I didn't catch any words";
+// Shown when a second question arrives while one is still waiting its "Send after" time: the new one is the one sent.
+export const REPLACE_NOTICE = "The held question was replaced";
+// Shown while a question that is already on its way to the server is being cancelled.
+export const CANCELLING_NOTICE = "Cancelling";
+// Shown when the server would not cancel the answer.
+export const CANCEL_FAILED_NOTICE = "Could not cancel";
 // What the voice turn understood, shown before its answer arrives.
 export const HEARD_MAX_CHARS = 140;
 export function heardNotice(text) {

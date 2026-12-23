@@ -42,7 +42,7 @@ const nodes = {};
 const element = (id) => (nodes[id] = nodes[id] || new Node("div"));
 globalThis.document = {
   ...globalThis.document,
-  getElementById: (id) => (["strip", "stage", "askbar", "phone"].includes(id) ? element(id) : null),
+  getElementById: (id) => (["strip", "stage", "askbar", "grace", "phone"].includes(id) ? element(id) : null),
   querySelector: () => null,
   querySelectorAll: () => [],
   documentElement: new Node("html"),

@@ -1,3 +1,22 @@
+## 2026-12-23 (UTB-1327: the review of PR 679 — the grace bar in every view, a cancelled question is no parent)
+
+- Fable reviewed PR 679 (cancel a question, the send-after grace) and found two things a viewer would hit. Both are fixed here; the minors with them.
+- The grace bar was mounted inside the ask bar, and the document and watch-along views hide that ask bar (`.shell[data-view="doc"] .askbar`,
+  `…="watch"] .askbar`): a question held there showed no "Sending in N s" bar and no Cancel, so it could not be taken back. The slot is now outside the
+  ask bar, in a `.dock` wrapper that holds the two: the dock is the one sticky bottom strip, the ask bar keeps its own padding, and the view's own ask
+  box (`.followup`, `.wa-ask`) yields to the bar while a question is held, so two sticky bottom bars never overlap. `grace-view.test.mjs` reads the real
+  `phone.css` and `phone.html` and checks, per view, that no rule hides the bar or the dock.
+- A cancelled question still counted as the thread's last question (`_followed_task`), and its words still reached the writer and the planner
+  (`conversation`, `known_words`) and still said something about the screen (`thread_about_screen`). A cancelled turn is now skipped — the walk continues
+  to its parent — and is excluded in SQL: the viewer took it back, so it is not part of the thread.
+- Minors: Cancel pressed while the question is still on its way to the server is remembered and applied when the id comes back (it used to do nothing);
+  a cancel the server refuses no longer claims "Cancelled"; a second question inside the grace says it replaced the first; the prewatch state check no
+  longer lists a state a prewatch job never reaches; `tests/test_wa_review.py` cancels through the service instead of raw SQL; the UTB-1098 root project
+  (`pyproject.toml`, `ruff.toml`, `uv.lock`) is gone — CI lints inside `ai-backend/`, which has its own config — and the root `.gitignore` ignores
+  `.venv/`.
+- Verified: `uv run --extra research pytest -q` 3794 passed, 0 failed; `node --test tests/js/*.test.mjs` 229 passed (the three new page tests: the cancel
+  on the way, the refused cancel, the replace notice); `ruff check` and `ruff format --check` clean inside `ai-backend`. No emulator, no real service.
+
 ## 2026-12-23 (UTB-1315: PR 679 brought up to date with main)
 
 - Merged `origin/main` into `conduktor/UTB-1139` (PR 679, cancel a question + the send-after grace), twice: main moved while this ran, so `64f9a63cc` and then `75763256e` (#767) are both in. One conflict, `ai/settings/server_schema.json`: both sides had added the same ten agent-tool `[research]` fields — this branch (UTB-1091) under a new group "Research: agent tools", main (UTB-1238, #723) under "Research: limits and timeouts" with its own titles and limits, next to `resolve_model`, `resolve_max_tokens` and `accurate_rounds`. Main's side is kept and the branch's group and ten entries dropped: they are the same keys, and the schema refuses a duplicate key. The branch's feature does not touch them.

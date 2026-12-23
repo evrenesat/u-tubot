@@ -580,7 +580,7 @@ class WatchSession:
             return
         if self._prewatch_task is None or self._prewatch_task.done():
             job = self.prewatch.view(self.subject_key, self.depth_setting or DEPTH_GLANCE)
-            if job is not None and job["state"] in ("done", "failed", "cancelled"):
+            if job is not None and job["state"] in ("done", "failed"):
                 return
             self._prewatch_task = self._spawn(self.prewatch.run(self), kind="prewatch")
 

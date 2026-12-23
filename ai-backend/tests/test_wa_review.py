@@ -12,6 +12,7 @@ import pytest
 from tests.test_wa_stream import TASK, client
 from tests.wa_helpers import HIGH, LOW, MARKER, VIDEO, captions, cfg, stage, talk  # noqa: F401
 from utubot.llm import LLMBusyError, LLMError
+from utubot.research import CANCELLED
 from utubot.userproviders import UserBudgetError
 from utubot.watchalong.watched import Watched
 
@@ -109,7 +110,7 @@ async def test_a_cancelled_research_task_ends_the_persona_wait_at_once(env, stag
     await running(env, stage)
     sess = stage.session()
     task = env.svc.research.submit("owner", "who", "quick", None, no_future=True, background=True)
-    env.svc.db.execute("UPDATE research_tasks SET status='cancelled' WHERE id=?", [int(task["id"])])
+    assert env.svc.research.cancel("owner", int(task["id"]))["status"] == CANCELLED
     await asyncio.wait_for(sess._await_research(int(task["id"]), "who", 5.0, None), timeout=2)
     assert env.svc.db.one("SELECT COUNT(*) AS n FROM utterances WHERE kind='research'")["n"] == 0
 

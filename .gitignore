@@ -76,6 +76,7 @@ hs_err_pid*.log
 backup/
 
 __pycache__/
+.venv/
 
 changelog_override.txt
 

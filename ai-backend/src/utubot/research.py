@@ -1852,7 +1852,8 @@ class ResearchService:
     def _followed_task(self, user: str, state: dict[str, Any], now: float, utc_offset_min: int):
         """The user's last question on the same title (video or film) in its session, when it was asked within
         `followup_window_min` minutes: a vague question then follows it. Without a screen, the question of the same
-        day's conversation (`other` session) is followed, and the playback position is not compared."""
+        day's conversation (`other` session) is followed, and the playback position is not compared. A cancelled
+        question is no parent: the viewer took it back, so its words are not the thread's."""
         kind, _subject, key = subject_of(state, now, utc_offset_min)
         if kind == KIND_OTHER and state:
             return None
@@ -1864,8 +1865,8 @@ class ResearchService:
         since = now - self.cfg.research.followup_window_min * SECONDS_PER_MINUTE
         last = self.db.one(
             "SELECT id, session_id, screen FROM research_tasks WHERE user=? AND session_id=? AND created_at>=?"
-            " AND no_future=0 AND background=0 ORDER BY id DESC LIMIT 1",
-            [user, int(session["id"]), since],
+            " AND no_future=0 AND background=0 AND status<>? ORDER BY id DESC LIMIT 1",
+            [user, int(session["id"]), since, CANCELLED],
         )
         if last is None:
             return None
@@ -2258,18 +2259,22 @@ class ResearchService:
     # -- conversation
 
     def conversation(self, row) -> str:
-        """The questions and answers this one follows (oldest first), for the writer and the planner."""
+        """The questions and answers this one follows (oldest first), for the writer and the planner. A cancelled
+        turn is skipped: the viewer took the question back, so its words are not part of the conversation."""
         rc = self.cfg.research
         chain: list[str] = []
         parent, seen = row["parent_id"], set()
         while parent is not None and parent not in seen and len(chain) < rc.followup_depth:
             seen.add(parent)
             earlier = self.db.one(
-                "SELECT id,parent_id,question,answer,scene FROM research_tasks WHERE id=? AND user=?",
+                "SELECT id,parent_id,question,answer,scene,status FROM research_tasks WHERE id=? AND user=?",
                 [parent, row["user"]],
             )
             if earlier is None:
                 break
+            parent = earlier["parent_id"]
+            if earlier["status"] == CANCELLED:
+                continue
             answer = json.loads(earlier["answer"]) if earlier["answer"] else {}
             document = (answer.get("document") or {}).get("markdown") or ""
             chain.append(
@@ -2278,7 +2283,6 @@ class ResearchService:
                 + f"A: {answer.get('spoken') or '(no answer)'}"
                 + (f"\nArticle: {' '.join(document.split())[:SUMMARY_CHARS]}" if document else "")
             )
-            parent = earlier["parent_id"]
         if not chain:
             return ""
         text = "\n\n".join(reversed(chain))
@@ -2287,40 +2291,44 @@ class ResearchService:
     def known_words(self, row) -> str:
         """The viewer's own words of the whole thread, this turn first: the raw question of this turn and of the
         earlier turns it follows, so a spoiler run the viewer already said is not a leak in any turn of the thread
-        (UTB-1243 review)."""
+        (UTB-1243 review). A cancelled turn contributes no words."""
         rc = self.cfg.research
         parts = [row["raw_question"] or row["question"]]
         parent, seen, turns = row["parent_id"], set(), 0
         while parent is not None and parent not in seen and turns < rc.followup_depth:
             seen.add(parent)
             earlier = self.db.one(
-                "SELECT parent_id,question,raw_question FROM research_tasks WHERE id=? AND user=?",
+                "SELECT parent_id,question,raw_question,status FROM research_tasks WHERE id=? AND user=?",
                 [parent, row["user"]],
             )
             if earlier is None:
                 break
-            parts.append(earlier["raw_question"] or earlier["question"])
             parent = earlier["parent_id"]
+            if earlier["status"] == CANCELLED:
+                continue
+            parts.append(earlier["raw_question"] or earlier["question"])
             turns += 1
         return " ".join(part for part in parts if part)
 
     def thread_about_screen(self, row) -> bool:
         """True when a turn of the chain this one follows was about the screen: it described the scene, or its
         answer gave up on it. A follow-up inherits the screen of its thread (UTB-1238: the earlier question was
-        lost, the screen was not)."""
+        lost, the screen was not). A cancelled turn says nothing about the screen."""
         rc = self.cfg.research
         parent, seen = row["parent_id"], set()
         while parent is not None and parent not in seen and len(seen) < rc.followup_depth:
             seen.add(parent)
             turn = self.db.one(
-                "SELECT parent_id,scene,answer FROM research_tasks WHERE id=? AND user=?",
+                "SELECT parent_id,scene,answer,status FROM research_tasks WHERE id=? AND user=?",
                 [parent, row["user"]],
             )
             if turn is None:
                 return False
+            parent = turn["parent_id"]
+            if turn["status"] == CANCELLED:
+                continue
             if turn["scene"] or stored_giveup(turn["answer"]):
                 return True
-            parent = turn["parent_id"]
         return False
 
     # -- the pipeline

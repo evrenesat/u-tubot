@@ -288,9 +288,17 @@ th { background: var(--surface2); font-size: 12px; text-transform: uppercase; le
 tr:last-child td { border-bottom: 0; }
 
 /* ---- ask bar ---- */
-.askbar { position: sticky; bottom: 0; flex: none; padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); background: color-mix(in srgb, var(--bg2) 88%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; z-index: 2; }
-.grace { display: flex; flex-direction: column; gap: 6px; }
+/* The dock is the one sticky bottom strip: it holds the grace slot and the ask bar, so the document and watch-along
+   views (which hide the ask bar inside it) still show a held question's bar and its Cancel. */
+.dock { position: sticky; bottom: 0; flex: none; z-index: 2; }
+.shell[data-grace="1"] .dock, .shell:not([data-view="doc"]):not([data-view="watch"]) .dock { background: color-mix(in srgb, var(--bg2) 88%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); }
+.askbar { padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); display: flex; flex-direction: column; gap: 8px; }
+.grace { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 0; }
 .grace:empty { display: none; }
+/* the ask bar is hidden in these views: the grace slot then carries the bottom padding itself, and the view's own
+   ask box (the follow-up box, the watch-along compose) yields to the bar while a question is held */
+.shell[data-view="doc"] .grace, .shell[data-view="watch"] .grace { padding-bottom: calc(env(safe-area-inset-bottom) + 10px); }
+.shell[data-view="doc"][data-grace="1"] .followup, .shell[data-view="watch"][data-grace="1"] .wa-ask { display: none; }
 .grace-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
 .grace-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cancel-run { margin-top: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); }

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { Node } from "./dom-stub.mjs";
+import { CANCEL_FAILED_NOTICE, REPLACE_NOTICE } from "../../src/utubot/web/ui/js/phone/logic.js";
 
 const requests = [];
 const listeners = {};
@@ -61,10 +62,17 @@ function route(url, method) {
   throw new Error("unexpected " + method + " " + path);
 }
 
+let postGate = null;
+let cancelFails = false;
 globalThis.fetch = async (url, init = {}) => {
   const method = init.method || "GET";
   const body = init.body ? JSON.parse(init.body) : undefined;
-  requests.push({ url: String(url).split("?")[0], method, body });
+  const path = String(url).split("?")[0];
+  requests.push({ url: path, method, body });
+  if (method === "POST" && path === "/v1/me/research" && postGate) await postGate;
+  if (method === "POST" && path.endsWith("/cancel") && cancelFails) {
+    return { ok: false, status: 500, json: async () => ({ error: "no" }) };
+  }
   const data = await route(String(url), method, body);
   return { ok: true, status: 200, json: async () => data };
 };
@@ -73,7 +81,7 @@ const nodes = {};
 const element = (id) => (nodes[id] = nodes[id] || new Node("div"));
 globalThis.document = {
   ...globalThis.document,
-  getElementById: (id) => (["strip", "stage", "askbar", "phone"].includes(id) ? element(id) : null),
+  getElementById: (id) => (["strip", "stage", "askbar", "grace", "phone"].includes(id) ? element(id) : null),
   querySelector: () => null,
   querySelectorAll: () => [],
   documentElement: new Node("html"),
@@ -154,6 +162,7 @@ const posts = () => requests.filter((r) => r.method === "POST" && r.url === "/v1
 const cancels = () => requests.filter((r) => r.method === "POST" && r.url.endsWith("/cancel"));
 const stage = () => element("stage");
 const askbar = () => element("askbar");
+const graceSlot = () => element("grace");
 const buttons = (root, label) => allIn(root).filter((n) => n.tagName === "BUTTON" && n.textContent === label);
 const texts = (root) => allIn(root).filter((n) => n.tagName === "SPAN" || n.tagName === "P").map((n) => n.textContent);
 
@@ -170,7 +179,7 @@ test("a spoken question waits Send after, then posts once; Cancel during the wai
   assert.equal(posts().length, 0, "nothing is sent while it waits");
   advance(1000);
   await settle();
-  assert.ok(texts(askbar()).includes("Sending in 2 s"), "the countdown is shown and updated");
+  assert.ok(texts(graceSlot()).includes("Sending in 2 s"), "the countdown is shown and updated");
   phone.cancel();
   await settle();
   advance(5000);
@@ -272,4 +281,92 @@ test("a cancelled answer shows exactly one Cancelled indicator and no Working", 
   const shown = texts(stage());
   assert.equal(shown.filter((t) => t === "Cancelled").length, 1, "one Cancelled indicator, not two");
   assert.ok(!shown.includes("Working"), "a cancelled answer shows no Working");
+});
+
+for (const [name, hash] of [["document", "#/r/1"], ["watch along", "#/w"]]) {
+  test(`a held question in the ${name} view draws its bar outside the ask bar, with a working Cancel`, async () => {
+    phone.setSendAfter(0);
+    location.hash = "";
+    listeners.hashchange();
+    await settle();
+    replies.set("1", { id: "1", question: "first question", mode: "quick", status: "done", steps: [], answer: { spoken: "An answer.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+    location.hash = hash;
+    listeners.hashchange();
+    await settle();
+    phone.setSendAfter(3);
+    requests.length = 0;
+    phone.ask("and who directed it", "auto", { onset_ago_ms: 100, source: "voice" });
+    await settle();
+    assert.equal(posts().length, 0, "the question waits");
+    const bar = graceSlot().querySelector(".grace-bar");
+    assert.ok(bar, `the ${name} view draws the grace bar`);
+    assert.ok(!allIn(askbar()).includes(bar), "the bar is not inside the ask bar");
+    assert.ok(buttons(bar, "Cancel").length === 1, "the bar has its Cancel");
+    phone.cancel();
+    await settle();
+    advance(5000);
+    await settle();
+    assert.equal(posts().length, 0, "Cancel sends nothing");
+  });
+}
+
+const toastText = () => globalThis.document.body.children.map((n) => n.textContent).join(" ");
+
+test("Cancel while the question is on its way cancels it as soon as its id comes back", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  let release = null;
+  postGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  assert.equal(posts().length, 1, "the question is on its way");
+  phone.cancel();
+  await settle();
+  assert.equal(cancels().length, 0, "there is no id to cancel yet");
+  postGate = null;
+  release();
+  await settle();
+  assert.equal(cancels().length, 1, "the answer is cancelled when the server names it");
+});
+
+test("a cancel the server refuses does not claim Cancelled", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  cancelFails = true;
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  assert.equal(posts().length, 1);
+  phone.cancel();
+  await settle();
+  assert.equal(cancels().length, 1);
+  assert.ok(!toastText().includes("Cancelled"), "no Cancelled lie: " + toastText());
+  assert.ok(toastText().includes(CANCEL_FAILED_NOTICE), "it says the cancel failed");
+  cancelFails = false;
+});
+
+test("a second question inside the grace replaces the first and says so", async () => {
+  phone.setSendAfter(3);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  phone.ask("first question", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  phone.ask("second question", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.ok(toastText().includes(REPLACE_NOTICE), "the swap is announced");
+  advance(3000);
+  await settle();
+  assert.equal(posts().length, 1, "only the second question is sent");
+  assert.equal(posts()[0].body.question, "second question");
+  phone.cancel();
+  await settle();
 });
