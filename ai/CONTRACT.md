@@ -560,6 +560,7 @@ contract is built for both. Exceptions, each with its reason:
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
   The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
+- `GET /ext/updates.json`: extension only; the TV uses `/app/update.json` (see "Extension updates" below).
 - Phone updates: see "Phone updates" below (the phone is not the TV; `GET /app/phone.json` is its feed).
 - Update interval and development mode (offering the install at once when idle): TV only, the extension is updated by Firefox.
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
@@ -2642,3 +2643,20 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
 - Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
 - Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
+
+## Extension updates (addendum, 2026-12-23, UTB-1345)
+
+Firefox updates a self-distributed add-on only from an update manifest on an https address we host, so the backend serves the
+extension's channel next to the app's, in `app_dir/ext`:
+
+- `GET /ext/updates.json` (public, no auth): answers `app_dir/ext/updates.json` as `application/json` with
+  `Cache-Control: no-cache`; a missing file answers `404 {"error":"no update published"}`. The manifest is Firefox's own shape
+  (`addons.<id>.version`, `update_link`, `update_hash`, `browser_specific_settings`); the backend serves the file as written and
+  never edits or validates it.
+- `GET /ext/<filename>` (public, no auth): answers `app_dir/ext/<filename>` as `application/x-xpinstall`, only when the name
+  matches `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$` and the file exists; anything else answers `404 {"error":"not found"}`.
+- No listing route, no upload route, and no name outside that shape reads anything: the two routes serve nothing from outside
+  `app_dir/ext`. Both are rate limited like `/app/update.json` and set no cookie.
+- The backend never publishes: the extension release script (e07 of `ai/BROWSER_EXTENSION_PLAN.md`) writes both files into
+  `app_dir/ext` on the server. `docs/server.md`, "Extension updates".
+- Clients: extension only. The TV app keeps using `/app/update.json` and its APK channel; the phone keeps `/app/phone.json`.

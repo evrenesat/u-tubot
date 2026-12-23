@@ -1178,9 +1178,26 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 - `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). Written next to the APK by the phone
   publish tooling; served with `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
   name, `sha256`, `size`) answers 404 like a missing one.
+- `/ext/updates.json` and `/ext/<file>.xpi`: the extension's update channel, in `app_dir/ext` (see "Extension updates" below).
 
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).
+
+### Extension updates
+
+Firefox updates a self-distributed add-on only from an update manifest on an https address you host, so the backend serves the
+extension's channel from `app_dir/ext` next to the APK channel:
+
+- `app_dir/ext/updates.json`: the manifest Firefox polls (`GET /ext/updates.json`, `application/json`, `Cache-Control: no-cache`;
+  a missing file answers 404 `{"error":"no update published"}`). The backend serves it as written and never edits it.
+- `app_dir/ext/u-tubot-<version>.xpi`: the signed packages (`GET /ext/<file>`, `application/x-xpinstall`). Only a name of the
+  shape `u-tubot-<major>.<minor>.<patch>.xpi` is served; everything else, including a subdirectory, answers 404. There is no
+  listing and no upload route, so nothing outside `app_dir/ext` can be read through these two.
+
+Both routes are public and rate limited like `/app/update.json`. The backend never writes them: the extension release script of
+`ai/BROWSER_EXTENSION_PLAN.md` (checkpoint e07) builds and signs the package and puts both files into `app_dir/ext` on the server,
+which is also where you back it up ("Backups"). Point the add-on's `browser_specific_settings.gecko.update_url` at
+`https://<your host>/ext/updates.json`.
 
 ## Backups
 
