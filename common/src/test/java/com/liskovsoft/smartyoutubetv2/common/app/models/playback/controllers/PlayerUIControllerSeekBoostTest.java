@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
 import android.content.Context;
 import android.view.KeyEvent;
 
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerUI;
@@ -102,6 +103,17 @@ public class PlayerUIControllerSeekBoostTest {
     }
 
     @Test
+    public void metadataOfTheSameVideo_keepsTheButtonInStepWithTheFastSeek() {
+        mData.setSeekBoostEnabled(true);
+        mController.forgetButtonState();
+
+        mController.onMetadata(metadata());
+
+        assertTrue(mData.isSeekBoostEnabled());
+        assertEquals(PlayerUI.BUTTON_ON, mController.seekBoostButtonState());
+    }
+
+    @Test
     public void anotherVideo_turnsTheFastSeekAndItsButtonOff() {
         mData.setSeekBoostEnabled(true);
 
@@ -119,6 +131,26 @@ public class PlayerUIControllerSeekBoostTest {
         Field field = PlayerData.class.getDeclaredField("mSeekBoostTouchedMs");
         field.setAccessible(true);
         field.setLong(mData, System.currentTimeMillis() - msAgo);
+    }
+
+    /** A metadata of nothing in particular: the test only reads the fast seek button out of it. */
+    private static MediaItemMetadata metadata() {
+        return (MediaItemMetadata) Proxy.newProxyInstance(MediaItemMetadata.class.getClassLoader(),
+                new Class<?>[]{MediaItemMetadata.class}, (proxy, method, args) -> {
+                    Class<?> type = method.getReturnType();
+
+                    if (type == boolean.class) {
+                        return false;
+                    }
+                    if (type == int.class) {
+                        return 0;
+                    }
+                    if (type == long.class) {
+                        return 0L;
+                    }
+
+                    return null;
+                });
     }
 
     /**
