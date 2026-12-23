@@ -477,6 +477,7 @@
 ## 2026-12-02 (UTB-685: context menu key preference)
 
 - TV only: `context_menu_keys` (the TV's remote keys that open a card's menu) is a device preference, listed in `DEVICE_ONLY` in `tests/test_settings_schema.py`. No server change.
+
 ## 2026-12-02 (UTB-745: review fixes on PR 452, film guard)
 
 - `Playhead` carries `subject`; the transcript focus reads `ph.subject.media_id` (no AttributeError on seek).
@@ -892,3 +893,296 @@
   the device log decides between a quiet microphone and a wrong input scale.
 - Tests: `WakeMeterTest`, `WakeInputTest` (sine of known amplitude through the chunker), `MicSourceTest`, live sensitivity and meta threshold tests.
 - Contract: "Phone wake word diagnostics and input" addendum.
+
+## 2026-12-02 (F1a: answers use the screen at speech start)
+
+- Server: `screen_history` keeps full rows bounded by age (`history_keep_s` 2 h) and bytes (`history_keep_bytes` 8 MiB) instead of 50 rows; new columns `changed_at`, `sampled_at`
+  (old rows backfilled). `ScreenStore.state_at` resolves the screen at a server time (slack 0.75 s, `exact`/`stale`/`latest`/`none`, position moved on by `speed`).
+  Research, screen asks and watch-along accept `onset_ago_ms` (`onset_source`); the task stores the resolved snapshot with `_onset`, `onset_at`, `onset_source`; the view
+  and the session tree gain `about`. TV timing is elapsed offsets only (`changed_ago_ms`, `sampled_ago_ms`); `speed` and `away` are validated.
+- TV: the reporter forces a send 3 s after the first unsent change, reports `changed_ago_ms`, `sampled_ago_ms`, `speed`, `away`, and heartbeats on every screen (30 s player, 60 s idle).
+- Page: `onset.js` (native onset, mic tap, change to recording, first typed character), the About line, wake label from `wakePhrase()`, `setDuck`, `UtubotNative.spoke`.
+- Review fixes: ages over 10 min are clamped (server) and capped (TV); the heartbeat nearest the moment is used and a stale state is not moved past last report + 60 s; `away` waits 1 s and keeps the player's facts, no heartbeat while away; `snapshot_of` retry; typed onset capped at 60 s; history pruned at start and every 10 min. Deploy the server first.
+- Tests: `tests/test_screen_onset.py`, `tests/js/onset.test.mjs`, TV reporter, state, share and player tests. The menu walker (F1b) and `lastOnsetAgoMs` in the phone shell are not here.
+
+## 2026-12-02 (phone turns: review fixes)
+
+- One mic control for the ask bar and the watch view (`voiceui.js`), the live text changes only with the turn; audio counts as playing from the `play()` call;
+  a tap stops all sound first; recording or transcribing pauses sound and keeps waiting remarks; the manual play buttons wait for the turn; the wake view needs a shell with the playback calls.
+
+## 2026-12-02 (phone: clear push-to-talk turns, never record playback)
+
+- Owner report: the mic always said Listening and the phone recorded its own voice. Cause: the page played the server voice in the WebView while the native loop
+  did not know, a tap during playback recorded over it, and the loop went back to Listening with no wake word.
+- Page: turn views (`logic.js`: `turnView`, `micAction`, `userHasTurn`, `heldSpeechPlan`), label, timer, level meter and cancel on the ask bar, mic states in `phone.css`;
+  `bridge.js` playback tracker tells the shell `playbackStarted/Ended`; answer voice and watch-along remarks are held while the user records or waits for the transcript.
+- Tests: `tests/js/turns.test.mjs`, a hold test in `tests/js/watchalong.test.mjs`. Contract: "Phone push to talk" addendum.
+
+## 2026-12-02 (watch along review fixes)
+
+- Engine vets every alias (cloud never, unlisted never from a session or persona); persona roles checked on save and restore; model switch needs `confirm: true`.
+- Quiet holds in flight; stale TV states and idle pages end a session; probe back-off; watched intervals (`watched.py`) replace the highest-point rule, so a peek ahead
+  neither blinds the persona nor hides what is watched later; prune covers role calls, sessions and stale pre-watch jobs with their notes.
+- Budget-used answers, a total call deadline in `stream_complete`, a late dialogue-gap check after waiting for a voice.
+- `[research] search_url` has no personal default; empty means no web search and a clear step line.
+
+## 2026-12-02 (watch along, version 1)
+
+- New package `watchalong/` (config `[watchalong]`, flag `features.watchalong`, default off). Live strategy with an append-only prefix and epochs, pre-watch
+  (transcript, cached Watched-cut scenes, digests from the playhead forward, resumable), the cache probe and the automatic choice, personas with versions
+  (three ready ones), roles with per-call numbers, an hourly budget with role shares and a busy back-off, remarks with gate, threshold, gap schedule and server
+  speech, questions answered from the warm context, research and fact-check remarks (`research_tasks.no_future`, `background`).
+- Spoiler rule: `ContextStore.visible` is the only reader of `context_items` (a test greps for others); forward seeks mark skipped parts.
+- `LLMClient.stream_complete` (time to first token, queue wait, cached tokens) and `list_model_classes`; no retry or failover on a busy engine.
+- Phone page: view `#/w` (`watchalong.js`, `watchlogic.js`): persona picker and form with versions, depth and picture interval, Quiet/More/Less, question box,
+  remark list with audio and held-back remarks, Engines card with a confirmed model switch. Screenshots at 412x915 and 412x400, dark and light, against
+  `tests/watchalong_demo.py`.
+- Tests: `tests/test_wa_*.py`, `tests/js/watchalong.test.mjs`. Not in version 1: follow/next_to_me depths, planned remarks, voices and cloning, assistant/MCP, profiles.
+
+## 2026-12-02 (phone research: documents, themes, sessions, server speech)
+
+- Write step returns a long-form `document` (validated, one repair, else built from the blocks); document view at `#/r/<id>` with hero, article
+  typography, citation chips to a Sources list (site initials: the backend offers no favicons), gallery, share link, follow-up input, audio player.
+- `?theme=auto|light|dark` on the page address; every colour is a CSS variable in both themes. Layout: the page scrolls, the ask bar is sticky at the
+  bottom (`min-height:100dvh`), checked at 412x915 and 412x400.
+- Mode transparency: `mode_reason` stored per task (`toggle`, `cue:<words>`, `default`), the raw question is logged in the context step.
+- Sessions (`research_sessions`, `session_id`/`parent_id` on tasks, `research_sessions.py`): one per video/film, an `other` one per day, follow-ups as a
+  tree, backfill of old tasks; list and thread views on the page; the writer of a follow-up sees the thread.
+- Server speech (`research_speech.py`): KittenTTS through an OpenAI-compatible `audio/speech`, sentences joined as MP3, stored on disk, `GET .../speech`.
+- Review fixes: `guarded_get` drops a caller's `Host` header in any case; `/` in Wikipedia titles is `%2F`. Now-on-TV shows the YouTube thumbnail until the
+  frame arrives; blank questions never render as a blank title.
+- Tests: `tests/test_research.py`, `tests/js/phone.test.mjs`.
+
+## 2026-12-01 (phone research live fixes)
+
+- `guarded_get` takes `headers`, sent on every hop (the pinned `Host` still wins). Research page reads, the Wikipedia summary call and the image proxy
+  send a browser User-Agent with Accept/Accept-Language; `*.wikipedia.org` / `*.wikimedia.org` get `u-tubot/1.0 (personal research assistant)`.
+- Pictures: the SearXNG image category returns nothing in production, so the lead picture of each read Wikipedia article comes from the REST summary
+  endpoint (listed first), then page `og:image`/`twitter:image`. The writer sees at most 4; a card without a picture gets the first one. All of them are
+  recorded in `research_urls` for the proxy.
+- TV frame for a YouTube video: yt-dlp selector `bv*[height<=720]/bv*/b`; the chosen stream's `http_headers` go to ffmpeg (`-headers`) with the address.
+- Tests: `tests/test_research.py`, `tests/test_screens.py`.
+
+## 2026-12-01 (phone research, UTB-646)
+
+- `research.py` + `research_routes.py`: `POST /v1/me/research`, long-poll `GET /v1/me/research/{id}`, history, image proxy and frame; tables
+  `research_tasks|steps|urls`; `[research]` config. Fixed pipeline context -> vision -> plan -> SearXNG -> read pages -> write JSON; blocks validated,
+  one repair, then a text fallback with the sources. Search, pages and pictures only through `guarded_get`; the proxy serves only addresses that
+  appeared in the user's results. 1 h cache by question, screen bucket and mode.
+- Phone page `/phone/` (`web/phone.html`, `ui/phone.css`, `ui/js/phone/*`): Now-on-TV strip, ask bar with Quick/Accurate toggle and chips, live
+  step timeline, block cards, history, native bridge (`UtubotNative`, `utubotPhone`), one reload on 401.
+- Tests: `tests/test_research.py`, `tests/js/phone.test.mjs`. Screenshots at 412x915 were taken against a local demo backend with mocked results.
+
+## 2026-12-01 (cut listing follows the shown model)
+
+- `GET /v1/videos/{id}/cuts` takes an optional `model` (validated like POST, else the user's effective default); `_ready_cut` looks that
+  model up and prefers it, so a cloud-only build shows ready and the user's default wins when both are stored. The TV sends its pick.
+- Filling a waiting row whose model is NULL builds on `[llm.cuts].model`, not the user's `cuts_model`.
+
+## 2026-12-01 (cut-model review fixes)
+
+- The effective model is resolved once at enqueue (explicit `model`, else the user's `cuts_model` while it is still choosable, else
+  `[llm.cuts].model`) and stored in `cut_requests.model`; dedupe, reads and the build use the stored value. Picking the local model
+  no longer runs the user's cloud default, and the list's `default` follows the user's effective default.
+- `cuts_task` keeps the `[llm.cuts].fallback` chain unless the model differs from `[llm.cuts].model`.
+- `PUT /v1/cut-requests/{id}` accepts and validates `model`. The `x-session-id` is derived on the server (hash of user, video,
+  model); the client header is ignored. The `session_id` column is no longer written.
+
+## 2026-12-01 (cut-model: a model a cut builds with)
+
+- A cut can now build on a model the viewer picks. `GET /v1/videos/{id}/cuts` lists the choosable `models` (`{id,label,local,default}`
+  — the local one first, then the owner's `[cuts] choosable_models`); `POST /v1/videos/{id}/cuts` takes an optional `"model":"<alias>"`
+  (400 unless the server lists it, no fallback); the cut document's `model` says which one built it, and a request with its own model
+  never joins another one. Every cut model call carries one `x-session-id` per video (a stable id the client picks) so the model's
+  session and prompt cache stay with the cut across its map/reduce excerpts and repair rounds; the backend stores it on the request.
+- `cuts.py` `cut_models()` resolves the server's model list, `resolve_model()` picks the alias (the request's `model`, else the
+  viewer's `cuts_model` setting, else `[llm.cuts].model`) and `x-session-id` is threaded through the build. `cut_requests` gains a
+  `session_id` column holding the video's id for the build.
+- The per-user `cuts_model` setting (the `cuts` section of `GET/PUT /v1/me/settings`, `ai/settings/schema.json`): the model a cut builds
+  with when the phone does not name one; an unknown alias is refused (`400`). Changing it does not start a build.
+- Tests: `tests/test_cuts_api.py` (the model choice, the refused unknown alias, the `x-session-id` threading, per-model isolation),
+  `tests/test_settings.py` (`cuts_model`). Additive schema (a `session_id` column on `cut_requests`; no DB step to roll back). Fake
+  fetcher, mock LLM, the autouse YouTube guard: no YouTube, no host, token or key in the tree. Wire and the extension parity row are in
+  `ai/CONTRACT.md` and `ai/BROWSER_EXTENSION_PLAN.md`.
+
+## 2026-11-30 (the later shelf, issue 16)
+
+- `GET /v1/shelf` combines the caller's captions/transcript jobs, cut requests and Inbox results for one list. Every video is in one group by its furthest work: `waiting`, `processing`, then `ready`; failed and cancelled work is left out, and a video that still has another row keeps its group. Groups are always all three, newest change first inside one, and `limit` (default 50, 1..200) caps the videos in group order.
+- An item has `video_id`, `title`, `thumbnail`, `duration_s`, `state`, `progress`, `summary`, `captions`, `cuts`, `research` and `updated_at`; the shelf reads storage and writes none. Metadata comes from the transcript cache, the thumbnail falls back to `i.ytimg.com`. The transcript cache is shared, so the Inbox is the source of a ready result's flags.
+- Web: `#/later` (also on the home page) draws the three groups with state, progress, ready result pills and the video's YouTube link; it refreshes every 5 s. `js/pages/later.js`, route in `main.js`.
+- Tests: `tests/test_shelf.py` (grouping, order, limit, per-user isolation, failed work, metadata fallback), `tests/js/later.test.mjs`, a route/page check in `test_webui.py`. Wire and the extension parity row are in `ai/CONTRACT.md` and `ai/BROWSER_EXTENSION_PLAN.md`.
+
+## 2026-11-30 (one-step onboarding: first admin, Link a TV, #10)
+
+- First run: a server with no users shows the create-first-admin form on the web UI's sign-in page. `GET /v1/bootstrap` (public) reports `{"onboarding","name"}`; `POST /v1/bootstrap {"name","password"}` creates the admin, signs them in (same JSON and cookie as `POST /v1/auth/login`) and is `409` once a user exists. An in-process `asyncio.Lock` makes the check-and-create atomic; same-origin checked, rate limited per address (`security.bootstrap_attempts_per_ip_per_min`). Password/name rules are the existing `webauth.create_user` ones (`PairError` -> 400).
+- Link a TV: `POST /v1/me/devices/enroll` (bearer/session) -> `{"device","link","expires_in_s"}`, `link = <public_base_url>/enroll/<etrk_...>`. `GET /enroll/<token>` (public) answers the setup file **plus** `"token"`, `no-store`, `no-referrer`; single use, `security.enrollment_ttl_s` (900 s), per-IP limited. The device limit is checked before the atomic claim, so a full account gets `409` without burning the link.
+- Table `enrollments` (additive: `user`, `token_sha256` UNIQUE, `device`, `created_at`, `expires_at`, `used`, `used_at`) and `auth.create_enrollment` / `redeem_enrollment` (`etrk_` prefix, hashed at rest, expired rows purged). Config: `enrollment_ttl_s`, `enrollment_attempts_per_ip_per_min`, `bootstrap_attempts_per_ip_per_min`, `qr_max_chars`.
+- QR: `GET /v1/qr?data=<url>` (authenticated, `qr_max_chars` validated) returns a PNG drawn by `segno` (added dependency); the web UI's *Link a TV* shows it with the link and a countdown. `setup_payload()` is shared by `/setup.json` and `/enroll/<token>`.
+- Tests: `tests/test_onboarding.py` (first admin, closed after one user, weak password/name, link end to end and its setup fields, default label, per-user links, expiry, junk tokens, limit-not-burned, QR auth/limits); `test_webui.py` lists the three public routes. `ai/CONTRACT.md` (public list, onboarding block, setup `token` key), `docs/server.md`, `docs/install.md`.
+
+## 2026-11-30 (batch: preload summary/answer/assess for the visible rows, the feed snapshot)
+
+- `POST /v1/batch` (the feed snapshot): the TV sends the visible rows' video ids with the `summary`, `answer` and `assess` tasks to preload; `GET /v1/batch` reports each user's progress. Every task is queued at background priority (`batch.py`, `BACKGROUND`) so a feed snapshot never displaces a viewer's interactive work, and each result is stored per user. This is also the "feed snapshot" that drives preloading (R6).
+- The draft endpoint did not run: `BatchQueue.submit` called a `_snapshot` method that did not exist (500 on POST), and `_finish` inspected the summary/ask job before awaiting it (`InvalidStateError`). Added `_snapshot` (the submitted rows, in order, with each task's status) and awaited the job in `_finish` (a `UserBudgetError` still propagates).
+- `BatchConfig` (`[batch]` in `config.example.toml`): `max_videos_per_request` 50, `max_tasks_per_request` 150, `wait_ms_cap` 3000, `retention_s` 7 days, `failure_cooldown_s` 120. New table `batch_tasks` (additive; a rollback to the previous revision needs no DB step).
+- Tests: `tests/test_batch.py` (queueing, background priority order, per-user progress, dedup of a re-submitted snapshot, answer without a question fails only that task, the 400s). Fake fetcher, mock LLM, the autouse YouTube guard: no YouTube, no host, token or key in the tree.
+- Wire: `ai/CONTRACT.md` documents both endpoints and the `BatchVideo`/`BatchTaskStatus` objects; the "Clients" note and the `feed-snapshot` parity row in `ai/BROWSER_EXTENSION_PLAN.md`.
+
+## 2026-11-30 (Cut studio: the steps of every build, kept and searchable, UTB-529)
+
+- Owner: the web cut page showed only a title, "building · describing the scenes (62%)" and Dismiss. It should read like a studio / eval harness: every cut of a video in one place, the images the model analysed with its description of each scene, the model's prompt and reasoning, and search.
+- Stored per build (`studio.py`, `[cuts.studio]`, default 30 days, then deleted; the cuts stay): tables `studio_runs` (request, user, video, `desc_key`, frame sha, cut key), `studio_calls` (one row per model call: step label, alias, model, effort, prompt messages as sent, reasoning when the provider returns `reasoning_content`/`reasoning`, raw answer, parsed JSON, tokens, ms, error), `studio_frames` (path, size per thumbnail) and the FTS5 table `studio_fts` (created at start; no FTS5 means search says so). Thumbnails are cropped from the 2x2 grid the vision model was sent (`describe_scenes(on_grid=...)`), 192 px wide JPEG q55, under `<data_dir>/studio/frames/<video>/<sha16>/<t_ms>.jpg`. Descriptions are not copied: they are read from `scene_descriptions`, so a second cut on the same video shows the same scenes.
+- Recording is one hook: `LLMClient.complete` hands every call (vision, editor, retries, failures) to the recorder bound for the build (`studio.RECORDER`, bound in `CutService._build_slot`). `studio.step(label)` names the call ("Describe 2:00 to 3:00", "Map: ...", "Reduce: ...", "Choose the parts (retry)"). A stored prompt keeps its system message whole; a long user message keeps `message_head_chars` and `message_tail_chars` with the transcript lines between left out; pictures are replaced by a note; no key and no URL is stored. A record that cannot be written never fails a build.
+- Routes (all `current_user`, own videos only): `GET /v1/studio/videos`, `/search?q=`, `/videos/{id}` (every cut of the video: kept parts for the shared timeline, state, stage, calls, tokens), `/requests/{id}` (instruction, models, scenes with frames, calls), `/calls/{id}` (full call), `/frames/{video}/{sha}/{t_ms}.jpg`. A request that took over a shared build reads the leader's calls and frames (`Studio.run_for`).
+- Search: one box over video titles and channels, cut labels and prompts, frame descriptions (and on-screen text) and model answers, reasoning and task lines; per user (a viewer finds only videos they asked cuts for); unindexed videos are indexed on the first search.
+- Web: `js/pages/studio.js`, route `#/studio[/video[/request[/call/id]]]`; the Cuts page links to it, and `#/cuts/{id}` (the QR target) opens the studio for any request that left "waiting". The wide layout lifts the page's 720 px limit.
+- Size per build (measured): one thumbnail is about 4 KB on photographic frames; a 15 scene watched build is about 60 frames (about 240 KB) and 16 calls (about 20 KB, prompts compressed); the 240 grid ceiling is under 4 MB. The first search index is about the size of the text.
+- Tests: `tests/test_studio.py` (recording, frames, reuse, retention, search, privacy, off switch, quick build), `tests/js/studio.test.mjs`; screenshots from `tests/studio_seed.py` through `tests/webui_demo.py`.
+- Not done: builds made before this change have no calls or thumbnails (their cuts and descriptions still show); the eval harness of `plan/cut-eval` (runs as rows, scores beside the timeline) reuses `studio_calls` and the timeline but is not started.
+
+## 2026-11-30 (built-in cut presets are editable, UTB-520)
+
+- `GET/PUT/DELETE /v1/cut-presets/builtin[/{id}]`: each built-in shows its effective instruction, the shipped one, an `edited` flag and the shared editor rules (read-only). An edit is a per-user override stored as a prompt with the built-in's id in the user's `cut-presets` set (`PromptStore.set_builtin_cut_override`); `cut_prompts` already let it win, so cut building uses it. Reset removes it; the shipped text counts as no override. Saved presets (`own_cut_presets`, delete) ignore the override rows.
+- Cut identity is unchanged code: `CutService._version` hashes the effective instruction, so default cuts keep their key (no rebuild) and an edited prompt gets its own. `cutbench` still reads the shipped defaults.
+- Web: `js/builtin_presets.js` card on the Prompts and Cuts pages (edit, Save, Reset to default, "edited" mark). Tests: `tests/test_builtin_presets.py`, `tests/test_webui.py`.
+## 2026-11-30 (automatic cuts: a film's Trailer and channel rules, UTB-521)
+
+- `cut-trailer` ("Trailer"): a built-in film-only preset (`prompts.py`, listed for films, a YouTube video is not offered it and a request for it is `409`). Target 180 s (`[cuts] preset_target_s`); the model picks only from the first `[cuts.auto] trailer_story_frac` (0.7) of the film's units (`CutService._story_units`), so the ending cannot be shown whatever it answers. It is an ordinary built-in, so the editable-presets work (UTB-520) picks it up with the others.
+- `autocuts.py` (`AutoCuts`, `svc.autocuts`): `POST /v1/videos/{id}/auto-cuts` (film facts as on the cut routes) asks for the Trailer once per (user, release) when the viewer's switch `cuts.auto_trailer` (schema, user scope, default on, `store: values`, TV pref `auto_trailer`) is on and the film is not an episode; `auto_cut_log` keeps the record, so a building, ready, failed or dismissed Trailer is not asked for again. Channel rules: table `auto_cut_channels`, routes `GET|PUT|DELETE /v1/auto-cuts/channels[/{id}]`; `auto_cut_seen_channels` lists the channels a device showed, for the web page's "Add a channel".
+- New videos: the backend has no feed of a channel's uploads and never polls YouTube, so a video counts as new when a device first shows it: `POST /v1/assess` (every card of a feed answer) and `GET /v1/videos/{id}/cuts` with a `channel_id` (an opened video). Filters in `[cuts.auto]`: not short or live, at most `max_duration_s`, at most `max_age_h` old by the card's English "N hours ago" text, else (age unreadable) only when the video was never seen before; `max_per_request` cuts per feed answer; `max_pending_per_user` waiting or building automatic cuts. Gap: a channel's videos that no device shows are not cut until one does.
+- Priority: `cut_requests.background` (additive column). A background cut takes no build seat of the user, does not count against `max_queued_per_user`, adds nothing to the inbox, asks its transcript job at `BACKGROUND` priority and its model call at `BACKGROUND` LLM priority. The model line (`_model_order`) serves every viewer's request before any background one, and a background build gives its model slot up between two model calls (`CUT_YIELD`, `_yield_model`) while a viewer's request waits, then takes a place at the back. A viewer asking for the cut an automatic request is already building takes it over (`_promote_background`: it becomes theirs, at the front).
+- Tests: `tests/test_auto_cuts.py` (Trailer preset and its story limit, once per release, series excluded, switch off, dismissed not asked again, channel rule on a feed answer and on an opened video, old/short/live/long skipped, age text, caps, background ordering, yielding between model calls, takeover, no seat and cap use, no inbox entry); `test_cuts.py`, `test_glance.py`, `test_settings_schema.py` list the new preset and key.
+
+## 2026-11-30 (cuts: one model queue, waiting is not failing, #402)
+
+- Cause: a cut's model call carried the 45 s interactive deadline, which also covered the wait for a model slot and the model service's own queue; the read timeout was not retried.
+- Quick cut builds (watched builds have their own single slot) now take one place in a server-wide line (`[cuts] model_slots`, default 1) before their model work; a wait never fails. The card (and a preset's state) carries `ahead` and stage `queued` while it waits; contract in `../ai/CONTRACT.md`.
+- Cut model calls use `[cuts] model_deadline_s` (1800) and `model_read_timeout_s` (900); read/write/pool timeouts are retried like connection errors (`llm.RETRYABLE_TRANSPORT`), and a call that stays busy is retried `model_busy_retries` times with doubling `model_busy_backoff_s`. A hard failure still fails with its reason.
+- Tests in `tests/test_cuts_queue.py` (mock model with a slot count).
+## 2026-11-30 (Watch it for films, #403)
+
+- `watch/film.py`: one guarded download of the release into `<media_dir>/film_watch/` (bounded by `film_max_bytes`, free space, `film_cache_bytes`, `film_cache_hours`), reused by later presets; the stream address (`stream_url` of the cut request) lives in memory only (`CutService._film_streams`) and never reaches a log, event, row or answer.
+- `WatchedBuilder` builds film releases: `prepare` takes the film's duration and the `film_max_minutes` limit, `_video_and_grids` downloads instead of yt-dlp, descriptions and cuts are cached on a release-id hash. `_resolve_mode` allows `watched` for films (409 when Watched is not configured or the stream is missing); the Watched mode label for films is "Watch it". The request card gains `stage_progress` (download and analysis share).
+- Tests in `tests/test_cuts_film_watched.py`, `tests/test_cuts_film.py`; contract in `../ai/CONTRACT.md`, keys in `config.example.toml`.
+
+## 2026-11-30 (processed film facts, #393)
+
+- `GET /v1/processed`: an item of a film release carries `film` (source key, release key, title and progress ids, type, name, season, episode, file name, stream size, poster, release length) from the facts the TV stated with the cut request; `processed.film_facts`. Nothing new is stored, YouTube items have none. Tests in `tests/test_processed.py`; contract in `../ai/CONTRACT.md`.
+- Cause: half cut 675edfafa45f ranked 38 scenes (4427 of 4889 s); ranks 20-38 were in film order, so the rank trim kept ranks 1-19 and dropped the end of the film.
+- `cuts.ranked_tail_in_time_order` / `is_non_selection` / `choose_problem`: an answer is "not chosen" when it keeps more than `non_selection_factor` (2.5) times the target or maximum, or when its distinct ranks follow video order over `rank_tail_min` (6) parts while the total is over the asked amount plus the band. Tied ranks are not a judgement and never count.
+- One-pass, reduce and map excerpts re-ask once with "choose about N s (M min) ... rank only the parts you keep". If trimming is still needed, `spread_select` splits the video into windows of half `max_skip_s` (600) and trims inside each window by rank, so no stretch the trim removes exceeds `max_skip_s` (a gap the model itself left stays). Used by `select_for_target` and `trim_to_cap` for non-selection answers only; normal answers trim as before.
+- Tests: `tests/test_cuts_rank_trim.py` (a recorded answer shaped like the half cut, no real model; detection, spread, the re-ask once, a normal answer asked once).
+## 2026-11-27 (UTB-319, review r2 fixes for UTB-295)
+
+- Worker safety on secret rotation: `_bind_user` in `src/utubot/captions/jobs.py` now runs inside `run_one`'s `try` (with
+  `provider_token` initialised to `None`) and no longer raises when a stored own-upstream key fails its MAC. A rotated/wrong
+  `security.provider_secret_env` falls back to the server default upstream so the claimed job still runs and is still charged to
+  that user's budget, instead of killing the worker task, skipping `_fail`/retry, leaking the class context var and suppressing the
+  STARTED event. `authenticated()` in `src/utubot/app.py` handles the same decrypt failure the same way (no more `500` on every
+  authenticated request). Covered by `tests/test_userproviders.py`.
+- `GET /v1/users` now returns `usage_window` (`{cost, calls}`) via the new `PerUserUsage.for_user_window` used by `describe_user`,
+  so both user routes match `ai/CONTRACT.md` (only the admin route returned it before). The admin window (`for_admin` /
+  `for_user_window`) is exactly `window_days` calendar days (today included) instead of `window_days + 1`.
+- Tests: the two rotation paths (a claimed job falling back to the server default, and an authenticated request not `500`), the
+  `usage_window` field on `describe_user`, and the exact `window_days` boundary; `tests/test_webui.py` expected dict updated. Full
+  suite green (1617 passed).
+
+## 2026-11-27 (UTB-295, follow-up to #247)
+
+- Per-user overrides: each user in `users.toml` may set `user_budget_usd` / `user_requests_per_min` (leave `null` for the server value).
+  A user's own value overrides the `[usage]` global for just them, so an owner keeps the global key and issues a user a lower cap. The
+  per-user daily budget and request cap are read per caller. Background jobs claimed by the worker now run with their owner bound, so the
+  model calls they make are charged to that user's daily budget and run on their own upstream, not the server default.
+- Encryption at rest: a user's own provider key is kept in the secret store (`src/utubot/secretstore.py`), keyed by `security.secrets_key_env`
+  (default `UTUBOT_SECRETS_KEY`), AES-256-GCM with the user and the key name as associated data. Without a master key set the key stays plain
+  (the 0600 database file is the only protection) and old plain values stay readable; `PUT /v1/me/provider` is the route that stores one.
+- Admin page: `GET /v1/users` and `GET /v1/admin/users` now include per-user `usage_window` (`{cost, calls}`) over the last `[usage]
+  window_days` days, in addition to today's `usage`.
+- Own-provider base url: a non-admin's `PUT /v1/me/provider` base url must not point at a private, loopback or otherwise internal address
+  (SSRF) or it is refused with `400`; admins are exempt and may point at a LAN upstream (`src/utubot/urlguard.py`).
+- Tests: `tests/test_userproviders.py`
+  (per-user override resolution and route-level cap, admin window usage, SSRF guard for non-admins with admin exemption, a claimed job
+  running with its user and own upstream bound); the secret store's at-rest encryption of the provider key is covered by `tests/test_secrets.py`.
+- Contract/docs: `ai/CONTRACT.md` (per-user overrides, at-rest encryption, admin `usage_window`, SSRF refusal), `docs/server.md` (`[usage]`
+  per-user overrides, a *Per-user upstream* section with the SSRF and at-rest notes, `[security]` `secrets_key_env`) and
+  `config.example.toml` (`secrets_key_env`, per-user override fields) document the feature.
+
+## 2026-11-29 (speech: long WAV recordings are cut and joined, #379 part 1)
+
+- `[speech] long_record_s` (120) is announced as `speech_long_s` in `GET /v1/me` for the TV's describe-a-cut recording. `SpeechService.transcribe` splits a 16-bit PCM WAV longer than `[speech] chunk_s` (45) at the quietest 100 ms window in the last 5 s of each piece, transcribes the pieces one after the other and joins the text with spaces; other formats go through whole as before. `max_upload_bytes` default 8 MiB.
+- Tests in `tests/test_speech.py`; `docs/server.md`, `ai/CONTRACT.md`, `config.example.toml` updated.
+## 2026-11-29 (own cuts: one entry per described cut, rename, build several, #379 part 2)
+
+- `GET /v1/own-cuts[?video_id=]`: without a video, one entry per description with its newest request; with a video, `cuts` (tried on it, with the state there) and `elsewhere` (descriptions of other titles that can be used on it). Entries carry name, prompt, state, request id, kept seconds, part count and the cut. `PUT /v1/own-cuts/{key}` renames (empty returns to the name from the first five words, table `cut_names`). `POST /v1/videos/{id}/own-cuts` `{keys}` queues several descriptions on a video; each keeps its own request, an identical active one is returned as it is, a refusal (queue cap) is reported per key.
+- Key = SHA-1 of the lower-cased, whitespace-normalised description (12 hex).
+- Tests in `tests/test_own_cuts.py`.
+
+## 2026-11-29 (film id: one key spelling, legacy ids, the refusal names the expected id, #378)
+
+- Cause: `film_source` stripped the release key before hashing, the TV did not (and the Java and Python spellings of whitespace, Unicode form and broken surrogates differ), so a decorated add-on title gave two ids and `check_film_meta` answered 400.
+- `films.normalize_release_key` (NFC, runs of an explicit whitespace set to one space, trim, lone surrogate to U+FFFD) is now the key every film id and stored `release_key` uses; the TV does the same. Shared vectors: `ai/film_id_vectors.json` (`tests/test_film_id_vectors.py`; `UtubotFilmIdVectorsTest` on the TV).
+- `check_film_meta` accepts the canonical id and the ids older builds derived (`legacy_film_video_ids`: key stripped, key raw), and returns the id to use: a release whose facts are stored under an old id keeps it, so its cuts stay reachable (lookup by source key + release key through the stored facts). A refused id answers `... (got X, expected Y)`.
+- Known gap: `PUT /v1/videos/{id}/cut-choice` has no film facts, so for a release stored under an old id whose key has inner odd whitespace the choice is saved under the canonical id.
+
+## 2026-12-02 (watch along: pieces reload, focus, coverage review, UTB-743)
+
+- Session reloads the timed lines while they came from the stored pieces or the video's transcript job is active (`_reload_due`, `jobs.transcript_active`); the reload stops once the full row is read. `Deps.jobs_active` is wired by `WatchAlongService`.
+- `_resolve` sets the job's `focus_s` to the playhead after the resolver ensures the job, so a viewer resuming at 40:00 is served from there.
+- Coverage gates the hearing (`hear()`): a playhead inside a covered piece is heard even when its last line ends earlier.
+- Test fixes: `play()` keeps the duration set by `tv()`; the caption check of the transcript job is a second YouTube request by design (recheck), so the tests expect two calls.
+- Tests: `tests/test_wa_transcript.py` (later piece reload, focus on resolve, seek through the TV), `tests/test_wa_hearing.py` (coverage gate), `tests/test_transcript_parts.py` (`set_focus`).
+## 2026-12-03 (UTB-760: phone prompt timeout (off by default) and the spoken-answer level)
+
+- Phone only: the prompt timeout (`prompt_timeout_s`, 0 to 300, 0 = off and the default) is back in the explicit recorder: a tap-started recording ends as if tapped at the timeout, a wake-started one as a draft. The cap `max_record_s` still wins when smaller. The green timer shows `mm:ss / mm:ss` while a timeout is on.
+- Migration: a stored 15 (the old default) reads as not set until the setting is saved once, so existing installs get off; any other stored value is kept.
+- "Read answers aloud" is now the level selector `spoken_detail` (off, short, medium, full; default medium), migrated from `read_aloud`. The page sends it with every research request and speaks by it; the phone's text-to-speech fallback obeys off.
+- Assumption: the timeout setting was removed by UTB-740 (replaced by `max_record_s`); it is reintroduced under its old key `prompt_timeout_s`.
+- Backend: no change. The server ignores `spoken_detail` until UTB-761 reads it.
+- Tests: `PromptTimeoutTest`, new cases in `PromptRecorderTest` and `VoiceLoopTest`, and `tests/js/phone.test.mjs` (level values, request body, bridge). `ai/CONTRACT.md` has the addendum.
+
+## 2026-12-05 (UTB-796: watch progress travels with the Stremio library, both ways)
+
+- `stremio_sync.py` now syncs the resume position of `film_progress` with Stremio's Continue watching, next to the states. Pull: a newer Continue-watching position (`lastWatched` after the stored `updated_ms`, 5 s tolerance) is stored as device `Stremio`. Push: a newer row is written into `state.timeOffset`, `duration`, `video_id`, `lastWatched`, and a watched row (>= 0.9 duration) also counts as watched and zeroes the offset.
+- A TV or web PUT of progress schedules one Stremio push per user at most every 60 s (`Services.stremio_progress_push`), only with the switch on; errors go to `film_prefs.last_json`, never to the PUT.
+- Tests in `tests/test_stremio_progress.py`; contract in `ai/CONTRACT.md` (the films progress entry).
+
+## 2026-12-05 (UTB-809: Stremio half fixes on PR 527, replaces 527)
+
+- The state wins over an older position: a watched state changed after the row's `updated_ms` (`changed_ms`) is not re-marked and its offset and lastWatched are not overwritten (`StremioStateSync._state_wins`). Both cases (marked after a stop, un-marked after a finish) are tested.
+- A pending progress push checks the switch again when its timer fires; a switch turned off meanwhile writes nothing.
+- `reconcile` re-reads the server's rows after the state pulls (UTB-813): a state Stremio changes in the same sync is seen by the position check, so an un-mark is not re-pushed as `timesWatched=1` and a stop is not written over a watched episode. A pending state push re-checks the switch when its timer fires too.
+- Tests: `test_a_film_unmarked_in_stremio_during_the_sync_is_not_re_marked`, `test_an_episode_marked_watched_in_stremio_during_the_sync_keeps_its_offset`, `test_a_state_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`.
+- An undecryptable Stremio key (`SecretsUnavailable`) is logged in `kick_progress`; the PUT still answers 200 with the rows stored.
+- Tests: `TestStateWinsOverPosition`, `test_a_push_waiting_for_the_timer_is_dropped_when_the_switch_goes_off`, `test_an_undecryptable_stremio_key_does_not_fail_the_put` in `tests/test_stremio_progress.py`.
+
+## 2026-12-05 (UTB-800: watch progress server half, review fixes on PR 525)
+
+- Batch atomic: `FilmProgress.put_many` checks every item, then writes the batch in one `Database.transaction()` (one commit, rollback on any error). A failure partway stores nothing and the seq does not move.
+- Bad input is a 400 naming the id: `duration_ms` at most 100 hours, text that cannot be encoded as UTF-8 (`name`, `device`, `id`), a `poster` that does not parse. Before, these raised OverflowError, UnicodeEncodeError or ValueError.
+- Removal dated `max(server clock, stored updated_ms)`: a replay of a fast-clock write after a removal is ignored; a newer write brings the title back.
+- Tests: `TestAtomicBatch`, `TestBadItemsAreRefused`, `TestRemovalDate`, and `test_the_api_answers_400_for_each_bad_item_and_stores_nothing` in `tests/test_film_progress.py`.
+
+## 2026-12-05 (UTB-843: progress conflicts part B, the Stremio pull rule)
+
+- Table `film_progress_stremio_base` (the base of each playable id: Stremio's `lastWatched` and offset and the server row's `updated_ms` at the end of the last successful sync). Written by `StremioStateSync.reconcile`; a Stremio error restores the previous base.
+- `_pull_progress` uses `film_progress.classify_write` (the same rule as the TV and web PUT) with the base as `base_updated_ms`: `ask` parks the Stremio position, `furthest` stores the larger one and the push sends it to Stremio, `newest` keeps the old rule. No base is the old rule. A title with an open conflict is not re-parked by a later sync.
+- A resolve moves the base to the resolved state, so the next sync pushes the choice to Stremio instead of parking it again.
+- Tests: `tests/test_stremio_progress_conflicts.py` (base equals both sides, no base, sequential, both changed in each mode, small gap / short position, resolve then sync, a Stremio error keeps the base, per-user isolation). Contract: `ai/CONTRACT.md`, "Films progress conflicts", Stremio pull paragraph.
+- Assumption: a furthest-mode winner that is the stored row is pushed to Stremio even though the row is dated now (the row is newer than Stremio's `lastWatched` by design), and a push that would write Stremio's own position back is skipped.
+
+## 2026-12-05 (UTB-879: a resolve during a failed Stremio push survives the restore)
+
+- Reviewer defect on PR 551: `sync()` read the base before the Stremio fetch, so a resolve during the fetch was undone by `restore` after a failing put (the base went back to the pre-resolve row and the same conflict was parked again).
+- `StremioBase.save` skips a row whose `seen_ms` is newer than the sync's start and returns the rows it wrote; `reconcile` reports them through `wrote`; `restore(user, saved, written_ms, wrote)` puts back only rows that are still the sync's own write (`seen_ms` and content), keeps every other row as it stands.
+- Tests: `TestRestore` in `tests/test_stremio_progress_conflicts.py` goes through `sync()` (the resolve hooks the fake Stremio's fetch, `datastorePut` returns 500, the conflict is not parked again); a failed push restores the base it had. The direct `restore` test was replaced.
+## 2026-12-05 (UTB-845: TV progress conflicts, the schema list)
+
+- Server code unchanged. `films_progress_conflict` is listed device-only in `tests/test_settings_schema.py` (the rule has its own route, `/v1/films/prefs/progress`); the TV keeps the same classification in `UtubotSettingsSchemaTest`.
+- Contract: the TV half is in `ai/CONTRACT.md` ("Films progress conflicts", TV half).
+
+## 2026-12-05 (UTB-865: progress conflicts on the TV, fixes on PR 550)
+
+- Server code unchanged. The three TV defects are fixed in the app: resume from the furthest of the local entry and both parked sides; a passed conflict is resolved `furthest` on the server; the dialog gate checks the player and the foreground in `showNext`; a refused batch keeps its base.
+- Tests: the probes in `UtubotFilmPlayTest`, `UtubotFilmProgressSyncTest` (refused base, passed conflict, resolve round), `UtubotProgressClientTest` (rule GET and PUT), `UtubotProgressConflictsTest` (dialog gate, snooze).
+- Contract: `ai/CONTRACT.md` ("Films progress conflicts", TV half, UTB-865 lines).
+
