@@ -5,7 +5,15 @@
 - `scripts/check.sh` (`check.py`, `check_plan.py`, `check_select.py`, `check_android_static.py`, tests in `scripts/tests`): steps by changed path, areas in
   parallel, the backend suite on `pytest-xdist` (`-n 4`, passing tests remove their temp files) and only the test files a change can reach. It names what
   it did not run. Without the SDK it parses changed Java files and reads changed Android XML; the Gradle tests need `--heavy`.
-- Added `pytest-xdist` to the backend dev group (`uv.lock` regenerated).
+- Added `pytest-xdist` and `pytest-rerunfailures` to the backend dev group (`uv.lock` regenerated). A failed test is run once more and named in the output
+  (`PARTIAL:` line) when it passes the second time; two timing tests failed only under load (a 5 s poll in `test_cuts_film_watched.py`, an 8 s wait in
+  `test_classes_p1.py`) and are fixed.
+- Test databases skip fsync (`no_database_fsync` in `ai-backend/tests/conftest.py`): the suite opens about 4000 SQLite databases and the disk wait was most
+  of its run time (`test_cuts_api.py` plus `test_voice_api.py` 74 s to 27 s). Full suite on p100 with `-n 4`: 3 min. On the shared CI VM it takes 25 to 30 minutes
+  while the GitHub runners of other repositories use the same six vCPUs.
+- The backend test selection (`scripts/check_select.py`) follows the Python import graph; it reaches almost every test for a change to `config.py` or
+  `db.py`, so most backend pull requests still run 115 to 181 of 186 test files. Documents, the wire contract, web assets, the example config and the
+  JS tests select far fewer.
 
 ## 2026-12-23 (UTB-1316: PR 444 brought up to date with main, and the stopped review round finished)
 

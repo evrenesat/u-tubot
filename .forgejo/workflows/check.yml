@@ -12,8 +12,9 @@ name: check
     - cron: '30 2 * * *'
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # One run per pull request and one for main: a newer push replaces the older run (a full run on main takes a long time on the shared runner).
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:

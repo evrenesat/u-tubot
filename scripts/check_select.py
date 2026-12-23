@@ -15,9 +15,13 @@ SRC_DIR = f"{BACKEND_DIR}/src"
 TESTS_DIR = f"{BACKEND_DIR}/tests"
 PACKAGE = "utubot"
 TEST_PACKAGE = "tests"
-EVERYTHING_UNDER = ("ai/settings/", "ai/CONTRACT.md")
-BACKEND_DOCS = (".md", ".txt")
+EVERYTHING_UNDER = ("ai/settings/",)
+BACKEND_DOCS = (".md",)
 WEB_ASSETS = f"{SRC_DIR}/{PACKAGE}/web/"
+# The wire contract is read by name; a change to it reaches the tests that mention it.
+CONTRACT_FILE = "ai/CONTRACT.md"
+CONTRACT_READERS = ("CONTRACT",)
+JS_TESTS = f"{BACKEND_DIR}/tests/js/"
 # A change to a web asset or the example config reaches the tests that serve or read it.
 ASSET_READERS = ("webui", "web/", "/ui", "static", "config.example")
 # A test that reads the source tree as text sees every change, so it always runs when anything is selected.
@@ -96,10 +100,15 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
     changed_modules: set[str] = set()
     touches_outside_graph = False
     touches_assets = False
+    touches_contract = False
     for rel in files:
         if rel.startswith(EVERYTHING_UNDER):
             return None
-        if rel.startswith(BACKEND_DIR + "/"):
+        if rel == CONTRACT_FILE:
+            touches_contract = True
+        elif rel.startswith(JS_TESTS):
+            continue  # run by `node --test`, not by pytest
+        elif rel.startswith(BACKEND_DIR + "/"):
             inner = rel[len(BACKEND_DIR) + 1 :]
             if rel.endswith(".py") and (rel.startswith(SRC_DIR + "/") or rel.startswith(TESTS_DIR + "/")):
                 if inner == "tests/conftest.py" or inner == "tests/__init__.py":
@@ -110,7 +119,7 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
                 if module is None:
                     return None
                 changed_modules.add(module)
-            elif rel.endswith(BACKEND_DOCS) and "/" not in inner:
+            elif rel.endswith(BACKEND_DOCS) or rel.startswith(f"{BACKEND_DIR}/scripts/"):
                 touches_outside_graph = True
             elif rel.startswith(WEB_ASSETS) or inner == "config.example.toml":
                 touches_assets = True
@@ -140,6 +149,7 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
             or any(marker in text for marker in SOURCE_READERS)
             or ((touches_outside_graph or touches_assets) and any(marker in text for marker in FILE_READERS))
             or (touches_assets and any(marker in text for marker in ASSET_READERS))
+            or (touches_contract and any(marker in text for marker in CONTRACT_READERS))
         ):
             selected.add(rel[len(BACKEND_DIR) + 1 :])
     return sorted(selected)

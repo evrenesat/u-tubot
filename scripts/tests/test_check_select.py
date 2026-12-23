@@ -73,6 +73,18 @@ class SelectBackendTests(unittest.TestCase):
     def test_a_deleted_module_means_everything(self):
         self.assertIsNone(self.select(["ai-backend/src/utubot/gone.py"]))
 
+    def test_the_contract_selects_the_tests_that_name_it(self):
+        write(self.root, "ai-backend/tests/test_contract.py", "# reads ai/CONTRACT.md\nimport json\n")
+        got = self.select(["ai/CONTRACT.md"])
+        self.assertEqual(got, ["tests/test_contract.py", "tests/test_reads_source.py"])
+
+    def test_a_js_test_needs_no_pytest_file(self):
+        self.assertEqual(self.select(["ai-backend/tests/js/a.test.mjs"]), ["tests/test_reads_source.py"])
+
+    def test_a_script_of_the_backend_selects_the_tests_that_read_files(self):
+        got = self.select(["ai-backend/scripts/probe_tools.py"])
+        self.assertEqual(got, ["tests/test_reads_file.py", "tests/test_reads_source.py", "tests/test_web.py"])
+
     def test_the_settings_schema_means_everything(self):
         self.assertIsNone(self.select(["ai/settings/schema.json"]))
 
