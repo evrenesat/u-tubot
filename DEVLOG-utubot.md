@@ -1,3 +1,13 @@
+## 2026-12-23 (UTB-1332: fix round for PR 502 — the fast seek button read its state the wrong way round)
+
+- The blocker: `PlayerUIController.onButtonClicked` handed `buttonState == BUTTON_ON` to `toggleSeekBoost`, but the state it is given is the one **before** the click (as in `applySoundOff` and `applyAfr`), so the button turned the fast seek off while it was off and on while it was on — the opposite of the green key and of the message. Now `BUTTON_OFF` turns it on, and `PlayerUIControllerSeekBoostTest` pins the button in both directions (it fails on the old line: the two button tests read the boost the wrong way).
+- The button follows the toggle through `applySeekBoostButtonState`, called when the controls are shown and when the view resumes: a fast seek that expired on its own shows off again instead of staying lit. A new video already cleared it in `onNewVideo` (`resetButtonStates` sets the button off), and `onViewDestroyed` clears the flag.
+- The d-pad progress seek (`PlaybackTransportRowPresenter.calculateSeekIncrement`) asks `PlayerData.nextSeekJumpMs()`, so a seek from the D-pad refreshes the 10 minute idle limit like the remote's forward and rewind do; `PlayerDataSeekBoostIdleTest` pins both halves (a jump keeps it on past the limit, without one it expires).
+- `settings_index.json` regenerated with `UTUBOT_WRITE_SETTINGS_INDEX=1`: one entry, "Fast seek x10" under Player > General > Button options, next to the other button rows.
+- The green key outside the player (coordinator's decision): inside the player it toggles this fast seek, outside it opens the card menu of the focused card (PR 468). The Remote settings text that names those keys is on PR 468's branch and not on main, so this PR states the split in its body and this entry; the comment asking PR 468 to say it in its own text could not be posted (the worker token has no `write:issue` scope), so it is left to the coordinator.
+- Tests: TESTS
+- Merged origin/main (7ca129121) into the branch first: one conflict, this DEVLOG (both 2026-12-23 entries kept, newest first).
+
 ## 2026-12-23 (UTB-1317: PR 502, the temporary x10 fast seek, merged up to the current main)
 
 - Merged origin/main (85 commits since the branch point) into conduktor/UTB-716. Two conflicts, both top-of-file docs: this DEVLOG (the branch's UTB-716 entry re-inserted at its date, next to the other 2026-12-03 entries) and `ai/APP_INTEGRATION.md` (the branch's three seek-boost rows kept, main's `UtubotCutOnAction` row and the updated `ids.xml` row kept).
