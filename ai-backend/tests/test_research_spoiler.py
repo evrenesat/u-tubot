@@ -184,7 +184,8 @@ def test_a_fallback_with_only_leaking_text_gives_a_safe_note():
         }
     )
     answer = fallback_answer(leaky, _found(), ResearchConfig(), "q")
-    assert SECRET not in json.dumps(answer, ensure_ascii=False)
+    assert SECRET not in json.dumps(_public(answer), ensure_ascii=False)
+    assert [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE] == [SECRET]
 
 
 def test_the_spoken_answer_is_never_read_from_a_spoiler_block():
@@ -237,7 +238,15 @@ async def test_a_leaking_reply_is_repaired_once(env, world):
     assert view["answer"]["spoken"] == GOOD["spoken"]
 
 
-async def test_two_leaking_replies_fall_back_without_the_reveal(env, world):
+def _public(answer):
+    """Everything of an answer a viewer sees without opening a spoiler."""
+    return {
+        **answer,
+        "blocks": [b for b in answer["blocks"] if b["type"] != SPOILER_TYPE],
+    }
+
+
+async def test_two_leaking_replies_keep_the_spoiler_and_drop_the_reveal_elsewhere(env, world):
     leaking = {
         "spoken": f"Careful, {SECRET}.",
         "blocks": [
@@ -250,5 +259,9 @@ async def test_two_leaking_replies_fall_back_without_the_reveal(env, world):
     world.replies = [json.dumps(leaking), json.dumps(leaking)]
     view = await finished(env, (await ask(env, "quick: q"))["id"])
     assert world.kinds().count("write") == 2
-    assert SECRET not in json.dumps(view["answer"], ensure_ascii=False)
+    assert SECRET not in json.dumps(_public(view["answer"]), ensure_ascii=False)
     assert SECRET not in view["answer"]["spoken"]
+    spoilers = [b for b in view["answer"]["blocks"] if b["type"] == SPOILER_TYPE]
+    assert [b["markdown"] for b in spoilers] == [SECRET]
+    text = next(b["markdown"] for b in view["answer"]["blocks"] if b["type"] == "text")
+    assert "keeper runs the light" in text

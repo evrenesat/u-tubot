@@ -33,6 +33,7 @@ MODEL_MAX_TOKENS = 8000
 UTUBOT_REPO_DIR = "/root/code/u-tubot/u-tubot"
 TV_INSTALL = "/root/.local/bin/tv-install"
 GATE_LOG = "/root/code/temp/tv-install/log.txt"
+GATE_SCRIPT_DIR = os.environ.get("WATCHDOG_GATE_SCRIPT_DIR", "/tmp")
 UNIT_HOME = "/root"
 UNIT_PATH = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -244,7 +245,7 @@ def act(a, facts, found, state):
         if free < MIN_FREE_GIB:
             return f"refused: p100 free disk {free} GiB under reserve"
         tag = f"utubot-v{ver}"
-        script = f"/tmp/happy_path_release.{ver}.sh"
+        script = f"{GATE_SCRIPT_DIR}/happy_path_release.{ver}.sh"
         attempts = state.setdefault("gate_attempts", {})
         if attempts.get(ver, 0) >= GATE_MAX_ATTEMPTS:
             return f"refused: gate for {ver} already tried {attempts[ver]} times"

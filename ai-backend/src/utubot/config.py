@@ -685,7 +685,7 @@ class ResearchConfig(BaseModel):
     """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
 
     Model fields name an alias; empty means the task default (quick: `[llm.summary]`, accurate: `[llm.answer]`,
-    plan: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
+    plan and resolve: `[llm.summary]`, vision: `[llm.cuts_vision]` when configured, else `[llm.summary]`).
     See `ai/CONTRACT.md` ("Phone research").
     """
 
@@ -707,10 +707,39 @@ class ResearchConfig(BaseModel):
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
+    # source quality: host suffixes of the plot and reference pages to read first, and of the social, podcast and
+    # download pages to read only while no better result exists; the lists are yours to edit (UTB-1238)
+    preferred_source_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "fandom.com",
+            "wikipedia.org",
+            "imdb.com",
+            "gateworld.net",
+            "tvtropes.org",
+            "reddit.com",
+        ]
+    )
+    low_quality_source_hosts: list[str] = Field(
+        default_factory=lambda: [
+            "facebook.com",
+            "instagram.com",
+            "tiktok.com",
+            "twitter.com",
+            "x.com",
+            "pinterest.com",
+            "t.me",
+            "telegram.me",
+            "podcasts.apple.com",
+            "spotify.com",
+        ]
+    )
     quick_queries: int = Field(1, ge=1)
     # a quick answer waits this long for its picture and its search; what is not ready by then is left out
     quick_budget_s: float = Field(12.0, gt=0)
     accurate_queries: int = Field(4, ge=1)
+    # an accurate answer that says the sources do not tell searches again with wider queries, and writes again,
+    # for at most this many rounds in all
+    accurate_rounds: int = Field(2, ge=1)
     # accurate mode reads this many of the top pages, at most `read_concurrency` at once
     read_pages: int = Field(3, ge=0)
     read_concurrency: int = Field(3, ge=1)
@@ -725,8 +754,11 @@ class ResearchConfig(BaseModel):
     quick_model: str = ""
     accurate_model: str = ""
     plan_model: str = ""
+    # the resolver reads the spoken question against the screen and repairs it (UTB-1238)
+    resolve_model: str = ""
     vision_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
+    resolve_max_tokens: int = Field(400, ge=50)
     vision_max_tokens: int = Field(500, ge=50)
     write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context
@@ -1053,6 +1085,27 @@ class StremioConfig(BaseModel):
     refresh_check_s: float = Field(default=3600.0, gt=0.0)
 
 
+class FilmRatingsConfig(BaseModel):
+    """The scores of a title (IMDb, Rotten Tomatoes), asked by IMDb id from one public ratings service.
+
+    The service needs an API key. Its *name* is a config field; the key itself is read from the
+    environment when a title is fetched, never stored, never logged and never sent to a client.
+    Without the variable the feature is off and every answer says so (`film_ratings.py`).
+    """
+
+    url: str = "https://www.omdbapi.com"
+    api_key_env: str = "UTUBOT_OMDB_API_KEY"
+    # A score of a title changes with a new season or a re-release, so it is kept for a month.
+    ttl_s: float = Field(default=30 * 24 * 3600.0, gt=0.0)
+    # A title the service does not know (or an outage) is asked again after this wait, not on every open.
+    retry_s: float = Field(default=24 * 3600.0, gt=0.0)
+    # At most this many titles one request asks for, and this many fetched at a time.
+    max_ids: int = Field(default=120, ge=1, le=500)
+    max_parallel: int = Field(default=6, ge=1, le=16)
+    max_bytes: int = Field(default=64 * 1024, ge=1024)
+    timeout_s: float = Field(default=10.0, gt=0.0)
+
+
 class FilmsConfig(BaseModel):
     """Film cuts: the transcript of a film comes from its subtitles, found by IMDb id.
 
@@ -1075,6 +1128,8 @@ class FilmsConfig(BaseModel):
     episodes_retry_s: float = Field(default=3600.0, gt=0.0)
     # At most this many episode lists are fetched in the background by one progress write; the rest wait for the daily pass.
     episodes_kick_max: int = Field(default=5, ge=0)
+    # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it); 0 keeps it whole.
+    episode_synopsis_chars: int = Field(default=500, ge=0)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.
@@ -1105,6 +1160,8 @@ class FilmsConfig(BaseModel):
     # Stremio account: log in (api/auth) and read the library (datastoreGet on libraryItem). The
     # server keeps only the returned auth key; the password never leaves this call.
     stremio: StremioConfig = Field(default_factory=StremioConfig)
+    # The scores of a title (IMDb, Rotten Tomatoes) shown on the films cards and details (`film_ratings.py`).
+    ratings: FilmRatingsConfig = Field(default_factory=FilmRatingsConfig)
 
     def source_urls(self) -> list[str]:
         """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""

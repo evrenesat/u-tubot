@@ -140,7 +140,7 @@ def step_1_start():
 
 
 def step_2_film_details():
-    """Films: the posters show; OK on a film card opens its details page with the title and the streams within 2 s."""
+    """Films: the posters show; OK on a film card opens its details page with the title, the scores and the streams within 2 s."""
     go_to_films()
     nodes = dump()
     cards = [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE]
@@ -173,6 +173,14 @@ def step_2_film_details():
         raise StepFailed("the details page took %.1f s to show title and streams (budget %.1f s)" % (deadline_ok[0], DETAILS_BUDGET_S))
     if "FilmDetailsActivity" not in droid.top_activity():
         raise StepFailed("the details screen is not on top")
+    # the scores of the title: the IMDb one on the facts line, the Rotten Tomatoes ones as chips (fixtures.SCORES)
+    wait_for("the scores of %s" % FILM_TITLE, lambda n: [x for x in n if x.text == "RT 92%"] or None, timeout=15)
+    nodes = dump()
+    if not any("IMDb 7.9" in x.text for x in nodes):
+        raise StepFailed("the facts line of %s carries no IMDb score: %s" % (FILM_TITLE, [x.text for x in nodes][:14]))
+    if not any(x.text == "audience 85%" for x in nodes):
+        raise StepFailed("the details page of %s shows no audience score: %s" % (FILM_TITLE, [x.text for x in nodes][:14]))
+    log("the scores of %s are on the details page" % FILM_TITLE)
 
 
 def back_to(activity, presses=5):
@@ -184,6 +192,20 @@ def back_to(activity, presses=5):
         key("BACK", pause=1.8)
     if activity not in droid.top_activity():
         raise StepFailed("Back did not lead to %s (top: %s)" % (activity, droid.top_activity()))
+
+
+def back_once(activity, what):
+    """One Back press and nothing else must land on `activity`: the details screen carries the screen that opened it and goes back
+    there itself, as it was (UTB-1258). A Back left to the system ended the app on the owner's TV."""
+    key("BACK", pause=0)
+
+    try:
+        took = droid.wait_activity(activity, 10)
+    except StepFailed:
+        droid.screenshot("back-from-" + what.replace(" ", "-"))
+        raise StepFailed("one Back from %s did not land on %s (top: %s)" % (what, activity, droid.top_activity()))
+
+    log("Back from %s: %s after %.1f s" % (what, activity, took))
 
 
 def player_up(what):
@@ -198,11 +220,11 @@ def player_up(what):
 
 
 def step_3_play():
-    """Play: the player opens and the picture runs (position advances)."""
+    """Play: the player opens and the picture runs; Back from the player is the details page, one Back from it the screen it came from."""
     key("DPAD_CENTER", pause=0)
     player_up("film")
     back_to("FilmDetailsActivity")
-    back_to("ModernBrowseActivity")  # the details page too: the next step opens it afresh, as a viewer would
+    back_once("ModernBrowseActivity", "the film details page")  # UTB-1258: the next step opens the film afresh, as a viewer would
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
 
 
@@ -237,8 +259,19 @@ def step_4_cut():
     focus_node(lambda ns: [n for n in ns if n.text.startswith("▶")][:1], "the Play button")
     key("DPAD_CENTER", pause=0)
     player_up("cut")
+    # UTB-1252: the one-press cut on/off button is in the control bar while the cut plays. The player screen never goes idle for
+    # uiautomator (its progress and elapsed-time views keep posting, "ERROR: could not get idle state" playing or paused), so the
+    # bar is captured here and not asserted: the button's states are pinned by UtubotCutControllerTest's cutOnButton_* tests and
+    # the captures go to the pull request (docs/screenshots/cuts).
+    # KEYCODE_INFO toggles the bar: it is sent only when the dump does not show the bar already up, so the key cannot hide the
+    # bar the capture is of (a dump that cannot read the busy player screen shows nothing, and the key goes as before)
+    if not any(n.rid.endswith("control_bar") for n in dump()):
+        key("KEYCODE_INFO", pause=2)
+    droid.screenshot("cut-bar")
+    log("the control bar over the playing cut is captured (the button's states are pinned by the unit tests)")
+    key("BACK", pause=1.5)
     back_to("FilmDetailsActivity")
-    back_to("ModernBrowseActivity")
+    back_once("ModernBrowseActivity", "the film details page")
 
 
 def details_button(prefix):
@@ -329,7 +362,7 @@ def step_7_settings():
 
 
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
-         ("3", "play a stream, the picture runs", step_3_play), ("4", "build a cut, play it", step_4_cut),
+         ("3", "play a stream, Back returns to the browse screen", step_3_play), ("4", "build a cut, play it, Back returns", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
          ("7", "settings opens", step_7_settings)]
 

@@ -2700,6 +2700,11 @@ class CutService:
         A choice that is not ready yet is still the choice: only its own request is followed, and
         no other ready preset is applied in its place. Without a choice the last-used preset is
         used only when it is ready; otherwise nothing is selected and the ready cuts are offered.
+
+        A cut the server asked for itself is never what the video opens with (UTB-1251): the video
+        starts uncut and the cut is offered, so it plays only when the viewer picks it. A choice the
+        viewer made is theirs whatever built the cut, and a viewer asking for an automatic cut takes
+        it over (its request is no longer automatic), so both still open with it.
         """
         choice = self._choice(user, video_id)
 
@@ -2735,7 +2740,11 @@ class CutService:
 
         last = self._last_preset(user)
         entry = presets.get(last) if last else None
-        if entry is not None and entry["state"] == "ready":
+        if (
+            entry is not None
+            and entry["state"] == "ready"
+            and not self._built_by_the_server(user, video_id, last)
+        ):
             return {
                 "source": "last",
                 "off": False,
@@ -2746,6 +2755,22 @@ class CutService:
             }
 
         return None
+
+    def _built_by_the_server(self, user: str, video_id: str, preset_id: str) -> bool:
+        """True when the ready cut of this preset for this video is one the server asked for itself.
+
+        Such a cut is offered, never applied on its own (UTB-1251): a cut the server builds by itself
+        plays only when the viewer picks it. The request row is the record of who asked, so the mode
+        is not read from the cut document (a document's own `mode` need not name the request's mode):
+        any ready background request of this preset and video makes the cut the server's. A viewer
+        asking for the same cut promotes it, so it stops being automatic and stays theirs.
+        """
+        row = self.db.one(
+            "SELECT 1 FROM cut_requests WHERE user=? AND video_id=? AND preset_id=?"
+            " AND background=1 AND state='ready' LIMIT 1",
+            [user, video_id, preset_id],
+        )
+        return row is not None
 
     def _preset_state(
         self, user: str, video_id: str, prompt: Prompt, mode: str, model: str | None = None

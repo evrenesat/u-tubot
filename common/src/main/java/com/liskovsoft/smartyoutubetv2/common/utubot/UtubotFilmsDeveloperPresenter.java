@@ -78,7 +78,7 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
         }
 
         AppDialogPresenter.instance(context).closeDialog();
-        context.startActivity(intent);
+        UtubotFilmsBrowse.start(context, intent); // the task of the screen that opened it, as a poster does (UTB-1258)
     }
 
     private void edit(int titleRes, int hintRes, java.util.function.Supplier<String> getter, java.util.function.Consumer<String> setter, boolean secret) {

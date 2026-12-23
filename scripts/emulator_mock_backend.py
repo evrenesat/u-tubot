@@ -51,6 +51,14 @@ document whose skips sit at 25-45% and 70-85% of the video:
                                            `failed&mode=watched` also carries the Quick offer on the preset's Watched state
     GET|PUT|DELETE /v1/cut-channels[/CHANNEL_ID]
                                            per-channel defaults; a request's channel_id resolves through them
+
+Films work like the real ones for the checks that need them (ai/CONTRACT.md "Stremio library import" and "Scores of a title"):
+the made-up library of six titles (posters from `--films`, scripts/emulator_mock_films.py by default), empty states and progress,
+no Stremio account (so no catalog rows), and the scores of a title from a made-up table — the ratings service is never contacted.
+
+    GET  /v1/films/library                the six titles; PUT /v1/films/states and /v1/films/progress answer "stored"
+    GET  /v1/films/ratings?ids=tt..,tt..  {"enabled","items":[...]} for those titles, an error item for any other id
+    GET  /__mock/ratings?on=1|0           the scores on or off; off is what a server without the service's key answers
 """
 import argparse
 import hashlib
@@ -79,6 +87,19 @@ CUT_PRESETS = [
     ("cut-highlights-5", "Highlights in 5 min"),
 ]
 CUTS_CONFIG = {"delay": 8.0, "watched_delay": 20.0, "stage": "model"}
+# The films of the emulator checks: the made-up titles of scripts/happy_path/fixtures.py, so a poster and its details are the
+# ones the happy-path suite walks. The scores are made up too; the ratings service is never contacted (--films is where the
+# posters come from, scripts/emulator_mock_films.py by default). `/__mock/ratings?on=0` turns the scores off, which is what a
+# server without the ratings service's key answers.
+FILM_TITLES = [
+    ("tt0000001", "movie", "The Long Voyage", "2021", "8.1", "94%", "88%"),
+    ("tt0000002", "movie", "Night Harbour", "2019", "7.4", "81%", "76%"),
+    ("tt0000003", "movie", "Paper Moons", "2023", "7.9", "92%", "85%"),
+    ("tt0000004", "movie", "Glass Orchard", "2018", "6.8", "64%", "58%"),
+    ("tt1000001", "series", "Harbour Lights", "2020", "8.6", "97%", "93%"),
+    ("tt1000002", "series", "The Cartel Files", "2022", "8.0", "88%", "84%"),
+]
+FILMS_CONFIG = {"base": "http://10.0.2.2:18851", "scores": True}
 CUT_MODES = [
     {"id": "quick", "label": "Quick"},
     {"id": "watched", "label": "Watched"},
@@ -482,6 +503,80 @@ def playback_route(handler, method, path, body, q):
     return True
 
 
+def ratings_answer(ids):
+    """The scores of the asked titles as the ratings service states them; `enabled` false is what a server without the
+    service's key answers (no scores anywhere, and no client asks again)."""
+    now = int(time.time() * 1000)
+
+    if not FILMS_CONFIG["scores"]:
+        return {"enabled": False, "items": []}
+
+    known = {row[0]: row for row in FILM_TITLES}
+    items = []
+
+    for title_id in [part for part in ids.split(",") if part]:
+        row = known.get(title_id)
+
+        if row is None:
+            items.append({"id": title_id, "type": "", "imdb": None, "imdb_votes": None, "rt_critics": None,
+                          "rt_audience": None, "year": "", "runtime": "", "fetched_ms": now, "ok_ms": None,
+                          "error": "The ratings service names no score for this title."})
+            continue
+
+        _id, kind, _name, year, imdb, critics, audience = row
+        items.append({"id": title_id, "type": kind, "imdb": float(imdb), "imdb_votes": 123456,
+                      "rt_critics": int(critics.rstrip("%")), "rt_audience": int(audience.rstrip("%")),
+                      "year": year, "runtime": "126 min", "fetched_ms": now, "ok_ms": now, "error": ""})
+
+    return {"enabled": True, "items": items}
+
+
+def film_body(body):
+    """The JSON body of a films route as a dict; a body that is not JSON is an empty one."""
+    if isinstance(body, dict):
+        return body
+    try:
+        return json.loads(body or b"{}")
+    except ValueError:
+        return {}
+
+
+def films_route(handler, method, path, body, q):
+    """Answer a films route and return True; False when the path is not one of them. The Films section of the TV reads the
+    library, the states and the progress (ai/CONTRACT.md, "Stremio library import") and the scores of a title
+    (`GET /v1/films/ratings`); there is no Stremio account here, so the catalog rows are empty. The Stremio account
+    routes (`/v1/films/stremio/*`) are not films routes: they belong to the handlers below, not to this one."""
+    if not path.startswith("/v1/films") or path.startswith("/v1/films/stremio"):
+        return False
+
+    if path == "/v1/films/library" and method == "GET":
+        handler.send_json({"connected": True, "synced_at": int(time.time() * 1000), "watchlist": len(FILM_TITLES),
+                           "resume": 0, "watched": 0, "unmapped": 0, "continue": [],
+                           "items": [{"id": row[0], "type": row[1], "title_id": row[0], "name": row[2],
+                                      "poster": "%s/img/p-%s.png" % (FILMS_CONFIG["base"], row[0]), "season": 0,
+                                      "episode": 0, "position_ms": 0, "watched": False, "last_watched_ms": 0}
+                                     for row in FILM_TITLES]})
+        return True
+    if path in ("/v1/films/states", "/v1/films/progress") and method == "GET":
+        handler.send_json({"seq": 0, "more": False, "items": []})
+        return True
+    if path == "/v1/films/states" and method == "PUT":
+        handler.send_json({"ok": True, "changed": True, "stale": False, "seq": 1})
+        return True
+    if path == "/v1/films/progress" and method == "PUT":
+        handler.send_json({"ok": True, "stored": len(film_body(body).get("items") or []), "ignored": 0, "seq": 1})
+        return True
+    if path == "/v1/films/catalogs" and method == "GET":
+        handler.send_json({"connected": False, "rows": []})
+        return True
+    if path == "/v1/films/ratings" and method == "GET":
+        handler.send_json(ratings_answer(q.get("ids", [""])[0]))
+        return True
+
+    handler.send_json({"error": "not found"}, 404)
+    return True
+
+
 def voice_route(handler, method, path, body, q):
     """Answer a voice route and return True; False when the path is not one of them. 404 while voice is off."""
     if not (path in ("/v1/me/voice", "/v1/voice/commands") or path.startswith("/v1/voice/commands/") or
@@ -616,6 +711,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        if films_route(self, "POST", url.path, body, parse_qs(url.query)):
+            return
         if url.path == "/v1/pair":
             return self.send_json({"token": "utb_emulator", "user": self.user_name})
         if url.path == "/v1/assess":
@@ -723,6 +820,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
+        if films_route(self, "PUT", url.path, body, parse_qs(url.query)):
+            return
         if voice_route(self, "PUT", url.path, body, parse_qs(url.query)):
             return
         if url.path == "/v1/prompts/default":
@@ -799,6 +898,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         q = parse_qs(url.query)
         path = url.path
+        if films_route(self, "GET", path, {}, q):
+            return
         if path == "/__mock/requests":
             if q.get("clear", ["0"])[0] == "1":
                 with REQUEST_LOCK:
@@ -838,6 +939,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/__mock/processed":
             PROCESSED_CONFIG["state"] = q.get("state", ["items"])[0]
             return self.send_json(PROCESSED_CONFIG)
+        if path == "/__mock/ratings":
+            if "on" in q:
+                FILMS_CONFIG["scores"] = q["on"][0] != "0"
+            return self.send_json({"scores": FILMS_CONFIG["scores"], "titles": len(FILM_TITLES)})
         if path == "/__mock/set":
             with LOCK:
                 if "mode" in q:
@@ -1073,10 +1178,13 @@ def main():
                     help="seconds a Quick director's cut build takes (default 8)")
     ap.add_argument("--cuts-watched-delay", type=float, default=CUTS_CONFIG["watched_delay"],
                     help="seconds a Watched director's cut build takes (default 20)")
+    ap.add_argument("--films", default=FILMS_CONFIG["base"],
+                    help="where the films posters come from (scripts/emulator_mock_films.py, default %(default)s)")
     args = ap.parse_args()
     CAPTIONS_CONFIG.update(vtt=Path(args.vtt), lang=args.lang, label=args.label, delay=args.captions_delay)
     CUTS_CONFIG["delay"] = args.cuts_delay
     CUTS_CONFIG["watched_delay"] = args.cuts_watched_delay
+    FILMS_CONFIG["base"] = args.films
     Handler.static_dir = args.static
     Handler.media_dir = args.media
     Handler.base_url = args.base or f"http://10.0.2.2:{args.port}"

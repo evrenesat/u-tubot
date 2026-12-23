@@ -168,6 +168,11 @@ public class EmbedPlayerView extends PlayerView implements PlaybackView {
     }
 
     @Override
+    public void setCutOnActive(boolean active) {
+
+    }
+
+    @Override
     public void setChannelIcon(String iconUrl) {
 
     }

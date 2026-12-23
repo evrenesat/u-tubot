@@ -21,6 +21,8 @@ from utubot.research import (
     Source,
     detect_mode,
     extract_page,
+    is_visual,
+    refers_to_screen,
     resolve_mode,
     validate_answer,
     validate_document,
@@ -86,6 +88,8 @@ class World:
         self.speech_codes: list[int] = []
         self.vision_reply = "A suspension bridge at dusk."
         self.scene_reply = SCENE_REPLY
+        self.resolve_reply: str | None = None
+        self.resolve_models: list = []
         self.messages_of: dict[str, list] = {}
         env.svc.research.speech_transport = httpx.MockTransport(self.handle_speech)
         env.svc.cfg.research.tts_enabled = True
@@ -168,6 +172,22 @@ class World:
         elif system.startswith("You write a short scene brief"):
             kind = "scene"
             reply = self.scene_reply
+        elif system.startswith("The viewer is watching what the context shows"):
+            # the resolver: without an explicit reply it answers what the regex gate answered before UTB-1238,
+            # so the tests keep the behaviour they were written for; a callable replies from what it was given
+            asked = messages[1]["content"].splitlines()[0].removeprefix("Question: ")
+            if callable(self.resolve_reply):
+                reply = self.resolve_reply(messages)
+            elif self.resolve_reply is None:
+                reply = json.dumps(
+                    {"about_screen": refers_to_screen(asked) or is_visual(asked), "question": ""}
+                )
+            else:
+                reply = self.resolve_reply
+            self.resolve_models.append(kwargs.get("model"))
+            self.messages_of["resolve"] = messages
+            self.last_messages = messages
+            return reply
         else:
             kind = "write"
             reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
@@ -325,7 +345,9 @@ async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
         await asyncio.wait_for(plan_started.wait(), timeout=5)
         return "seen"
 
-    async def slow_plan(task_id, user, question, context, description, quick, names=None):
+    async def slow_plan(
+        task_id, user, question, context, description, quick, names=None, subject="", related=None
+    ):
         started.append("plan")
         plan_started.set()
         await asyncio.sleep(5)
@@ -353,6 +375,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
     env.cfg.research.quick_model = "fast-alias"
     env.cfg.research.accurate_model = "smart-alias"
     env.cfg.research.vision_model = "eyes"
+    env.cfg.research.resolve_model = "resolve-alias"
     await finished(env, (await ask(env, "be quick x"))["id"])
     await finished(env, (await ask(env, "y this"))["id"])
     models = [(k, json.loads(m)) for k, m in world.calls if k != "plan"]
@@ -361,6 +384,7 @@ async def test_each_mode_uses_its_configured_model(env, world):
         and ("write", "smart-alias") in models
         and ("vision", "eyes") in models
     )
+    assert "resolve-alias" in world.resolve_models
 
 
 async def test_no_tv_report_still_answers_from_the_question(env, world):

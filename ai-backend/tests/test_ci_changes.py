@@ -114,6 +114,13 @@ def test_mock_backend_change_runs_backend_and_extension():
     )
 
 
+def test_the_films_mock_change_runs_the_backend_job_that_tests_it():
+    # the films mock is exercised by ai-backend/tests/test_emulator_mock_films.py, so a change to it must run that job
+    assert classify_files(["scripts/emulator_mock_films.py"]) == Classification(
+        backend=True, app=False, release=False, extension=False, extension_release=False
+    )
+
+
 def test_a_zero_before_on_a_push_runs_everything(monkeypatch):
     monkeypatch.setenv("REPO", "evrenesat/u-tubot")
     files = changed_files("push", "a" * 40, "0" * 40, "")

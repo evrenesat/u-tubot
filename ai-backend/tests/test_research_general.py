@@ -1,6 +1,6 @@
 """Phone research without a TV: a general question is answered from the question alone. An empty, `away` or stale screen
-gives no screen lines; a general question keys the cache the same at two positions; an on-screen question keeps its
-position; the prompts do not assume a TV; sessions and follow-ups work with no screen. Synthetic fixtures, no network."""
+gives no screen lines; the cache key holds the screen whenever a screen exists; the prompts do not assume a TV;
+sessions and follow-ups work with no screen. Synthetic fixtures, no network."""
 
 from __future__ import annotations
 
@@ -66,12 +66,13 @@ async def test_a_fresh_screen_still_gives_screen_lines(env, world):  # noqa: F81
     assert "Screen: player" in writer_messages(world)[1]["content"]
 
 
-def test_a_general_question_has_the_same_cache_key_at_two_positions():
+def test_a_screen_is_in_the_cache_key_whenever_it_exists():
     early = {**PLAYER, "position_s": 73.4}
     late = {**PLAYER, "position_s": 900.0}
     question = "what is the capital of France?"
-    assert cache_key(question, early, "quick", 30) == cache_key(question, late, "quick", 30)
-    assert cache_key(question, early, "quick", 30) == cache_key(question, {}, "quick", 30)
+    assert cache_key(question, early, "quick", 30) != cache_key(question, late, "quick", 30)
+    assert cache_key(question, early, "quick", 30) != cache_key(question, {}, "quick", 30)
+    assert cache_key(question, {}, "quick", 30) == cache_key(question, {}, "quick", 30)
 
 
 def test_an_on_screen_question_keeps_its_position_in_the_cache_key():

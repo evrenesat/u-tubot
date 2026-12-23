@@ -46,6 +46,7 @@ public class UtubotSettings {
     private static final String KEY_AUTO_TRAILER = "auto_trailer";
     private static final String KEY_CUT_JUMP = "cut_jump";
     private static final String KEY_CUT_LEGEND_SHOWN = "cut_legend_shown";
+    private static final String KEY_CUT_INDICATOR = "cut_indicator";
     private static final String KEY_WAIT_MS = "wait_ms";
     private static final String KEY_PANEL_DELAY_MS = "panel_delay_ms";
     private static final String KEY_AUTO_SCROLL_SPEED = "auto_scroll_speed";
@@ -491,6 +492,17 @@ public class UtubotSettings {
 
     public void setCutLegendShown(boolean shown) {
         mPrefs.edit().putBoolean(KEY_CUT_LEGEND_SHOWN, shown).apply();
+    }
+
+    /**
+     * Whether the cut indicator ("Cut: name" over the video) is shown while the controls are visible. On by default.
+     */
+    public boolean isCutIndicatorEnabled() {
+        return mPrefs.getBoolean(KEY_CUT_INDICATOR, true);
+    }
+
+    public void setCutIndicatorEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_CUT_INDICATOR, enabled).apply();
     }
 
     /**

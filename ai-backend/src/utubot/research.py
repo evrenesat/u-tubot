@@ -1,7 +1,7 @@
 """Phone research: a question about what the TV shows, answered from the screen, the web and a vision model.
 
 A question is a durable task (`research_tasks`): stored before any work, queued again at start. The worker runs a
-fixed pipeline (context, vision, plan, search, read, write); every stage appends a `research_steps` row the phone
+fixed pipeline (context, resolve, vision, plan, search, read, write); every stage appends a `research_steps` row the phone
 page shows live. The answer is a list of typed blocks the model writes as JSON; it is validated against the block
 schema, repaired once, and falls back to one text block. Every outside fetch (search, pages, images) goes through
 `guarded_get` with a byte cap and a timeout. See `ai/CONTRACT.md` ("Phone research").
@@ -29,6 +29,7 @@ from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .db import Database
+from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from .research_lang import (
     OTHER,
@@ -120,6 +121,86 @@ FAILED_TEXT = "the research could not be completed"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
+GIVEUP_KEY = "giveup"
+GIVEUP_STEP = "The answer says the sources do not tell; searching again with wider queries"
+WIDE_QUERY_FORMS = ("wiki", "episode guide")
+WIDE_RELATED_MAX = 2
+# the canonical plot query shapes (UTB-1238): a short plain keyword query, never a stuffed or quoted one
+PLOT_EPISODE_FORM = "{series} {name} episode plot"
+PLOT_FILM_FORM = "{series} {year} film plot"
+PLOT_RELATED_FORM = "{series} {name} plot"
+SEASON_EPISODE_RE = re.compile(r"\bS\d{1,2}E\d{1,2}\b", re.IGNORECASE)
+# the resolver's subject can spell the position out ("Season 5, Episode 10") and quote the episode name
+# ('Stargate SG-1, Season 5, Episode 10, "2001"'); neither belongs in the name the plot queries and the
+# subject terms are built from (UTB-1243 review)
+SEASON_WORDS_RE = re.compile(r"\bseason\s+\d+\b", re.IGNORECASE)
+EPISODE_WORDS_RE = re.compile(r"\bepisode\s+\d+\b", re.IGNORECASE)
+EPISODE_QUOTE_RE = re.compile(r"[\"“”]")
+YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+# an answer that points at its own hidden content ("behind a spoiler", "the spoiler is below", "hidden behind",
+# Turkish "spoiler'ın arkasında") must carry that spoiler block; a bare "see below" is left to the text blocks and
+# does not trip this. The Turkish half carries the postpositions, which Turkish writes as suffixes, and the shapes
+# that point into or below the block ("spoiler içinde", "spoiler olarak aşağıda", "spoiler bölümünde").
+BELOW_SPOILER_RE = re.compile(
+    r"(?:behind|under|below)\s+(?:the|a|an|this|that|my|your|its)?\s*(?:spoiler|spoilers|hidden)"
+    r"|(?:spoiler|spoilers|hidden)\s+(?:block\s+)?(?:is|are|sits|lies|waits|remains)?\s*(?:below|behind|under|hidden)"
+    r"|hidden\s+(?:behind|below|under)"
+    r"|(?:spoiler|gizli|gizil|sakl[ıi]|kapal[ıi])[\w’'`]*\s*"
+    r"(?:olarak\s*)?"
+    r"(?:(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*\s*)?"
+    r"(?:arkas[ıi]nd|alt[ıi]nd|ard[ıi]nd|gerisind|sonras[ıi]nd|a[şs]a[ğg][ıi]d|i[çc]inde"
+    r"|(?:k[ıi]sm[ıi]|b[öo]l[üu]m)[\w’'`]*)",
+    re.IGNORECASE,
+)
+EVIDENCE_STEP = "No read page names the episode; searching the plot pages again"
+# the lines a repair puts where a leaked sentence was: one per answer language, English when the language has none
+# (the same shape as CHATTER_ANSWERS)
+SPOILER_WARNING_DEFAULT = "What happens later in the story"
+SPOILER_SPOKEN_DEFAULT = (
+    "The answer is in the spoiler below, because it happens after where you are."
+)
+SPOILER_WARNING_DEFAULTS = {
+    "en": SPOILER_WARNING_DEFAULT,
+    "tr": "Hikâyede sonra olanlar",
+    "de": "Was später in der Geschichte passiert",
+    "fr": "Ce qui se passe plus loin dans l'histoire",
+    "es": "Lo que pasa más adelante en la historia",
+    "it": "Quello che succede più avanti nella storia",
+    "pt": "O que acontece mais adiante na história",
+    "nl": "Wat later in het verhaal gebeurt",
+}
+SPOILER_SPOKEN_DEFAULTS = {
+    "en": SPOILER_SPOKEN_DEFAULT,
+    "tr": "Cevap aşağıdaki spoiler'ın içinde; çünkü olay senin durduğun yerden sonra.",
+    "de": "Die Antwort steht im Spoiler unten, denn sie passiert nach deiner Stelle.",
+    "fr": "La réponse est dans le spoiler ci-dessous, car elle se passe après votre position.",
+    "es": "La respuesta está en el spoiler de abajo, porque pasa después de donde estás.",
+    "it": "La risposta è nello spoiler qui sotto, perché succede dopo il punto in cui sei.",
+    "pt": "A resposta está no spoiler abaixo, porque acontece depois de onde você está.",
+    "nl": "Het antwoord staat in de spoiler hieronder, omdat het gebeurt na jouw plek.",
+}
+
+
+def spoiler_warning_default(lang: str) -> str:
+    """The one-line warning of a spoiler block whose warning is empty, in the answer's language."""
+    return SPOILER_WARNING_DEFAULTS.get(lang, SPOILER_WARNING_DEFAULT)
+
+
+def spoiler_spoken_default(lang: str) -> str:
+    """The spoken line a repair puts where a leak was, in the answer's language."""
+    return SPOILER_SPOKEN_DEFAULTS.get(lang, SPOILER_SPOKEN_DEFAULT)
+
+
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+CONSISTENCY_SPOILER_PROBLEM = "the answer says the answer is below or behind a spoiler but carries no spoiler or text block with it"
+CONSISTENCY_HEDGE_PROBLEM = (
+    "the answer says the sources do not cover the episode, but a page that was read names it; answer from"
+    " that page"
+)
+CONSISTENCY_NOTE = (
+    "Your answer does not match the sources you were given. Problems:\n{problems}\nReply again with the"
+    " corrected JSON only, same content."
+)
 MAX_UTC_OFFSET_MIN = 14 * 60
 # the class of a task's model calls: a question of the viewer runs interactive; a remark of watch along runs in the background
 CALL_PRIORITY: ContextVar[int] = ContextVar("research_call_priority", default=INTERACTIVE)
@@ -184,6 +265,31 @@ VAGUE_RE = re.compile(
     r"|bu|şu|neden|niye|adam|kadın)(?!\w)",
     re.IGNORECASE,
 )
+# an answer that gives up: the sources "do not tell", or the viewer is asked to name the film or episode. The Turkish
+# half mirrors the English shapes (a give-up in the answer language), so a Turkish give-up is searched again and is
+# not cached like a good answer; the other answer languages keep the English shapes until a card names them. The
+# Turkish "bilinmiyor/bilmiyorum/bilemiyorum/söylemiyor" count only with a source or subject word near them (a bare
+# one is a fact of a good answer), the verbs the viewer is asked to act with reject their infinitive ("filmi
+# söylemek gerekirse" is no give-up), and "netle(?:ş|ştir)" is two shapes, not a character class.
+GIVEUP_RE = re.compile(
+    r"(?:do(?:es)?n['’]?t\s+(?:really\s+)?tell|do(?:es)?\s+not\s+(?:really\s+)?tell"
+    r"|can\s*not\s+(?:really\s+)?(?:tell|determine|identify|know)|cannot\s+(?:really\s+)?(?:tell|determine|identify|know)"
+    r"|unable\s+to\s+(?:tell|determine|identify|know)"
+    r"|(?:name|tell)\s+(?:me\s+)?(?:the|which)\s+(?:film|movie|episode|series|show)"
+    r"|which\s+(?:film|movie|episode|series|show)\s+(?:you|it|we)\s+(?:are|is)\s+(?:referring|meant)"
+    r"|not\s+enough\s+(?:information|evidence|sources|details)"
+    r"|bilgi\s+ver(?:miyor|miyorum|emiyor|emiyorum|ilemiyor|ilmemekte)"
+    r"|\bbilgi\b\s+(?:yok|eksik|olmaz|bulunmuyor|bulunmamakta|bulamad[ıi][mk])"
+    r"|s[öo]yleyemiyorum|s[öo]yleyemiyor|belirleyemiyorum|belirlenemiyor"
+    r"|tan[ıi]mlayam[ıi]yorum|tan[ıi]mlanam[ıi]yor"
+    r"|(?:kaynak|bilgi|delil|kan[ıi]t|film|b[öo]l[üu]m|dizi|yap[ıi]m|ad[ıi]|konu)\w*(?:\s+\S+){0,3}\s+(?:bilinmiyor|bilmiyorum|bilemiyorum|s[öo]ylemiyor)"
+    r"|(?:kaynak|bu|şu|konu|film|b[öo]l[üu]m|dizi|yap[ıi]m)\w*(?:\s+\S+){0,2}\s+bahsetmi(?:yorum|yor)"
+    r"|(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)[\w]{0,2}?n\s+ad[ıi]n[ıi]\s+(?:s[öo]yle(?!(?:mek|mak))|belirt(?!mek)|adland[ıi]r(?!mek))"
+    r"|(?:film|b[öo]l[üu]m|dizi|yap[ıi]m)y?[ıiuü]\s+(?:belirt(?!mek)|adland[ıi]r(?!mek)|s[öo]yle(?!(?:mek|mak))|netle(?:ştir(?!mek|mak)|ş(?!(?:tir)?(?:mek|mak))))"
+    r"|hangi\s+(?:film|b[öo]l[üu]m|dizi)\w*\s+(?:kastetti|belirtmi|ad[ıi]n[ıi])"
+    r"|yeterli\s+(?:bilgi|kan[ıi]t|kaynak|delil|detay)\w*\s+(?:yok|olmaz|eksik|bulunmamakta|bulunmuyor))",
+    re.IGNORECASE,
+)
 SHORT_QUESTION_WORDS = 3
 FILLER_RE = re.compile(r"^(?:(?:um+|uh+|erm?|okay\s+so)(?:[\s,.!?-]+|$))+", re.IGNORECASE)
 TRAILING_ELLIPSIS_RE = re.compile(r"(?:\.{2,}|…)\s*$")
@@ -210,13 +316,37 @@ CHATTER_RULE = (
 )
 
 PLAN_SYSTEM = (
-    "You write web search queries that answer a viewer's question. Build each query from the question's own words."
-    " Only when the question refers to the screen (this, he, the episode, what am I watching) the context says what is"
-    " on the screen: then name that title, person or episode in the query, each query self-contained (never"
-    ' "this" or "it"). Otherwise never add the screen. When the context names a person shown on screen, the query'
-    " names him with the show or film and its episode, for his role in that title (never another show or film). When"
-    ' no web search is needed, reply with no queries. Reply with JSON only: {"queries":["..."]} with at most {count}'
-    " queries."
+    "You write web search queries that answer a viewer's question. Build each query from the resolved question: the"
+    " question as the resolve step restated it, with the screen subject it names; when nothing was resolved, from the"
+    " question you are given. When the question refers to the screen (this, he, the episode, what am I watching) the"
+    " context says what is on the screen: then name that title, person or episode in the query, each query"
+    ' self-contained (never "this" or "it"). When a subject is given, every query names it: the title, its season and'
+    " episode and the episode name; one query asks for the plot or the ending, one for the related episodes. Write"
+    " each query as a short plain keyword search of 3 to 7 words: no quotes, no question words and no abstract"
+    " phrasing (outcome, warning message, what happens); an S05E10-style season and episode code only when it stands"
+    ' alone in one query, never packed with the rest. One query is the plain plot query "<series> <episode name> episode'
+    ' plot" (a film: "<title> <year> film plot"), short and exact. When the context names a person shown on screen,'
+    " the query names him with the show or film and its episode, for his role in that title (never another show or"
+    " film). When no web search is needed, reply with no queries. Reply with"
+    ' JSON only: {"queries":["..."]} with at most {count} queries.'
+)
+RESOLVE_SYSTEM = (
+    "The viewer is watching what the context shows and dictated the question by speech; the words may be wrong."
+    " Assume the question is about what is on screen unless it clearly names another subject. Rewrite it as the"
+    " question they most likely meant: self-contained, naming the title, the season and the episode and any earlier"
+    ' episode it continues, in the question\'s own language. When the context has "Earlier in this conversation" the'
+    " question follows those turns and the thread is one question: a follow-up that only adds context or corrects the"
+    ' subject ("I mean this episode", "it continues the 2010 episode") is the earlier unanswered question restated'
+    " with that context, and a follow-up after an answer that gave up is that earlier question asked again. The"
+    " repaired question is then the whole thread in one self-contained question naming the title and the episode, never"
+    " the follow-up alone. Never ask the viewer to clarify. Reply with JSON only:"
+    ' {"about_screen":true or false,"confidence":0 to 1,"question":"the repaired question","subject":"the title,'
+    ' season, episode and episode name the question is about","related":["related episodes"],"asks_future":true or'
+    " false}"
+)
+RESOLVED_STEP = "Resolved the question: {question}"
+ASKS_FUTURE_NOTE = (
+    "The question asks about what comes after the position; the future is what was asked for."
 )
 SCENE_SYSTEM = (
     "You write a short scene brief about what is on a viewer's TV, for the question they asked. From the title and"
@@ -248,8 +378,9 @@ FILM_NO_PICTURE = (
 WRITE_SYSTEM = (
     "You answer a viewer's question for a phone screen, as a research assistant. The screen context is optional: it"
     " is given only when the question is about what the TV shows; otherwise answer from the question and the numbered"
-    " sources. Use only the context, the frame description and the numbered sources; say so when they do not tell."
-    " Reply with JSON only, no prose:\n"
+    " sources. Use only the context, the frame description and the numbered sources. Never ask the viewer to name"
+    " the film or the episode when the context names one; when the evidence is thin, give the most likely answer and"
+    " say what is uncertain. Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n'
     "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
     " sentences with a varied rhythm, warm and lively. No lists, no markdown, no"
@@ -392,6 +523,224 @@ def refers_to_screen(question: str) -> bool:
     return bool(DEICTIC_RE.search(question))
 
 
+@dataclass
+class Resolved:
+    """What the resolver made of the spoken question: the repaired question, the screen subject and its relations."""
+
+    about_screen: bool = False
+    question: str = ""
+    subject: str = ""
+    related: list[str] = field(default_factory=list)
+    asks_future: bool = False
+
+
+def _film_or_video(state: dict[str, Any]) -> bool:
+    """True when a film or a video is on the screen (a paused film weighs to the screen: the viewer watched it)."""
+    film = state.get("film") or {}
+    return bool(state.get("video_id") or film.get("id") or film.get("name"))
+
+
+def is_film_screen(state: dict[str, Any]) -> bool:
+    """True when a film or an episode (not a YouTube video) is on the screen: the plot machinery (canonical plot
+    queries, the evidence round, the subject-first order) is for these only (UTB-1238 final review)."""
+    film = state.get("film") or {}
+    return not state.get("video_id") and bool(film.get("id") or film.get("name"))
+
+
+def resolve_fallback(state: dict[str, Any]) -> Resolved:
+    """The resolver's answer when its JSON is unusable: the question is about the screen when a film is paused on it
+    (a YouTube video keeps the old word gate, as when the resolver is down)."""
+    return Resolved(about_screen=is_film_screen(state))
+
+
+def is_giveup(answer: dict[str, Any]) -> bool:
+    """True when the answer gives up: its spoken line says the sources do not tell, or asks the viewer to name the
+    film or episode. Only the spoken line counts: the text and the article legitimately say what a source does not
+    tell ("historians cannot determine...") inside a good answer (UTB-1238 final review)."""
+    return bool(GIVEUP_RE.search(answer.get("spoken") or ""))
+
+
+def stored_giveup(answer: str | None) -> bool:
+    """True when the stored answer of a task is the give-up one: it is never cached, and its follow-up asks it
+    again."""
+    try:
+        doc = json.loads(answer) if answer else {}
+    except (TypeError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get(GIVEUP_KEY) is True
+
+
+def wider_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
+    """The broader queries of one more accurate round: the subject as the resolver named it, the canonical plot
+    queries (the episode and the related episodes), its wiki page and its episode guide. Short and plain (UTB-1238).
+    A YouTube video has no plot page, wiki page or episode guide: only the subject itself is searched wider
+    (UTB-1243 review)."""
+    name, tag = screen_names(state)
+    base = subject.strip() or " ".join(part for part in (name, tag) if part)
+    if not base:
+        return []
+    if state.get("video_id"):
+        return [" ".join(base.split())]
+    label = (
+        " ".join(part for part in (series_name(state), episode_name(state, subject)) if part)
+        or base
+    )
+    queries = [base] + plot_queries(state, subject, related)
+    queries += [f"{label} {form}" for form in WIDE_QUERY_FORMS]
+    out: list[str] = []
+    for query in queries:
+        query = " ".join(query.split())
+        if query and query not in out:
+            out.append(query)
+    return out
+
+
+def series_name(state: dict[str, Any]) -> str:
+    """The series or film title on the screen, without its season, episode and episode name (UTB-1238)."""
+    film = state.get("film") or {}
+    name = str(film.get("name") or "").strip()
+    if name:
+        return name
+    title = SEASON_EPISODE_RE.sub(" ", str(state.get("title") or ""))
+    return " ".join(re.split(r"[·|]", title)[0].split()).strip()
+
+
+def episode_name(state: dict[str, Any], subject: str) -> str:
+    """The episode name of the subject, from the resolver's subject or the screen title, without the series name,
+    the SxxExx code, a spelled-out "Season N, Episode N" and the quotes around the name (UTB-1238, UTB-1243
+    review). Empty when neither names one."""
+    series = series_name(state)
+    low = series.lower()
+    words = r"\s+".join(re.escape(part) for part in low.split()) if low else ""
+    for text in (subject, state.get("title")):
+        text = str(text or "").strip()
+        if not text:
+            continue
+        rest = SEASON_EPISODE_RE.sub(" ", text)
+        rest = SEASON_WORDS_RE.sub(" ", rest)
+        rest = EPISODE_WORDS_RE.sub(" ", rest)
+        if words:
+            rest = re.sub(words, " ", rest, flags=re.IGNORECASE)
+        rest = EPISODE_QUOTE_RE.sub("", rest)
+        rest = re.sub(r"[·|]+", " ", rest)
+        rest = " ".join(rest.split()).strip(" -–—:,.·|")
+        if rest:
+            return rest
+    return ""
+
+
+def plot_queries(state: dict[str, Any], subject: str, related: list[str]) -> list[str]:
+    """The canonical plot queries built from the structured fields alone, never from the planner (UTB-1238): the
+    subject episode's plot page, the film's plot page, and one per related episode. Short and plain."""
+    series = series_name(state)
+    if not series:
+        return []
+    film = state.get("film") or {}
+    season, episode = film.get("season"), film.get("episode")
+    queries: list[str] = []
+    if isinstance(season, int) and isinstance(episode, int):
+        name = episode_name(state, subject)
+        if name:
+            queries.append(PLOT_EPISODE_FORM.format(series=series, name=name))
+    else:
+        year = YEAR_RE.search(" ".join(str(part) for part in (subject, state.get("title")) if part))
+        queries.append(PLOT_FILM_FORM.format(series=series, year=year.group() if year else ""))
+    for entry in related[:WIDE_RELATED_MAX]:
+        entry = " ".join(str(entry).split())
+        if not entry:
+            continue
+        label = entry
+        if series and label.lower().startswith(series.lower()):
+            label = label[len(series) :].lstrip(" :-–—").strip()
+        if label:
+            queries.append(PLOT_RELATED_FORM.format(series=series, name=label))
+    return [" ".join(query.split()) for query in queries]
+
+
+def _host_matches(host: str, suffixes: list[str]) -> bool:
+    """Suffix match on host labels: `www.example.com` matches `example.com`, never `noteexample.com`."""
+    host = (host or "").lower().rstrip(".")
+    return any(
+        host == suffix or host.endswith("." + suffix)
+        for suffix in (entry.strip().lower() for entry in suffixes)
+    )
+
+
+def _source_quality(source: Source, rc: ResearchConfig) -> int:
+    """0 for a plot or reference page, 1 for an ordinary page, 2 for a social, podcast or download page (UTB-1238)."""
+    host = site_of(source.url)
+    if _host_matches(host, rc.preferred_source_hosts):
+        return 0
+    if _host_matches(host, rc.low_quality_source_hosts):
+        return 2
+    return 1
+
+
+def rank_sources(sources: list[Source], rc: ResearchConfig) -> list[Source]:
+    """The sources with the plot and reference pages first and the social, podcast and download pages last, each
+    group keeping its search rank (UTB-1238)."""
+    return sorted(sources, key=lambda source: _source_quality(source, rc))
+
+
+def subject_terms(state: dict[str, Any], subject: str) -> list[str]:
+    """The words a page must carry to be about the subject: the series title and the episode name (UTB-1238)."""
+    terms = []
+    series = series_name(state)
+    if series:
+        terms.append(series.casefold())
+    name = episode_name(state, subject)
+    if name:
+        terms.append(name.casefold())
+    return terms
+
+
+def mentions_subject(source: Source, terms: list[str]) -> bool:
+    """True when a read page's text carries every subject term, the series and the episode name (UTB-1238)."""
+    if not terms or not source.text:
+        return False
+    text = source.text.casefold()
+    return all(term in text for term in terms)
+
+
+def any_mentions_subject(found: Found, terms: list[str]) -> bool:
+    return any(mentions_subject(source, terms) for source in found.sources)
+
+
+def merge_found(first: Found, more: Found) -> Found:
+    """The sources of two search rounds, the earlier round first and no address twice, and both rounds' images: a
+    wider round adds to what the first found, it never throws it away (UTB-1238 final review)."""
+    seen = set(first.link_urls())
+    sources = list(first.sources)
+    for source in more.sources:
+        if norm_url(source.url) not in seen:
+            seen.add(norm_url(source.url))
+            sources.append(source)
+    return Found(sources, {**first.images, **more.images})
+
+
+def subject_first(found: Found, terms: list[str]) -> None:
+    """Put the read pages that name the subject first, each group keeping its rank, so the writer cites them (UTB-1238)."""
+    found.sources.sort(key=lambda source: 0 if mentions_subject(source, terms) else 1)
+
+
+def consistency_problems(answer: dict[str, Any], found: Found, terms: list[str]) -> list[str]:
+    """The content problems an answer must not carry (UTB-1238): it points at a spoiler block it does not have, or it
+    says the sources do not cover the episode while a read page names it."""
+    problems: list[str] = []
+    texts = [answer.get("spoken") or ""]
+    texts += [b["markdown"] for b in answer.get("blocks", []) if b["type"] == "text"]
+    points = any(BELOW_SPOILER_RE.search(text) for text in texts)
+    spoiler = any(
+        b["type"] == SPOILER_TYPE and (b.get("markdown") or "").strip()
+        for b in answer.get("blocks", [])
+    )
+    if points and not spoiler:
+        problems.append(CONSISTENCY_SPOILER_PROBLEM)
+    if GIVEUP_RE.search(answer.get("spoken") or "") and any_mentions_subject(found, terms):
+        problems.append(CONSISTENCY_HEDGE_PROBLEM)
+    return problems
+
+
 def _word(text: str) -> str:
     return re.sub(r"[^\w']", "", text.replace("\u2019", "'").casefold())
 
@@ -513,11 +862,9 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
-    """A question that does not point at the screen is answered the same whatever the TV shows, so it keys on no screen."""
-    about = refers_to_screen(question) or is_visual(question)
-    raw = json.dumps(
-        [normal_question(question), screen_key(state, bucket_s) if about else "none", mode]
-    )
+    """The screen is in the key whenever a screen exists: the resolver decides what the answer uses, and a question
+    asked at another position may be about another part of what the TV shows."""
+    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -752,10 +1099,19 @@ def _text(value: Any, limit: int) -> str | None:
 
 
 def validate_answer(
-    doc: Any, cfg: ResearchConfig, found: Found, question: str = "", strict_document: bool = True
+    doc: Any,
+    cfg: ResearchConfig,
+    found: Found,
+    question: str = "",
+    strict_document: bool = True,
+    repair_leaks: bool = False,
+    known: str = "",
+    lang: str = "en",
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
-    the sources and images the writer was given; citations must point at a links item."""
+    the sources and images the writer was given; citations must point at a links item. `known` is the viewer's own
+    words, the runs a spoiler may repeat outside its block; it defaults to `question`, the resolved one. `lang` is
+    the answer language, for the line a repair puts where a leak was."""
     problems: list[str] = []
     if not isinstance(doc, dict):
         return None, ["the reply must be a JSON object with spoken and blocks"]
@@ -803,9 +1159,13 @@ def validate_answer(
         document = document_from_blocks(answer, found, question)
     if document is None:
         problems.extend(doc_problems)
-    problems.extend(spoiler_leaks(answer, document))
     if problems:
         return None, problems
+    secret_known = known or question
+    if spoiler_leaks(answer, document, secret_known):
+        if not repair_leaks:
+            return None, spoiler_leaks(answer, document, secret_known)
+        answer, document = redact_spoiler_leaks(answer, document, secret_known, lang)
     answer[DOCUMENT_KEY] = document
     return answer, []
 
@@ -824,14 +1184,23 @@ def _shows(phrases: set[str], text: str) -> bool:
     return any(f" {phrase} " in f" {words} " for phrase in phrases)
 
 
-def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> list[str]:
+def _secret_phrases(answer: dict[str, Any], known: str = "") -> set[str]:
+    """The word runs of the answer's spoiler blocks, less those the viewer already said (the question names the
+    title, the episode and what they ask about, so repeating it outside the spoiler gives nothing away)."""
+    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
+    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
+    return {phrase for phrase in secret if not _shows({phrase}, known)} if known else secret
+
+
+def spoiler_leaks(
+    answer: dict[str, Any], document: dict[str, Any] | None, known: str = ""
+) -> list[str]:
     """Problems when words of a spoiler block show outside it: in the spoken line, any other block, the article or a
     spoiler warning. A long spoiler counts by its `SPOILER_NGRAM`-word runs, so a short common phrase does not trip
-    it; a short spoiler counts whole."""
-    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
-    if not hidden:
+    it; a short spoiler counts whole. Runs that `known` (the question) already holds do not count."""
+    secret = _secret_phrases(answer, known)
+    if not secret:
         return []
-    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
     public = [answer["spoken"], (document or {}).get("markdown") or ""]
     for block in answer["blocks"]:
         if block["type"] == SPOILER_TYPE:
@@ -844,6 +1213,63 @@ def spoiler_leaks(answer: dict[str, Any], document: dict[str, Any] | None) -> li
             " or the warning"
         ]
     return []
+
+
+def _without_leaks(text: str, secret: set[str]) -> str:
+    """The text without the sentences (or, for markdown, the lines' sentences) that show a spoiler run."""
+    kept = [part for part in SENTENCE_SPLIT_RE.split(text) if not _shows(secret, part)]
+    return " ".join(part.strip() for part in kept if part.strip())
+
+
+def redact_spoiler_leaks(
+    answer: dict[str, Any],
+    document: dict[str, Any] | None,
+    known: str = "",
+    lang: str = "en",
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Keep a good answer whose public parts repeat words of its spoiler: the leaking sentences go, the spoiler block
+    stays, and a block, warning or spoken line left empty is replaced (UTB-1238: rejecting such an answer twice threw
+    the spoiler, the actual answer, away). The replacements are in `lang`, the answer's language."""
+    secret = _secret_phrases(answer, known)
+    blocks: list[dict[str, Any]] = []
+    for block in answer["blocks"]:
+        kind = block["type"]
+        if kind == SPOILER_TYPE:
+            if _shows(secret, block["warning"]):
+                block = {**block, "warning": spoiler_warning_default(lang)}
+        elif kind == "text":
+            markdown = "\n\n".join(
+                cleaned
+                for paragraph in block["markdown"].split("\n\n")
+                if (cleaned := _without_leaks(paragraph, secret))
+            )
+            if not markdown:
+                continue
+            block = {**block, "markdown": markdown}
+        elif kind != "links" and _shows(secret, " ".join(str(v) for v in block.values())):
+            continue
+        blocks.append(block)
+    spoken = _without_leaks(answer["spoken"], secret) or spoiler_spoken_default(lang)
+    fixed = {**answer, "spoken": spoken, "blocks": blocks}
+    if document is not None and _shows(secret, document.get("markdown") or ""):
+        document = {**document, "markdown": document_from_blocks(fixed, Found(), "")["markdown"]}
+    if spoiler_leaks(fixed, document, known):
+        # a run that crosses a sentence or paragraph boundary survives the per-sentence cut: then nothing public
+        # that still shows it stays
+        if _shows(secret, fixed["spoken"]):
+            fixed["spoken"] = spoiler_spoken_default(lang)
+        fixed["blocks"] = [
+            b
+            for b in fixed["blocks"]
+            if b["type"] in (SPOILER_TYPE, "links")
+            or not _shows(secret, " ".join(str(v) for v in b.values()))
+        ]
+        if document is not None:
+            document = {
+                **document,
+                "markdown": document_from_blocks(fixed, Found(), "")["markdown"],
+            }
+    return fixed, document
 
 
 def validate_document(
@@ -1116,8 +1542,31 @@ def _validate_block(
     return {"type": "table", "columns": cols, "rows": body}
 
 
+def _kept_spoilers(
+    doc: dict[str, Any] | None, cfg: ResearchConfig, lang: str = "en"
+) -> list[dict[str, Any]]:
+    """The well-formed spoiler blocks of a reply that failed other checks: they hold the answer to a question about
+    what comes later, so the fallback keeps them hidden instead of dropping them."""
+    blocks = (doc or {}).get("blocks")
+    kept = []
+    for b in blocks if isinstance(blocks, list) else []:
+        if not (isinstance(b, dict) and b.get("type") == SPOILER_TYPE):
+            continue
+        warning, markdown = b.get("warning"), b.get("markdown")
+        if isinstance(warning, str) and isinstance(markdown, str) and markdown.strip():
+            kept.append(
+                {
+                    "type": SPOILER_TYPE,
+                    "warning": re.sub(r"<[^>]+>", "", warning).strip()[:SHORT_MAX_CHARS]
+                    or spoiler_warning_default(lang),
+                    "markdown": re.sub(r"<[^>]+>", "", markdown).strip()[: cfg.text_max_chars],
+                }
+            )
+    return kept
+
+
 def fallback_answer(
-    raw: str | None, found: Found, cfg: ResearchConfig, question: str = ""
+    raw: str | None, found: Found, cfg: ResearchConfig, question: str = "", lang: str = "en"
 ) -> dict[str, Any]:
     """One text block from whatever the model wrote, with the sources that were read listed under it."""
     text = (raw or "").strip()
@@ -1146,6 +1595,7 @@ def fallback_answer(
         text = "\n\n".join(safe)
     text = re.sub(r"<[^>]+>", "", text).strip() or FALLBACK_NOTE
     blocks: list[dict[str, Any]] = [{"type": "text", "markdown": text[: cfg.text_max_chars]}]
+    blocks.extend(_kept_spoilers(doc if isinstance(doc, dict) else None, cfg, lang))
     if found.sources:
         blocks.append(
             {
@@ -1617,7 +2067,8 @@ class ResearchService:
         return bind_call(user.name, UserProvider(*live) if live else None)
 
     def _reuse(self, row) -> bool:
-        """Answer from a finished task with the same question, screen bucket and mode, when it is fresh enough."""
+        """Answer from a finished task with the same question, screen bucket and mode, when it is fresh enough.
+        A fallback or a give-up answer is never reused: the question is answered again."""
         ttl = self.cfg.research.cache_ttl_s
         earlier = None
         for candidate in self.db.all(
@@ -1625,7 +2076,10 @@ class ResearchService:
             " AND finished_at>=? ORDER BY id DESC LIMIT ?",
             [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl, CACHE_LOOKBACK],
         ):
-            if candidate["answer"] and not json.loads(candidate["answer"]).get(FALLBACK_KEY):
+            if not candidate["answer"]:
+                continue
+            stored = json.loads(candidate["answer"])
+            if not (stored.get(FALLBACK_KEY) or stored.get(GIVEUP_KEY)):
                 earlier = candidate
                 break
         if earlier is None:
@@ -1783,12 +2237,54 @@ class ResearchService:
         text = "\n\n".join(reversed(chain))
         return "Earlier in this conversation:\n" + text[-rc.followup_context_chars :]
 
+    def known_words(self, row) -> str:
+        """The viewer's own words of the whole thread, this turn first: the raw question of this turn and of the
+        earlier turns it follows, so a spoiler run the viewer already said is not a leak in any turn of the thread
+        (UTB-1243 review)."""
+        rc = self.cfg.research
+        parts = [row["raw_question"] or row["question"]]
+        parent, seen, turns = row["parent_id"], set(), 0
+        while parent is not None and parent not in seen and turns < rc.followup_depth:
+            seen.add(parent)
+            earlier = self.db.one(
+                "SELECT parent_id,question,raw_question FROM research_tasks WHERE id=? AND user=?",
+                [parent, row["user"]],
+            )
+            if earlier is None:
+                break
+            parts.append(earlier["raw_question"] or earlier["question"])
+            parent = earlier["parent_id"]
+            turns += 1
+        return " ".join(part for part in parts if part)
+
+    def thread_about_screen(self, row) -> bool:
+        """True when a turn of the chain this one follows was about the screen: it described the scene, or its
+        answer gave up on it. A follow-up inherits the screen of its thread (UTB-1238: the earlier question was
+        lost, the screen was not)."""
+        rc = self.cfg.research
+        parent, seen = row["parent_id"], set()
+        while parent is not None and parent not in seen and len(seen) < rc.followup_depth:
+            seen.add(parent)
+            turn = self.db.one(
+                "SELECT parent_id,scene,answer FROM research_tasks WHERE id=? AND user=?",
+                [parent, row["user"]],
+            )
+            if turn is None:
+                return False
+            if turn["scene"] or stored_giveup(turn["answer"]):
+                return True
+            parent = turn["parent_id"]
+        return False
+
     # -- the pipeline
 
     async def _pipeline(self, user: UserConfig, task_id: int, row) -> dict[str, Any]:
         rc = self.cfg.research
         state = json.loads(row["screen"])
         question, quick = row["question"], row["mode"] == QUICK
+        # the viewer's own words: a spoiler run they already said in this turn or an earlier one is not a leak, a
+        # run only the resolver's rewrite added is (UTB-1243 final review follow-up)
+        known = self.known_words(row)
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
         if is_chatter(question, rc.chatter_phrases):
             self.step(
@@ -1801,16 +2297,52 @@ class ResearchService:
             task_id, state, row["raw_question"], no_future=bool(row["no_future"])
         )
         earlier = self.conversation(row)
-        about_screen = refers_to_screen(question) or is_visual(question)
+        fast = refers_to_screen(question) or is_visual(question)
+        about_screen = fast or (bool(state) and self.thread_about_screen(row))
+        resolved_question, subject, related, asks_future = question, "", [], False
+        # watch-along remarks run in the background and stay on the old gate; a quick question the word gate already
+        # puts on the screen with no thread to merge skips the extra serial call (UTB-1238 final review)
+        skip_resolve = bool(row["background"]) or (quick and fast and not earlier)
+        if (state or earlier) and not skip_resolve:
+            before = about_screen
+            work = self._resolve(question, row["raw_question"], screen, earlier, state)
+            resolved = (
+                await self._within_budget(task_id, STEP_CONTEXT, work, None)
+                if quick
+                else await work
+            )
+            if resolved is not None:
+                about_screen = about_screen or resolved.about_screen
+                if resolved.question:
+                    resolved_question = resolved.question
+                subject, related, asks_future = (
+                    resolved.subject,
+                    resolved.related,
+                    resolved.asks_future,
+                )
+                if resolved_question != question or subject or about_screen != before:
+                    self.step(
+                        task_id,
+                        STEP_CONTEXT,
+                        RESOLVED_STEP.format(question=resolved_question[:SHORT_MAX_CHARS]),
+                    )
+        if not about_screen:
+            subject, related = "", []
+        if row["no_future"]:
+            asks_future = False
         screen_text = screen if about_screen else ""
         names = screen_names(state) if about_screen else None
-        looks = _has_picture(state) and about_screen and (not quick or is_visual(question))
+        film_subject = subject if is_film_screen(state) else ""
+        terms = subject_terms(state, film_subject) if film_subject else []
+        looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
         if quick:
             description, (scene, found) = await asyncio.gather(
                 self._within_budget(
                     task_id,
                     STEP_VISION,
-                    self._vision(task_id, state, question, local_only=bool(row["no_future"])),
+                    self._vision(
+                        task_id, state, resolved_question, local_only=bool(row["no_future"])
+                    ),
                     None,
                 )
                 if looks
@@ -1819,7 +2351,17 @@ class ResearchService:
                     task_id,
                     STEP_SEARCH,
                     self._scene_plan_search(
-                        task_id, user, question, screen_text, earlier, None, True, names
+                        task_id,
+                        user,
+                        resolved_question,
+                        screen_text,
+                        earlier,
+                        None,
+                        True,
+                        names,
+                        subject,
+                        related,
+                        state,
                     ),
                     (None, Found()),
                 ),
@@ -1828,21 +2370,136 @@ class ResearchService:
             description = None
             if looks:
                 description = await self._vision(
-                    task_id, state, question, local_only=bool(row["no_future"])
+                    task_id, state, resolved_question, local_only=bool(row["no_future"])
                 )
             scene, found = await self._scene_plan_search(
-                task_id, user, question, screen_text, earlier, description, False, names
+                task_id,
+                user,
+                resolved_question,
+                screen_text,
+                earlier,
+                description,
+                False,
+                names,
+                subject,
+                related,
+                state,
             )
             if rc.read_pages:
                 await self._read(task_id, found)
+                wider = wider_queries(state, film_subject, related) if terms else []
+                if wider and not any_mentions_subject(found, terms):
+                    self.step(task_id, STEP_SEARCH, EVIDENCE_STEP)
+                    more = await self._search(task_id, wider)
+                    await self._read(task_id, more)
+                    found = merge_found(found, more)
+            if terms:
+                subject_first(found, terms)
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
+        if asks_future:
+            context = "\n\n".join(part for part in (context, ASKS_FUTURE_NOTE) if part)
         answer = await self._write(
-            task_id, user, question, context, description, found, quick, row["answer_lang"]
+            task_id,
+            user,
+            resolved_question,
+            context,
+            description,
+            found,
+            quick,
+            row["answer_lang"],
+            terms,
+            known,
         )
+        if not quick:
+            # a give-up in front of a paused film and a question about it searches the film again even when the
+            # question did not name it; a question not about the screen has nothing wider to search. Each round
+            # searches queries no earlier round searched and stops when none are left (UTB-1243 review).
+            wider = wider_queries(state, subject, related) if about_screen else []
+            rounds = min(rc.accurate_rounds - 1, len(wider))
+            pieces = [
+                wider[i * len(wider) // rounds : (i + 1) * len(wider) // rounds]
+                for i in range(rounds)
+            ]
+            for piece in pieces:
+                if not piece or not is_giveup(answer):
+                    break
+                self.step(task_id, STEP_SEARCH, GIVEUP_STEP)
+                more = await self._search(task_id, piece)
+                if rc.read_pages:
+                    await self._read(task_id, more)
+                found = merge_found(found, more)
+                answer = await self._write(
+                    task_id,
+                    user,
+                    resolved_question,
+                    context,
+                    description,
+                    found,
+                    quick,
+                    row["answer_lang"],
+                    terms,
+                    known,
+                )
+        if is_giveup(answer):
+            answer[GIVEUP_KEY] = True
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
+
+    async def _resolve(
+        self,
+        question: str,
+        raw: str | None,
+        screen: str,
+        earlier: str,
+        state: dict[str, Any],
+    ) -> Resolved | None:
+        """The spoken question read against the screen and the thread it follows (UTB-1238): the repaired question,
+        its subject and its related episodes. A follow-up is merged with the earlier unanswered question, so the
+        planner never sees it alone. None when the model fails; the regex gate then decides as before, and unusable
+        JSON takes the question to the screen when a film or video is on it."""
+        rc = self.cfg.research
+        parts = [f"Question: {question}"]
+        if raw and raw != question:
+            parts.append(f"Spoken: {raw}")
+        if screen:
+            parts.append(f"Screen:\n{screen}")
+        if earlier:
+            parts.append(earlier)
+        messages = [
+            {"role": "system", "content": RESOLVE_SYSTEM},
+            {"role": "user", "content": "\n\n".join(parts)},
+        ]
+        try:
+            reply = await self.llm.chat(
+                self.cfg.llm.summary,
+                messages,
+                model=rc.resolve_model or None,
+                max_tokens=rc.resolve_max_tokens,
+                priority=CALL_PRIORITY.get(),
+                feature=self.cfg.llm.summary.feature,
+            )
+        except LLMError:
+            return None
+        try:
+            doc = extract_json(str(reply or ""))
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict):
+            return resolve_fallback(state)
+        question_text, subject = doc.get("question"), doc.get("subject")
+        return Resolved(
+            about_screen=doc.get("about_screen") is True,
+            question=" ".join(str(question_text).split()) if isinstance(question_text, str) else "",
+            subject=" ".join(str(subject).split()) if isinstance(subject, str) else "",
+            related=[
+                entry.strip()
+                for entry in doc.get("related") or []
+                if isinstance(entry, str) and entry.strip()
+            ],
+            asks_future=doc.get("asks_future") is True,
+        )
 
     async def _scene_plan_search(
         self,
@@ -1854,6 +2511,9 @@ class ResearchService:
         description: str | None,
         quick: bool,
         names: tuple[str, str] | None,
+        subject: str = "",
+        related: list[str] | None = None,
+        state: dict[str, Any] | None = None,
     ) -> tuple[str | None, Found]:
         scene = None
         if names is not None and (screen_text or description):
@@ -1861,7 +2521,16 @@ class ResearchService:
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         found = await self._plan_and_search(
-            task_id, user, question, context if names is not None else "", description, quick, names
+            task_id,
+            user,
+            question,
+            context if names is not None else "",
+            description,
+            quick,
+            names,
+            subject,
+            related,
+            state,
         )
         return scene, found
 
@@ -1874,14 +2543,36 @@ class ResearchService:
         description: str | None,
         quick: bool,
         names: tuple[str, str] | None = None,
+        subject: str = "",
+        related: list[str] | None = None,
+        state: dict[str, Any] | None = None,
     ) -> Found:
         rc = self.cfg.research
-        queries = (
-            await self._plan(task_id, user, question, context, description, quick, names)
-            if rc.search_url
-            else []
+        if not rc.search_url:
+            return await self._search(task_id, [])
+        queries = await self._plan(
+            task_id, user, question, context, description, quick, names, subject, related
         )
-        return await self._search(task_id, queries) if queries or not rc.search_url else Found()
+        # the canonical plot queries are built from the structured fields and always join the planner's (UTB-1238)
+        state = state or {}
+        canonical = (
+            plot_queries(state, subject, related or []) if subject and is_film_screen(state) else []
+        )
+        count = rc.quick_queries if quick else rc.accurate_queries
+        planned = [" ".join(q.split()) for q in queries if q.strip()]
+        # the canonical plot queries come first, but the planner always keeps at least one slot
+        canonical = canonical[: count - 1] if planned else canonical[:count]
+        merged: list[str] = []
+        for query in [*canonical, *planned]:
+            query = " ".join(query.split())
+            if query and query not in merged:
+                merged.append(query)
+        queries = merged[:count]
+        if not queries:
+            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
+            return Found()
+        self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
+        return await self._search(task_id, queries)
 
     async def _within_budget(self, task_id: int, kind: str, work, fallback):
         try:
@@ -1953,6 +2644,11 @@ class ResearchService:
             film = state.get("film") or {}
             if film.get("name"):
                 lines.append(f"Film: {film['name']}")
+            season, episode = film.get("season"), film.get("episode")
+            if isinstance(season, int) and isinstance(episode, int):
+                lines.append(f"Season: {season}")
+                lines.append(f"Episode: {episode}")
+                lines += self._episode_lines(film.get("id"), season, episode, no_future=no_future)
             if state.get("position_s") is not None:
                 total = state.get("duration_s")
                 lines.append(
@@ -1975,6 +2671,40 @@ class ResearchService:
         text = "\n".join(lines)[: rc.context_max_chars]
         self.step(task_id, STEP_CONTEXT, _context_step(state, raw))
         return text
+
+    def _episode_lines(
+        self, film_id: Any, season: int, episode: int, *, no_future: bool = False
+    ) -> list[str]:
+        """The episode's own name and its neighbours from the kept episode list (`film_episodes.py`), when known.
+        Watch-along (`no_future`) leaves the next episode out: it names what comes later."""
+        title_id = _title_id(film_id)
+        if title_id is None:
+            return []
+        rows = self.db.all(
+            "SELECT season, episode, name FROM film_episodes WHERE title_id=? ORDER BY season, episode",
+            [title_id],
+        )
+        keys = [(int(row["season"]), int(row["episode"])) for row in rows]
+        if (season, episode) not in keys:
+            return []
+        index = keys.index((season, episode))
+        lines: list[str] = []
+        name = str(rows[index]["name"] or "").strip()
+        if name:
+            lines.append(f"Episode name: {name}")
+        neighbours = (
+            ((-1, "Previous episode"),)
+            if no_future
+            else ((-1, "Previous episode"), (1, "Next episode"))
+        )
+        for offset, label in neighbours:
+            neighbour = index + offset
+            if 0 <= neighbour < len(rows):
+                row = rows[neighbour]
+                tag = f"S{int(row['season']):02d}E{int(row['episode']):02d}"
+                around = str(row["name"] or "").strip()
+                lines.append(f"{label}: {tag}" + (f" {around}" if around else ""))
+        return lines
 
     def _transcript_near(
         self,
@@ -2148,10 +2878,16 @@ class ResearchService:
         description,
         quick,
         names: tuple[str, str] | None = None,
+        subject: str = "",
+        related: list[str] | None = None,
     ) -> list[str]:
         rc = self.cfg.research
         count = rc.quick_queries if quick else rc.accurate_queries
         parts = [f"Question: {question}"]
+        if subject:
+            parts.append(f"Subject (the screen): {subject}")
+        if related:
+            parts.append("Related episodes: " + "; ".join(related))
         if context:
             parts.append(f"Context:\n{context}")
         if description:
@@ -2177,11 +2913,7 @@ class ResearchService:
             queries = [question]
         queries = queries[:count]
         if names is not None:
-            queries = [with_screen_names(q, *names) for q in queries]
-        if not queries:
-            self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
-            return queries
-        self.step(task_id, STEP_SEARCH, "Searching: " + "; ".join(queries))
+            queries = [with_screen_names(q, *names, related) for q in queries]
         return queries
 
     async def _search(self, task_id: int, queries: list[str]) -> Found:
@@ -2291,6 +3023,7 @@ class ResearchService:
     async def _read(self, task_id: int, found: Found) -> None:
         rc = self.cfg.research
         gate = asyncio.Semaphore(rc.read_concurrency)
+        found.sources = rank_sources(found.sources, rc)
         targets = found.sources[: rc.read_pages]
         leads: dict[str, tuple[str, tuple[str, str]]] = {}
 
@@ -2360,9 +3093,12 @@ class ResearchService:
         found: Found,
         quick: bool,
         lang: str | None = None,
+        terms: list[str] | None = None,
+        known: str = "",
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
+        terms = terms or []
         languages = tuple(rc.answer_languages)
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
             update={"max_tokens": rc.write_max_tokens}
@@ -2376,7 +3112,10 @@ class ResearchService:
         )
         messages = [
             {"role": "system", "content": system},
-            {"role": "user", "content": _write_prompt(question, context, description, found)},
+            {
+                "role": "user",
+                "content": _write_prompt(question, context, description, found, quick),
+            },
         ]
 
         async def ask(convo: list[dict[str, Any]]) -> str:
@@ -2395,7 +3134,14 @@ class ResearchService:
                 break
             try:
                 answer, problems = validate_answer(
-                    extract_json(raw), rc, found, question, strict_document=attempt == 0
+                    extract_json(raw),
+                    rc,
+                    found,
+                    question,
+                    strict_document=attempt == 0,
+                    repair_leaks=attempt == 1,
+                    known=known,
+                    lang=lang,
                 )
             except ValueError:
                 answer, problems = None, ["the reply was not valid JSON"]
@@ -2404,19 +3150,28 @@ class ResearchService:
             if answer is not None and description == FILM_NO_PICTURE:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
+            note = REPAIR_NOTE
             if answer is not None:
                 language_issues = language_problems(answer, lang, languages)
                 if not language_issues:
-                    return answer
-                if attempt == 1:
+                    consistency = consistency_problems(answer, found, terms)
+                    if not consistency:
+                        return answer
+                    if attempt == 1:
+                        return answer
+                    problems = consistency
+                    note = CONSISTENCY_NOTE
+                    self.step(task_id, STEP_WRITE, "Rewriting the answer")
+                elif attempt == 1:
                     self.step(
                         task_id,
                         STEP_LANGUAGE_FIX,
                         "Keeping only the parts in " + language_name(lang),
                     )
                     return conform_language(answer, lang, languages, rc, found, question)
-                problems = language_issues
-                self.step(task_id, STEP_LANGUAGE_FIX, "Asking again in " + language_name(lang))
+                else:
+                    problems = language_issues
+                    self.step(task_id, STEP_LANGUAGE_FIX, "Asking again in " + language_name(lang))
             elif attempt == 1:
                 break
             else:
@@ -2426,10 +3181,10 @@ class ResearchService:
                 {"role": "assistant", "content": raw},
                 {
                     "role": "user",
-                    "content": REPAIR_NOTE.format(problems="\n".join(f"- {p}" for p in problems)),
+                    "content": note.format(problems="\n".join(f"- {p}" for p in problems)),
                 },
             ]
-        fallback = fallback_answer(raw, found, rc, question)
+        fallback = fallback_answer(raw, found, rc, question, lang)
         if language_problems(fallback, lang, languages):
             return conform_language(fallback, lang, languages, rc, found, question)
         return fallback
@@ -2607,13 +3362,44 @@ def screen_names(state: dict[str, Any]) -> tuple[str, str]:
     return name, tag
 
 
-def with_screen_names(query: str, name: str, tag: str) -> str:
+def _title_id(film_id: Any) -> str | None:
+    """The IMDb id of a film source key (`imdb:tt0204993:S5E10`), when it is one."""
+    try:
+        return parse_source_key(str(film_id or ""))[0]
+    except ValueError:
+        return None
+
+
+def with_screen_names(query: str, name: str, tag: str, related: list[str] | None = None) -> str:
+    """The query with the screen title and the current episode code, unless it already carries one of them or
+    names another episode (UTB-1243 review: the code of the episode on screen must not join a query that names a
+    related one)."""
     text = query
     if name and name.casefold() not in text.casefold():
         text = f"{name} {text}"
-    if tag and tag.casefold() not in text.casefold():
+    if (
+        tag
+        and tag.casefold() not in text.casefold()
+        and not _names_another_episode(text, name, related)
+    ):
         text = f"{text} {tag}"
     return text
+
+
+def _names_another_episode(text: str, name: str, related: list[str] | None) -> bool:
+    """True when the query already names an episode that is not the one on screen: an SxxExx code, or the name of
+    a related episode (its entry without the series name and its code)."""
+    if SEASON_EPISODE_RE.search(text):
+        return True
+    low = text.casefold()
+    for entry in related or []:
+        rest = SEASON_EPISODE_RE.sub(" ", str(entry))
+        if name:
+            rest = re.sub(re.escape(name), " ", rest, flags=re.IGNORECASE)
+        for word in WORD_RE.findall(rest.casefold()):
+            if len(word) > 2 and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", low):
+                return True
+    return False
 
 
 def is_vague(question: str) -> bool:
@@ -2697,7 +3483,9 @@ def conform_language(
     return out
 
 
-def _write_prompt(question: str, context: str, description: str | None, found: Found) -> str:
+def _write_prompt(
+    question: str, context: str, description: str | None, found: Found, quick: bool = False
+) -> str:
     parts = [f"Question: {question}"]
     if context:
         parts.append(f"Context:\n{context}")
@@ -2710,8 +3498,13 @@ def _write_prompt(question: str, context: str, description: str | None, found: F
             if source.text:
                 lines.append("Page text: " + source.text)
         parts.append("Sources (numbered; copy urls exactly):\n" + "\n".join(lines))
-    else:
+    elif quick:
         parts.append("Sources: none were found; answer from the context only and say so.")
+    else:
+        parts.append(
+            "Sources: none were found; give the most likely answer from the context and the question, and say"
+            " what is uncertain. Never ask the viewer to name the film or the episode."
+        )
     if found.images:
         parts.append(
             "Images you may use (copy urls exactly):\n"
