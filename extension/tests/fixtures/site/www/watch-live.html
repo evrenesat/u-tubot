@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="utubot-fixture-site" content="www">
+  <title>Fixture live stream - YouTube</title>
+  <style>
+    /* A hand-written stand-in for the shape of a desktop watch page. Nothing is copied from YouTube: no markup,
+       no style and no asset comes from there. The --yt-spec-* variables below stand in for the ones the real page
+       carries, so the extension host can be checked against them with its fixed fallbacks. */
+    :root {
+      color-scheme: light;
+      --yt-spec-general-background-a: #ffffff;
+      --yt-spec-badge-chip-background: #f2f2f2;
+      --yt-spec-text-primary: #0f0f0f;
+      --yt-spec-text-secondary: #606060;
+      --fixture-page: #f9f9f9;
+      --fixture-border: #d9d9d9;
+      --fixture-line: #e5e5e5;
+    }
+
+    html[dark] {
+      color-scheme: dark;
+      --yt-spec-general-background-a: #282828;
+      --yt-spec-badge-chip-background: #3f3f3f;
+      --yt-spec-text-primary: #f1f1f1;
+      --yt-spec-text-secondary: #aaaaaa;
+      --fixture-page: #0f0f0f;
+      --fixture-border: #3f3f3f;
+      --fixture-line: #272727;
+    }
+
+    body {
+      margin: 0;
+      background: var(--fixture-page);
+      color: var(--yt-spec-text-primary);
+      font: 14px/1.45 system-ui, "Segoe UI", Arial, sans-serif;
+    }
+
+    ytd-watch-flexy {
+      display: flex;
+      align-items: flex-start;
+      gap: 24px;
+      padding: 24px;
+    }
+
+    ytd-watch-flexy.narrow {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    ytd-watch-flexy.narrow #secondary {
+      width: auto;
+    }
+
+    #primary {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    #secondary {
+      flex: 0 0 auto;
+      width: 400px;
+    }
+
+    #movie_player {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #000000;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    #movie_player video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #000000;
+    }
+
+    .live-badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: #cc0000;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    ytd-watch-metadata {
+      display: block;
+      padding: 12px 0 0;
+    }
+
+    #video-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+
+    .meta-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      color: var(--yt-spec-text-secondary);
+      font-size: 14px;
+    }
+
+    .meta-row .live-chip {
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: #cc0000;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    #owner {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    #owner .avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: var(--yt-spec-badge-chip-background);
+      flex: none;
+    }
+
+    #owner .channel {
+      color: var(--yt-spec-text-primary);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    #owner .subscribers {
+      color: var(--yt-spec-text-secondary);
+      font-size: 12px;
+    }
+
+    #below {
+      margin-top: 16px;
+      border-top: 1px solid var(--fixture-line);
+      padding-top: 16px;
+    }
+
+    #below .comments-heading {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+
+    #below .comment {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    #below .comment .avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--yt-spec-badge-chip-background);
+      flex: none;
+    }
+
+    #below .comment .line {
+      height: 10px;
+      border-radius: 5px;
+      background: var(--fixture-line);
+      margin-bottom: 6px;
+    }
+
+    #below .comment .line.short {
+      width: 60%;
+    }
+
+    #secondary-inner {
+      display: block;
+    }
+
+    #related {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    #related .card {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
+
+    #related .thumb {
+      flex: 0 0 168px;
+      aspect-ratio: 16 / 9;
+      border-radius: 8px;
+      background: var(--yt-spec-badge-chip-background);
+      color: var(--yt-spec-text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+    }
+
+    #related .thumb::before {
+      content: "\25B6";
+    }
+
+    #related .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.3;
+      margin-bottom: 4px;
+    }
+
+    #related .card-meta {
+      color: var(--yt-spec-text-secondary);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <ytd-watch-flexy>
+    <div id="primary">
+      <div id="movie_player" class="html5-video-player">
+        <div class="html5-video-container">
+          <video id="fixture-video" muted playsinline></video>
+        </div>
+        <div class="live-badge">LIVE</div>
+      </div>
+      <ytd-watch-metadata>
+        <h1 id="video-title">Fixture live: building a stand-in watch page from scratch, live</h1>
+        <div class="meta-row">
+          <span class="live-chip">LIVE</span>
+          <span>1.2K watching</span>
+        </div>
+        <div id="owner">
+          <div class="avatar"></div>
+          <div>
+            <a class="channel" href="/@fixturechannel">Fixture Channel</a>
+            <div class="subscribers">1.2M subscribers</div>
+          </div>
+        </div>
+      </ytd-watch-metadata>
+      <div id="below">
+        <div class="comments-heading">1,234 Comments</div>
+        <div class="comment">
+          <div class="avatar"></div>
+          <div>
+            <div class="line"></div>
+            <div class="line short"></div>
+          </div>
+        </div>
+        <div class="comment">
+          <div class="avatar"></div>
+          <div>
+            <div class="line"></div>
+            <div class="line short"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="secondary">
+      <div id="secondary-inner">
+        <div id="related">
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">Building a Home Lab From Scratch - Full Setup Guide</div>
+              <div class="card-meta">Stand-In Studio &middot; 84K views &middot; 3 days ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">Why Rust Is Quietly Taking Over Systems Programming</div>
+              <div class="card-meta">Loopback Labs &middot; 122K views &middot; 1 week ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">I Tried Coding With Only Voice Commands for a Week</div>
+              <div class="card-meta">Mock Backend Media &middot; 19K views &middot; 2 weeks ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">The Complete Guide to Mechanical Keyboard Switches</div>
+              <div class="card-meta">Localhost Live &middot; 341K views &middot; 1 month ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">Speedrunning My Morning Routine</div>
+              <div class="card-meta">Proxy Pictures &middot; 7.4K views &middot; 5 days ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">How Your Brain Actually Learns New Skills</div>
+              <div class="card-meta">Fixture Files &middot; 210K views &middot; 4 months ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">Restoring an Abandoned 1978 Road Bike - Before and After</div>
+              <div class="card-meta">Sample Stream Co &middot; 58K views &middot; 2 days ago</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="thumb"></div>
+            <div>
+              <div class="card-title">Q&amp;A: Answering Your Questions About Coffee Brewing</div>
+              <div class="card-meta">Stand-In Studio &middot; 15K views &middot; 6 days ago</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </ytd-watch-flexy>
+  <script>
+    /* The query switches of this fixture. The fixture server serves the file unchanged, so the switches are read
+       here: ?dark=1 sets html[dark], ?narrow=1 puts #secondary below #primary, ?bare=1 serves the page without
+       #secondary and #below. */
+    const fixtureParams = new URLSearchParams(location.search);
+
+    if (fixtureParams.has("dark")) {
+      document.documentElement.setAttribute("dark", "");
+    }
+
+    const fixtureFlexy = document.querySelector("ytd-watch-flexy");
+
+    if (fixtureParams.has("narrow") && fixtureFlexy) {
+      fixtureFlexy.classList.add("narrow");
+    }
+
+    if (fixtureParams.has("bare")) {
+      document.getElementById("secondary")?.remove();
+      document.getElementById("below")?.remove();
+    }
+  </script>
+</body>
+</html>

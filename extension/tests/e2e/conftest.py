@@ -30,6 +30,15 @@ LOCK = json.loads((HERE / "tools.lock").read_text(encoding="utf-8"))
 TOOLS = Path(os.environ.get("E2E_TOOLS_DIR", HERE / ".tools"))
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shots",
+        action="store_true",
+        default=False,
+        help="write the screenshot scenes of test_shots.py into docs/screenshots/extension/r1/",
+    )
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

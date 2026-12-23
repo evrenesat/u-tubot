@@ -1,0 +1,103 @@
+/* The u·tubot host on the page. Colours follow html[dark] — mirrored as the dark attribute on the host element by
+   host.js — and the page's --yt-spec-* custom properties, every one of them with a fixed fallback, so the host
+   keeps its shape on a page that carries none of them. */
+
+:host {
+  --utubot-surface: var(--yt-spec-general-background-a, #ffffff);
+  --utubot-chip: var(--yt-spec-badge-chip-background, #f2f2f2);
+  --utubot-text: var(--yt-spec-text-primary, #0f0f0f);
+  --utubot-muted: var(--yt-spec-text-secondary, #606060);
+  --utubot-border: #d9d9d9;
+  --utubot-accent: #4b3fe0;
+  --utubot-on-accent: #ffffff;
+  box-sizing: border-box;
+  display: block;
+  margin: 0 0 16px;
+  background: var(--utubot-surface);
+  border: 1px solid var(--utubot-border);
+  border-radius: 10px;
+  overflow: hidden;
+  color: var(--utubot-text);
+  font: 14px/1.45 system-ui, "Segoe UI", Arial, sans-serif;
+}
+
+:host([dark]) {
+  --utubot-surface: var(--yt-spec-general-background-a, #282828);
+  --utubot-chip: var(--yt-spec-badge-chip-background, #3f3f3f);
+  --utubot-text: var(--yt-spec-text-primary, #f1f1f1);
+  --utubot-muted: var(--yt-spec-text-secondary, #aaaaaa);
+  --utubot-border: #3f3f3f;
+  --utubot-accent: #c8f23a;
+  --utubot-on-accent: #101010;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.symbol {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: #4b3fe0;
+}
+
+.symbol-play {
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-left: 7px solid #ffffff;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+
+.name {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.summarize {
+  margin-left: auto;
+  padding: 6px 16px;
+  border: none;
+  border-radius: 999px;
+  background: var(--utubot-accent);
+  color: var(--utubot-on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chevron {
+  padding: 6px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--utubot-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.body {
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--utubot-border);
+}
+
+.body[hidden] {
+  display: none;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--utubot-muted);
+  font-size: 13px;
+}

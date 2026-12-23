@@ -140,7 +140,8 @@ async function bundle(variant, outDir) {
     define: { __UTUBOT_TEST__: isTest ? "true" : "false" },
   };
 
-  await build({ ...common, entryPoints: entries, format: "iife" });
+  // The content script's stylesheet is bundled as text (host.js imports it and applies it with adoptedStyleSheets).
+  await build({ ...common, entryPoints: entries, format: "iife", loader: { ".css": "text" } });
 
   if (Object.keys(pageEntries).length > 0) {
     await build({ ...common, entryPoints: pageEntries, format: "esm" });

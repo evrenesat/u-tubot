@@ -52,6 +52,51 @@
   nine error codes, the permission check only after a network failure, the Retry flow (retry call first, outcome ignored),
   `summary.cached` (cached answer, null, no request) and `options.open`. Assumption: the Error's fields keep the answer
   object's names (`code`, `status`, `retry_after_s`). No test or check contacts YouTube.
+## 2026-12-23 (checkpoint e04: the u·tubot host on a live-like watch page, and the screenshot tool)
+
+- `tests/fixtures/site/www/watch-live.html` (new): a hand-written live-like desktop watch page — `ytd-watch-flexy`,
+  `#primary` with `#movie_player` and a `video`, the title `h1` inside `ytd-watch-metadata`, the channel link inside
+  `#owner`, `#below`, and `#secondary > #secondary-inner > #related` with eight card boxes of realistic title lengths.
+  Nothing is copied from YouTube and the page loads no asset. The query switches are read by a small script at the end
+  of the page (the fixture server serves the file unchanged): `?dark=1` sets `html[dark]`, `?narrow=1` puts `#secondary`
+  below `#primary`, `?bare=1` serves the page without `#secondary` and `#below`. It carries a stand-in set of
+  `--yt-spec-*` variables for light and dark, so the host's variable use is exercised.
+- `src/content/ui/host.js` (new) and `src/content/ui/styles.css` (new): `mount(anchor)` creates one `utubot-host`
+  element with a closed shadow root and inserts it as the first child of the anchor; `unmount()` removes it. When the
+  page removes the host, a `MutationObserver` on the anchor puts it back, debounced to at most one restore per 250 ms.
+  The collapsed bar shows the brand mark, the name and one `Summarize` button; the chevron collapses and expands the
+  body, and the choice is kept in the page's `sessionStorage` under the one key `utubot.host.collapsed`, whose value is
+  only `"true"` or `"false"` (the default, written on mount, is collapsed). The DOM is built with `textContent` only.
+  Colours follow `html[dark]` — mirrored as the `dark` attribute on the host element — and the page's `--yt-spec-*`
+  variables, every one with a fixed fallback. The `Summarize` button is inert until the summary checkpoints wire it;
+  the body carries one placeholder line until then.
+- Two Firefox findings, both pinned by tests: content scripts cannot reach `adoptedStyleSheets` (the Xray wrapper hides
+  it — reading gives `undefined`, writing throws), so `host.js` applies the bundled stylesheet with `adoptedStyleSheets`
+  where the browser exposes it and with a `<style>` element in the shadow root otherwise; and headless Firefox keeps a
+  134 px strip of browser chrome out of the viewport, so the screenshot tool asks for the difference back and asserts
+  the viewport equals the scene size.
+- `src/content/main.js`: mounts the host through a temporary selector list (`#primary`, then `body`) that checkpoint
+  e08 replaces with the site layer, and keeps the `data-utubot` page mark. In the test variant only, `?utubot-host=off`
+  keeps the host off the page — the test hook the screenshot tool's "before" scene uses.
+- `build.mjs`: the content bundle gets esbuild's `text` loader for `.css`, so `styles.css` is bundled as text and
+  imported by `host.js`.
+- Screenshot tool: `--shots` in `tests/e2e/conftest.py` and `tests/e2e/test_shots.py` (new). With the option, each
+  scene opens at 1440x900 and 1100x800, light and dark, and writes `docs/screenshots/extension/r1/<scene>-<width>-<theme>.png`;
+  without it the eight cases skip. Scenes: `before` (the host hidden through the test hook) and `collapsed`. The tool
+  writes all eight combinations; this checkpoint commits the two 1440-light ones (`before-1440-light.png`,
+  `collapsed-1440-light.png`) and a run regenerates the rest.
+- `tests/e2e/test_host.py` (new): the host mounts once as the first child of `#primary` with a closed shadow root and
+  its stylesheet applied; it comes back when removed and the restore waits out the 250 ms window; the dark switch and
+  the host's `dark` mirror and palette follow; the narrow and bare switches; the test hook hides the host; the
+  sessionStorage key is one boolean and the default is the collapsed state.
+- `tests/unit/lint.test.js`: the committed content sources (`src/content/main.js`, `src/content/ui/host.js`) are linted
+  with the project config and must come back clean.
+- Evidence: `sh extension/scripts/check.sh` passes (85 unit tests, `web-ext lint` 0 errors, `check: ok`);
+  `sh extension/scripts/e2e.sh test_host.py test_harness.py` passes (9 tests, `e2e: ok`);
+  `sh extension/scripts/e2e.sh --shots test_shots.py` passes (8 shots, `e2e: ok`); the full suite passes with the shots
+  skipped (11 passed, 8 skipped); `sh scripts/check.sh --base origin/main` ends `check: pass`. The committed PNGs are
+  1440x900 and a pixel check shows the brand colours only in the collapsed scenes. No test contacted YouTube.
+
 ## 2026-12-23 (checkpoint e02: the TV's state wording and countdown, and the strings file)
 
 - `src/shared/strings.js` (new): `t(key, ...args)` is the one path to the extension's words. It reads the bundled copy of
@@ -85,7 +130,6 @@
   builds and `web-ext lint` with 0 errors, `check: ok`. The bundled modules were also built with esbuild on their own and run:
   the JSON is inlined, no Node builtin is pulled in, and `t("utubot_panel_retry_in_seconds", 42)` gives "Retrying in 42 s". No
   test contacted YouTube or any other service.
-
 ## 2026-12-23 (checkpoint e00: the baseline — one check script, one e2e script, the R1 description)
 
 - `scripts/check.sh` (new): the one fixed check command — `npm ci`, `npm run lint`, `npm test`, the three release builds
