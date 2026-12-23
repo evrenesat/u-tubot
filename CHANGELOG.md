@@ -7,6 +7,9 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
+- A remote key opens the menu of the focused card, the way a long press of OK does, on remotes that send no long press. Settings,
+  u·tubot → Remote: LIST, Menu, TV menu and Info always open it, yellow and green are switched, and the key tester learns any other
+  key of your remote (learned keys are listed there with Remove).
 - Films show their scores: the IMDb rating and the Rotten Tomatoes one (the critics' score, and the audience score when the service has it)
   on the poster cards of the Films rows and of the films search, and on the details screen (the IMDb score on the facts line, the Rotten
   Tomatoes ones as chips). The server asks a ratings service by IMDb id and keeps the answer, so a title is asked once and a month; the
