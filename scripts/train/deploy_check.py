@@ -57,16 +57,22 @@ def commit_age_s(repo: Path, commit: str, now: float, run=subprocess.run) -> flo
     return now - float(out.strip()) if code == 0 and out.strip().isdigit() else 0.0
 
 
-def read_health(url: str, opener=urllib.request.urlopen) -> str:
-    """The commit the backend reports, or '' when it does not answer."""
+def read_health(url: str, opener=urllib.request.urlopen) -> str | None:
+    """The commit the backend reports: a short sha, '' when it answers with no commit, None when it does not answer.
+
+    A body that is not an object counts as an answer with no commit; only a refused connection, a timeout, a bad
+    status or a body that is not JSON at all is "does not answer".
+    """
     try:
         with opener(url, timeout=HEALTH_TIMEOUT_S) as reply:
-            return str(json.load(reply).get("commit") or "")
+            body = json.load(reply)
     except (OSError, ValueError):
-        return ""
+        return None
+    return str(body.get("commit") or "") if isinstance(body, dict) else ""
 
 
-def release_check(repo: Path, sha: str, newest_commit: str, age_s: float, run=subprocess.run) -> tuple[str, str]:
+def release_check(repo: Path, sha: str, newest_commit: str, waited_s: float, run=subprocess.run) -> tuple[str, str]:
+    """Whether the app side is live for `sha`. `waited_s` is how long the train has waited for this ref (see `check`)."""
     if not newest_commit:
         return WAIT, "no release is known yet"
     if is_ancestor(repo, sha, newest_commit, run):
@@ -76,18 +82,27 @@ def release_check(repo: Path, sha: str, newest_commit: str, age_s: float, run=su
         return WAIT, "cannot compare it with the newest release"
     if not utubot_ci_changes.release_decision(True, files, True):
         return OK, "no app file changed, so no release is made for it"
-    if age_s > RELEASE_WAIT_MAX_S:
+    if waited_s > RELEASE_WAIT_MAX_S:
         return RED, f"no release contains it after {RELEASE_WAIT_MAX_S // 3600} h: the release build did not run or failed"
     return WAIT, "no release contains it yet"
 
 
-def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
+def backend_check(repo: Path, sha: str, health_url: str, waited_s: float, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
+    """Whether the backend runs `sha` or a later commit. `waited_s` is how long the train has waited for this ref."""
     short = read_health(health_url, opener)
     served = resolve(repo, short, run) if short else ""
     if not served:
-        if age_s > BACKEND_WAIT_MAX_S:
-            return RED, "the backend did not report a known commit for 3 h"
-        return WAIT, "the backend's /v1/health does not report a commit this checkout knows"
+        # the three ways a deploy stays invisible are different faults, so the reason names the one that happened
+        if short is None:
+            fact = "is not answering"
+        elif not short:
+            fact = "answers with no commit"
+        else:
+            fact = f"reports {short}, which this mirror does not know"
+        hours = BACKEND_WAIT_MAX_S // 3600
+        if waited_s > BACKEND_WAIT_MAX_S:
+            return RED, f"after {hours} h the backend {fact}"
+        return WAIT, f"the backend's /v1/health {fact}"
     if is_ancestor(repo, sha, served, run):
         return OK, f"the backend runs {short}, which contains it"
     files = changed_files(repo, served, sha, run)
@@ -95,7 +110,7 @@ def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subpr
         return WAIT, "cannot compare it with the backend's commit"
     if not any(name.startswith(BACKEND_PREFIX) for name in files):
         return OK, "no backend file changed, so no deploy is needed"
-    if age_s > BACKEND_WAIT_MAX_S:
+    if waited_s > BACKEND_WAIT_MAX_S:
         return RED, f"the backend still runs {short} after {BACKEND_WAIT_MAX_S // 3600} h: utubot-cd did not deploy it (CI red, or a rollback)"
     return WAIT, f"the backend runs {short}, which does not contain it yet"
 
@@ -109,9 +124,11 @@ def check(repo: Path, ref: str, newest_commit: str, health_url: str, now: float,
         if waited > UNKNOWN_COMMIT_WAIT_MAX_S:
             return RED, f"{ref} did not reach the train's mirror in {UNKNOWN_COMMIT_WAIT_MAX_S // 3600} h"
         return WAIT, f"{ref} is not in the train's mirror yet"
-    age = commit_age_s(repo, sha, now, run)
+    # The wait is what the train has given this ref, not how old the commit is: an install step that starts hours
+    # after the merge would otherwise be red on its first call, with no wait at all for the deploy it awaits.
+    waited = (now - first_seen) if first_seen else commit_age_s(repo, sha, now, run)
     notes = []
-    for verdict, why in (release_check(repo, sha, newest_commit, age, run), backend_check(repo, sha, health_url, age, run, opener)):
+    for verdict, why in (release_check(repo, sha, newest_commit, waited, run), backend_check(repo, sha, health_url, waited, run, opener)):
         if verdict != OK:
             return verdict, why
         notes.append(why)

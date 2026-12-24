@@ -30,6 +30,30 @@ def health(commit):
     return opener
 
 
+def raw_health(body):
+    """An opener that answers with `body` verbatim; None raises, as a refused connection does."""
+    def opener(url, timeout):
+        if body is None:
+            raise OSError("down")
+        return FakeReply(json.dumps(body).encode())
+
+    return opener
+
+
+class ReadHealthTests(unittest.TestCase):
+    def test_a_commit_is_read_and_a_silent_backend_is_none(self):
+        self.assertEqual(dc.read_health("http://h", opener=health("abc1234")), "abc1234")
+        self.assertIsNone(dc.read_health("http://h", opener=health(None)))
+
+    def test_an_answer_with_no_commit_is_not_a_silent_backend(self):
+        self.assertEqual(dc.read_health("http://h", opener=raw_health({"ok": True})), "")
+        self.assertEqual(dc.read_health("http://h", opener=raw_health({"commit": None})), "")
+
+    def test_a_body_that_is_not_an_object_is_no_commit_and_not_a_crash(self):
+        self.assertEqual(dc.read_health("http://h", opener=raw_health([1, 2])), "")
+        self.assertEqual(dc.read_health("http://h", opener=raw_health("plain")), "")
+
+
 class RepoCase(unittest.TestCase):
     """A real repository: app commit A (released), docs D, backend B, app C."""
 
@@ -96,6 +120,41 @@ class BackendTests(RepoCase):
     def test_a_silent_backend_waits_then_is_red(self):
         self.assertEqual(self.backend("B", None)[0], dc.WAIT)
         self.assertEqual(self.backend("B", None, dc.BACKEND_WAIT_MAX_S + 1)[0], dc.RED)
+
+    def test_the_reason_names_what_the_health_endpoint_did(self):
+        over = dc.BACKEND_WAIT_MAX_S + 1
+        silent = dc.backend_check(self.repo, self.shas["B"], "http://h", over, opener=health(None))
+        self.assertEqual(silent[0], dc.RED)
+        self.assertIn("is not answering", silent[1])
+        empty = dc.backend_check(self.repo, self.shas["B"], "http://h", over, opener=raw_health({"ok": True}))
+        self.assertEqual(empty[0], dc.RED)
+        self.assertIn("answers with no commit", empty[1])
+        unknown = dc.backend_check(self.repo, self.shas["B"], "http://h", over, opener=raw_health({"commit": "f" * 7}))
+        self.assertEqual(unknown[0], dc.RED)
+        self.assertIn("reports fffffff, which this mirror does not know", unknown[1])
+
+
+class WaitBudgetTests(RepoCase):
+    """The budget runs from when the train first saw the ref, not from the age of the commit: an install step that
+    starts hours after the merge still gets the wait, instead of being red on its first call."""
+
+    LATE = time.time() + dc.BACKEND_WAIT_MAX_S + 3600  # a commit that is already older than every budget
+
+    def test_a_late_backend_wait_waits_instead_of_going_red_at_once(self):
+        verdict, why = self.check("B", "A", "A", now=self.LATE, first_seen=self.LATE - 60)
+        self.assertEqual(verdict, dc.WAIT)
+        self.assertIn("backend", why)
+
+    def test_the_same_call_is_red_once_the_ref_has_been_seen_for_three_hours(self):
+        verdict, _ = self.check("B", "A", "A", now=self.LATE, first_seen=self.LATE - dc.BACKEND_WAIT_MAX_S - 60)
+        self.assertEqual(verdict, dc.RED)
+
+    def test_the_app_track_uses_the_same_wait(self):
+        self.assertEqual(self.check("C", "A", "C", now=self.LATE, first_seen=self.LATE - 60)[0], dc.WAIT)
+        self.assertEqual(self.check("C", "A", "C", now=self.LATE, first_seen=self.LATE - dc.RELEASE_WAIT_MAX_S - 60)[0], dc.RED)
+
+    def test_without_a_first_seen_the_age_of_the_commit_is_the_wait(self):
+        self.assertEqual(self.check("B", "A", "A", now=self.LATE)[0], dc.RED)
 
 
 class CheckTests(RepoCase):
