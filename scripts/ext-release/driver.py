@@ -7,9 +7,13 @@
                                       svc, check the public download by hash. --dry-run reads and decides, and does nothing else.
     driver.py status [--json]         print the last status line; exit 0 idle or released, 75 wait, 1 failed
     driver.py live-check XPI [--no-video]   the live check alone, for a package that is already signed (a rehearsal)
+    driver.py allow-resign VERSION    a person's word that Mozilla does not hold VERSION: lifts the block on signing it again
 
-Every failure ends as one swarm line to conduktor-dev naming the step. Mozilla is never retried in a loop: a version is signed once (the signed
-file is kept and reused by later runs), at most 3 signing tries a day, and 0.1.0 is never signed. The channel is unlisted: never a public listing.
+Every failure ends as one swarm line to conduktor-dev naming the step. Mozilla is never retried: before it is called, `signed-versions.log`
+(append-only, fsynced, never pruned) records `started`; a version with a `started` and no kept package is blocked until a person runs
+`allow-resign` (only a failure that provably came before the upload, exit 2 or 3 of sign.sh, is recorded as `aborted` and may be tried again).
+The signed package is written straight into signed/<version>/ and reused by every later run. At most 3 signing tries a day (counted from the
+ledger, so a lost state file cannot reset it), and 0.1.0 is never signed. The channel is unlisted: never a public listing.
 Secrets stay in the environment of the child that needs them: never in an argument, a log line or a message.
 
 State lives in $UTUBOT_EXT_RELEASE_DIR (default /var/lib/utubot-ext-release): state.json, status.json, signed/, tools/ (the pinned Firefox
@@ -28,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -69,7 +74,13 @@ SVC_DB = "/var/lib/utubot/utubot.sqlite"
 SVC_OWNER = "owner"
 SVC_UNIT = "utubot"
 KEEP_PACKAGES = 5
-PAIR_WINDOW_MARGIN_S = 3
+PAIR_WINDOW_MARGIN_S = 5
+LEDGER_FILE = "signed-versions.log"
+LEDGER_EVENTS = ("started", "aborted", "signed", "released")
+PRE_UPLOAD_EXITS = (2, 3)
+LIVE_TRIES_PER_DAY = 3
+LOG_KEEP_S = 14 * 24 * 3600
+TEST_DEVICE_LABEL = "Firefox%"
 HTTP_TIMEOUT_S = 30
 SVC_TIMEOUT_S = 180
 NPM_TIMEOUT_S = 900
@@ -84,14 +95,36 @@ CHILD_ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR")
 
 
 class StepError(Exception):
-    def __init__(self, step: str, detail: str):
+    def __init__(self, step: str, detail: str, code: int | None = None):
         super().__init__(f"{step}: {detail}")
         self.step = step
         self.detail = detail
+        self.code = code
+        self.log = ""
+
+
+SECRET_VALUES: set[str] = set()
+TOKEN_PATTERNS = (
+    re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]*"),
+    re.compile(r"(?i)\b(?:jwt|bearer|token)[ :=]+[\w.~+/-]{16,}"),
+    re.compile(r"(?i)(?:AMO_JWT_\w+|api[_-]?(?:key|secret))[ :=]+\S+"),
+    re.compile(r"\b[0-9a-fA-F]{64}\b"),
+)
+REDACTED = "<redacted>"
+
+
+def redact(text: str) -> str:
+    """Nothing that looks like a key or token, and none of the secret values this process knows, leaves in a log line or a message."""
+    for value in SECRET_VALUES:
+        if value:
+            text = text.replace(value, REDACTED)
+    for pattern in TOKEN_PATTERNS:
+        text = pattern.sub(REDACTED, text)
+    return text
 
 
 def short(text: str) -> str:
-    line = next((row.strip() for row in reversed(text.strip().splitlines()) if row.strip()), "")
+    line = next((row.strip() for row in reversed(redact(text).strip().splitlines()) if row.strip()), "")
     return line[:DETAIL_CHARS]
 
 
@@ -106,14 +139,26 @@ class Host:
         self.dir = state_dir
         self.now = time.time
 
-    def run(self, argv: list[str], **kwargs) -> subprocess.CompletedProcess:
-        return subprocess.run(argv, capture_output=True, text=True, **kwargs)
+    def run(self, argv: list[str], *, timeout: float | None = None, input: str | None = None, env: dict[str, str] | None = None, cwd=None) -> subprocess.CompletedProcess:
+        """A child in its own process group (a timeout kills the whole group), with the minimal environment unless the caller gives one."""
+        process = subprocess.Popen(  # noqa: S603 - argv lists only
+            argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env if env is not None else child_env(), cwd=cwd, start_new_session=True,
+        )
+        try:
+            out, err = process.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
     def http(self, url: str, *, auth: bool = False, binary: bool = False):
         request = urllib.request.Request(url)
         token = os.environ.get("FORGEJO_TOKEN")
         if auth and token:
-            request.add_header("Authorization", f"token {token}")
+            request.add_unredirected_header("Authorization", f"token {token}")
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_S) as response:  # noqa: S310 - the forge and the public host only
             body = response.read()
         return body if binary else json.loads(body)
@@ -133,16 +178,80 @@ def child_env(**extra: str) -> dict[str, str]:
 
 def read_json(path: Path, default):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return default
+    except OSError:
+        raise
+    try:
+        return json.loads(text)
+    except ValueError:
+        path.replace(path.with_name(f"{path.name}.corrupt-{int(time.time())}"))
         return default
 
 
 def write_json(path: Path, value) -> None:
+    """The file is complete or absent: written to a temporary name, fsynced, renamed, the directory fsynced."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temporary, path)
+    fsync_dir(path.parent)
+
+
+def fsync_dir(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def ledger_append(host: Host, version: str, event: str, detail: str = "") -> None:
+    """One fsynced line in the append-only ledger of what was sent to Mozilla. It is never pruned and never rewritten."""
+    path = host.dir / LEDGER_FILE
+    line = f"{int(host.now())} {version} {event} {detail}".rstrip() + "\n"
+    descriptor = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        size = os.fstat(descriptor).st_size
+        if size and os.pread(descriptor, 1, size - 1) != b"\n":
+            line = "\n" + line
+        os.write(descriptor, line.encode())
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    fsync_dir(host.dir)
+
+
+def ledger_read(host: Host) -> list[tuple[float, str, str, str]]:
+    rows = []
+    try:
+        text = (host.dir / LEDGER_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return rows
+    for line in text.splitlines():
+        parts = line.split(maxsplit=3)
+        if len(parts) >= 3 and parts[0].isdigit():
+            rows.append((float(parts[0]), parts[1], parts[2], parts[3] if len(parts) > 3 else ""))
+    return rows
+
+
+def ledger_summary(host: Host) -> tuple[tuple[float, ...], dict[str, str], dict[str, str]]:
+    """(the times of every signing try, the last event per version, the commit of the last `started` per version)."""
+    tries: list[float] = []
+    last: dict[str, str] = {}
+    commits: dict[str, str] = {}
+    for at, version, event, detail in ledger_read(host):
+        if event not in LEDGER_EVENTS:
+            event = "started"
+        if event == "started":
+            tries.append(at)
+            commits[version] = detail.split()[0] if detail else ""
+        last[version] = event
+    return tuple(tries), last, commits
 
 
 def forge(host: Host, path: str, **kwargs):
@@ -157,17 +266,27 @@ def served_version(host: Host) -> str | None:
         return None
 
 
+def gate_state(host: Host, sha: str) -> str | None:
+    statuses = forge(host, f"/commits/{sha}/status").get("statuses") or []
+    return next((row.get("status") for row in statuses if row.get("context") == plan.GATE_CONTEXT), None)
+
+
+def kept_package(host: Host, version: str) -> Path | None:
+    package = host.dir / "signed" / version / f"u-tubot-{version}.xpi"
+    return package if package.exists() else None
+
+
 def collect_facts(host: Host, state: dict) -> tuple[plan.Facts, list[str]]:
     problems: list[str] = []
     sha = version = gate = None
     try:
         sha = forge(host, "/branches/main")["commit"]["id"]
         version = base64.b64decode(forge(host, f"/contents/extension/version?ref={sha}")["content"]).decode().strip()
-        statuses = forge(host, f"/commits/{sha}/status").get("statuses") or []
-        gate = next((row.get("status") for row in statuses if row.get("context") == plan.GATE_CONTEXT), None)
+        gate = gate_state(host, sha)
     except (OSError, ValueError, KeyError, TypeError) as error:
         problems.append(f"forge: {type(error).__name__}: {error}")
-    signed = state.get("signed") or {}
+    tries, last, _ = ledger_summary(host)
+    kept = version is not None and kept_package(host, version) is not None
     failure = state.get("failure") or {}
     facts = plan.Facts(
         now=host.now(),
@@ -176,8 +295,9 @@ def collect_facts(host: Host, state: dict) -> tuple[plan.Facts, list[str]]:
         gate=gate,
         served_version=served_version(host),
         hold=(host.dir / "hold").exists(),
-        signed_version=signed.get("version"),
-        sign_tries=tuple(state.get("sign_tries") or ()),
+        signed_version=version if kept else None,
+        sign_blocked=version is not None and last.get(version) in ("started", "signed") and not kept,
+        sign_tries=tries,
         last_failure_at=failure.get("at"),
         last_failure_version=failure.get("version"),
     )
@@ -185,10 +305,22 @@ def collect_facts(host: Host, state: dict) -> tuple[plan.Facts, list[str]]:
 
 
 def log_path(host: Host, version: str, step: str) -> Path:
-    path = host.dir / "logs" / f"{version}-{step}.log"
+    path = host.dir / "logs" / f"{version}-{step}-{int(host.now())}.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.parent.chmod(0o700)
     return path
+
+
+def write_log(path: Path, text: str) -> None:
+    path.write_text(redact(text), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def prune_logs(host: Host) -> None:
+    for path in (host.dir / "logs").glob("*.log"):
+        with contextlib.suppress(OSError):
+            if host.now() - path.stat().st_mtime > LOG_KEEP_S:
+                path.unlink()
 
 
 def run_step(host: Host, version: str, step: str, argv: list[str], *, timeout: int, **kwargs) -> subprocess.CompletedProcess:
@@ -199,15 +331,19 @@ def run_step(host: Host, version: str, step: str, argv: list[str], *, timeout: i
         raise StepError(step, f"took longer than {timeout // 60} min") from None
     except OSError as error:
         raise StepError(step, f"could not start {os.path.basename(argv[0])}: {error}") from None
-    log.write_text(f"$ {' '.join(argv[:3])} ...\n{result.stdout}\n{result.stderr}", encoding="utf-8")
-    log.chmod(0o600)
+    text = f"$ {' '.join(argv[:3])} ...\n{result.stdout}\n{result.stderr}"
+    write_log(log, text)
     if result.returncode != 0:
-        raise StepError(step, f"{os.path.basename(argv[0])} exit {result.returncode}: {short(result.stderr) or short(result.stdout)}")
+        error = StepError(step, f"{os.path.basename(argv[0])} exit {result.returncode}: {short(result.stderr) or short(result.stdout)}", result.returncode)
+        error.log = redact(text)
+        raise error
     return result
 
 
-def checkout(host: Host, sha: str, version: str) -> Path:
+def checkout(host: Host, sha: str | None, version: str) -> Path:
     """A clean tree of exactly this commit, from the forge's archive of it."""
+    if not sha:
+        raise StepError("checkout", "the commit on main could not be read")
     work = host.dir / "work"
     target = work / f"{version}-{sha[:12]}"
     shutil.rmtree(work, ignore_errors=True)
@@ -233,46 +369,99 @@ def build(host: Host, tree: Path, version: str) -> None:
     run_step(host, version, "build", ["node", "scripts/release.mjs", "--dry-run", "--out", str(host.dir / "work" / "dry")], timeout=NPM_TIMEOUT_S, cwd=ext, env=env)
 
 
-def check_signed_package(version: str, out: Path) -> tuple[Path, Path]:
-    package = out / f"u-tubot-{version}.xpi"
-    updates = out / "updates.json"
-    if not package.exists() or not updates.exists():
-        raise StepError("sign", "the signing run left no package or no updates.json")
-    with zipfile.ZipFile(package) as archive:
-        names = set(archive.namelist())
-        manifest = json.loads(archive.read("manifest.json"))
+def assert_unlisted(tree: Path) -> None:
+    """The signing script of the tree being built runs with the Mozilla keys: it must name the unlisted channel and no other."""
+    text = (tree / "extension" / "scripts" / "release.mjs").read_text(encoding="utf-8")
+    channels = re.findall(r"channel\s*:\s*[\"']([a-z]+)[\"']", text)
+    if channels != ["unlisted"]:
+        raise StepError("sign", f"release.mjs names the channels {channels}, not only unlisted; nothing was sent to Mozilla")
+
+
+def check_signed_package(version: str, directory: Path) -> Path:
+    """The kept package and updates.json must be what Firefox will accept: signed, this version and id, pointing at this server."""
+    package = directory / f"u-tubot-{version}.xpi"
+    updates = directory / "updates.json"
+    try:
+        with zipfile.ZipFile(package) as archive:
+            names = set(archive.namelist())
+            manifest = json.loads(archive.read("manifest.json"))
+        entry = json.loads(updates.read_text(encoding="utf-8"))["addons"][EXTENSION_ID]["updates"][0]
+        digest = sha256_of(package)
+    except (OSError, zipfile.BadZipFile, KeyError, IndexError, ValueError) as error:
+        raise StepError("sign", f"the signed package or updates.json is unreadable: {type(error).__name__}") from None
     if "META-INF/mozilla.rsa" not in names:
         raise StepError("sign", "the package carries no Mozilla signature")
     gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
-    if manifest.get("version") != version or gecko.get("id") != EXTENSION_ID:
-        raise StepError("sign", f"the package is {manifest.get('version')} / {gecko.get('id')}, not {version} / {EXTENSION_ID}")
-    entry = json.loads(updates.read_text(encoding="utf-8"))["addons"][EXTENSION_ID]["updates"][0]
-    if entry["version"] != version or entry["update_hash"] != f"sha256:{sha256_of(package)}":
+    if manifest.get("version") != version or gecko.get("id") != EXTENSION_ID or gecko.get("update_url") != UPDATES_URL:
+        raise StepError("sign", f"the package is {manifest.get('version')} / {gecko.get('id')} / {gecko.get('update_url')}, not {version} / {EXTENSION_ID} / {UPDATES_URL}")
+    if entry.get("version") != version or entry.get("update_hash") != f"sha256:{digest}" or entry.get("update_link") != PACKAGE_URL.format(version=version):
         raise StepError("sign", "updates.json does not describe the signed package")
-    return package, updates
+    return package
 
 
-def sign(host: Host, state: dict, tree: Path, version: str) -> dict:
-    """Signs once. The try is counted and saved before Mozilla is called, so a crash cannot hide it."""
-    if version in plan.FORBIDDEN_VERSIONS:
+def fsync_file(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_updates(directory: Path, version: str, package: Path) -> None:
+    """updates.json for a signed package, in the shape release.mjs writes it (used when a crash left the package without it)."""
+    with zipfile.ZipFile(package) as archive:
+        gecko = json.loads(archive.read("manifest.json")).get("browser_specific_settings", {}).get("gecko", {})
+    entry = {
+        "version": version,
+        "update_link": PACKAGE_URL.format(version=version),
+        "update_hash": f"sha256:{sha256_of(package)}",
+        "applications": {"gecko": {"strict_min_version": gecko.get("strict_min_version", "")}},
+    }
+    write_json(directory / "updates.json", {"addons": {EXTENSION_ID: {"updates": [entry]}}})
+
+
+def adopt(host: Host, version: str) -> dict | None:
+    """The record of a package that is kept on disk for this version (a restart or a lost state file does not make it unsigned)."""
+    directory = host.dir / "signed" / version
+    package = directory / f"u-tubot-{version}.xpi"
+    if package.exists() and not (directory / "updates.json").exists():
+        write_updates(directory, version, package)
+    if kept_package(host, version) is None:
+        return None
+    package = check_signed_package(version, directory)
+    _, _, commits = ledger_summary(host)
+    return {"version": version, "package": package.name, "sha256": sha256_of(package), "sha": commits.get(version) or None, "checked": False, "published": False}
+
+
+def sign(host: Host, state: dict, tree: Path, sha: str, version: str) -> dict:
+    """Signs once. `started` is in the fsynced ledger before Mozilla is called; the package is written straight into its durable directory."""
+    if plan.version_key(version) in plan.FORBIDDEN_VERSIONS:
         raise StepError("sign", f"{version} is never signed")
-    state.setdefault("sign_tries", []).append(host.now())
-    save_state(host, state)
-    out = host.dir / "work" / "signed"
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
-    run_step(
-        host, version, "sign",
-        ["vault-run", AMO_KEY_ITEM, "--", "bash", str(CODE_DIR / "sign.sh"), str(tree / "extension"), version, str(out)],
-        timeout=SIGN_TIMEOUT_S, env=child_env(UTUBOT_EXT_UPDATE_URL=UPDATES_URL),
-    )
-    package, updates = check_signed_package(version, out)
-    keep = host.dir / "signed"
-    shutil.rmtree(keep, ignore_errors=True)
-    keep.mkdir(parents=True)
-    shutil.copy2(package, keep / package.name)
-    shutil.copy2(updates, keep / "updates.json")
-    record = {"version": version, "package": package.name, "sha256": sha256_of(keep / package.name), "signed_at": host.now(), "checked": False, "published": False}
+    assert_unlisted(tree)
+    if gate_state(host, sha) != plan.GATE_PASSED:
+        raise StepError("sign", f"conduktor/gate is no longer success for {sha[:8]}; nothing was sent to Mozilla")
+    directory = host.dir / "signed" / version
+    if directory.exists():
+        directory.replace(directory.with_name(f".{version}.unfinished-{int(host.now())}"))
+    directory.mkdir(parents=True)
+    ledger_append(host, version, "started", sha)
+    try:
+        run_step(
+            host, version, "sign",
+            ["vault-run", AMO_KEY_ITEM, "--", "bash", str(CODE_DIR / "sign.sh"), str(tree / "extension"), version, str(directory)],
+            timeout=SIGN_TIMEOUT_S, env=child_env(UTUBOT_EXT_UPDATE_URL=UPDATES_URL),
+        )
+    except StepError as error:
+        if error.code in PRE_UPLOAD_EXITS:
+            ledger_append(host, version, "aborted", f"exit {error.code}")
+            raise
+        raise StepError("sign", f"{error.detail} (the version stays blocked: a person must look at Mozilla)", error.code) from None
+    package = check_signed_package(version, directory)
+    for kept in (package, directory / "updates.json"):
+        fsync_file(kept)
+    fsync_dir(directory)
+    ledger_append(host, version, "signed", sha256_of(package))
+    record = {"version": version, "package": package.name, "sha256": sha256_of(package), "sha": sha, "checked": False, "published": False}
     state["signed"] = record
     save_state(host, state)
     return record
@@ -293,12 +482,13 @@ def ensure_tools(host: Host, tree: Path, version: str) -> Path:
     return tools
 
 
-def svc_ok(host: Host, step: str, script: str, version: str) -> str:
+def svc_ok(host: Host, step: str, script: str, version: str, *, keep_log: bool = True) -> str:
     try:
         result = host.svc(script)
     except (subprocess.TimeoutExpired, OSError) as error:
         raise StepError(step, f"svc did not answer: {type(error).__name__}") from None
-    log_path(host, version, f"{step}-svc").write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
+    if keep_log:
+        write_log(log_path(host, version, f"{step}-svc"), result.stdout + "\n" + result.stderr)
     if result.returncode != 0:
         raise StepError(step, f"svc exit {result.returncode}: {short(result.stderr) or short(result.stdout)}")
     return result.stdout
@@ -310,10 +500,11 @@ def svc_devices(host: Host, version: str) -> list[str]:
 
 
 def svc_pair_code(host: Host, version: str) -> str:
-    out = svc_ok(host, "live_check", f".venv/bin/utubot user pair {SVC_OWNER}\n", version)
+    out = svc_ok(host, "live_check", f".venv/bin/utubot user pair {SVC_OWNER}\n", version, keep_log=False)
     match = PAIR_LINE.search(out)
     if not match:
         raise StepError("live_check", "svc gave no pairing code")
+    SECRET_VALUES.add(match.group(1))
     return match.group(1)
 
 
@@ -355,31 +546,32 @@ def live_check(host: Host, tree: Path, package: Path, version: str, *, with_vide
     e2e = ext / "tests" / "e2e"
     tools = ensure_tools(host, tree, version)
     video, since = svc_pick_video(host, version)
+    skew = int(since) - int(host.now())
     before = svc_transcript_state(host, video, version) if with_video else ""
     devices_before = svc_devices(host, version)
     code = svc_pair_code(host, version)
     shots = host.dir / "work" / "shots"
     shots.mkdir(parents=True, exist_ok=True)
     window_file = host.dir / "work" / "pair-window.json"
+    window_file.unlink(missing_ok=True)
     argv = [
         "uv", "run", "-q", "--project", str(e2e), "python", str(CODE_DIR / "live_check.py"),
         "--xpi", str(package), "--tools", str(tools), "--user-js", str(e2e / "user.js"),
         "--server", SERVER_ADDRESS, "--video", video, "--shots", str(shots), "--window-file", str(window_file),
     ] + ([] if with_video else ["--no-video"])
-    window_file.unlink(missing_ok=True)
     failure: StepError | None = None
     leftover: StepError | None = None
     try:
         run_step(host, version, "live_check", argv, timeout=LIVE_TIMEOUT_S, env=child_env(UTUBOT_PAIR_CODE=code, SE_OFFLINE="true"))
     except StepError as error:
         failure = error
+    log_text = failure.log if failure else ""
     try:
-        revoke_test_device(host, version, devices_before, window_file)
+        revoke_test_device(host, version, devices_before, window_file, skew, expect_device=failure is None)
     except StepError as error:
         leftover = error
     if failure:
-        text = log_path(host, version, "live_check").read_text(encoding="utf-8")
-        fail_line = next((row for row in text.splitlines() if row.startswith("FAIL ")), None)
+        fail_line = next((row for row in log_text.splitlines() if row.startswith("FAIL ")), None)
         detail = fail_line[5:DETAIL_CHARS] if fail_line else failure.detail
         raise StepError("live_check", f"{detail} ({leftover.detail})" if leftover else detail)
     if leftover:
@@ -392,17 +584,25 @@ def live_check(host: Host, tree: Path, package: Path, version: str, *, with_vide
     return {"video": video, "shots": str(shots)}
 
 
-def revoke_test_device(host: Host, version: str, before: list[str], window_file: Path) -> None:
-    """Revokes the device the live check paired: new since before the check, and made while its pairing code was being redeemed. On any doubt
-    (none, or several such devices, e.g. another person paired at the same moment) nothing is revoked and the failure names them."""
+def revoke_test_device(host: Host, version: str, before: list[str], window_file: Path, skew: int, *, expect_device: bool) -> None:
+    """Revokes the device the live check paired: new since before the check, a Firefox, and made while its pairing code was being redeemed
+    (the window is moved by the clock difference to svc). On any doubt (none after a passed pairing, or several such devices) nothing
+    is revoked and the failure names the situation."""
     window = read_json(window_file, None)
     if window is None or "to" not in window:
+        if expect_device:
+            raise StepError("live_check", "the pairing window was not recorded; the test device was not revoked")
+        extra = [device for device in svc_devices(host, version) if device not in before]
+        if extra:
+            raise StepError("live_check", f"a test device may have been left paired and was not revoked: {' '.join(extra)}")
         return
     try:
+        low = int(window["from"]) + skew - PAIR_WINDOW_MARGIN_S
+        high = int(window["to"]) + skew + PAIR_WINDOW_MARGIN_S
         out = svc_ok(
             host, "live_check",
-            f"sqlite3 -readonly {SVC_DB} \"select id from device_tokens where user = '{SVC_OWNER}' and created_at between "
-            f"{window['from'] - PAIR_WINDOW_MARGIN_S} and {window['to'] + PAIR_WINDOW_MARGIN_S}\"\n",
+            f"sqlite3 -readonly {SVC_DB} \"select id from device_tokens where user = '{SVC_OWNER}' and device like '{TEST_DEVICE_LABEL}' "
+            f"and created_at between {low} and {high}\"\n",
             version,
         )
         inside = out.split()
@@ -411,8 +611,10 @@ def revoke_test_device(host: Host, version: str, before: list[str], window_file:
             svc_ok(host, "live_check", f".venv/bin/utubot user revoke {added[0]}\n", version)
         elif added:
             raise StepError("live_check", f"the test device could not be told from others and was not revoked: {' '.join(added)}")
+        elif expect_device:
+            raise StepError("live_check", "the paired test device was not found, so it was not revoked")
     except StepError as error:
-        if "was not revoked" in error.detail:
+        if "not revoked" in error.detail or "was not found" in error.detail:
             raise
         raise StepError("live_check", f"the test device could not be revoked: {error.detail}") from None
 
@@ -422,7 +624,7 @@ def encode_block(path: Path) -> str:
 
 
 def publish(host: Host, record: dict, version: str) -> None:
-    keep = host.dir / "signed"
+    keep = host.dir / "signed" / version
     package = keep / record["package"]
     updates = keep / "updates.json"
     script = (
@@ -460,26 +662,43 @@ def save_state(host: Host, state: dict) -> None:
     write_json(host.dir / "state.json", state)
 
 
-def report(host: Host, text: str) -> None:
-    host.run(["conduktor-swarm", SWARM_FROM, "swarm", "send", SWARM_TO, text], timeout=HTTP_TIMEOUT_S)
+def report(host: Host, text: str) -> bool:
+    result = host.run(["conduktor-swarm", SWARM_FROM, "swarm", "send", SWARM_TO, redact(text)], timeout=HTTP_TIMEOUT_S)
+    return result.returncode == 0
 
 
-def release(host: Host, state: dict, facts: plan.Facts) -> str:
+def release(host: Host, state: dict, facts: plan.Facts, progress: dict) -> str:
     version, sha = facts.main_version, facts.main_sha
     record = state.get("signed") if (state.get("signed") or {}).get("version") == version else None
-    tree = checkout(host, sha, version)
+    if record is not None and kept_package(host, version) is None:
+        record = None
+    progress["step"] = "sign"
+    record = record or adopt(host, version)
+    progress["step"] = "checkout"
+    tree = checkout(host, (record or {}).get("sha") or sha, version)
     if record is None:
+        progress["step"] = "build"
         build(host, tree, version)
-        record = sign(host, state, tree, version)
-    package = host.dir / "signed" / record["package"]
+        progress["step"] = "sign"
+        record = sign(host, state, tree, sha, version)
+    state["signed"] = record
+    package = host.dir / "signed" / version / record["package"]
     if not record["checked"]:
+        progress["step"] = "live_check"
+        recent = [at for at in state.get("live_tries", []) if host.now() - at < plan.DAY_S]
+        if len(recent) >= LIVE_TRIES_PER_DAY:
+            raise StepError("live_check", f"{LIVE_TRIES_PER_DAY} live checks of YouTube pages in the last 24 h; no more today")
+        state["live_tries"] = [*recent, host.now()]
+        save_state(host, state)
         live_check(host, tree, package, version)
         record["checked"] = True
         save_state(host, state)
     if not record["published"]:
+        progress["step"] = "publish"
         publish(host, record, version)
         record["published"] = True
         save_state(host, state)
+    progress["step"] = "verify"
     verify_public(host, record, version)
     return f"{version} is released: signed, checked in Firefox, published, public download matches"
 
@@ -489,11 +708,10 @@ def fail(host: Host, state: dict, version: str, error: StepError) -> str:
     previous = state.get("failure") or {}
     line = f"ext-release: {version} failed at {error.step}: {error.detail}"
     if plan.should_report(error.step, previous.get("reported_step"), previous.get("reported_at"), now):
-        try:
-            report(host, line)
-            reported = {"reported_step": error.step, "reported_at": now}
-        except (OSError, subprocess.SubprocessError):
-            reported = {}
+        delivered = False
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            delivered = report(host, line)
+        reported = {"reported_step": error.step, "reported_at": now} if delivered else {}
     else:
         reported = {key: previous[key] for key in ("reported_step", "reported_at") if key in previous}
     state["failure"] = {"version": version, "step": error.step, "detail": error.detail, "at": now, **reported}
@@ -517,7 +735,8 @@ def dry_run_report(host: Host, facts: plan.Facts, decision: plan.Decision, probl
         f"main version:     {facts.main_version}",
         f"conduktor/gate:   {facts.gate}",
         f"served version:   {facts.served_version}",
-        f"signed (state):   {facts.signed_version}",
+        f"signed (on disk): {facts.signed_version}",
+        f"sign blocked:     {facts.sign_blocked}",
         f"signing tries 24h: {plan.tries_today(facts)} of {plan.SIGN_TRIES_PER_DAY}",
         f"hold file:        {facts.hold}",
         f"decision:         {decision.kind}: {decision.line}",
@@ -536,6 +755,9 @@ def dry_run_report(host: Host, facts: plan.Facts, decision: plan.Decision, probl
 
 
 def tick(host: Host, *, dry_run: bool) -> tuple[int, list[str]]:
+    token = os.environ.get("FORGEJO_TOKEN")
+    if token:
+        SECRET_VALUES.add(token)
     state = read_json(host.dir / "state.json", {})
     facts, problems = collect_facts(host, state)
     decision = plan.next_action(facts)
@@ -544,20 +766,36 @@ def tick(host: Host, *, dry_run: bool) -> tuple[int, list[str]]:
         out += dry_run_report(host, facts, decision, problems)
         out.append(status_line(decision.kind, decision.line + " (dry run)"))
         return 0, out
+    prune_logs(host)
+    if decision.kind == plan.Kind.REFUSE:
+        previous = state.get("refused") or {}
+        if plan.should_report("refuse", previous.get("step"), previous.get("at"), host.now()):
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                if report(host, f"ext-release: {decision.line}"):
+                    state["refused"] = {"step": "refuse", "at": host.now()}
+                    save_state(host, state)
+        out.append(write_status(host, "refuse", decision.line))
+        return 1, out
     if decision.kind != plan.Kind.RUN:
         out.append(write_status(host, decision.kind, decision.line))
-        return (1 if decision.kind == plan.Kind.REFUSE else 0 if decision.kind == plan.Kind.IDLE else 75), out
+        return (0 if decision.kind == plan.Kind.IDLE else 75), out
+    progress = {"step": "checkout"}
     try:
-        text = release(host, state, facts)
+        text = release(host, state, facts, progress)
     except StepError as error:
-        out.append(write_status(host, "failed", fail(host, state, facts.main_version, error)[len("ext-release: "):], {"step": error.step}))
-        return 1, out
-    state.pop("failure", None)
-    save_state(host, state)
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        report(host, f"ext-release: {text}")
-    out.append(write_status(host, "released", text))
-    return 0, out
+        failure = error
+    except Exception as error:  # noqa: BLE001 - whatever breaks is one failure line with its step, never a silent crash
+        failure = StepError(progress["step"], f"{type(error).__name__}: {short(str(error))}")
+    else:
+        state.pop("failure", None)
+        save_state(host, state)
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            report(host, f"ext-release: {text}")
+        out.append(write_status(host, "released", text))
+        return 0, out
+    line = fail(host, state, facts.main_version, failure)
+    out.append(write_status(host, "failed", line[len("ext-release: "):], {"step": failure.step}))
+    return 1, out
 
 
 def locked(host: Host):
@@ -581,6 +819,8 @@ def main(argv: list[str] | None = None, host: Host | None = None) -> int:
     check_parser = sub.add_parser("live-check")
     check_parser.add_argument("xpi", type=Path)
     check_parser.add_argument("--no-video", action="store_true")
+    allow_parser = sub.add_parser("allow-resign")
+    allow_parser.add_argument("version")
     args = parser.parse_args(argv)
     host = host or Host()
 
@@ -595,8 +835,15 @@ def main(argv: list[str] | None = None, host: Host | None = None) -> int:
     handle = locked(host)
     if handle is None:
         print("ext-release: busy: another tick is running")
-        return 0
+        return 0 if args.command == "tick" else 1
     with handle:
+        if args.command == "allow-resign":
+            if not plan.VERSION_PATTERN.fullmatch(args.version):
+                print(f"ext-release: {args.version!r} is not a plain X.Y.Z version")
+                return 1
+            ledger_append(host, args.version, "released", "by a person")
+            print(f"ext-release: {args.version} may be signed again (a person checked that Mozilla does not hold it)")
+            return 0
         if args.command == "tick":
             code, lines = tick(host, dry_run=args.dry_run)
             print("\n".join(lines))
@@ -604,7 +851,7 @@ def main(argv: list[str] | None = None, host: Host | None = None) -> int:
         state = read_json(host.dir / "state.json", {})
         facts, _ = collect_facts(host, state)
         try:
-            tree = checkout(host, facts.main_sha, facts.main_version)
+            tree = checkout(host, facts.main_sha, facts.main_version or "")
             result = live_check(host, tree, args.xpi.resolve(), facts.main_version, with_video=not args.no_video)
         except StepError as error:
             print(f"ext-release: failed: {error.step}: {error.detail}")

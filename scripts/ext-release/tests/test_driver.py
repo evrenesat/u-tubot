@@ -21,13 +21,17 @@ VIDEO = "dQw4w9WgXcQ"
 START = 2_000_000.0
 
 
-def archive(version):
+RELEASE_MJS = 'await sign({ sourceDir: builtDir, channel: "unlisted", apiKey: keys.issuer });'
+
+
+def archive(version, release_mjs=None):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:
         for name, body in (
             ("u-tubot/extension/version", version),
             ("u-tubot/extension/tests/e2e/tools.lock", "{}"),
             ("u-tubot/extension/tests/e2e/user.js", "// prefs"),
+            ("u-tubot/extension/scripts/release.mjs", release_mjs or RELEASE_MJS),
         ):
             data = body.encode()
             info = tarfile.TarInfo(name)
@@ -36,9 +40,9 @@ def archive(version):
     return out.getvalue()
 
 
-def signed_package(version):
+def signed_package(version, update_url=None):
     out = io.BytesIO()
-    manifest = {"version": version, "browser_specific_settings": {"gecko": {"id": driver.EXTENSION_ID}}}
+    manifest = {"version": version, "browser_specific_settings": {"gecko": {"id": driver.EXTENSION_ID, "update_url": update_url or driver.UPDATES_URL}}}
     with zipfile.ZipFile(out, "w") as bundle:
         bundle.writestr("manifest.json", json.dumps(manifest))
         bundle.writestr("META-INF/mozilla.rsa", "signature")
@@ -46,7 +50,11 @@ def signed_package(version):
 
 
 def updates_json(version, package):
-    entry = {"version": version, "update_hash": "sha256:" + hashlib.sha256(package).hexdigest()}
+    entry = {
+        "version": version,
+        "update_link": driver.PACKAGE_URL.format(version=version),
+        "update_hash": "sha256:" + hashlib.sha256(package).hexdigest(),
+    }
     return json.dumps({"addons": {driver.EXTENSION_ID: {"updates": [entry]}}})
 
 
@@ -159,7 +167,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.swarm, ["ext-release: 0.0.11 is released: signed, checked in Firefox, published, public download matches"])
         state = json.loads((self.host.dir / "state.json").read_text())
         self.assertTrue(state["signed"]["published"])
-        self.assertEqual(len(state["sign_tries"]), 1)
+        self.assertEqual([row[2] for row in driver.ledger_read(self.host)], ["started", "signed"])
 
     def test_signing_gets_the_version_guard_and_no_secret_on_the_command_line(self):
         tick(self.host)
@@ -175,26 +183,141 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("idle", lines[-1])
         self.assertEqual(self.host.calls, [])
 
-    def test_a_signing_failure_is_reported_once_and_not_retried_at_once(self):
+    def test_a_signing_failure_blocks_the_version_and_mozilla_is_never_called_again(self):
         self.host.fail_on["vault-run"] = 1
         code, lines = tick(self.host)
         self.assertEqual(code, 1)
         self.assertIn("failed at sign", lines[-1])
+        self.assertIn("blocked", lines[-1])
         self.assertEqual(len(self.host.swarm), 1)
-        self.assertIn("sign", self.host.swarm[0])
-        before = self.programs().count("vault-run")
-        self.host.t += 600
-        code, lines = tick(self.host)
-        self.assertEqual(code, 75)
-        self.assertEqual(self.programs().count("vault-run"), before)
+        for _ in range(5):
+            self.host.t += plan.DAY_S
+            code, lines = tick(self.host)
+            self.assertEqual(code, 1)
+            self.assertIn("refuse", lines[-1])
+        self.assertEqual(self.programs().count("vault-run"), 1)
+        self.assertIn("failed at sign", self.host.swarm[0])
+        self.assertTrue(any("allow-resign" in line for line in self.host.swarm[1:]))
 
-    def test_at_most_three_signing_tries_a_day(self):
+    def test_allow_resign_lifts_the_block_once(self):
         self.host.fail_on["vault-run"] = 1
+        tick(self.host)
+        self.host.fail_on.clear()
+        self.assertEqual(driver.main(["allow-resign", "0.0.11"], self.host), 0)
+        self.host.t += plan.RETRY_AFTER_S + 1
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.programs().count("vault-run"), 2)
+
+    def test_a_failure_before_the_upload_may_be_tried_again_but_only_three_times_a_day(self):
+        self.host.fail_on["vault-run"] = 3
         for _ in range(6):
             tick(self.host)
             self.host.t += plan.RETRY_AFTER_S + 1
         self.assertEqual(self.programs().count("vault-run"), plan.SIGN_TRIES_PER_DAY)
         self.assertEqual(len(self.host.swarm), 1)
+
+    def test_a_package_that_fails_its_check_after_signing_is_never_signed_again(self):
+        self.host.package = b"not a zip"
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("failed at sign", lines[-1])
+        self.host.t += plan.DAY_S
+        tick(self.host)
+        self.assertEqual(self.programs().count("vault-run"), 1)
+
+    def test_a_lost_state_file_does_not_sign_again_and_the_kept_package_is_adopted(self):
+        self.host.fail_on["uv"] = 1
+        tick(self.host)
+        (self.host.dir / "state.json").unlink()
+        self.host.fail_on.clear()
+        self.host.t += plan.RETRY_AFTER_S + 1
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.programs().count("vault-run"), 1)
+
+    def test_a_corrupt_state_file_is_set_aside_and_the_ledger_still_counts_the_tries(self):
+        self.host.fail_on["vault-run"] = 3
+        tick(self.host)
+        (self.host.dir / "state.json").write_text("{ truncated")
+        self.host.t += plan.RETRY_AFTER_S + 1
+        tick(self.host)
+        self.assertEqual(len(list(self.host.dir.glob("state.json.corrupt-*"))), 1)
+        facts, _ = driver.collect_facts(self.host, {})
+        self.assertEqual(len(facts.sign_tries), 2)
+
+    def test_the_gate_is_read_again_just_before_signing(self):
+        original = self.host.run
+
+        def flip(argv, **kwargs):
+            if argv[0] == "node":
+                self.host.gate = "failure"
+            return original(argv, **kwargs)
+
+        self.host.run = flip
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("no longer success", lines[-1])
+        self.assertNotIn("vault-run", self.programs())
+        self.assertEqual(driver.ledger_read(self.host), [])
+
+    def test_a_release_script_that_names_another_channel_is_not_run_with_the_keys(self):
+        original = self.host.http
+        bad = 'sign({ channel: "listed" })'
+        self.host.http = lambda url, **kw: archive("0.0.11", bad) if "/archive/" in url else original(url, **kw)
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("not only unlisted", lines[-1])
+        self.assertNotIn("vault-run", self.programs())
+
+    def test_the_pairing_code_and_token_like_text_never_reach_a_log_or_a_message(self):
+        self.host.fail_on["uv"] = 1
+        original = self.host.run
+
+        def noisy(argv, **kwargs):
+            result = original(argv, **kwargs)
+            if argv[0] == "uv":
+                result.stderr = "error: Authorization: JWT eyJhbGciOiJIUzI1NiJ9.abcdefghijkl.mnopqrstuvwx and ABCD-1234"
+            return result
+
+        self.host.run = noisy
+        tick(self.host)
+        text = "".join(path.read_text() for path in (self.host.dir / "logs").glob("*")) + " ".join(self.host.swarm)
+        self.assertNotIn("ABCD-1234", text)
+        self.assertNotIn("eyJhbGci", text)
+
+    def test_the_package_and_updates_must_point_at_this_server(self):
+        self.host.package = signed_package("0.0.11", update_url="https://elsewhere.example/updates.json")
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("failed at sign", lines[-1])
+
+    def test_only_three_live_checks_of_youtube_pages_a_day(self):
+        self.host.fail_on["uv"] = 1
+        for _ in range(5):
+            tick(self.host)
+            self.host.t += plan.RETRY_AFTER_S + 1
+        self.assertEqual(self.programs().count("uv"), driver.LIVE_TRIES_PER_DAY)
+
+    def test_an_unexpected_exception_is_a_failure_line_with_its_step(self):
+        original = self.host.svc
+
+        def broken(script):
+            if "base64 -d" in script:
+                raise KeyError("boom")
+            return original(script)
+
+        self.host.svc = broken
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("failed at publish", lines[-1])
+        self.assertEqual(len(self.host.swarm), 1)
+
+    def test_a_swarm_line_that_could_not_be_sent_is_tried_again_at_the_next_failure(self):
+        self.host.fail_on["conduktor-swarm"] = 1
+        self.host.fail_on["uv"] = 1
+        tick(self.host)
+        self.assertNotIn("reported_at", json.loads((self.host.dir / "state.json").read_text())["failure"])
 
     def test_a_live_check_failure_keeps_the_signed_file_and_it_is_reused(self):
         self.host.fail_on["uv"] = 1
@@ -203,7 +326,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("live_check", lines[-1])
         self.assertIn("panel stayed", lines[-1])
         self.assertEqual(self.host.revoked, [])
-        self.assertTrue((self.host.dir / "signed" / "u-tubot-0.0.11.xpi").exists())
+        self.assertTrue((self.host.dir / "signed" / "0.0.11" / "u-tubot-0.0.11.xpi").exists())
         self.host.fail_on.clear()
         self.host.t += plan.RETRY_AFTER_S + 1
         code, lines = tick(self.host)
@@ -240,6 +363,72 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.revoked, [])
         self.assertIn("could not be told from others", lines[-1])
         self.assertIn("new1", lines[-1])
+
+    def test_a_passed_pairing_without_a_device_to_revoke_is_a_failure(self):
+        self.host.in_window = []
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("was not found", lines[-1])
+
+    def test_a_timeout_kills_the_children_of_the_child_too(self):
+        import subprocess
+        import time
+
+        marker = f"ext-release-test-{time.time_ns()}"
+        host = driver.Host(Path(self.tmp.name))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            host.run(["bash", "-c", f"sleep 30 & echo {marker} >/dev/null; exec -a {marker} sleep 31"], timeout=0.5)
+        time.sleep(0.3)
+        alive = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(alive, "")
+
+    def test_a_torn_ledger_line_cannot_hide_a_later_started(self):
+        driver.ledger_append(self.host, "0.2.0", "started", "abc")
+        with open(self.host.dir / driver.LEDGER_FILE, "ab") as handle:
+            handle.write(b"170000 0.3.0 sta")
+        driver.ledger_append(self.host, "0.2.1", "started", "def")
+        tries, last, commits = driver.ledger_summary(self.host)
+        self.assertEqual(last["0.2.1"], "started")
+        self.assertEqual(last["0.3.0"], "started")
+        self.assertEqual(len(tries), 3)
+
+    def test_a_package_without_updates_json_is_adopted_and_updates_json_is_rebuilt(self):
+        self.host.fail_on["uv"] = 1
+        tick(self.host)
+        (self.host.dir / "signed" / "0.0.11" / "updates.json").unlink()
+        (self.host.dir / "state.json").unlink()
+        self.host.fail_on.clear()
+        self.host.t += plan.RETRY_AFTER_S + 1
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.programs().count("vault-run"), 1)
+
+    def test_a_state_record_whose_package_is_gone_does_not_stop_a_deliberate_resign(self):
+        self.host.fail_on["uv"] = 1
+        tick(self.host)
+        import shutil
+
+        shutil.rmtree(self.host.dir / "signed" / "0.0.11")
+        self.host.fail_on.clear()
+        driver.main(["allow-resign", "0.0.11"], self.host)
+        self.host.t += plan.RETRY_AFTER_S + 1
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.programs().count("vault-run"), 2)
+
+    def test_the_mozilla_key_shapes_are_redacted(self):
+        text = "AMO_JWT_SECRET=abcdef0123 and " + "a1" * 32 + " and api_key: hunter2hunter2"
+        cleaned = driver.redact(text)
+        self.assertNotIn("abcdef0123", cleaned)
+        self.assertNotIn("a1a1a1a1", cleaned)
+        self.assertNotIn("hunter2", cleaned)
+
+    def test_allow_resign_while_a_tick_runs_is_not_reported_as_done(self):
+        held = driver.locked(self.host)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(driver.main(["allow-resign", "0.0.11"], self.host), 1)
+        held.close()
 
     def test_a_transcript_fetch_during_the_check_fails_it(self):
         calls = iter(["a|youtube_captions|1\n", "a|youtube_captions|2\n"])
@@ -300,7 +489,7 @@ class ReleaseTests(unittest.TestCase):
         code, lines = tick(host)
         self.assertEqual(code, 1)
         self.assertIn("refuse", lines[-1])
-        self.assertEqual(host.calls, [])
+        self.assertEqual([call[0] for call in host.calls], ["conduktor-swarm"])
 
     def test_a_gate_that_has_not_passed_does_nothing(self):
         host = FakeHost(self.tmp.name, gate="pending")

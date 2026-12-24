@@ -39,6 +39,18 @@ class NextActionTests(unittest.TestCase):
         self.assertEqual(plan.next_action(facts(main_sha=None, main_version=None)).kind, plan.Kind.WAIT)
         self.assertEqual(plan.next_action(facts(served_version=None)).kind, plan.Kind.WAIT)
 
+    def test_a_blocked_signing_is_refused_not_retried(self):
+        decision = plan.next_action(facts(sign_blocked=True))
+        self.assertEqual(decision.kind, plan.Kind.REFUSE)
+        self.assertIn("allow-resign", decision.line)
+
+    def test_a_kept_package_beats_a_block(self):
+        self.assertEqual(plan.next_action(facts(sign_blocked=True, signed_version="0.0.11")).kind, plan.Kind.RUN)
+
+    def test_zero_one_zero_in_any_spelling_is_refused(self):
+        for text in ("0.1.0", "0.01.0", "00.1.0", "0.1.0\n"):
+            self.assertEqual(plan.next_action(facts(main_version=text)).kind, plan.Kind.REFUSE, text)
+
     def test_the_hold_file_waits(self):
         self.assertEqual(plan.next_action(facts(hold=True)).kind, plan.Kind.WAIT)
 

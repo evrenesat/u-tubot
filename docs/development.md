@@ -434,7 +434,7 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
 `extension/version` on Forgejo main, its `conduktor/gate` status, the version `https://utubot.evren.io/ext/updates.json` serves, what the state file
 says about signing) go in, `idle`, `wait`, `refuse` or `run` and a plain line come out. `driver.py` collects the facts and does the steps. Install it from
 a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enable` also starts `utubot-ext-release.timer`, every 10 minutes, one
-`tick.lock`). State: `/var/lib/utubot-ext-release` (root only: `state.json`, `status.json`, `signed/`, the pinned Firefox in `tools/`, `logs/`).
+`tick.lock`). State: `/var/lib/utubot-ext-release` (root only: `state.json`, `status.json`, `signed-versions.log`, `signed/<version>/`, the pinned Firefox in `tools/`, `logs/`).
 `touch /var/lib/utubot-ext-release/hold` pauses it.
 
 - A tick runs when the version on main is higher than the served one and that commit has `conduktor/gate` = `success`. Steps, in this order:
@@ -452,10 +452,19 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
      a rename; the newest five packages stay.
   6. `verify`: the public download `https://utubot.evren.io/ext/u-tubot-<version>.xpi` is fetched and compared by sha256, and `updates.json` must serve
      the version.
-- A version is signed once. The signed file is kept; a failure after signing (live check, publish, verify) is retried after 30 minutes with the same
-  file. Mozilla is called at most 3 times a day (the tries are saved before the call) and never in a loop. `0.1.0` is refused.
+- A version is signed once. Before Mozilla is called the line `started` goes into `signed-versions.log` in the state directory (append-only, fsynced,
+  never pruned; it also carries the commit and, when signing worked, `signed`). The package is written straight into `signed/<version>/` and reused
+  by every later run, also after a restart or a lost `state.json` (it is adopted from disk). A version with `started` and no kept package is
+  blocked: the tick answers `refuse`, sends one swarm line, and never calls Mozilla for it again until a person has looked at Mozilla and runs
+  `utubot-ext-release allow-resign VERSION`. Only a failure that provably came before the upload (exit 2 or 3 of `sign.sh`: no keys, wrong version) is
+  written as `aborted` and may be tried again. The tries of the last 24 h are counted from the ledger (at most 3). Before signing the tool reads the
+  gate status of the commit again, checks that `release.mjs` of that tree names the `unlisted` channel and no other, and refuses `0.1.0` in any
+  spelling. A failure after signing (live check, publish, verify) is retried after 30 minutes with the same file; the live check, which opens a
+  YouTube page, runs at most 3 times in 24 h. A version is built from the commit that was green when it first appeared; later commits on main with
+  the same version are not shipped (raise the version). When Mozilla holds a version whose package was lost, bump the version; `allow-resign` is only
+  for a version Mozilla does not hold.
 - Any failure ends the tick with `ext-release: <version> failed at <step>: <detail>` and one swarm line with that text to `conduktor-dev` (sent as agent
-  `utubot`); the same step is not reported again within 6 hours. A release sends one line too. Logs per step are in `logs/` (the keys never reach them).
+  `utubot`); the same step is not reported again within 6 hours (a line the swarm did not take is sent again). A release sends one line too. Logs per step and run are in `logs/` (mode 0600, kept 14 days, key-like text and the pairing code are redacted; the pair call is not logged).
 - `utubot-ext-release tick --dry-run` reads and decides and prints the facts, the decision, what svc has and the video it would use; it signs, copies and
   opens nothing. `utubot-ext-release status` prints the last status line (exit 0 idle or released, 75 wait, 1 failed or refused).
   `utubot-ext-release live-check FILE [--no-video]` runs only the live check for an already signed package (a rehearsal; it pairs and revokes a device).

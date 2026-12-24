@@ -9,4 +9,4 @@ ExecStart=/usr/local/bin/vault-run forgejo-conduktor-bot -- /usr/local/bin/utubo
 Environment=HOME=/root
 Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Nice=10
-TimeoutStartSec=45min
+TimeoutStartSec=3h

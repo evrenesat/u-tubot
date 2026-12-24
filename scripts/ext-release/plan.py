@@ -7,8 +7,9 @@ from __future__ import annotations
 import dataclasses
 import re
 
-VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
-FORBIDDEN_VERSIONS = ("0.1.0",)
+PART = r"(?:0|[1-9][0-9]*)"
+VERSION_PATTERN = re.compile(rf"{PART}\.{PART}\.{PART}")
+FORBIDDEN_VERSIONS = ((0, 1, 0),)
 GATE_CONTEXT = "conduktor/gate"
 GATE_PASSED = "success"
 SIGN_TRIES_PER_DAY = 3
@@ -35,6 +36,7 @@ class Facts:
     served_version: str | None
     hold: bool = False
     signed_version: str | None = None
+    sign_blocked: bool = False
     sign_tries: tuple[float, ...] = ()
     last_failure_at: float | None = None
     last_failure_version: str | None = None
@@ -64,9 +66,9 @@ def next_action(facts: Facts) -> Decision:
     if facts.served_version is None:
         return Decision(Kind.WAIT, "the served updates.json could not be read")
     version = facts.main_version
-    if not VERSION_PATTERN.match(version):
+    if not VERSION_PATTERN.fullmatch(version):
         return Decision(Kind.REFUSE, f"extension/version on main is not a plain X.Y.Z version: {version!r}")
-    if version in FORBIDDEN_VERSIONS:
+    if version_key(version) in FORBIDDEN_VERSIONS:
         return Decision(Kind.REFUSE, f"{version} is never signed")
     if version_key(version) <= version_key(facts.served_version):
         return Decision(Kind.IDLE, f"main has {version}, the server serves {facts.served_version}: nothing to do")
@@ -80,10 +82,15 @@ def next_action(facts: Facts) -> Decision:
     ):
         minutes = int((RETRY_AFTER_S - (facts.now - facts.last_failure_at)) // 60) + 1
         return Decision(Kind.WAIT, f"{version} failed a step; the next try is in {minutes} min")
-    if facts.signed_version != version and tries_today(facts) >= SIGN_TRIES_PER_DAY:
-        return Decision(Kind.WAIT, f"{version} was tried {SIGN_TRIES_PER_DAY} times at Mozilla in the last 24 h; no more today")
     if facts.signed_version == version:
         return Decision(Kind.RUN, f"{version} is signed; go on from the live check")
+    if facts.sign_blocked:
+        return Decision(
+            Kind.REFUSE,
+            f"{version} was sent to Mozilla before and no signed package is kept: a person must look at Mozilla, then run `allow-resign {version}`",
+        )
+    if tries_today(facts) >= SIGN_TRIES_PER_DAY:
+        return Decision(Kind.WAIT, f"{SIGN_TRIES_PER_DAY} signing tries at Mozilla in the last 24 h; no more today")
     return Decision(Kind.RUN, f"{version} at {facts.main_sha[:8]} passed {GATE_CONTEXT}: build, sign, check, publish")
 
 

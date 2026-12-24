@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -58,8 +59,7 @@ class StepFailed(Exception):
         self.reason = reason
 
 
-def start_firefox(tools: Path, user_js: Path) -> webdriver.Firefox:
-    profile_dir = Path(tempfile.mkdtemp(prefix="utubot-live-profile-"))
+def start_firefox(tools: Path, user_js: Path, profile_dir: Path) -> webdriver.Firefox:
     prefs = PROXY_GROUP.sub("", user_js.read_text(encoding="utf-8")) + NO_STREAM_PREFS
     (profile_dir / "user.js").write_text(prefs, encoding="utf-8")
     options = Options()
@@ -101,7 +101,7 @@ def shot(driver: webdriver.Firefox, shots: Path, name: str) -> None:
     driver.save_screenshot(str(shots / f"{name}.png"))
 
 
-def set_up_options(driver: webdriver.Firefox, base: str, server: str, shots: Path, window_file: Path | None) -> None:
+def set_up_options(driver: webdriver.Firefox, base: str, server: str, shots: Path, window_file: Path | None, code: str) -> None:
     driver.get(base + "pages/options.html")
     try:
         WebDriverWait(driver, OPTIONS_WAIT_S).until(lambda d: d.find_elements(By.CSS_SELECTOR, ".server-address"))
@@ -113,7 +113,6 @@ def set_up_options(driver: webdriver.Firefox, base: str, server: str, shots: Pat
     driver.find_element(By.CSS_SELECTOR, ".server-address").send_keys(server)
     driver.find_element(By.CSS_SELECTOR, ".import-button").click()
     wait_text(driver, "options", ".applied-address", server, OPTIONS_WAIT_S)
-    code = os.environ.get(PAIR_CODE_ENV, "")
     if not code:
         raise StepFailed("pair", f"{PAIR_CODE_ENV} is not set")
     driver.find_element(By.CSS_SELECTOR, ".pair-code").send_keys(code)
@@ -201,15 +200,17 @@ def main() -> int:
     parser.add_argument("--window-file", type=Path, help="receives the time span in which the pairing code was redeemed")
     args = parser.parse_args()
     args.shots.mkdir(parents=True, exist_ok=True)
+    code = os.environ.pop(PAIR_CODE_ENV, "")
     driver = None
+    profile_dir = Path(tempfile.mkdtemp(prefix="utubot-live-profile-"))
     try:
-        driver = start_firefox(args.tools, args.user_js)
+        driver = start_firefox(args.tools, args.user_js, profile_dir)
         try:
             driver.install_addon(str(args.xpi), temporary=False)  # noqa: the permanent install of a signed package
         except Exception as error:
             raise StepFailed("install", f"Firefox refused the signed package: {str(error)[:160]}") from None
         base = extension_base(driver)
-        set_up_options(driver, base, args.server, args.shots, args.window_file)
+        set_up_options(driver, base, args.server, args.shots, args.window_file, code)
         result = {} if args.no_video else summarize_one_video(driver, args.video, args.shots)
     except StepFailed as failure:
         print(f"FAIL {failure.step}: {failure.reason}")
@@ -220,6 +221,7 @@ def main() -> int:
     finally:
         if driver is not None:
             driver.quit()
+        shutil.rmtree(profile_dir, ignore_errors=True)
     print("ok " + json.dumps(result))
     return 0
 
