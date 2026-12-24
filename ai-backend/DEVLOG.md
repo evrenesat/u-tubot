@@ -1,3 +1,14 @@
+## 2026-12-24 (UTB-1750: sessions that exist before the fix are closed on their first request after it)
+
+- Extended `test_old_token_and_web_login_sessions_are_device_originated` into
+  `test_sessions_made_before_the_fix_are_closed_on_the_first_request_after_it`. The test now covers
+  all five stored `via` values (`web-login`, `token`, `password`, `tailscale`, and an unknown value)
+  for both users (`owner` and `partner`), confirming the check is per-session, not per-user.
+  `web-login` and `token` answer 403; `password`, `tailscale` and an unknown value answer 200.
+- No code change: `resolve_session` already reads the stored `via` on every request (UTB-424-1), so
+  existing sessions are closed by their stored value from the first request after the deploy. The
+  test proves it and pins the unknown-via behaviour (treated as not device-originated).
+
 ## 2026-12-24 (UTB-1726: the settings history names the credential that wrote a change)
 
 - `PUT /v1/me/settings` recorded every change as `via="web"` in the settings audit, even when a

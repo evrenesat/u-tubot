@@ -13,7 +13,14 @@ import pytest
 from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
 from tests.test_voice_api import as_device, pair_device
 from utubot import db as dbmod
-from utubot.auth import VIA_DEVICE_TOKEN, VIA_TOKEN, VIA_USER_TOKEN, VIA_WEB_LOGIN
+from utubot.auth import (
+    VIA_DEVICE_TOKEN,
+    VIA_PASSWORD,
+    VIA_TAILSCALE,
+    VIA_TOKEN,
+    VIA_USER_TOKEN,
+    VIA_WEB_LOGIN,
+)
 
 
 @pytest.fixture
@@ -595,19 +602,23 @@ async def test_a_pasted_config_token_makes_a_user_token_session(env):
     assert (await client.get("/v1/me/settings/status")).status_code == 200
 
 
-async def test_old_token_and_web_login_sessions_are_device_originated(env):
-    """Sessions that exist when the change goes live: a row whose stored via is "token" (made by
-    any pasted token, origin unknown) or "web-login" is refused from the first request after the
-    deploy; a password session stays open."""
-    for via, expected in (
-        (VIA_TOKEN, 403),
-        (VIA_WEB_LOGIN, 403),
-        ("password", 200),
-    ):
-        session_token = env.svc.webauth.create_session("owner", "192.0.2.1", "test", via)
-        client = anon_client(env)
-        client.cookies.set(env.cfg.security.session_cookie, session_token)
-        assert (await client.get("/v1/me/settings/status")).status_code == expected, via
+async def test_sessions_made_before_the_fix_are_closed_on_the_first_request_after_it(env):
+    """Sessions that exist when the fix goes live are closed by their stored via value on the first
+    request after the deploy. A web-login or legacy token session is refused; a password, tailscale,
+    or unknown-via session stays open. Covers both users to confirm the check is per-session, not
+    per-user."""
+    for user in ("owner", "partner"):
+        for via, expected in (
+            (VIA_WEB_LOGIN, 403),
+            (VIA_TOKEN, 403),
+            (VIA_PASSWORD, 200),
+            (VIA_TAILSCALE, 200),
+            ("unknown-via-value", 200),
+        ):
+            session_token = env.svc.webauth.create_session(user, "192.0.2.1", "test", via)
+            client = anon_client(env)
+            client.cookies.set(env.cfg.security.session_cookie, session_token)
+            assert (await client.get("/v1/me/settings/status")).status_code == expected, (user, via)
 
 
 async def test_an_unknown_token_sign_in_creates_no_session(env):
