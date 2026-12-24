@@ -1664,9 +1664,7 @@ async def test_a_page_behind_a_sign_in_wall_says_a_sign_in_is_needed(env, world,
     ],
     ids=["busy", "timeout", "unavailable", "not_allowed", "failed", "captcha"],
 )
-async def test_a_read_that_failed_for_another_reason_never_asks_for_a_sign_in(
-    env, world, driver
-):
+async def test_a_read_that_failed_for_another_reason_never_asks_for_a_sign_in(env, world, driver):
     browser(env, driver)
     task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
     view = await finished(env, task)
@@ -1681,9 +1679,11 @@ async def test_a_site_two_pages_could_not_read_is_named_once(env, world):
         {"url": PAGE_URL, "title": "Story", "content": "About the bridge"},
         {"url": "https://news.example/other", "title": "Other", "content": "More"},
     ]
-    browser(env, FakeBrowser(text=LOGIN_SNAPSHOT))
+    driver = FakeBrowser(text=LOGIN_SNAPSHOT)
+    browser(env, driver)
     task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
     view = await finished(env, task)
+    assert sorted(driver.urls) == [PAGE_URL, "https://news.example/other"]
     texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
     assert len([text for text in texts if "sign in" in text]) == 1
 

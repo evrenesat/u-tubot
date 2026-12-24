@@ -1756,9 +1756,7 @@ def sign_in_blocks(sites: list[str], lang: str = "en") -> list[dict[str, Any]]:
     """One text block per site the research browser met a sign-in wall on, in the answer's language: a site two
     pages of are named once, in the order the pages were read."""
     notice = SIGN_IN_NOTICES.get(lang, SIGN_IN_NOTICE)
-    return [
-        {"type": "text", "markdown": notice.format(site=site)} for site in dict.fromkeys(sites)
-    ]
+    return [{"type": "text", "markdown": notice.format(site=site)} for site in dict.fromkeys(sites)]
 
 
 # ---- the service ---------------------------------------------------------------------------------------
