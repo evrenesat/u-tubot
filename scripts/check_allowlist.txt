@@ -1,4 +1,4 @@
-# Allowlist for scripts/check_no_secrets.py: one regex per line, matched against the offending
-# source line and the matched text; every line carries a reason after `::`.
+# Allowlist for scripts/check_no_secrets.py: one regex per line, matched against the finding
+# (`path:line: rule: matched text`), not against the source line; every line carries a reason after `::`.
 # Format: <regex> :: <why this match is harmless>
-youtube\.com/watch\?v=abcdefghijk :: made-up video id as the sender address of a message in the extension unit tests; nothing is requested
+^extension/tests/unit/[^:]+:\d+: YouTube host :: the extension runs on YouTube pages, so its unit tests hold page addresses as plain data; they run in node without a network
