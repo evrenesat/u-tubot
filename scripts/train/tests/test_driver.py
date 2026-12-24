@@ -105,9 +105,19 @@ class DriverTests(unittest.TestCase):
         self.saved = [(module, name, getattr(module, name)) for module, name, _ in self.patches]
         for module, name, value in self.patches:
             setattr(module, name, value)
+        self.health = ""
+        self.known = set()
+        self.mocks = [
+            unittest.mock.patch.object(deploy_check, "read_health", lambda url, opener=None: {"commit": self.health} if self.health else {}),
+            unittest.mock.patch.object(deploy_check, "resolve", lambda repo, ref, run=None: ref if ref in self.known else ""),
+        ]
+        for mock in self.mocks:
+            mock.start()
         self.root = root
 
     def tearDown(self):
+        for mock in self.mocks:
+            mock.stop()
         for module, name, value in self.saved:
             setattr(module, name, value)
         self.tmp.cleanup()
@@ -395,6 +405,32 @@ class DriverTests(unittest.TestCase):
         host.tv_code = {}
         record = driver.tick(run=host)
         self.assertIn("install 0.3.171 on tv-tcl: done", record["did"])
+
+    def mirror_fetches(self, host):
+        return sum(1 for c in host.calls if c[0] == "git" and "fetch" in c and str(driver.MIRROR) in c)
+
+    def test_a_backend_commit_the_mirror_does_not_know_refreshes_the_mirror_once_and_is_remembered_until_it_is_known(self):
+        """flow-378: the backend runs the newest main right after a deploy, and the mirror (fetched by the tick) has not seen it."""
+        host = FakeHost()
+        self.health = "990524b"
+        before = driver.tick(run=host)
+        backend = before["backend"]
+        self.assertEqual((backend["commit"], backend["known"]), ("990524b", False))
+        first = backend["unknown_since"]
+        self.assertGreater(first, 0)
+        self.assertEqual(self.mirror_fetches(host), 2, "the tick's own refresh and one more for the unknown commit")
+        again = driver.tick(run=host)["backend"]
+        self.assertEqual(again["unknown_since"], first, "the first time it was seen is kept")
+        self.known.add("990524b")
+        done = driver.tick(run=host)["backend"]
+        self.assertEqual((done["known"], done["unknown_since"]), (True, 0))
+
+    def test_await_gives_the_deploy_check_since_when_the_backend_has_reported_nothing_known(self):
+        status = {"state": train.LIVE, "line": "x", "newest_commit": "b" * 40, "backend": {"commit": "990524b", "known": False, "unknown_since": 1234.0}}
+        with unittest.mock.patch.object(deploy_check, "check", return_value=(deploy_check.WAIT, "why")) as check:
+            driver.await_state(status, "abc")
+        self.assertEqual(check.call_args.args[8], 1234.0)
+        self.assertIs(check.call_args.args[9], driver.refresh_if_root)
 
     def test_a_second_tick_while_one_runs_does_nothing(self):
         import fcntl
