@@ -701,6 +701,9 @@ class ResearchConfig(BaseModel):
     reader_timeout_s: float = Field(30.0, gt=0)
     # the research browser: one snapshot at most this many bytes; a larger one is refused while it is read
     browser_snapshot_max_bytes: int = Field(256 * 1024, ge=1024)
+    # host suffixes read through the research browser instead of a plain fetch (the sites that need the owner's
+    # session); empty reads every page with plain HTTP, as before
+    browser_read_hosts: list[str] = Field(default_factory=list, max_length=60)
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)

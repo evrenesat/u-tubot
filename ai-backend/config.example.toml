@@ -332,6 +332,7 @@ max_tokens = 2000
 # reader_wait_s = 20.0            # a browser read waits this long for the shared browser, then answers without that page
 # reader_timeout_s = 30.0         # one browser read is cut after this long
 # browser_snapshot_max_bytes = 262144  # research browser: a page snapshot larger than this is refused while it is read
+# browser_read_hosts = []          # host suffixes read through the research browser instead of a plain fetch (the sites that need your session, e.g. ["reddit.com"]); empty: every page is read with plain HTTP
 # search_max_bytes = 1048576
 # search_results = 6              # web results kept per query
 # search_images = 6               # image results kept per query (0 turns images off)

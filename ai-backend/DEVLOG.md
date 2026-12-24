@@ -92,6 +92,31 @@
   `CANCELLING_NOTICE`, `CANCEL_FAILED_NOTICE`. Nothing on screen uses them yet (slice 5).
 - Tests: `tests/js/grace.test.mjs` (the ported seven plus three new: a throwing send leaves nothing held, `left()` rounds up and
   never goes below zero, `isCancelWord` ignores a longer sentence that contains the word).
+## 2026-12-24 (UTB-1656: research reads the sites that need a sign-in through the owner's browser)
+
+- The read step of the research pipeline (`research.py::_read`) had one way to read a page: a plain guarded fetch. The browser
+  reader (`web_reader.py`, UTB-1030/UTB-1061) and the login-wall classifier (`page_outcome.py`, UTB-1031) were only ever called
+  from tests, so a page behind a sign-in was "Could not read" and the answer said nothing about why.
+- `[research] browser_read_hosts` (host suffixes, empty by default) lists the sites read through the research browser instead of
+  a plain fetch. `ResearchService` builds its driver once from the config (`_reader_of`, `WebReader.from_config`; `None` when no
+  browser is configured, so nothing changes without the setting) and takes one in the constructor for the tests.
+- `_read` sends a page of a listed host to `web_reader.read_page` when the viewer has `research_browser = true`; the snapshot goes
+  through `page_outcome.classify`. An `ok` page becomes the source text (folded, cut at `page_max_chars`) and the step says
+  "Read <site> through the browser". Every other end leaves the source without text and the step says "Could not read <site>".
+- Only a real sign-in wall is named in the answer (`_browser_page` returns `BROWSER_READ` / `BROWSER_SIGN_IN` / `BROWSER_FAILED`:
+  `read_page`'s `login_required`, or a snapshot `classify` calls `login_required`). A busy browser (the one process-wide lock, held
+  past `reader_wait_s` while a read runs `reader_timeout_s`), a browser that is down, a gateway `not_allowed`, a refused URL, an
+  oversized snapshot or a captcha page are not sign-in walls and say nothing about one.
+- `SIGN_IN_NOTICES` (one line per answer language, English when the language has none — the shape of `CHATTER_ANSWERS`) is added to
+  the answer as one text block per site (`sign_in_blocks`, which names a site two pages of once), so the phone is served it in
+  `answer.blocks` and not only in a step.
+- `config.py`, `config.example.toml` and `ai/settings/server_schema.json` carry the new key (live, group "Research: pages and
+  images"); `ai/CONTRACT.md` has the addendum, `docs/server.md` the owner's paragraph, `ai/RESEARCH_MODE_PLAN.md` 2.5 the note
+  on where the browser read landed.
+- Tests: `tests/test_research.py` (+9 functions, +15 cases): a listed site is read through the browser and never with plain HTTP;
+  an unlisted site and the empty default are plain; a login form and a redirect to a login site each put the notice in the served
+  answer; six other ends (busy, timeout, unavailable, not_allowed, failed, captcha) leave the step and never ask for a sign-in;
+  a site two pages could not read is named once; the notice is in the answer's language and in the payload the phone gets.
 
 ## 2026-12-24 (fix: a media download asks yt-dlp's default clients first)
 

@@ -27,6 +27,7 @@ from utubot.research import (
     validate_answer,
     validate_document,
 )
+from utubot.web_reader import ReaderError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 PAGE_URL = "https://news.example/story"
@@ -1567,3 +1568,168 @@ async def test_without_a_search_address_the_answer_uses_the_screen_and_says_so(e
 
 def test_the_search_address_has_no_personal_default():
     assert ResearchConfig().search_url == ""
+
+
+# ---- the research browser ------------------------------------------------------------------------------
+
+ARTICLE_SNAPSHOT = "\n".join(
+    f'- paragraph "Sentence {i} of the page the browser read for the viewer."' for i in range(20)
+)
+LOGIN_SNAPSHOT = '- textbox "Password" [ref=1]\n- button "Sign in" [ref=2]'
+CAPTCHA_SNAPSHOT = '- paragraph "Verify you are human" [ref=1]'
+LOGIN_SITE = "https://accounts.example/login"
+TURKISH_ANSWER = {
+    "document": {**DOC, "markdown": "Bu köprü 1932 yılında açıldı [1]."},
+    "spoken": "Bu köprü 1932 yılında açıldı.",
+    "blocks": [
+        {"type": "text", "markdown": "Bu köprü 1932 yılında açıldı ve iki yakayı bağlar [1]."},
+        {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
+    ],
+}
+
+
+class FakeBrowser:
+    """The research browser of a test: it records the URLs it was asked to open and answers with one snapshot.
+    `landed` is the address it reports for the page: another site is the sign-in redirect `read_page` names."""
+
+    def __init__(
+        self, text: str = ARTICLE_SNAPSHOT, error: Exception | None = None, landed: str = ""
+    ) -> None:
+        self.urls: list[str] = []
+        self.text = text
+        self.error = error
+        self.landed = landed
+
+    async def open_page(self, url: str) -> tuple[str, str]:
+        self.urls.append(url)
+        if self.error is not None:
+            raise self.error
+        return self.landed or url, self.text
+
+
+def browser(env, driver: FakeBrowser, hosts: tuple[str, ...] = ("news.example",)) -> None:
+    """The viewer may use the research browser and `hosts` are read through it."""
+    env.svc.cfg.research.browser_read_hosts = list(hosts)
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+
+
+async def test_a_listed_site_is_read_through_the_research_browser_and_not_with_plain_http(
+    env, world
+):
+    driver = FakeBrowser()
+    browser(env, driver)
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    assert driver.urls == [PAGE_URL]
+    assert not [url for url in world.requests if "news.example" in url]
+    assert "Read news.example through the browser" in [step["text"] for step in view["steps"]]
+
+
+async def test_an_unlisted_site_is_still_read_with_plain_http(env, world):
+    driver = FakeBrowser()
+    browser(env, driver, hosts=["reddit.com"])
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    assert driver.urls == []
+    assert any("news.example/story" in url for url in world.requests)
+
+
+@pytest.mark.parametrize(
+    "driver",
+    [FakeBrowser(text=LOGIN_SNAPSHOT), FakeBrowser(text=ARTICLE_SNAPSHOT, landed=LOGIN_SITE)],
+    ids=["login_form", "redirected_to_a_login_site"],
+)
+async def test_a_page_behind_a_sign_in_wall_says_a_sign_in_is_needed(env, world, driver):
+    browser(env, driver)
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
+    assert any("sign in" in text and "news.example" in text for text in texts)
+    assert not [url for url in world.requests if "news.example" in url]
+
+
+@pytest.mark.parametrize(
+    "driver",
+    [
+        FakeBrowser(error=ReaderError("busy", "the research browser is busy")),
+        FakeBrowser(error=ReaderError("timeout", "no answer")),
+        FakeBrowser(error=ReaderError("unavailable", "the browser did not answer")),
+        FakeBrowser(error=ReaderError("not_allowed", "host not allowed")),
+        FakeBrowser(error=ReaderError("failed", "no page address")),
+        FakeBrowser(text=CAPTCHA_SNAPSHOT),
+    ],
+    ids=["busy", "timeout", "unavailable", "not_allowed", "failed", "captcha"],
+)
+async def test_a_read_that_failed_for_another_reason_never_asks_for_a_sign_in(env, world, driver):
+    browser(env, driver)
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
+    assert not [text for text in texts if "sign in" in text]
+    assert "Could not read news.example" in [step["text"] for step in view["steps"]]
+
+
+async def test_a_site_two_pages_could_not_read_is_named_once(env, world):
+    world.search_results = [
+        {"url": PAGE_URL, "title": "Story", "content": "About the bridge"},
+        {"url": "https://news.example/other", "title": "Other", "content": "More"},
+    ]
+    driver = FakeBrowser(text=LOGIN_SNAPSHOT)
+    browser(env, driver)
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert set(driver.urls) == {PAGE_URL, "https://news.example/other"}
+    texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
+    assert len([text for text in texts if "sign in" in text]) == 1
+
+
+async def test_the_sign_in_notice_is_in_the_answer_the_phone_is_served(env, world):
+    browser(env, FakeBrowser(text=LOGIN_SNAPSHOT))
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    served = (await env.client.get(f"/v1/me/research/{task}")).json()["answer"]
+    assert served == view["answer"]
+    assert any(
+        block["type"] == "text" and "sign in" in block["markdown"] for block in served["blocks"]
+    )
+
+
+async def test_the_sign_in_notice_is_written_in_the_answers_language(env, world):
+    world.replies = [json.dumps(TURKISH_ANSWER)]
+    browser(env, FakeBrowser(text=LOGIN_SNAPSHOT))
+    task = (await ask(env, "Bu köprü neden önemli?"))["id"]
+    view = await finished(env, task)
+    assert view["answer_lang"] == "tr"
+    texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
+    assert any("oturum aç" in text and "news.example" in text for text in texts)
+    assert not [text for text in texts if "sign in" in text]
+
+
+def test_the_sign_in_notice_has_a_line_per_answer_language_and_falls_back_to_english():
+    assert set(research.SIGN_IN_NOTICES) == {"en", "tr", "de", "fr", "es", "it", "pt", "nl"}
+    assert research.SIGN_IN_NOTICES["en"] == research.SIGN_IN_NOTICE
+    blocks = research.sign_in_blocks(["news.example", "news.example", "reddit.com"], "de")
+    assert [block["markdown"] for block in blocks] == [
+        "Sie müssen sich bei news.example anmelden, um diese Seite zu lesen.",
+        "Sie müssen sich bei reddit.com anmelden, um diese Seite zu lesen.",
+    ]
+    assert research.sign_in_blocks(["news.example"], "sv")[0]["markdown"] == (
+        research.SIGN_IN_NOTICE.format(site="news.example")
+    )
+
+
+async def test_without_the_setting_every_page_is_read_with_plain_http(env, world):
+    driver = FakeBrowser()
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    assert driver.urls == []
+    assert any("news.example/story" in url for url in world.requests)
+    assert ResearchConfig().browser_read_hosts == []
