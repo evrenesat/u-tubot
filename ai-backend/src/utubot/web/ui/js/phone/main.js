@@ -339,11 +339,15 @@ function renderGrace() {
     return;
   }
   if (!graceBar) {
-    graceBar = { text: h("span", { class: "grace-text" }), left: h("span", { class: "muted small" }) };
-    mount(graceSlot, h("div", { class: "grace-bar rise", role: "status" }, graceBar.text, graceBar.left, h("button", { class: "linklike", type: "button", onclick: cancelAnswer }, "Cancel")));
+    // The heard question is the live region, announced once; the countdown ticks outside it, so a screen reader is
+    // not re-read every tick.
+    graceBar = { text: h("span", { class: "grace-text", role: "status" }), left: h("span", { class: "muted small", "aria-hidden": "true" }) };
+    mount(graceSlot, h("div", { class: "grace-bar rise" }, graceBar.text, graceBar.left, h("button", { class: "linklike", type: "button", onclick: cancelAnswer }, "Cancel")));
   }
   shell.dataset.grace = "1";
-  graceBar.text.textContent = heardNotice(item.text);
+  // The text is set only when it changed, so the live region fires one mutation per hold, not one per tick.
+  const heard = heardNotice(item.text);
+  if (graceBar.text.textContent !== heard) graceBar.text.textContent = heard;
   graceBar.left.textContent = "Sending in " + grace.left() + " s";
   if (graceTick === null) graceTick = setInterval(renderGrace, GRACE_TICK_MS);
 }

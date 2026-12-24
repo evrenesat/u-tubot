@@ -23,7 +23,22 @@ test("a cancel and a Send after called before the page is ready are replayed on 
   assert.deepEqual(calls, [], "nothing is delivered before ready");
   api.ready();
   assert.deepEqual(calls, [["sendAfter", 5], ["cancel"]]);
-  assert.equal(api.pendingCancel, false, "the pending cancel is used once");
+});
+
+test("asks and cancels called before ready replay in the order they arrived", () => {
+  globalThis.window = {};
+  const { calls, handlers } = page();
+  const api = install(handlers);
+  api.ask("old question", "auto", null);
+  api.cancel();
+  api.ask("new question", "auto", null);
+  api.ready();
+  assert.deepEqual(calls, [
+    ["sendAfter", SEND_AFTER_DEFAULT_S],
+    ["ask", "old question", "auto", null],
+    ["cancel"],
+    ["ask", "new question", "auto", null],
+  ]);
 });
 
 test("a cancel before ready is not replayed twice", () => {

@@ -21,6 +21,34 @@
   empty row left out, the caps refused naming the limit, wrong container types refused, `visible` unchanged, a focused
   film card without a `video_id`, and over the route: the browse context stored and read back, a state over the byte
   limit 413). The suite, `ruff check` and `ruff format --check` pass.
+## 2026-12-24 (UTB-1078-5 review r2: capture the grace bar during the hold, set the heard text once)
+
+- `phone/scripts/voice-e2e.sh`: `case_tap_speech` and `case_wake_phrase` capture the page (`Heard:`) from the moment the
+  recording ends, before the log checks. The bar shows only during the 3 s "Send after" hold and is gone for good once the
+  hold ends, so the old order (two `wait_log` polls, then a `uiautomator dump`) could land its first snapshot after the
+  window and fail the release-gating case with no recovery. The self-test stubs the case's collaborators and pins the
+  capture order (23 of 23 checks).
+- `web/ui/js/phone/main.js`: the grace bar's heard text (the one live region) is set only when it changed, so it fires one
+  content mutation per hold instead of one per 500 ms `graceTick`.
+- `ai/CONTRACT.md`: the e2e "What it asserts" bullet notes the page is captured during the hold.
+- Tests: `tests/js/grace-page.test.mjs` (the heard text is set once, not per tick). `node --test` passes 268 of 268;
+  `check.sh --base origin/main` passes (11 steps) and `--heavy` passes (`phone-unit-tests`).
+
+## 2026-12-24 (UTB-1078-5 review r1: the e2e waits out the hold, a quiet live region, ordered replay)
+
+- `phone/scripts/voice-e2e.sh`: `case_tap_speech` polls for the new research task (`wait_new_task`, up to 10 s) instead of one
+  read — the question now waits its 3 s "Send after" before the task exists, so the single read raced the hold. A failed read
+  still fails the case with the reason (rc 2, never read as "no new task"). The self-test covers the wait, the timeout and the
+  failed read (21 of 21 checks pass).
+- `ai/CONTRACT.md`: the UTB-783 "Never silent" bullet and the e2e "What it asserts" / "Notices" bullets describe the hold (the
+  bar, the countdown, Cancel, the 3 s default; the 6 s `Heard:` toast only when the hold is off); the e2e addendum names UTB-1078.
+  Also stated there: a later `setSendAfter` re-times the next question, not one already held (the slider is UTB-1078-8).
+- `web/ui/js/phone/main.js`: the grace bar is no longer one `role="status"` region — the heard question is the live region
+  (announced once per hold) and the ticking countdown is `aria-hidden`, so a screen reader is not re-read twice a second.
+- `web/ui/js/phone/bridge.js`: calls that arrive before `ready()` (asks and cancels) replay in arrival order from one queue;
+  `pendingCancel` is gone, so a cancel no longer drops an ask that arrived after it.
+- Tests: `tests/js/grace-page.test.mjs` (the bar holds one live region, the hidden span is the countdown),
+  `tests/js/bridge-ready.test.mjs` (the order), `tests/js/grace-view.test.mjs` (trailing newline). `node --test` passes 262 of 262.
 
 ## 2026-12-24 (UTB-1814: the spoken line starts with the answer itself and is never cut mid-sentence)
 

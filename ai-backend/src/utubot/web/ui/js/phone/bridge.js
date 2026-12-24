@@ -4,6 +4,7 @@
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
 // `setSendAfter(seconds)` (how long a question waits before it is sent) and `cancel()` (drop the question that is waiting) reach the page too.
+// Asks and cancels that arrive before the page is ready replay in the order they arrived.
 
 import { DEFAULT_SPOKEN_DETAIL, SEND_AFTER_DEFAULT_S, sendAfterOf, spokenDetailOf } from "./logic.js";
 
@@ -205,7 +206,8 @@ export function currentVoiceState() {
   }
 }
 
-// Install `window.utubotPhone`. Asks that arrive before the page is ready are kept and delivered by `ready()`.
+// Install `window.utubotPhone`. Calls that arrive before the page is ready are kept and delivered by `ready()`,
+// asks and cancels in the order they arrived.
 export function install(handlers) {
   const waiting = [];
   let live = null;
@@ -214,7 +216,7 @@ export function install(handlers) {
     ask(question, mode, meta) {
       const args = [String(question || ""), mode || "auto", meta && typeof meta === "object" ? { ...meta, received: performance.now() } : null];
       if (live) live.ask(...args);
-      else waiting.push(args);
+      else waiting.push(() => live.ask(...args));
     },
     setVoiceState(state) {
       const value = VOICE_STATES.includes(state) ? state : "idle";
@@ -241,22 +243,19 @@ export function install(handlers) {
       if (live && live.sendAfter) live.sendAfter(api.sendAfter);
     },
     cancel() {
-      if (!live) api.pendingCancel = true;
+      if (!live) waiting.push(() => live.cancel && live.cancel());
       else if (live.cancel) live.cancel();
     },
     spokenDetail: DEFAULT_SPOKEN_DETAIL,
     sendAfter: SEND_AFTER_DEFAULT_S,
     pendingVoice: null,
     pendingDuck: null,
-    pendingCancel: false,
     ready() {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
       if (live.sendAfter) live.sendAfter(api.sendAfter);
-      for (const args of waiting.splice(0)) live.ask(...args);
-      if (api.pendingCancel && live.cancel) live.cancel();
-      api.pendingCancel = false;
+      for (const step of waiting.splice(0)) step();
     },
   };
   window.utubotPhone = api;

@@ -351,6 +351,24 @@ new_tasks() {
   done <"$WORK/now.txt"
 }
 
+# Waits up to $3 seconds for a new research task whose question matches $2: the question waits its "Send after"
+# (3 s by default) before the task is created, so the read is polled, as wait_node polls nodes. Prints nothing and
+# sets NEW_TASK to the found "id<TAB>question" line; returns 1 when none shows in time, 2 when a read failed
+# (read_research failed the case with the reason already, so the run never reads a failure as "no new task").
+wait_new_task() {
+  local before="$1" expected="$2" seconds="${3:-10}" end item
+  end=$(( $(date +%s) + seconds ))
+  while :; do
+    new_tasks "$before" "$WORK/new.txt" || return 2
+    if item="$(grep -i -- "$expected" "$WORK/new.txt" | head -1)" && [ -n "$item" ]; then
+      NEW_TASK="$item"
+      return 0
+    fi
+    [ "$(date +%s)" -lt "$end" ] || return 1
+    sleep 1
+  done
+}
+
 # Opens the app on a fresh state: debug source, the WAV in place, launched, the page up.
 prepare() {
   local wav="$1"
@@ -362,7 +380,7 @@ prepare() {
 
 # The tap flow with a fixture: tap start, the app records, the file starts, tap stop, then check the log, the page and the task.
 case_tap_speech() {
-  local wav="$1" expected="$2" length before item heard ended speech
+  local wav="$1" expected="$2" length before heard ended speech
   log "case tap-speech: $(basename "$wav") expects \"$expected\""
   length="$(wav_seconds "$wav")" || { fail "could not read the WAV length"; return 1; }
   prepare "$wav" || return 1
@@ -375,21 +393,25 @@ case_tap_speech() {
   sleep "$(python3 -c "print($length + 0.5)")"
   tap_mic || return 1
 
-  if ended="$(wait_log 30 'recording end .* -> sending')"; then ok "log: ${ended##*recording end }"; else fail "log has no 'recording end ... -> sending'"; fi
-  if speech="$(wait_log 30 'speech: [0-9]+ chars')"; then ok "log: $speech"; else fail "log has no 'speech: <n> chars'"; fi
-
+  # "Heard:" shows only in the grace bar, for the "Send after" time (3 s by default): the page is polled from the
+  # moment the recording ends, before the log checks (the log buffer only grows), so a dump lands inside the hold
+  # instead of after it — the bar is gone for good once the hold ends.
   if heard="$(wait_node "Heard: .*$(python3 -c 'import re,sys; print(re.escape(sys.argv[1]))' "$expected")" 40)"; then
     ok "page: ${heard#*	}"
   else
     fail "the page never showed 'Heard:' with \"$expected\""
   fi
 
-  new_tasks "$before" "$WORK/new.txt" || return 1
-  if item="$(grep -i -- "$expected" "$WORK/new.txt" | head -1)" && [ -n "$item" ]; then
-    ok "research task: ${item#*	}"
-  else
-    fail "no new research task with \"$expected\""
-  fi
+  if ended="$(wait_log 30 'recording end .* -> sending')"; then ok "log: ${ended##*recording end }"; else fail "log has no 'recording end ... -> sending'"; fi
+  if speech="$(wait_log 30 'speech: [0-9]+ chars')"; then ok "log: $speech"; else fail "log has no 'speech: <n> chars'"; fi
+
+  # the question waits its "Send after" before the task exists: poll for it instead of one read
+  wait_new_task "$before" "$expected" 10
+  case $? in
+    0) ok "research task: ${NEW_TASK#*	}" ;;
+    2) ;; # the read failed and already failed the case with the reason
+    *) fail "no new research task with \"$expected\"" ;;
+  esac
 }
 
 # Room noise: the file never starts, the recording is dropped with the visible message and makes no research task.
@@ -449,8 +471,10 @@ case_wake_phrase() {
   sleep "$(python3 -c "print($length + 0.5)")"
   if wait_node 'Listening\. Tap to send' 10 >/dev/null; then ok "the wake phrase started a recording"; else fail "the wake phrase did not start a recording"; fi
   tap_mic || return 1
-  if wait_log 30 'recording end reason=user .* -> sending' >/dev/null; then ok "the tap ended it and it was sent"; else fail "no sent recording after the tap"; fi
+  # "Heard:" shows only in the grace bar, for the "Send after" time: the page is polled from the moment the recording
+  # ends, before the log check (the log buffer only grows), so a dump lands inside the hold instead of after it.
   if heard="$(wait_node "Heard: .*$(python3 -c 'import re,sys; print(re.escape(sys.argv[1]))' "$expected")" 40)"; then ok "page: ${heard#*	}"; else fail "the page never showed Heard: $expected"; fi
+  if wait_log 30 'recording end reason=user .* -> sending' >/dev/null; then ok "the tap ended it and it was sent"; else fail "no sent recording after the tap"; fi
 }
 
 # The versionCode of the build on the phone (the same read phone-install does); empty when the phone does not answer.
@@ -621,6 +645,73 @@ FAKE
   rc=$?
   [ "$rc" -ne 0 ]; check "an unconfirmed restore exits non-zero (rc $rc)" $?
   printf '%s' "$out" | grep -q "THE MICROPHONE IS NOT RESTORED"; check "an unconfirmed restore prints the loud warning" $?
+
+  out="$(bash -c '
+source "$1"
+new_tasks() {
+  n="${FAKE_CALLS:-0}"; n=$((n + 1)); FAKE_CALLS=$n
+  if [ "$n" -ge 3 ]; then printf "42\tthe capital of France\n" >"$2"; else printf "41\tsomething else\n" >"$2"; fi
+}
+wait_new_task before "capital of France" 10
+printf "rc=%s item=%s calls=%s\n" "$?" "$NEW_TASK" "$FAKE_CALLS"
+' _ "$0" 2>&1)"
+  printf '%s' "$out" | grep -q "rc=0 item=42"; check "wait_new_task waits for the task the hold creates" $?
+  out="$(bash -c '
+source "$1"
+new_tasks() { printf "41\tsomething else\n" >"$2"; }
+wait_new_task before "capital of France" 1
+printf "rc=%s\n" "$?"
+' _ "$0" 2>&1)"
+  printf '%s' "$out" | grep -q "rc=1"; check "wait_new_task gives up when no task shows in time" $?
+  out="$(bash -c '
+source "$1"
+new_tasks() { return 1; }
+wait_new_task before "capital of France" 10
+printf "rc=%s\n" "$?"
+' _ "$0" 2>&1)"
+  printf '%s' "$out" | grep -q "rc=2"; check "wait_new_task reports a failed read apart from no task" $?
+
+  # The "Heard:" page capture runs before the log checks in both voice cases: the bar shows only during the hold,
+  # so the page is polled from the moment the recording ends, not after the log polls. The stubs append their call
+  # to a file (the asks run in command substitutions, whose variable would not survive); the check passes only when
+  # the page capture precedes the first log check.
+  seqfile="$(mktemp)"
+  bash -c '
+SEQF="$2"
+source "$1"
+: >"$SEQF"
+record() { printf "%s\n" "$1" >>"$SEQF"; }
+sleep() { :; }
+prepare() { record prepare; }
+snapshot_research() { record snapshot; }
+clear_log() { record clear; }
+tap_mic() { record tap; }
+wait_recording() { record rec; }
+play_injected() { record play; }
+wav_seconds() { echo 1; }
+wait_node() { case "$1" in *Heard*) record heard-page;; *) record node;; esac; return 0; }
+wait_log() { case "$2" in *"recording end"*) record log-end;; *speech*) record log-speech;; *) record log;; esac; return 0; }
+wait_new_task() { record task; NEW_TASK="42"; return 0; }
+case_tap_speech fixture.wav "capital of France" >/dev/null 2>&1
+' _ "$0" "$seqfile" >/dev/null 2>&1
+  awk '/heard-page/{h=NR} /log-end/{l=NR} END{exit !(h && l && h < l)}' "$seqfile"; check "tap-speech captures the page during the hold, before the log checks" $?
+  bash -c '
+SEQF="$2"
+source "$1"
+: >"$SEQF"
+record() { printf "%s\n" "$1" >>"$SEQF"; }
+sleep() { :; }
+prepare() { record prepare; }
+clear_log() { record clear; }
+wav_seconds() { echo 1; }
+wait_log() { case "$2" in *"recording end"*) record log-end;; *capture*) record wake-start;; *) record log;; esac; return 0; }
+wait_node() { case "$1" in *Heard*) record heard-page;; *Listening*) record listening;; *) record node;; esac; return 0; }
+tap_mic() { record tap; }
+play_injected() { record play; }
+case_wake_phrase "$1" "capital of France" >/dev/null 2>&1
+' _ "$0" "$seqfile" >/dev/null 2>&1
+  awk '/heard-page/{h=NR} /log-end/{l=NR} END{exit !(h && l && h < l)}' "$seqfile"; check "wake-phrase captures the page during the hold, before the log check" $?
+  rm -f "$seqfile"
 
   log "self-test: $pass of $total checks passed"
   [ "$pass" -eq "$total" ]

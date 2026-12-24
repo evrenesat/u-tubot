@@ -298,3 +298,57 @@ test("a second question inside the grace replaces the first and says so", async 
   phone.cancel();
   await settle();
 });
+
+test("the held question is the one live region and the countdown stays out of it", async () => {
+  phone.setSendAfter(3);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  phone.ask("who directed it", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  const bar = graceSlot().querySelector(".grace-bar");
+  assert.ok(bar, "the bar is drawn");
+  assert.notEqual(bar.attributes.role, "status", "the bar itself is not a live region");
+  const live = allIn(bar).filter((n) => n.attributes.role === "status");
+  assert.equal(live.length, 1, "the bar holds one live region");
+  assert.equal(live[0], bar.querySelector(".grace-text"), "the live region is the heard question");
+  assert.match(live[0].textContent, /^Heard: /, "it announces the held question");
+  const hidden = allIn(bar).filter((n) => n.attributes["aria-hidden"] === "true");
+  assert.equal(hidden.length, 1, "the countdown is hidden from screen readers");
+  assert.match(hidden[0].textContent, /^Sending in \d+ s$/, "the hidden span is the countdown");
+  phone.cancel();
+  await settle();
+});
+
+test("the held question's heard text is set once, not on every countdown tick", async () => {
+  phone.setSendAfter(3);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  phone.ask("who directed it", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  const bar = graceSlot().querySelector(".grace-bar");
+  assert.ok(bar, "the bar is drawn");
+  const live = bar.querySelector(".grace-text");
+  assert.ok(live, "the heard span is there");
+  // Count the assignments the page makes to the live region's text while the countdown ticks.
+  let sets = 0;
+  let val = live.textContent;
+  Object.defineProperty(live, "textContent", {
+    configurable: true,
+    get() {
+      return val;
+    },
+    set(v) {
+      sets += 1;
+      val = String(v);
+    },
+  });
+  advance(1600);
+  await settle();
+  assert.equal(sets, 0, "the unchanged heard text is not re-assigned while the countdown ticks");
+  phone.cancel();
+  await settle();
+});
