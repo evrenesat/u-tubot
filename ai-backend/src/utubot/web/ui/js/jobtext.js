@@ -62,6 +62,7 @@ const REASONS = {
   rate_limited: "YouTube rate limit",
   bot_check: "YouTube bot check",
   forbidden: "YouTube refused",
+  no_audio_format: "no audio format found for this video",
   network: "network error",
   cooldown: "YouTube cooldown",
   too_long: "the video is longer than the transcription limit",

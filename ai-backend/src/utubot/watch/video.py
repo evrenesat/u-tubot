@@ -30,6 +30,9 @@ from ..youtube import (
     YoutubeOffline,
     YoutubeVideoError,
     classify_failure,
+    media_clients,
+    retry_forbidden,
+    with_client,
 )
 
 log = logging.getLogger("utubot.watch")
@@ -81,8 +84,8 @@ async def download_video(
             "max_filesize": watched.video_max_bytes,
             "progress_hooks": [hook],
         }
-        try:
-            with yt_dlp.YoutubeDL(opts) as ythelper:
+        def run(player: str | None) -> Path:
+            with yt_dlp.YoutubeDL(with_client(opts, player)) as ythelper:
                 info = ythelper.extract_info(VIDEO_URL.format(video_id), download=True)
                 path = Path(ythelper.prepare_filename(info))
                 if not path.is_file():
@@ -96,6 +99,11 @@ async def download_video(
                     duration_s=info.get("duration"),
                 )
                 return path
+
+        try:
+            return retry_forbidden(
+                run, media_clients(cfg.youtube.player_clients), cfg.youtube.forbidden_backoff_s
+            )
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(exc, network_retry_s, media=True, klass=CLASS_MEDIA) from None
 
