@@ -149,6 +149,9 @@
       }
     }
   },
+  "utubot_view_idle_hint": {
+    "message": "Press Summarize to summarize this video."
+  },
   "utubot_summary": {
     "message": "Summary"
   },

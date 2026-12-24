@@ -22,6 +22,7 @@ let darkObserver = null;
 let restoreTimer = null;
 let anchorResolver = null;
 let orphanListener = null;
+let summarizeListener = null;
 let orphaned = false;
 
 function alive() {
@@ -95,6 +96,22 @@ function build() {
   const name = element("span", "name", "u·tubot");
   const summarize = element("button", "summarize", "Summarize");
   summarize.type = "button";
+  summarize.addEventListener("click", (event) => {
+    if (event?.isTrusted === false) {
+      return;
+    }
+
+    if (!alive()) {
+      handleOrphan();
+      return;
+    }
+
+    expand();
+
+    if (summarizeListener) {
+      summarizeListener();
+    }
+  });
 
   chevron = element("button", "chevron");
   chevron.type = "button";
@@ -238,6 +255,7 @@ export function mount(anchorElement, options = {}) {
   anchor = anchorElement;
   anchorResolver = options.resolveAnchor ?? null;
   orphanListener = options.onOrphaned ?? null;
+  summarizeListener = options.onSummarize ?? null;
   orphaned = false;
   build();
 
@@ -262,6 +280,16 @@ export function mount(anchorElement, options = {}) {
  */
 export function viewRoot() {
   return bodyElement;
+}
+
+/** Open the panel body (the Summarize button does it, so the answer is in view). */
+export function expand() {
+  if (!host) {
+    return;
+  }
+
+  writeCollapsed(false);
+  applyCollapsed(false);
 }
 
 /** Show the collapsed bar again (a new video starts with its bar closed). */
@@ -300,5 +328,6 @@ export function unmount() {
   chevron = null;
   anchorResolver = null;
   orphanListener = null;
+  summarizeListener = null;
   orphaned = false;
 }

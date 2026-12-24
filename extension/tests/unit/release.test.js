@@ -11,6 +11,7 @@ import { buildUpdatesJson, parseArgs, publishFiles, release, signingKeys, update
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
+const VERSION = readFileSync(join(dirname(root), "version"), "utf8").trim();
 const UPDATE_URL = "https://updates.example.invalid/ext/updates.json";
 const ENV = { UTUBOT_EXT_UPDATE_URL: UPDATE_URL };
 
@@ -102,13 +103,13 @@ test("the dry run writes the package, SHA256SUMS and updates.json without signin
 
   assert.equal(result.code, 0);
   const files = readdirSync(out).sort();
-  assert.deepEqual(files, ["SHA256SUMS", "u-tubot-0.1.0.xpi", "updates.json"]);
-  assert.match(readFileSync(join(out, "SHA256SUMS"), "utf8"), /^[0-9a-f]{64}  u-tubot-0\.1\.0\.xpi\n$/);
+  assert.deepEqual(files, ["SHA256SUMS", `u-tubot-${VERSION}.xpi`, "updates.json"]);
+  assert.match(readFileSync(join(out, "SHA256SUMS"), "utf8"), new RegExp(`^[0-9a-f]{64}  u-tubot-${VERSION.replaceAll(".", "\\.")}\\.xpi\\n$`));
 
   const updates = JSON.parse(readFileSync(join(out, "updates.json"), "utf8"));
   const entry = updates.addons["extension@utubot.dev"].updates[0];
-  assert.equal(entry.version, "0.1.0");
-  assert.equal(entry.update_link, "https://updates.example.invalid/ext/u-tubot-0.1.0.xpi");
+  assert.equal(entry.version, VERSION);
+  assert.equal(entry.update_link, `https://updates.example.invalid/ext/u-tubot-${VERSION}.xpi`);
   assert.match(entry.update_hash, /^sha256:[0-9a-f]{64}$/);
   assert.equal(entry.applications.gecko.strict_min_version, "140.0");
 });
@@ -148,7 +149,7 @@ test("the release signs with the environment keys and copies the signed package"
   assert.equal(signParams.apiKey, "issuer");
   assert.equal(signParams.apiSecret, "secret");
   assert.equal(signParams.approvalTimeout, 900000);
-  assert.equal(readFileSync(join(out, "u-tubot-0.1.0.xpi"), "utf8"), "signed-package");
+  assert.equal(readFileSync(join(out, `u-tubot-${VERSION}.xpi`), "utf8"), "signed-package");
 });
 
 test("the release refuses a lint with errors", async () => {

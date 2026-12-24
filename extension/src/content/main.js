@@ -9,6 +9,7 @@
 import { sendMessage } from "../shared/api.js";
 import { mount, unmount, viewRoot, collapse } from "./ui/host.js";
 import { render } from "./ui/view.js";
+import { createController } from "./controller.js";
 import {
   siteKind,
   videoId,
@@ -30,6 +31,30 @@ let off = false;
 let initialDone = false;
 let syncGeneration = 0;
 let publishSiteHook = null;
+
+function drawPanel(viewState, handlers) {
+  const root = viewRoot();
+
+  if (!root) {
+    return;
+  }
+
+  render(root, viewState ?? {}, handlers);
+
+  if (!viewState) {
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = controller.hint();
+    root.append(hint);
+  }
+}
+
+const controller = createController({
+  send: (message) => sendMessage(message),
+  meta: () => videoMeta(),
+  draw: drawPanel,
+  reload: () => window.location.reload(),
+});
 
 function mark() {
   if (typeof document !== "undefined" && document.documentElement) {
@@ -55,6 +80,7 @@ function turnOff() {
 
   off = true;
   syncGeneration++;
+  controller.dispose();
   unmount();
   clearFallback();
 }
@@ -93,18 +119,14 @@ async function syncPage({ resetCollapsed = false } = {}) {
   const watchPage = kind === "www" && id !== null;
 
   if (!watchPage) {
+    controller.dispose();
     unmount();
     clearFallback();
     reportDiagnostics();
     return;
   }
 
-  const root = viewRoot();
-
-  if (root) {
-    render(root, {}, {});
-  }
-
+  controller.show(id);
   unmount();
 
   const anchor = await panelAnchor();
@@ -134,7 +156,10 @@ async function syncPage({ resetCollapsed = false } = {}) {
       return next;
     },
     onOrphaned: turnOff,
+    onSummarize: () => controller.summarize(),
   });
+
+  controller.show(id);
 
   if (resetCollapsed) {
     collapse();

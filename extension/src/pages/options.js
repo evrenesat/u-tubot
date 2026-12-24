@@ -7,9 +7,12 @@ import { originOf, resolveUrl } from "../background/setup.js";
 import { hasOrigins, originPattern, removeOrigins, requestOrigins } from "../background/permissions.js";
 import { sendMessage } from "../shared/api.js";
 import { YOUTUBE_ORIGINS } from "../shared/messages.js";
+import { t } from "../shared/strings.js";
 
 const YOUTUBE_PATTERNS = YOUTUBE_ORIGINS.map((origin) => originPattern(origin));
 const PERMISSION_DENIED = "Permission was not given";
+const PAIR_CODE_DIGITS = 6;
+const DEVICE_NAME = "Firefox (desktop)";
 
 function element(doc, name, className, text) {
   const node = doc.createElement(name);
@@ -119,6 +122,97 @@ export function renderOptions(target, helpers = {}) {
   applied.hidden = true;
   importSection.append(importHeading, label, input, importButton, importStatus, allowAccess, applied);
   root.append(importSection);
+
+  const pairSection = element(doc, "section", "pair");
+  const pairHeading = element(doc, "h2", null, t("utubot_pair"));
+  const pairLabel = element(doc, "label", "pair-label", t("utubot_pair_hint"));
+  const pairInput = element(doc, "input", "pair-code");
+  pairInput.id = "utubot-pair-code";
+  pairInput.type = "text";
+  pairInput.name = "pair-code";
+  pairInput.inputMode = "numeric";
+  pairInput.autocomplete = "off";
+  pairInput.maxLength = PAIR_CODE_DIGITS;
+  pairInput.placeholder = "123456";
+  pairLabel.htmlFor = pairInput.id;
+  pairLabel.setAttribute("for", pairInput.id);
+  const pairButton = element(doc, "button", "pair-button", t("utubot_pair"));
+  pairButton.type = "button";
+  const testButton = element(doc, "button", "test-button", t("utubot_test_connection"));
+  testButton.type = "button";
+  const pairStatus = element(doc, "p", "pair-status", "");
+  pairStatus.setAttribute("aria-live", "polite");
+  pairSection.append(pairHeading, pairLabel, pairInput, pairButton, testButton, pairStatus);
+  root.append(pairSection);
+
+  function wordsOfFailure(error) {
+    if (error?.code === "not_configured") {
+      return t("utubot_error_not_configured");
+    }
+
+    if (error?.code === "not_paired") {
+      return t("utubot_error_not_paired");
+    }
+
+    return errorText(error);
+  }
+
+  function checkConnection() {
+    pairStatus.textContent = t("utubot_testing");
+
+    return send({ type: "health", payload: {} }).then(() => send({ type: "me", payload: {} })).then(
+      (me) => {
+        pairStatus.textContent = t("utubot_test_ok", "ok", me?.user ?? "");
+      },
+      (error) => {
+        pairStatus.textContent = wordsOfFailure(error);
+      },
+    );
+  }
+
+  pairButton.addEventListener("click", (event) => {
+    if (!event || event.isTrusted !== true) {
+      return;
+    }
+
+    const code = pairInput.value.trim();
+
+    if (!/^\d+$/.test(code) || code.length !== PAIR_CODE_DIGITS) {
+      pairStatus.textContent = t("utubot_pair_invalid", code.length);
+      return;
+    }
+
+    pairStatus.textContent = t("utubot_pairing");
+
+    send({ type: "pair", payload: { code, device: DEVICE_NAME } }).then(
+      (answer) => {
+        pairInput.value = "";
+        pairStatus.textContent = t("utubot_paired", answer?.user ?? "");
+        return checkConnection().then(() => {
+          if (pairStatus.textContent.startsWith("Connected")) {
+            pairStatus.textContent = `${t("utubot_paired", answer?.user ?? "")}. ${pairStatus.textContent}`;
+          }
+        });
+      },
+      (error) => {
+        if (error?.code === "not_configured") {
+          pairStatus.textContent = t("utubot_error_not_configured");
+          return;
+        }
+
+        const reason = error?.status === 403 ? t("utubot_pair_wrong_code") : errorText(error);
+        pairStatus.textContent = t("utubot_pair_failed", reason);
+      },
+    );
+  });
+
+  testButton.addEventListener("click", (event) => {
+    if (!event || event.isTrusted !== true) {
+      return;
+    }
+
+    checkConnection();
+  });
 
   let pendingSetup = null;
   let pendingOrigin = "";
