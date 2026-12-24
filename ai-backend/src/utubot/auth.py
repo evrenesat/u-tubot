@@ -20,6 +20,15 @@ TOKEN_PREFIX = "utb_"
 ENROLLMENT_PREFIX = "etrk_"
 PAIR_SALT = "utubot-pair:"
 CONFIG_TOKEN_ID = "config"
+SESSION_TOKEN_ID = "session"
+VIA_PASSWORD = "password"
+VIA_TOKEN = "token"
+VIA_TAILSCALE = "tailscale"
+VIA_WEB_LOGIN = "web-login"
+KIND_DEVICE = "device"
+KIND_SESSION = "session"
+KIND_CONFIG = "config"
+DEVICE_ORIGINATED_VIAS = frozenset({VIA_WEB_LOGIN})
 
 
 class Unauthorized(Exception):
@@ -46,6 +55,7 @@ class PairError(Exception):
 class Principal:
     user: UserConfig
     token_id: str
+    via: str | None = None
 
 
 def hash_token(token: str) -> str:
@@ -428,6 +438,40 @@ class Auth:
             return None
         row = self.db.one("SELECT id FROM device_tokens WHERE id=?", [principal.token_id])
         return row["id"] if row else None
+
+    def principal_kind(self, principal: Principal | None) -> str | None:
+        """The kind a route can branch on: `KIND_DEVICE`, a paired TV's token, which keeps its own
+        device channel and the user's own routes; `KIND_SESSION`, a browser cookie, which may use the
+        browser-only settings and secrets routes when a password or a Tailscale sign-in made it;
+        `KIND_CONFIG`, a config or user token, which is treated as a browser. None with no principal."""
+        if principal is None:
+            return None
+        if principal.token_id == CONFIG_TOKEN_ID:
+            return KIND_CONFIG
+        if principal.token_id == SESSION_TOKEN_ID:
+            return KIND_SESSION
+        return KIND_DEVICE
+
+    def is_web_login_session(self, principal: Principal | None) -> bool:
+        """A browser session minted through one-time web-login: it is device-originated, not a
+        password sign-in, so it does not get the browser powers (`is_device_originated`)."""
+        return (
+            principal is not None
+            and principal.token_id == SESSION_TOKEN_ID
+            and principal.via in DEVICE_ORIGINATED_VIAS
+        )
+
+    def is_device_originated(self, principal: Principal | None) -> bool:
+        """A caller the browser-only settings and secrets routes refuse: a paired TV's token, or a
+        browser session minted by web-login, which any device token can create. A config or user
+        token and a password or Tailscale sign-in are not device-originated."""
+        if principal is None:
+            return False
+        if principal.token_id == SESSION_TOKEN_ID:
+            return self.is_web_login_session(principal)
+        if principal.token_id == CONFIG_TOKEN_ID:
+            return False
+        return self.device_id_of(principal) is not None
 
     def list_devices(self, user: str | None = None) -> list[dict]:
         sql = "SELECT id,user,device,created_at,last_used FROM device_tokens"

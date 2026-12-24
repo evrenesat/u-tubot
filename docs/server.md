@@ -441,9 +441,15 @@ Failure text is the scrubbed exception, never a raw yt-dlp message. Jobs from be
 
 - **Password.** `utubot user passwd NAME` (or *Admin* / *Account* in the page) stores a scrypt hash (`[security] scrypt_n` 2^17, r 8, p 1: about 128 MiB and a few tenths of a second per
   hash, at most `scrypt_max_concurrent` at once). The parameters are part of each hash, so old hashes keep verifying and are hashed again with the
-  current cost at the user's next successful sign-in. At least `password_min_chars` (10) characters.
+  current cost at the user's next successful sign-in. At least `password_min_chars` (10) characters. `PUT /v1/me/password` refuses a
+  device-originated caller (a paired device's token, or a session a one-time web-login link made), so a TV's key cannot choose the password
+  that opens the browser-only routes; the user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
+  `PUT /v1/users/{name}/password`) refuse a device-originated caller the same way, so the admin surface cannot be used to choose one either.
 - **Token.** The old way still works: paste the user token on the sign-in form. It is exchanged for a session; the page never keeps
-  the token. Device tokens (TVs) and `Authorization: Bearer` keep working for every endpoint, unchanged.
+  the token. A paired device's token (a TV's key) is refused the form — `401` with the generic token error — so it never becomes a
+  browser session; it keeps its own device channel and `Authorization: Bearer` for every endpoint except the browser-only settings and
+  secrets routes, `PUT /v1/me/password` and the user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
+  `PUT /v1/users/{name}/password`).
 - **Tailscale identity.** With `[auth] tailscale_identity = true`, a safe request (`GET`, `HEAD`, `OPTIONS`) from a loopback peer
   that carries `Tailscale-User-Login` signs in as the local user that login maps to in `tailscale_users`, and the page gets a normal
   session cookie. The header is ignored from any other peer, unmapped logins and unknown local users are refused, and writes still
@@ -451,7 +457,10 @@ Failure text is the scrubbed exception, never a raw yt-dlp message. Jobs from be
 - **Session cookie.** `utubot_session`, `HttpOnly`, `SameSite=Lax`, `Secure` whenever the browser reached the service over HTTPS: the
   request itself is HTTPS, or the peer is in `[security] trusted_proxies` and sent `X-Forwarded-Proto: https`. The server stores only the
   SHA-256 of the session id. A session lasts 30 days from the last use (the cookie is re-issued at most hourly) and at most
-  `max_sessions_per_user` (20) exist per user. Changing a password signs the user out everywhere else.
+  `max_sessions_per_user` (20) exist per user. Changing a password signs the user out everywhere else. A session minted before the
+  device-token refusal landed (the sign-in form used to exchange a paired device's token) lives on until it expires or the password is
+  changed: the row does not record which token made it, so it cannot be told apart from a user-token session and cannot be revoked
+  selectively.
 - **CSRF.** A write (`POST`, `PUT`, `DELETE`) authenticated by the cookie must carry the `X-CSRF-Token` header (a per-session value the
   page gets from sign-in or `GET /v1/auth/session`) and, when the browser sends `Origin`, the origin must be this server (the `Host`
   header or `server.public_base_url`). Requests with a bearer token need neither, since a browser never adds that header by itself.

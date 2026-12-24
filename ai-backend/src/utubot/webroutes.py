@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from . import changelog
-from .auth import PairError
+from .auth import SESSION_TOKEN_ID, VIA_PASSWORD, Forbidden, PairError
 from .captions.jobs import JobRefused
 from .config import UserConfig
 from .models import (
@@ -25,7 +25,7 @@ from .models import (
     UserPatch,
 )
 from .videoref import parse_video_ref
-from .webauth import SESSION_TOKEN_ID, LoginError, csrf_token
+from .webauth import LoginError, csrf_token
 
 UPDATE_CHECKS_PER_WINDOW = 6
 PASSWORD_ATTEMPTS_PER_WINDOW = 5
@@ -71,13 +71,21 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
                 user.name,
                 d.ip_of(request),
                 request.headers.get("user-agent", ""),
-                "password",
+                VIA_PASSWORD,
             )
         request.state.session_refresh = None
         resp = JSONResponse({"ok": True, "csrf": csrf_token(token) if token else None})
         if token:
             d.set_session_cookie(resp, request, token)
         return resp
+
+    def refuse_device_originated(request: Request) -> None:
+        """A paired TV's token, or a session a one-time web-login link made (any device token can
+        make one), answers the password doors and user administration `403 {"error":"forbidden"}`:
+        a TV's key can neither sign in as a browser nor choose the password that opens the
+        browser-only routes, through its own account or the admin surface."""
+        if svc.auth.is_device_originated(getattr(request.state, "principal", None)):
+            raise Forbidden
 
     # ---- sign-in --------------------------------------------------------------------------
 
@@ -183,6 +191,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
     async def change_password(
         body: PasswordChange, request: Request, user: UserConfig = Depends(current_user)
     ):
+        refuse_device_originated(request)
         svc.limiter.check(f"pw:{user.name}", PASSWORD_ATTEMPTS_PER_WINDOW)
         if svc.webauth.has_password(user.name):
             ok = await asyncio.to_thread(
@@ -379,7 +388,8 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         return {"users": [svc.webauth.describe_user(n) for n in svc.auth.user_names()]}
 
     @app.post("/v1/users")
-    async def create_user(body: NewUser, admin: UserConfig = Depends(admin_user)):
+    async def create_user(body: NewUser, request: Request, admin: UserConfig = Depends(admin_user)):
+        refuse_device_originated(request)
         try:
             await asyncio.to_thread(
                 svc.webauth.create_user, body.name, body.admin, body.password, body.prime
@@ -389,7 +399,10 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         return svc.webauth.describe_user(body.name)
 
     @app.put("/v1/users/{name}")
-    async def patch_user(name: str, body: UserPatch, admin: UserConfig = Depends(admin_user)):
+    async def patch_user(
+        name: str, body: UserPatch, request: Request, admin: UserConfig = Depends(admin_user)
+    ):
+        refuse_device_originated(request)
         known_user(name)
         if name == admin.name and body.admin is False:
             raise HTTPException(409, "you cannot remove your own admin flag")
@@ -406,6 +419,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
     async def set_user_password(
         name: str, body: PasswordSet, request: Request, admin: UserConfig = Depends(admin_user)
     ):
+        refuse_device_originated(request)
         known_user(name)
         try:
             await asyncio.to_thread(svc.webauth.set_password, name, body.password)
