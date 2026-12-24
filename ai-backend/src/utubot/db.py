@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS no_captions(
   video_id TEXT PRIMARY KEY, checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS video_holds(
   video_id TEXT PRIMARY KEY, kind TEXT NOT NULL, reason TEXT NOT NULL, until REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS migrations_done(
+  name TEXT PRIMARY KEY, done_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS youtube_gate(
   id INTEGER PRIMARY KEY CHECK(id=1), cooldown_until REAL NOT NULL, strikes INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS youtube_gate_class(
@@ -542,12 +544,27 @@ class Database:
             "UPDATE video_meta SET json=json_remove(json,'$.is_subscribed')"
             " WHERE json_type(json,'$.is_subscribed') IS NOT NULL"
         )
+        # Holds written while yt-dlp's missing download format was read as "unavailable": the video
+        # is asked again at its next request. Once: later "unavailable" holds are true ones.
+        self._once(
+            "video_holds_unavailable_v1",
+            "DELETE FROM video_holds WHERE kind='failed' AND reason='unavailable'",
+        )
         # Rows written when a transcript could not be fetched: nothing may be built on a title alone.
         self._migrate_asr_cache_v4()
         self._conn.execute("DELETE FROM transcripts WHERE source=?", [METADATA_ONLY])
         self._conn.execute("DELETE FROM summaries WHERE source=?", [METADATA_ONLY])
         self._conn.execute(
             "DELETE FROM insights WHERE json LIKE ?", [f'%"source": "{METADATA_ONLY}"%']
+        )
+
+    def _once(self, name: str, sql: str) -> None:
+        """Run the statement `sql` the first time this database opens under `name`, never again."""
+        if self._conn.execute("SELECT 1 FROM migrations_done WHERE name=?", [name]).fetchone():
+            return
+        self._conn.execute(sql)
+        self._conn.execute(
+            "INSERT INTO migrations_done(name, done_at) VALUES(?, ?)", [name, time.time()]
         )
 
     def _migrate_asr_cache_v4(self) -> None:

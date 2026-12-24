@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from xml.etree import ElementTree
@@ -35,7 +35,7 @@ from .youtube import (
     YoutubeVideoError,
     classify_failure,
     classify_status,
-    retry_forbidden,
+    each_player,
     ytdlp_runtime_options,
 )
 
@@ -365,10 +365,15 @@ class YoutubeFetcher:
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.cfg = cfg
-        self._extract_fn: Extractor = extract or self._extract
+        self._extract_fn: Extractor | None = extract
         self._transport = transport
 
-    def _extract(self, video_id: str) -> dict[str, Any]:
+    def _each_client(self, video_id: str) -> Iterator[dict[str, Any]]:
+        """The raw yt-dlp answers of the caption clients, one request per step.
+
+        `process=False` skips yt-dlp's format selection: a missing download format is never raised
+        (this call reads metadata and caption tracks, never a stream), and a video that is
+        unavailable, private, members-only or age-gated still raises its own error."""
         base_opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
@@ -386,19 +391,29 @@ class YoutubeFetcher:
                 "extractor_args": {"youtube": {"player_client": [player]}},
             }
             with yt_dlp.YoutubeDL(opts) as ydl:
-                return ydl.extract_info(VIDEO_URL.format(video_id), download=False)
+                return ydl.extract_info(VIDEO_URL.format(video_id), download=False, process=False)
 
-        # A 403 here is a block of the metadata request; try the next player client before letting
-        # the gate classify it once.
-        return retry_forbidden(
-            run,
-            self.cfg.youtube.player_clients,
-            self.cfg.youtube.forbidden_backoff_s,
+        return each_player(
+            run, self.cfg.youtube.caption_clients, self.cfg.youtube.forbidden_backoff_s
         )
 
-    def _extract_classified(self, video_id: str) -> dict[str, Any]:
+    def _extract(self, video_id: str) -> dict[str, Any]:
+        """The answer of the first caption client."""
+        return next(self._each_client(video_id))
+
+    def _answers(self, video_id: str) -> Iterator[dict[str, Any]]:
+        if self._extract_fn is None:
+            return self._each_client(video_id)
+        return self._injected(video_id)
+
+    def _injected(self, video_id: str) -> Iterator[dict[str, Any]]:
+        assert self._extract_fn is not None
+        yield self._extract_fn(video_id)
+
+    def _next_answer(self, answers: Iterator[dict[str, Any]]) -> dict[str, Any] | None:
+        """The next client's answer, classified when it fails; None when the clients are used up."""
         try:
-            return self._extract_fn(video_id)
+            return next(answers, None)
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(
                 exc, self.cfg.youtube.network_retry_s, klass=CLASS_METADATA
@@ -432,35 +447,59 @@ class YoutubeFetcher:
         """The video's metadata alone (one yt-dlp request, no caption download)."""
         if self.cfg.youtube.offline:
             raise YoutubeOffline(CLASS_METADATA)
-        info = await asyncio.to_thread(self._extract_classified, video_id)
-        if not (info.get("id") and info.get("title")):
+        answers = self._answers(video_id)
+        info = await asyncio.to_thread(self._next_answer, answers)
+        if not (info and info.get("id") and info.get("title")):
             raise YoutubeDelayed(REASON_INCOMPLETE, self.cfg.youtube.network_retry_s)
         return FetchResult(extract_meta(info), None, None, answered=(CLASS_METADATA,))
 
     async def __call__(self, video_id: str) -> FetchResult:
+        """Metadata and caption text, asking the caption clients in order until one gives the text.
+
+        A client that lists no track, or whose track downloads empty, is followed by the next one.
+        This is one fetch for the gate, whatever the number of clients asked; the clients are
+        `forbidden_backoff_s` apart."""
         retry_s = self.cfg.youtube.network_retry_s
         if self.cfg.youtube.offline:
             # The offline dev-proxy mode: never reach YouTube; the fixture fetcher answers instead.
             raise YoutubeOffline(CLASS_METADATA)
-        info = await asyncio.to_thread(self._extract_classified, video_id)
+        answers = self._answers(video_id)
+        outcome = _Outcome()
+        while (info := await asyncio.to_thread(self._next_answer, answers)) is not None:
+            found = await self._read_answer(info, outcome)
+            if found is not None:
+                return found
+        return outcome.result(retry_s, self.cfg.transcripts.empty_track_retry_s)
+
+    async def _read_answer(self, info: dict[str, Any], outcome: _Outcome) -> FetchResult | None:
+        """The result when this client's answer holds the caption text, else None (note it in `outcome`)."""
         if not info_complete(info):
-            raise YoutubeDelayed(REASON_INCOMPLETE, retry_s)
+            outcome.incomplete = True
+            return None
         meta = extract_meta(info)
+        outcome.meta = outcome.meta or meta
         track = pick_track(info, self.cfg.transcripts.default_language)
         if not track:
-            if degraded_tracks(info):
-                raise YoutubeDelayed(REASON_INCOMPLETE, retry_s)
-            return FetchResult(meta, None, None, answered=ANSWERED_NO_CAPTIONS)
+            outcome.degraded = outcome.degraded or degraded_tracks(info)
+            return None
         formats, lang = track
         fmt = pick_format(formats)
         if not fmt:
-            return FetchResult(meta, None, lang, answered=ANSWERED_NO_CAPTIONS)
-        raw = await self._download_track(fmt["url"])
+            outcome.lang = outcome.lang or lang
+            return None
+        try:
+            raw = await self._download_track(fmt["url"])
+        except YoutubeDelayed as exc:
+            if exc.reason != REASON_EMPTY:
+                raise
+            outcome.empty_download = True
+            return None
         segments = parse_json3(raw) if fmt["ext"] == "json3" else parse_vtt(raw)
         words = parse_json3_words(raw) if fmt["ext"] == "json3" else []
         text = segments_to_text([(start, text) for start, _end, text in segments])
         if not text:
-            raise YoutubeDelayed(REASON_EMPTY_TRACK, self.cfg.transcripts.empty_track_retry_s)
+            outcome.empty_track = True
+            return None
         return FetchResult(
             meta,
             text,
@@ -469,6 +508,27 @@ class YoutubeFetcher:
             words=words or None,
             caption_kind=track_kind_of(info, lang),
         )
+
+
+@dataclass
+class _Outcome:
+    """What the caption clients said, when none of them gave the text."""
+
+    meta: dict[str, Any] | None = None
+    lang: str | None = None
+    incomplete: bool = False
+    degraded: bool = False
+    empty_download: bool = False
+    empty_track: bool = False
+
+    def result(self, retry_s: float, empty_track_retry_s: float) -> FetchResult:
+        if self.empty_download:
+            raise YoutubeDelayed(REASON_EMPTY, retry_s)
+        if self.empty_track:
+            raise YoutubeDelayed(REASON_EMPTY_TRACK, empty_track_retry_s)
+        if self.meta is None or self.degraded:
+            raise YoutubeDelayed(REASON_INCOMPLETE, retry_s)
+        return FetchResult(self.meta, None, self.lang, answered=ANSWERED_NO_CAPTIONS)
 
 
 class _UploadedMeanwhile(Exception):
