@@ -64,6 +64,9 @@ class StepsForTests(unittest.TestCase):
     def test_the_release_train_has_its_own_tests(self):
         self.assertEqual(names(["scripts/train/driver.py"]), ["scripts", "train", "no-secrets"])
 
+    def test_the_extension_release_has_its_own_tests(self):
+        self.assertEqual(names(["scripts/ext-release/driver.py"]), ["scripts", "ext-release", "no-secrets"])
+
     def test_a_pipeline_change_needs_everything(self):
         got = names([".github/workflows/utubot-ci.yml"])
         for wanted in ("backend-tests", "extension-tests", "realtime-tests", "app-unit-tests", "phone-unit-tests"):

@@ -1,5 +1,10 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (automatic release)
+
+- `scripts/ext-release/` (new, outside `extension/`) signs, checks and publishes a higher `extension/version` on main by itself: see
+  `docs/development.md`, "Extension release". The version number alone starts a release; the step by hand is gone.
+
 ## 2026-12-24 (preview 0.0.10: plain words for a video problem, one loading state, the chosen prompt is kept)
 
 - A failed summary with a video reason (`unavailable`, `forbidden`, `private`, `members_only`, `age_restricted`,

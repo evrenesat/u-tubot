@@ -1,0 +1,12 @@
+[Unit]
+Description=u-tubot extension release: one tick (a higher extension version on main is built, signed, checked in Firefox and published)
+Documentation=file:///usr/local/lib/utubot-ext-release/driver.py
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault-run forgejo-conduktor-bot -- /usr/local/bin/utubot-ext-release tick
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Nice=10
+TimeoutStartSec=45min

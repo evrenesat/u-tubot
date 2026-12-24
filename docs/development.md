@@ -428,6 +428,39 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
 - Not in the train: the pass file is written by the suite; the old `utubot-watchdog` keeps its own gate and install duties until the train has done one
   full release.
 
+### Extension release (a higher extension version reaches the owner's Firefox without a hand)
+
+`scripts/ext-release/` is a timer-driven pipeline with no model in it, in the style of the release train. `plan.py` is pure: the facts (the commit and
+`extension/version` on Forgejo main, its `conduktor/gate` status, the version `https://utubot.evren.io/ext/updates.json` serves, what the state file
+says about signing) go in, `idle`, `wait`, `refuse` or `run` and a plain line come out. `driver.py` collects the facts and does the steps. Install it from
+a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enable` also starts `utubot-ext-release.timer`, every 10 minutes, one
+`tick.lock`). State: `/var/lib/utubot-ext-release` (root only: `state.json`, `status.json`, `signed/`, the pinned Firefox in `tools/`, `logs/`).
+`touch /var/lib/utubot-ext-release/hold` pauses it.
+
+- A tick runs when the version on main is higher than the served one and that commit has `conduktor/gate` = `success`. Steps, in this order:
+  1. `checkout`: the forge's archive of exactly that commit (not a branch name), `extension/version` in it must be the version read.
+  2. `build`: `npm ci`, then `node scripts/release.mjs --dry-run` (esbuild build and web-ext lint, nothing signed).
+  3. `sign`: `sign.sh` under `vault-run "addons.mozilla.org api key"` and the inner `vault-run "addons.mozilla.org api user"`; the keys reach
+     `release.mjs` through the environment only (channel unlisted, never a public listing). The package is checked (Mozilla signature, version, gecko id,
+     `updates.json` hash) and kept in `signed/`.
+  4. `live_check`: `live_check.py` (e2e uv project, pinned Firefox 140 ESR, headless) installs the SIGNED package, pairs with the live server using a
+     fresh `utubot user pair owner` code (through the ops VM into svc), and presses Summarize on one YouTube watch page whose summary is cached
+     (a video with a stored transcript and cached summaries; `UTUBOT_LIVE_VIDEO` is preferred when it qualifies). It passes when the panel grows, the
+     server log shows an answered `GET /v1/videos/<id>/summary`, and the stored transcript of that video is unchanged (no new request to YouTube beyond
+     the page). The test device is revoked afterwards (only the one device that appeared). One video, once: never a loop against YouTube.
+  5. `publish`: the package is copied to `/var/lib/utubot/app/ext` on svc first and `updates.json` last, each through a temporary name, a hash check and
+     a rename; the newest five packages stay.
+  6. `verify`: the public download `https://utubot.evren.io/ext/u-tubot-<version>.xpi` is fetched and compared by sha256, and `updates.json` must serve
+     the version.
+- A version is signed once. The signed file is kept; a failure after signing (live check, publish, verify) is retried after 30 minutes with the same
+  file. Mozilla is called at most 3 times a day (the tries are saved before the call) and never in a loop. `0.1.0` is refused.
+- Any failure ends the tick with `ext-release: <version> failed at <step>: <detail>` and one swarm line with that text to `conduktor-dev` (sent as agent
+  `utubot`); the same step is not reported again within 6 hours. A release sends one line too. Logs per step are in `logs/` (the keys never reach them).
+- `utubot-ext-release tick --dry-run` reads and decides and prints the facts, the decision, what svc has and the video it would use; it signs, copies and
+  opens nothing. `utubot-ext-release status` prints the last status line (exit 0 idle or released, 75 wait, 1 failed or refused).
+  `utubot-ext-release live-check FILE [--no-video]` runs only the live check for an already signed package (a rehearsal; it pairs and revokes a device).
+- Run it under `vault-run forgejo-conduktor-bot --` (the forge token); the service does. Tests: `python3 -m unittest discover -s scripts/ext-release/tests`.
+
 ### Happy-path suite (the gate before a release reaches a TV)
 
 `scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Seven steps,
