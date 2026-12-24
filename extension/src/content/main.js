@@ -1,16 +1,35 @@
 /**
- * The content script entry: marks the page and mounts the u·tubot host. The anchor selectors are temporary —
- * checkpoint e08 replaces this list with the site layer. In the test variant, ?utubot-host=off keeps the host off
- * the page (the screenshot tool's "before" scene), and the view hook at the bottom of this file draws a view state
- * into the host's body — the hook the view tests and the screenshot scenes are fed through. Both are test-only:
- * `__UTUBOT_TEST__` is a build-time constant that is false in a release build.
+ * The content script entry: marks the page and drives the u·tubot host through the site layer. On a watch page it
+ * mounts the host into the site's panel anchor; on a video change it disposes the old view and shows the collapsed
+ * bar for the new video; on a page that is not a watch page it unmounts. The mobile site mounts nothing in R1.
+ * In the test variant, ?utubot-host=off keeps the host off the page (the screenshot tool's "before" scene), the
+ * view hook draws a view state into the host's body, and the site hook publishes the site layer's answers in a DOM
+ * attribute. All test-only hooks are behind `__UTUBOT_TEST__`, false in a release build.
  */
-import { mount, viewRoot } from "./ui/host.js";
+import { sendMessage } from "../shared/api.js";
+import { mount, unmount, viewRoot, collapse } from "./ui/host.js";
 import { render } from "./ui/view.js";
+import {
+  siteKind,
+  videoId,
+  onVideoChange,
+  videoMeta,
+  panelAnchor,
+  diagnostics,
+  onOrphaned,
+  onDisabled,
+  onDiagnostics,
+  isAlive,
+  stop,
+  clearFallback,
+} from "./site.js";
 
 export const ready = true;
 
-const HOST_ANCHORS = ["#primary", "body"];
+let off = false;
+let initialDone = false;
+let syncGeneration = 0;
+let publishSiteHook = null;
 
 function mark() {
   if (typeof document !== "undefined" && document.documentElement) {
@@ -29,30 +48,134 @@ function hostWanted() {
   return new URLSearchParams(window.location.search).get("utubot-host") !== "off";
 }
 
-function mountHost() {
-  if (!hostWanted()) {
+function turnOff() {
+  if (off) {
     return;
   }
 
-  for (const selector of HOST_ANCHORS) {
-    const anchor = document.querySelector(selector);
+  off = true;
+  syncGeneration++;
+  unmount();
+  clearFallback();
+}
 
-    if (anchor) {
-      mount(anchor);
-      return;
-    }
+function reportDiagnostics() {
+  if (off) {
+    return;
   }
+
+  const report = diagnostics();
+
+  if (publishSiteHook) {
+    publishSiteHook();
+  }
+
+  if (off || !isAlive()) {
+    return;
+  }
+
+  sendMessage({ type: "diagnostics.report", payload: { report } }).catch(() => {});
 }
 
-if (!mark() && typeof document !== "undefined") {
-  document.addEventListener("DOMContentLoaded", mark);
+async function syncPage({ resetCollapsed = false } = {}) {
+  if (off) {
+    return;
+  }
+
+  const generation = ++syncGeneration;
+  const kind = siteKind();
+  const id = videoId(window.location);
+
+  if (off || generation !== syncGeneration) {
+    return;
+  }
+
+  const watchPage = kind === "www" && id !== null;
+
+  if (!watchPage) {
+    unmount();
+    clearFallback();
+    reportDiagnostics();
+    return;
+  }
+
+  const root = viewRoot();
+
+  if (root) {
+    render(root, {}, {});
+  }
+
+  unmount();
+
+  const anchor = await panelAnchor();
+
+  if (off || generation !== syncGeneration || !isAlive()) {
+    return;
+  }
+
+  if (!anchor) {
+    reportDiagnostics();
+    return;
+  }
+
+  if (!hostWanted()) {
+    reportDiagnostics();
+    return;
+  }
+
+  mount(anchor, {
+    resolveAnchor: async () => {
+      const next = await panelAnchor();
+
+      if (!off && isAlive()) {
+        reportDiagnostics();
+      }
+
+      return next;
+    },
+    onOrphaned: turnOff,
+  });
+
+  if (resetCollapsed) {
+    collapse();
+  }
+
+  reportDiagnostics();
 }
+
+function handleNavigation() {
+  if (off) {
+    return;
+  }
+
+  initialDone = true;
+  syncPage({ resetCollapsed: true });
+}
+
+function startInitial() {
+  if (initialDone || off) {
+    return;
+  }
+
+  initialDone = true;
+  syncPage();
+}
+
+onOrphaned(turnOff);
+onDisabled(turnOff);
+onDiagnostics(reportDiagnostics);
 
 if (typeof document !== "undefined") {
+  if (!mark()) {
+    document.addEventListener("DOMContentLoaded", mark);
+  }
+
+  onVideoChange(handleNavigation);
+
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", mountHost, { once: true });
+    document.addEventListener("DOMContentLoaded", startInitial, { once: true });
   } else {
-    mountHost();
+    startInitial();
   }
 }
 
@@ -122,6 +245,9 @@ if (__UTUBOT_TEST__) {
   const VIEW_ATTR = "data-utubot-view";
   const DRAWN_ATTR = "data-utubot-drawn";
   const CALLS_ATTR = "data-utubot-calls";
+  const SITE_ATTR = "data-utubot-site";
+  const SITE_QUERY_ATTR = "data-utubot-site-query";
+  const SITE_DONE_ATTR = "data-utubot-site-done";
   const calls = [];
 
   const publish = (name, value) => document.documentElement.setAttribute(name, JSON.stringify(value));
@@ -151,5 +277,51 @@ if (__UTUBOT_TEST__) {
     publish(DRAWN_ATTR, describeView(root));
   }
 
-  new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: [VIEW_ATTR] });
+  function describeSite() {
+    const host = document.querySelector("utubot-host");
+    const parent = host ? host.parentNode : null;
+    const style = parent ? getComputedStyle(parent) : null;
+
+    return {
+      siteKind: siteKind(),
+      videoId: videoId(window.location),
+      videoMeta: videoMeta(),
+      diagnostics: diagnostics(),
+      host: Boolean(host),
+      hostAnchor: parent && parent.id ? parent.id : null,
+      hostParentPosition: style ? style.position : null,
+      hostHeight: host ? host.getBoundingClientRect().height : null,
+    };
+  }
+
+  function publishSite() {
+    publish(SITE_ATTR, describeSite());
+  }
+
+  publishSiteHook = publishSite;
+
+  const viewObserver = new MutationObserver(() => {
+    if (!isAlive()) {
+      viewObserver.disconnect();
+      stop();
+      turnOff();
+      return;
+    }
+
+    draw();
+  });
+  viewObserver.observe(document.documentElement, { attributes: true, attributeFilter: [VIEW_ATTR] });
+
+  const siteObserver = new MutationObserver(() => {
+    if (!isAlive()) {
+      siteObserver.disconnect();
+      stop();
+      turnOff();
+      return;
+    }
+
+    publishSite();
+    document.documentElement.setAttribute(SITE_DONE_ATTR, document.documentElement.getAttribute(SITE_QUERY_ATTR) ?? "");
+  });
+  siteObserver.observe(document.documentElement, { attributes: true, attributeFilter: [SITE_QUERY_ATTR] });
 }

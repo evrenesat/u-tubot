@@ -35,7 +35,7 @@ test("eslint refuses HTML string insertion everywhere", () => {
 });
 
 test("the committed content sources lint clean", () => {
-  for (const file of ["src/content/main.js", "src/content/ui/host.js", "src/content/ui/view.js"]) {
+  for (const file of ["src/content/main.js", "src/content/site.js", "src/content/ui/host.js", "src/content/ui/view.js"]) {
     const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
     assert.deepEqual(messages(text, file), [], file);
   }

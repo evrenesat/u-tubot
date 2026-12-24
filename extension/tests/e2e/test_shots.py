@@ -9,7 +9,7 @@ from view_scenes import draw, open_page
 
 REPO = Path(__file__).resolve().parents[3]
 SHOTS = REPO / "docs" / "screenshots" / "extension" / "r1"
-PAGE = "www/watch-live.html"
+PAGE = "watch?v=fixturelive"
 HOST = "utubot-host"
 SIZES = ((1440, 900), (1100, 800))
 SCENES = ("before", "collapsed")
@@ -37,7 +37,7 @@ def scene_query(scene, dark):
     if scene == "before":
         parts.append("utubot-host=off")
 
-    return "?" + "&".join(parts) if parts else ""
+    return "&" + "&".join(parts) if parts else ""
 
 
 def open_scene(suite, scene, dark):
