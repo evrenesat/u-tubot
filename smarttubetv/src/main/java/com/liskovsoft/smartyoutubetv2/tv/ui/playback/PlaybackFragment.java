@@ -1235,8 +1235,8 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     }
 
     @Override
-    public void setFilmSubtitle(java.io.File file, String id, String lang, String label) {
-        mExoPlayerController.setFilmSubtitle(file, id, lang, label);
+    public void setFilmSubtitle(java.io.File file, String id, String lang) {
+        mExoPlayerController.setFilmSubtitle(file, id, lang);
     }
 
     @Override

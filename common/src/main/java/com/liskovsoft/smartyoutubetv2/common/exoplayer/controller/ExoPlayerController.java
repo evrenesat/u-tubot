@@ -29,9 +29,10 @@ import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitlePrefs;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStart;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheSession;
 import java.io.File;
 import com.google.android.exoplayer2.source.TrackGroupArray;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
@@ -166,6 +167,11 @@ public class ExoPlayerController implements Player.EventListener {
         public void onRenderedFirstFrame(EventTime eventTime, @Nullable Surface surface) {
             FormatAttempts.onVideoRendered();
             VideoStarts.onFirstFrame(getFirstFrame());
+            Video video = getVideo();
+
+            if (video != null && video.isFilm()) {
+                UtubotFilmStart.phase(UtubotFilmStart.PHASE_FIRST_FRAME);
+            }
         }
 
         @Override
@@ -515,22 +521,19 @@ public class ExoPlayerController implements Player.EventListener {
     }
 
     /**
-     * The subtitle a film carries from its first source: its own pick when that is a subtitle from the internet whose file is on the
-     * TV already (the rest of the choice is applied by UtubotFilmSubtitlesController once the tracks are there). Null for any other
-     * video, and for a pick whose file is not there: it is fetched while the film plays and then merged in (UTB-1247). Null too while
-     * the account default is off: no title's pick is carried then (UTB-1319).
+     * The subtitle a film carries from its first source: the one its file is on the TV already for — the viewer's pick, or the subtitle
+     * this release ended up with last time in the language the account asks now (see {@link UtubotFilmSubtitles#carriedChoice}). Null for
+     * any other video, and for a subtitle whose file is not there: it is fetched while the film plays and then merged in, which opens the
+     * source once more (UTB-1247). Null too while the account default is off: no title's subtitle is carried then (UTB-1319).
      */
     @Nullable
     private FilmSubtitle rememberedFilmSubtitle(@Nullable Video video) {
-        if (video == null || !video.isFilm()) {
+        if (video == null || !video.isFilm() || mContext == null) {
             return null;
         }
 
-        if (mContext == null || !new UtubotFilmSubtitlePrefs(mContext).defaultEntry().on) {
-            return null;
-        }
-
-        UtubotFilmSubtitles.Choice choice = UtubotFilmSubtitles.storedExternal(mContext, video.film);
+        UtubotFilmSubtitles.Choice choice = UtubotFilmSubtitles.carriedChoice(mContext, video.film,
+                PlayerData.instance(mContext).getSubtitleLanguage());
 
         if (choice == null) {
             return null;
@@ -554,6 +557,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         Video video = getVideo();
         UtubotFilmPlay film = video != null ? video.film : null;
+        UtubotFilmStart.begin(film != null ? UtubotFilmStart.describe(film) : null);
         // The disk cache of films, when it is on and ready (see FilmCache); else the stream is read as before
         MediaSource mediaSource = mMediaSourceFactory.fromProgressiveUrl(url,
                 film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream) : null);
@@ -572,6 +576,7 @@ public class ExoPlayerController implements Player.EventListener {
             mFilmSubtitle = null;
         }
 
+        UtubotFilmStart.carriedSubtitle(carriesSubtitle);
         openMediaSource(mediaSource, carriesSubtitle);
     }
 
@@ -663,7 +668,7 @@ public class ExoPlayerController implements Player.EventListener {
      * with every subtitle it carries, at the same position (the way the HQ captions of a video are added while it plays). Opening the
      * source again drops its buffer, so it happens only for a file the source does not carry yet (UTB-1247).
      */
-    public void setFilmSubtitle(@Nullable File file, String id, String lang, String label) {
+    public void setFilmSubtitle(@Nullable File file, String id, String lang) {
         mFilmSubtitle = file == null ? null : FilmSubtitle.of(file, id, lang);
 
         if (mPlayer == null || mFilmBaseSource == null || mPlayer.getPlaybackState() == Player.STATE_IDLE) {
@@ -683,6 +688,8 @@ public class ExoPlayerController implements Player.EventListener {
                 selectFormat(FormatItem.SUBTITLE_NONE);
             }
 
+            UtubotFilmStart.subtitle(false, lang + " off");
+
             return;
         }
 
@@ -692,9 +699,12 @@ public class ExoPlayerController implements Player.EventListener {
             attachFilmSubtitle(mFilmAttached, subtitle, FILM_SUBTITLE_LIMIT);
             mTrackSelectorManager.invalidate();
             mPlayer.prepare(withFilmSubtitles(mFilmBaseSource, mFilmAttached), false, false);
+            UtubotFilmStart.subtitle(true, lang);
+
             return; // selected when the source announces its tracks (onTracksChanged)
         }
 
+        UtubotFilmStart.subtitle(false, lang);
         selectFilmSubtitle();
     }
 
@@ -758,8 +768,9 @@ public class ExoPlayerController implements Player.EventListener {
             return;
         }
 
+        Video video = getVideo();
+
         if (UtubotPlayerLog.isEnabled()) {
-            Video video = getVideo();
             UtubotPlayerLog.event("player.open", (video != null && video.isFilm() ? "film " : "video ") + mediaSource.getClass().getSimpleName());
         }
         UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_OPEN);
@@ -779,6 +790,10 @@ public class ExoPlayerController implements Player.EventListener {
         VideoStarts.onPrepare();
         FormatAttempts.onPrepare();
         mHasPlayedSource = false;
+        if (video != null && video.isFilm()) {
+            UtubotFilmStart.phase(UtubotFilmStart.PHASE_PREPARE, mediaSource.getClass().getSimpleName()
+                    + (textMerge ? " with a subtitle" : "") + (mFilmAttached.isEmpty() ? "" : " " + mFilmAttached.size() + " subtitles"));
+        }
         mPlayer.prepare(mediaSource);
         // Its first seconds are looked at closely: the check may be 2 s away, past its first frame
         Utils.removeCallbacks(mHealthCheck);
@@ -957,6 +972,7 @@ public class ExoPlayerController implements Player.EventListener {
     
     public void release() {
         UtubotPlayerLog.event("player.release");
+        UtubotFilmStart.summary();
         UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_RELEASE);
 
         if (UtubotSettings.isBuiltIn()) {
@@ -1241,6 +1257,18 @@ public class ExoPlayerController implements Player.EventListener {
         mEventListener.onEngineError(error.type, error.rendererIndex, nested);
     }
 
+    /** What the player and the film's disk cache say when a gap ends: how much of the stream was buffered, and how much of the file is cached */
+    private String gapDetail() {
+        StringBuilder text = new StringBuilder("buffered ").append(mPlayer != null ? mPlayer.getBufferedPercentage() : -1).append('%');
+        FilmCacheSession session = mContext == null ? null : FilmCache.instance(mContext).session();
+
+        if (session != null) {
+            text.append(", cached ").append(session.status().cachedPercent).append('%');
+        }
+
+        return text.toString();
+    }
+
     @Override
     public void onPlayerStateChanged(boolean playWhenReady, int playbackState) {
         if (BuildConfig.DEBUG) {
@@ -1262,6 +1290,16 @@ public class ExoPlayerController implements Player.EventListener {
         boolean isPausePressed = Player.STATE_READY == playbackState && !playWhenReady;
         boolean isPlaybackEnded = Player.STATE_ENDED == playbackState && playWhenReady;
         boolean isBuffering = Player.STATE_BUFFERING == playbackState && playWhenReady;
+        Video video = getVideo();
+        boolean isFilm = video != null && video.isFilm();
+
+        if (isFilm) {
+            if (isBuffering) {
+                UtubotFilmStart.gapStarted();
+            } else if (UtubotFilmStart.isGapOpen()) {
+                UtubotFilmStart.gapEnded(gapDetail());
+            }
+        }
 
         // Fix chapters (seek and play) after playback ends
         if (isPlaybackEnded && mIsEnded) {
@@ -1276,6 +1314,10 @@ public class ExoPlayerController implements Player.EventListener {
             VideoStarts.onPlaying(mHasSurface);
             onHealthPlaying();
             mEventListener.onPlay();
+
+            if (isFilm) {
+                UtubotFilmStart.phase(UtubotFilmStart.PHASE_PLAYING, "at " + getPositionMs() + " ms");
+            }
         } else if (isPausePressed) {
             mHealth.onInterrupted(PlaybackHealth.RESUMED_BY_PAUSE);
             mEventListener.onPause();

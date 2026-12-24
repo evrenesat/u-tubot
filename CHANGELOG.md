@@ -7,6 +7,9 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
+- Fixed: a film or an episode no longer stops for a second a few seconds after it starts when its subtitle is already on the TV — the
+  player carries that subtitle in the stream it opens, so the stream is opened once and nothing is fetched or opened again while it plays.
+  The first play of a title whose subtitle is not on the TV still fetches it while the title plays.
 - The phone app's Settings screen has a search field: type a word of a setting's title or of the help text under it and the
   matching settings show (clearing it brings the screen back). The web Settings search matches the help text too, and the
   film and stream cache settings are findable from the TV settings search ("cache", "USB stick", "stream").

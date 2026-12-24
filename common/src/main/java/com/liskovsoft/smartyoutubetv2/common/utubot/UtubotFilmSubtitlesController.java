@@ -118,6 +118,12 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             return new Choice(Choice.OFF, "", "", 0);
         }
 
+        Choice carried = UtubotFilmSubtitles.carriedChoice(getContext(), film, viewerLanguage());
+
+        if (carried != null) {
+            return carried; // its file is on the TV and its first source carried it: a selection, no ask and no re-open (UTB-1654)
+        }
+
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         Choice track = store.get(film.progressId);
 
@@ -151,7 +157,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
 
         if (Choice.EXTERNAL.equals(choice.kind) && !choice.id.isEmpty()) {
-            applyExternal(video, choice, null);
+            applyExternal(video, choice);
             return;
         }
 
@@ -188,7 +194,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                     External found = UtubotSubtitlePicker.rememberedExternal(list, new Choice(Choice.EXTERNAL, "", choice.lang, 0));
 
                     if (found != null) {
-                        applyExternal(video, new Choice(Choice.EXTERNAL, found.id, found.lang, 0), null);
+                        applyExternal(video, new Choice(Choice.EXTERNAL, found.id, found.lang, 0));
                     } else {
                         applyEmbedded(video, choice);
                     }
@@ -444,19 +450,19 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         if (Choice.EXTERNAL.equals(entry.kind)) {
             Choice choice = new Choice(Choice.EXTERNAL, entry.id, entry.lang, delay);
             remember(store, film, choice);
-            applyExternal(video, choice, entry);
+            applyExternal(video, choice);
         } else if (Choice.EMBEDDED.equals(entry.kind) && entry.handle instanceof FormatItem) {
             Choice choice = new Choice(Choice.EMBEDDED, entry.id, entry.lang, 0);
             remember(store, film, choice);
             // The track of the file is selected first, so the words change without the source being opened again; the subtitle from
             // the internet is then no longer the one selected and is only dropped from the pick of this title
             getPlayer().setFormat((FormatItem) entry.handle);
-            getPlayer().setFilmSubtitle(null, "", "", "");
+            getPlayer().setFilmSubtitle(null, "", "");
         } else {
             Choice choice = new Choice(Choice.OFF, "", "", 0);
             remember(store, film, choice);
             getPlayer().setFormat(FormatItem.SUBTITLE_NONE);
-            getPlayer().setFilmSubtitle(null, "", "", "");
+            getPlayer().setFilmSubtitle(null, "", "");
         }
     }
 
@@ -556,23 +562,26 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         Choice moved = choice.withDelay(delayMs);
         store.set(video.film.progressId, moved);
-        applyExternal(video, moved, null);
+        applyExternal(video, moved);
     }
 
     /**
      * Downloads the subtitle if it is not on the TV yet, shifts it by the delay and gives the player the file
      */
-    private void applyExternal(Video video, Choice choice, @Nullable Entry entry) {
+    private void applyExternal(Video video, Choice choice) {
         mSubtitleSettled = true; // applied once: the late checks do not repeat the same track
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
         File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0);
         File shifted = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, choice.delayMs);
-        String label = entry != null ? entry.label : UtubotSubtitlePicker.languageName(choice.lang);
 
         if (UtubotPlayerLog.isEnabled()) {
             UtubotPlayerLog.event("subtitle.external.load", choice.lang + " delay " + choice.delayMs + " ms");
         }
+
+        // Kept for this release in the language asked, so the next play of it carries this file in its first source and the source is
+        // not opened again while it plays (UTB-1654). The viewer's own pick is kept by rememberChoice.
+        UtubotFilmSubtitles.Resolved.set(getContext(), film.progressId, choice.lang, choice);
 
         RxHelper.disposeActions(mAction);
         mAction = UtubotRx.fromCallable(() -> {
@@ -589,7 +598,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(file -> {
                     if (getPlayer() != null && video == getVideo()) {
-                        getPlayer().setFilmSubtitle(file, choice.id, choice.lang, label);
+                        getPlayer().setFilmSubtitle(file, choice.id, choice.lang);
                     }
                 }, error -> {
                     Log.e(TAG, "Subtitle download failed: %s", error.getMessage());

@@ -2799,3 +2799,25 @@ The server tells which build each linked device runs and which phone build is ne
   shows a phone behind in its own status.
 - Clients: the phone is the only sender of a phone build report; the browser extension has no app build to report (row
   `extension-version` in the plan's parity matrix).
+
+### Film start timing (addendum, 2026-12-24, UTB-1654)
+
+- Clients: **TV app only**. The browser extension plays no films and has no u·tubot player (`ai/BROWSER_EXTENSION_PLAN.md`, the rows `film-*`
+  "Not applicable"), so there is no film start to time there; the phone has no film player either. The wire contract does not change: no
+  endpoint, field or route is added, and the server's part of a start is the three asks below, as they have always been.
+- The TV writes one logcat line per phase of a film's start, tag `UtubotFilmStart` (`adb logcat -s UtubotFilmStart`): `begin`, `prepare`,
+  `subtitle attach` (carried by the first source, selected, or reopened — a second prepare, which drops the buffer), `first frame`,
+  `playing`, a `gap` per buffering with its length and whether it fell before or after the first frame, and an `end` line. Every number is
+  milliseconds since the source was opened. No file is written, nothing is uploaded, and no line holds an address, a token or a title:
+  the subtitle line names the language alone, and the picker's label of a subtitle (its language and the name of its file, which carries
+  the title of the film) never reaches the player.
+- A film's first source carries its subtitle when the file is on the TV already: the viewer's pick, or the subtitle that release ended up
+  with in the language the account asks now (`UtubotFilmSubtitles.carriedChoice`, kept per release and per language by the TV). Then the
+  start asks the server nothing for subtitles and opens the source once. A subtitle whose file is not there is fetched while the film plays
+  and merged in with one open of the source (UTB-1247); the trace names that merge (`reopened`) and its gap.
+- The server's part of a start, and what it costs (measured on loopback against the mock add-on, UTB-1654): `GET /v1/films/prefs/subtitles`
+  (a row of the database, no add-on ask), `GET /v1/films/subtitles` (one add-on list per release, kept for an hour: a second ask of the
+  same release makes none), `GET /v1/films/subtitles/{id}.vtt` (the list is already kept, so one file download per release), and, for a
+  series, `GET /v1/films/episode-title` before Play. A `duration_ms` on the list is the only ask that downloads every listed subtitle.
+  `ai-backend/tests/test_film_start_timing.py` pins the number of add-on asks, that a warm release asks none, that the wait for the add-on
+  is an `await` (the other asks of the start are answered while it runs) and that only the length ask downloads the files.
