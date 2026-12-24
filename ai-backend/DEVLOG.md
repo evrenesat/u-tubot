@@ -1,3 +1,17 @@
+## 2026-12-24 (UTB-1078-4: the page logic for Send after)
+
+- `src/utubot/web/ui/js/phone/logic.js` gains the pure helpers of the "Send after" hold, ported from `conduktor/UTB-1327`:
+  `sendAfterOf` (empty or bad is the default 3 s, whole seconds clamped to 0..10; `SEND_AFTER_MIN_S`, `SEND_AFTER_DEFAULT_S`,
+  `SEND_AFTER_MAX_S`, `MS_PER_S` name the numbers), `isCancelWord` (the whole trimmed text is "cancel" or "stop", any case, trailing
+  spaces or `.!?` allowed; a named `CANCEL_WORD` pattern, so "stop the music" and "cancel my subscription" are not cancel words),
+  `isFinished` (`done`, `failed`, `cancelled`) and `createGrace({ send, now, timer, clear })`: `begin(item, seconds)` replaces any
+  held item and holds nothing when the seconds are 0 (returns `false`), `cancel()` returns the held item or `null`, `current()` the
+  held item, `left()` whole seconds left rounded up, never below 0. When the timer fires it clears its own state before calling
+  `send(item)`, so a throwing send leaves nothing held. Notices for the page: `CANCELLED_NOTICE`, `REPLACE_NOTICE`,
+  `CANCELLING_NOTICE`, `CANCEL_FAILED_NOTICE`. Nothing on screen uses them yet (slice 5).
+- Tests: `tests/js/grace.test.mjs` (the ported seven plus three new: a throwing send leaves nothing held, `left()` rounds up and
+  never goes below zero, `isCancelWord` ignores a longer sentence that contains the word).
+
 ## 2026-12-24 (fix: a media download asks yt-dlp's default clients first)
 
 - The audio download (`captions/pipeline.py download_audio`), the watched-video download (`watch/video.py download_video`) and the frame

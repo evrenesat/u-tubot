@@ -6,11 +6,76 @@ export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
 // Shown when the server understood no words in a voice turn; such a turn asks nothing.
 export const NO_WORDS_NOTICE = "I didn't catch any words";
+// Shown when the owner cancels a held question before its "Send after" time.
+export const CANCELLED_NOTICE = "Cancelled";
+// Shown when a second question arrives while one is still waiting its "Send after" time: the new one is the one sent.
+export const REPLACE_NOTICE = "The held question was replaced";
+// Shown while a question that is already on its way to the server is being cancelled.
+export const CANCELLING_NOTICE = "Cancelling";
+// Shown when the server would not cancel the answer.
+export const CANCEL_FAILED_NOTICE = "Could not cancel";
 // What the voice turn understood, shown before its answer arrives.
 export const HEARD_MAX_CHARS = 140;
 export function heardNotice(text) {
   const said = String(text || "").trim();
   return `Heard: ${said.length > HEARD_MAX_CHARS ? said.slice(0, HEARD_MAX_CHARS).trimEnd() + "…" : said}`;
+}
+// The "Send after" hold: how long a question waits before it is sent, in whole seconds.
+export const SEND_AFTER_MIN_S = 0;
+export const SEND_AFTER_DEFAULT_S = 3;
+export const SEND_AFTER_MAX_S = 10;
+export const MS_PER_S = 1000;
+// The "Send after" setting: empty or bad is the default, anything else whole seconds clamped to the range.
+export function sendAfterOf(value) {
+  if (value === null || value === undefined || value === "") return SEND_AFTER_DEFAULT_S;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return SEND_AFTER_DEFAULT_S;
+  return Math.min(SEND_AFTER_MAX_S, Math.max(SEND_AFTER_MIN_S, n));
+}
+// The words a spoken turn may use to cancel: the whole text is "cancel" or "stop", any case, trailing spaces or . ! ? allowed.
+const CANCEL_WORD = /^(cancel|stop)[\s.!?]*$/i;
+export function isCancelWord(text) {
+  return CANCEL_WORD.test(String(text || "").trim());
+}
+// The statuses a research has reached its end: done, failed or cancelled.
+export function isFinished(status) {
+  return status === "done" || status === "failed" || status === "cancelled";
+}
+// The hold timer of the phone page: `begin` holds an item for `seconds` (0 sends at once), `cancel` takes it back,
+// and when the timer fires the hold is cleared before `send` runs, so a throwing send leaves nothing held.
+export function createGrace({ send, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
+  let held = null;
+  let handle = null;
+  return {
+    begin(item, seconds) {
+      if (handle !== null) clear(handle);
+      handle = null;
+      held = null;
+      const ms = sendAfterOf(seconds) * MS_PER_S;
+      if (ms <= 0) return false;
+      held = { item, due: now() + ms };
+      handle = timer(() => {
+        const got = held;
+        held = null;
+        handle = null;
+        if (got) send(got.item);
+      }, ms);
+      return true;
+    },
+    cancel() {
+      if (handle !== null) clear(handle);
+      handle = null;
+      const got = held;
+      held = null;
+      return got ? got.item : null;
+    },
+    current() {
+      return held ? held.item : null;
+    },
+    left() {
+      return held ? Math.max(0, Math.ceil((held.due - now()) / MS_PER_S)) : 0;
+    },
+  };
 }
 // How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
