@@ -1768,7 +1768,7 @@ def create_app(
         limit: int = Query(JOBS_LIMIT_DEFAULT, ge=1, le=JOBS_LIMIT_MAX),
         user: UserConfig = Depends(current_user),
     ):
-        """The caller's slow-pipeline videos, grouped waiting, processing and ready."""
+        """The caller's slow-pipeline videos, grouped waiting and processing."""
         return {"groups": svc.shelf.groups(user.name, limit)}
 
     @app.get("/v1/inbox")

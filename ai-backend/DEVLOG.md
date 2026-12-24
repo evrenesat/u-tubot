@@ -5,6 +5,27 @@
   them into `video_meta` as it does the rest. Old keys and values are unchanged; no caller changes, and no endpoint returns the new keys yet.
 - Tests: `tests/test_transcript_flow.py` (extraction, the caps, the cache round trip), `tests/test_youtube_fixtures.py` (the offline cassette
   serves the facts). Contract: `ai/CONTRACT.md`, "Video facts in the metadata cache".
+## 2026-12-24 (UTB-588: Later shows only the work that is still waiting or processing)
+
+- Owner (1 Dec): "Processed, Inbox and now Later almost showing the very same contents. At least 'later' should become empty once done and moved to
+  processed / inbox." Cause: `ShelfService.groups` kept a third `ready` group - a ready job, a ready cut and every non-dismissed Inbox row put the video
+  in it - so finished work stayed in Later next to Inbox and Processed.
+- `shelf.py`: `STATE_READY`, `JOB_READY`, `CUT_READY`, `INBOX_KINDS`, the Inbox query and the `ready` set are gone and `GROUP_ORDER` is
+  `(waiting, processing)`. Jobs are read with `status IN (queued, running)` and cuts with `state IN (waiting, needs_transcript, building)`; a video is
+  `processing` when any of its work runs, else `waiting`, and work that is only ready, failed or cancelled lists nothing. The item keeps `video_id`,
+  `title`, `thumbnail`, `duration_s`, `updated_at`, `progress`, `state` and drops the four result flags; the `transcripts.cached_meta` and
+  `THUMBNAIL_URL` fallbacks stay. `app.py`'s `/v1/shelf` docstring says "waiting and processing".
+- Web UI: `pages/later.js` draws the two cards, with no "Ready" card and no result pills, and its note says finished work is in Inbox and Processed.
+- No TV change: `UtubotParser.parseShelf` walks the groups the server sends, so the TV shows the fix once the server is deployed. The dead `ready`
+  handling in the TV is UTB-588-2 (not written), and `ai/APP_INTEGRATION.md`'s line about the three flattened groups stays until then.
+- Contract: `ai/CONTRACT.md` ("Later shelf") - two groups, no result flags, a video leaves when its requested work is finished, and what a client that
+  still reads a `ready` group sees. Parity row `later-shelf` in `ai/BROWSER_EXTENSION_PLAN.md`.
+- Tests: `tests/test_shelf.py` (two empty groups; `test_finished_work_is_not_in_the_shelf` - a ready job, a ready cut and a non-dismissed Inbox summary
+  list nothing; an Inbox result alone lists nothing; processing still wins over waiting; the limit caps across the two groups and finished work uses
+  none of it; another user's rows stay invisible), `tests/js/later.test.mjs` (two cards, only the state pills, and a `ready` group a server still sends
+  is not drawn), `tests/test_webui.py` (the `"ready" in later` clause is gone).
+- Checked: `uv run pytest -q tests/test_shelf.py tests/test_webui.py` 35 passed, `node --test tests/js/later.test.mjs` 3 passed, ruff clean. On a local
+  server with one ready job, `GET /v1/shelf` answered `{"groups":[{"state":"waiting","videos":[]},{"state":"processing","videos":[]}]}`.
 
 ## 2026-12-23 (UTB-1397: a follow-up stays in the conversation of the answer it was asked on)
 
