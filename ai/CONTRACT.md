@@ -2052,6 +2052,10 @@ All routes take a user token or browser session (a state-changing call from a se
   and played after the turn; after 30 s of waiting it stays text only.
 - Microphone release (addendum, 2026-12-02, UTB-715): `UtubotNative.micPause()` is called when a text input or textarea gains focus and
   `UtubotNative.micResume()` 1 s after it loses focus (both feature-detected, no-ops without the shell; a page keeps one pending resume at a time).
+  The page also gives the microphone back at once when it sends a question (Send or Enter in the ask bar, a chip, a follow-up; the page has no form,
+  so no `submit` event is waited for) and on `visibilitychange` while the document is hidden (UTB-995-1); a resume is sent only while a pause is
+  held, never twice. A sent question keeps the microphone back until the field loses focus, and returning to a visible page re-takes the pause while
+  a text field still has focus.
   The shell releases the microphone while any reason holds: the page (reason `page`) or another app recording (`AudioManager` recording callback, reason
   `other-app`; a silenced recording of ours counts as taken). The voice loop goes to `idle` while paused; after the other app stops recording the
   shell waits 2 s and reopens the microphone, retrying with back-off 2 s, 4 s, ... up to 30 s while it is still busy. The shell also drops the page's

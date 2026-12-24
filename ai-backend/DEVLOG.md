@@ -1,3 +1,23 @@
+## 2026-12-24 (UTB-995-1 r1: the release hook replaces the `submit` listener)
+
+- Review r0: the phone page has no form, so the `submit` listener never fired and a typed question never released the pause. `trackTextFocus`
+  (`src/utubot/web/ui/js/phone/bridge.js`) now returns `{ stop, release }`, and `main.js` calls `release()` from `ask()` — the one place every
+  question the page sends goes through (ask bar Send/Enter, chips, follow-up). The dead `submit` listener is gone.
+- The resume timer checks `held` before resuming (a late timer after a hide-release, or a blur without a focus, sends nothing), and returning to a
+  visible page re-takes the pause while a text field still has focus — unless a question was sent, which keeps the microphone back until the field
+  loses focus. `MIC_RESUME_MS`, `micPause`, `micResume` and the pause order are unchanged.
+- Tests: `tests/js/phone-mic.test.mjs` (the send releases at once; no resume without a pause; the timer and the return path; the new behaviour tests
+  fail on the pre-fix bridge). Contract: `ai/CONTRACT.md`, "Microphone release".
+
+## 2026-12-24 (UTB-995-1: the microphone comes back after a typed question)
+
+- `trackTextFocus` (`src/utubot/web/ui/js/phone/bridge.js`) keeps a `held` flag (true from `pause()` to the next `resume()`) and a `releaseNow()`
+  that cancels the pending timer and resumes once. Two new listeners on the tracked target: `submit` (a typed question was sent; the Android
+  keyboard closing does not blur the field, so no `focusout` ever came) and `visibilitychange` while `target.hidden` (the page is hidden). The
+  timer path clears `held` too, so a resume is never sent twice. `MIC_RESUME_MS`, `micPause`, `micResume` and the pause order are unchanged.
+- Tests: `tests/js/phone-mic.test.mjs` (submit and hide resume at once; no resume without a pause; a second resume is not sent; stop removes the
+  new listeners). Contract: `ai/CONTRACT.md`, "Microphone release".
+
 ## 2026-12-24 (UTB-981-1: the phone update feed can carry "what is new" notes)
 
 - Owner (6 Dec, UTB-981): "I wanted version number to be visible. Updates to be what is new. Is there an update? This information to be visible in

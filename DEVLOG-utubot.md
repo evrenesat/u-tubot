@@ -1,3 +1,23 @@
+## 2026-12-24 (UTB-995-1 r1: the microphone comes back after a typed question, for real)
+
+- Why: review r0 of the first fix — the page has no form, so the `submit` listener never fired; a typed question still left the pause held and the
+  wake word dead. The resume timer also resumed without checking `held`, and a hide-release left a still-focused field uncovered.
+- `trackTextFocus` (`ai-backend/src/utubot/web/ui/js/phone/bridge.js`) returns `{ stop, release }`; `main.js` calls `release()` from `ask()`, where
+  every question the page sends goes through (ask bar, chips, follow-up). The timer checks `held`; returning to a visible page re-takes the pause for
+  a field that never lost focus, unless a question was sent (then the microphone stays back until the field blurs). `MIC_RESUME_MS`, `micPause` and
+  `micResume` are unchanged.
+- Tests: `ai-backend/tests/js/phone-mic.test.mjs` (the new behaviour tests fail on the pre-fix bridge). Contract: `ai/CONTRACT.md`, "Microphone release".
+- The Android half (leaving the app clears the pause) stays UTB-995-2. No app or phone code changed, so no heavy step.
+
+## 2026-12-24 (UTB-995-1: the phone page gives the microphone back after a typed question)
+
+- Why (owner, 6 Dec): the wake word stopped working after the owner typed a question; the status line stayed `released`. Sending a question and closing the
+  Android keyboard do not blur the field, so the page's `focusout` never came and the native pause the page holds was never lifted.
+- `trackTextFocus` (`ai-backend/src/utubot/web/ui/js/phone/bridge.js`) now also releases the pause on `submit` and on `visibilitychange` while the document is
+  hidden, and only ever resumes while it holds a pause (`held`). `MIC_RESUME_MS` (1 s after focus leaves), `micPause`/`micResume` and the pause order are unchanged.
+- Tests: `ai-backend/tests/js/phone-mic.test.mjs` (five new tests; three of them fail on main). Contract: `ai/CONTRACT.md`, "Microphone release".
+- The Android half (leaving the app clears the pause) is UTB-995-2. No app or phone code changed, so no heavy step.
+
 ## 2026-12-24 (UTB-875: a phone build is tested only when the real-phone test wrote a pass file)
 
 - Why: phone builds reach the owner only after the real-phone test list passes, and nothing tied an install to a pass: `voice-e2e.sh` printed `PASS` and wrote nothing a later step could read, while `phone-install` installs any APK with a higher `versionCode`.

@@ -92,30 +92,65 @@ function isTextField(el) {
 }
 
 // Watches focus on `target` (the document): a text field gaining focus pauses the shell's microphone; losing it resumes after
-// `delayMs` unless another text field takes focus first. Returns a function that removes the listeners.
+// `delayMs` unless another text field takes focus first. The page gives the microphone back at once when it sends a question
+// (`release()`), and while the page is hidden; coming back re-takes the pause for a field that never lost focus, unless a
+// question was sent (then the microphone stays back until the field loses focus). Returns `{ stop, release }`.
 export function trackTextFocus(target, { pause = micPause, resume = micResume, delayMs = MIC_RESUME_MS, timer = setTimeout, cancel = clearTimeout } = {}) {
   let pending = null;
-  const onIn = (event) => {
-    if (!isTextField(event.target)) return;
+  let held = false;
+  let sent = false; // a question was sent while the field kept focus: the microphone stays back until the field loses focus
+  const dropPending = () => {
     if (pending !== null) cancel(pending);
     pending = null;
+  };
+  const releaseNow = () => {
+    dropPending();
+    if (!held) return;
+    held = false;
+    resume();
+  };
+  const onIn = (event) => {
+    if (!isTextField(event.target)) return;
+    dropPending();
+    sent = false;
+    held = true;
     pause();
   };
   const onOut = (event) => {
     if (!isTextField(event.target)) return;
-    if (pending !== null) cancel(pending);
+    dropPending();
     pending = timer(() => {
       pending = null;
+      if (!held) return;
+      held = false;
       resume();
     }, delayMs);
   };
+  const onVisibility = () => {
+    if (target.hidden === true) {
+      releaseNow();
+      return;
+    }
+    if (sent || !isTextField(target.activeElement)) return;
+    dropPending();
+    held = true;
+    pause();
+  };
   target.addEventListener("focusin", onIn);
   target.addEventListener("focusout", onOut);
-  return () => {
-    target.removeEventListener("focusin", onIn);
-    target.removeEventListener("focusout", onOut);
-    if (pending !== null) cancel(pending);
-    pending = null;
+  target.addEventListener("visibilitychange", onVisibility);
+  return {
+    // The page sends a question: the microphone comes back at once, whatever the field is doing.
+    release() {
+      sent = true;
+      releaseNow();
+    },
+    stop() {
+      target.removeEventListener("focusin", onIn);
+      target.removeEventListener("focusout", onOut);
+      target.removeEventListener("visibilitychange", onVisibility);
+      dropPending();
+    },
   };
 }
 

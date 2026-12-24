@@ -271,6 +271,9 @@ function chooseTv(device, message) {
 
 // ---- asking --------------------------------------------------------------------------------------
 
+// The text-field focus tracker from bridge.js, installed in `start()`; its `release` gives the microphone back when a question is sent.
+let textFocus = null;
+
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 // A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
 function holdQuestion(text, reason, parentId = null) {
@@ -296,6 +299,7 @@ function dismissHeldCard(card) {
 async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
+  textFocus.release();
   const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
   if (check.action !== "send") {
     onsets.take({ fromVoice, meta });
@@ -1084,6 +1088,7 @@ async function start() {
   applyPhoneTheme();
   clear(strip);
   buildAskbar();
+  textFocus = trackTextFocus(document);
   renderStrip();
   renderStage();
   const bridge = install({ ask: (text, mode, meta) => ask(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; } });
@@ -1109,7 +1114,6 @@ async function start() {
   window.addEventListener("pagehide", (event) => {
     if (!event.persisted) along.endOnLeave();
   });
-  trackTextFocus(document);
   applyRoute();
   loadHistory();
   loadTvs(true);

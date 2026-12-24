@@ -1,33 +1,23 @@
 - [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why
       one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`.
       (Not an AI feature: tick and write "n/a".)
-      n/a — not an AI feature: the phone app's own settings class. No wire, no TV app and no extension behaviour changes.
+      n/a — the microphone release is phone-page behaviour; the browser extension has no phone app or microphone (`ai/CONTRACT.md`, "Microphone release": "Clients: the browser extension has no phone app or microphone (`n/a`)").
 
 - [x] `ai/CONTRACT.md` changed together with the code that changes the wire.
-      Not changed and not needed: the change touches no wire. The three keys stay in the same stored file (`utubot_voice`).
+      yes — the "Microphone release" section now describes the release hook (the page has no form, so no `submit` event is waited for), the `held` check in the resume timer and the re-take on a visible page, changed together with `bridge.js` and `main.js`.
 
 - [x] No test or check contacts YouTube; no host, token or key in the tree.
-      The new `AppSettingsStoreTest` reads and writes a DataStore over a temporary folder; the diff adds no URL, host, token or key.
+      The change is phone-page JavaScript and its unit tests (`node --test tests/js/*.mjs`, 217 pass); no test or check contacts YouTube or any service, and no host, token or key is added.
 
 - [x] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).
-      `check: pass` — run as `sh scripts/check.sh --base origin/main --heavy`: app-unit-tests pass (538 s), phone-unit-tests
-      pass (392 tests, 0 failed). No heavy step was skipped: the Android SDK and Gradle are on this host.
+      check: pass — run on this branch; the heavy step app-unit-tests (Android SDK/Gradle) was skipped: no app or phone (Android) code changed, only backend-served phone-page JS, its tests and docs.
 
 ## Summary
 
-C7a: the phone app's own settings get their own class over the same stored file.
+Fix round 1 for the microphone release (review r0 of commit `3b6afaf33`, PR #818):
 
-- New `phone/app/src/main/java/dev/utubot/phone/data/AppSettings.kt`: `AppSettings(themeMode, autoUpdate, wifiOnly)` and
-  `AppSettingsStore` over the same `DataStore` (`Context.voiceStore`, now documented as shared) and the same three key names
-  (`theme_mode`, `auto_update`, `update_wifi_only`).
-- `VoiceSettings` loses those three fields; `VoiceSettingsStore.save` neither writes nor removes the three keys.
-- Readers move to `AppSettings`: `PhoneViewModel` (`appSettings`, `saveAppSettings`, the Wi-Fi check in `startPass`),
-  `MainActivity`, `SettingsScreen` and `UpdateSettings` (each takes it and an `onSaveApp` next to the voice ones; layout and
-  the Save button unchanged) and `UpdateWorker`.
-- Cold-start flicker fixed: `loaded` turns true only after the first stored value of both settings flows arrived and the theme
-  was applied, so the Activity is not created with the default theme and then created again.
-- Assumption: the two `UpdateScheduler` calls moved from `saveVoiceSettings` to `saveAppSettings`, where the two update toggles
-  now live.
-- Tests: new `data/AppSettingsStoreTest` (keys an earlier release wrote read back; saving one store leaves the other's keys);
-  `VoiceSettingsStoreTest` adapted.
-- Parity: n/a, phone app only.
+- **Blocker — the `submit` listener never fired.** The phone page has no `<form>`, and a DOM `submit` does not bubble, so a typed question never released the held mic pause. `trackTextFocus` (`ai-backend/src/utubot/web/ui/js/phone/bridge.js`) now returns `{ stop, release }`, and `main.js` calls `release()` from `ask()` — the one place every question the page sends goes through (ask bar Send/Enter, chips, follow-up). The dead `submit` listener is gone.
+- **The resume timer now checks `held`** before resuming, so a late timer after a hide-release (or a blur without a preceding focus) sends no second resume — the contract's "a resume is sent only while a pause is held, never twice" is enforced in code.
+- **Returning to a visible page re-takes the pause** while a text field still has focus, so a hide-release no longer leaves a focused field uncovered; a sent question keeps the microphone back until the field loses focus, so the wake word does not die again after a background cycle.
+- Tests: `ai-backend/tests/js/phone-mic.test.mjs` — the send releases at once, no resume without a pause, the timer and the return path; the new behaviour tests fail on the pre-fix bridge (verified by running them against it). `node --test tests/js/*.mjs`: 217 pass.
+- Docs: `ai/CONTRACT.md` ("Microphone release"), `ai-backend/DEVLOG.md`, `DEVLOG-utubot.md`. The Android half (leaving the app clears the pause) stays UTB-995-2.
