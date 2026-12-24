@@ -1,5 +1,52 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (checkpoint e11: options page Import setup with the permission flows and the YouTube notice)
+
+- `src/background/permissions.js`: `originPattern(url)` turns a URL into the host permission match pattern — the scheme
+  and lowercased host without the port (a match pattern covers every port of the host), with `/*` for every path — and
+  throws the existing `SetupError` for an invalid address. The page uses the existing helpers `hasOrigins`,
+  `requestOrigins` and `removeOrigins`.
+- `src/pages/options.js` and `options.html`: the real settings page, first part. The YouTube section is first; on every
+  open it checks `permissions.contains` for both YouTube origins and, when missing, shows "u·tubot is not allowed to run
+  on YouTube" with the button "Allow on YouTube", whose click requests both origins directly in the handler. The Import
+  setup section has a label bound to its server-address input (`for` and `htmlFor`), the Import button, a status line
+  and the applied and Allow-access blocks. Import resolves the typed address synchronously with `resolveUrl`, computes
+  the origin and pattern, calls `permissions.request` directly in the click handler before any await, and on grant sends
+  `setup.fetch`. A same-origin `backend_url` sends `setup.apply`, shows `Server: <address>` and "Next step: Pair with
+  code". A different origin applies nothing yet and shows "This setup uses `<origin>`" and the button "Allow access to
+  `<origin>`"; its click requests that origin directly, applies the setup on grant, and removes the typed origin's
+  permission after the apply when its pattern is not the backend's. A refused request stores nothing and shows
+  "Permission was not given"; a public `http` address shows the existing `SetupError` text without any request. The DOM
+  is built with `textContent` only, untrusted clicks are ignored, and the page talks to the background only through
+  messages.
+- `src/pages/pages.css` (new): plain page styles with light and dark palettes from `prefers-color-scheme`, relative
+  sizes and a 44 rem column (readable at 100% and 200% zoom), visible focus outlines, hidden blocks, and wrapping for
+  long addresses.
+- `tests/unit/permissions.test.js` (new): 12 cases with `permissions.request` stubbed to answer false or true — the
+  pattern, the helper calls, the bound label and YouTube check on every open, both YouTube and import requests running
+  synchronously in the click handler, untrusted clicks, refused Import and Allow access storing nothing while showing
+  "Permission was not given" and keeping the previous backend, same-origin fetch-then-apply, the differing-origin flow
+  with removal of the typed permission, private `http` literals accepted and a public `http` name refused without a
+  request, a failed fetch shown without applying, and the stylesheet's light/dark/focus/zoom rules.
+- `tests/e2e/test_setup.py` (new): import `127.0.0.2:<port>` with a planted cookie (only `/setup.json`, no `Cookie`, no
+  authorization, no `OPTIONS`), the other-origin setup waiting for "Allow access to `http://127.0.0.3:<port>`" and then
+  applying it while removing `127.0.0.2`'s permission, the YouTube notice following the permission on every open, a
+  public `http` address refused with the existing text, no overflow at half width, and a permission request after an
+  await refused by Firefox.
+- `tests/e2e/test_shots.py`: the `options-import` scene writes `docs/screenshots/extension/r1/options-import-light.png`
+  at 1440x900 light (initial page: YouTube notice and Import setup form).
+- Evidence: `sh extension/scripts/check.sh` passes (`check: ok`, 198 unit tests, `web-ext lint` 0 errors);
+  `sh extension/scripts/e2e.sh test_setup.py test_harness.py` passes (8 tests, `e2e: ok`); the full suite without
+  shots passes (24 passed, 22 skipped); `sh extension/scripts/e2e.sh --shots test_shots.py -k options_import` writes
+  the named PNG (1440x900, 52936 bytes). No test contacted YouTube or any other service.
+- Assumptions: `originPattern` drops the port (host permissions cover every port) and throws `SetupError` for an
+  invalid address; the YouTube section sits above Import setup so a missing notice is the first thing shown on open;
+  "Pair with code" is drawn as the next-step text after the server address; a refused Allow access leaves the pending
+  button visible for a retry and leaves the typed permission granted, since nothing was applied; the typed permission
+  is removed only after a successful apply and only when its pattern differs from the backend's; the options screenshot
+  captures the initial form with the generic placeholder `utubot.example.com`; the new page labels use literal strings
+  because the locale file is not in this checkpoint's file list.
+
 ## 2026-12-24 (review fixes for e05: the working block's state line, `bad_request`, the kept label, the clipboard catch)
 
 - `src/content/ui/view.js`: the state line and the action row now speak for the block that has something to say —
