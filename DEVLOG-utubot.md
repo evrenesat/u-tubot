@@ -1,3 +1,21 @@
+## 2026-12-24 (UTB-1670: two holes in the phone page self-repair closed)
+
+- Why: review r1 of the self-repair change (UTB-1624) found two holes. (1) The `AndroidView` `onRelease` released "whatever WebView the holder pointed at": on a recreate path (renderer kill,
+  GiveUp → Retry) Compose may release the old node after the new node's factory has re-pointed the holder, and the old node's release would then destroy the brand-new WebView — the rebuild
+  would silently kill the very page it was meant to repair. (2) A sign-in (`webSession`) network failure put the error screen up but never marked the recovery state failed, so the
+  "the network coming back retries at once" claim did not hold for the first sign-in; only a main-frame load error set `failed`.
+- The release is now identity-guarded: `onRelease` hands over the WebView the released node owns (`ownedWebView`), and `ShellHolder.release(released)` tears down only while the holder still
+  owns that exact WebView (`isCurrentWebView`, identity only). This is correct whatever order Compose applies the factory and the `onRelease` in, so the r1 assumption that the dead WebView
+  "can no longer be destroyed by `onRelease`" is no longer load-bearing.
+- A sign-in failure now raises `LoadError`: the screen's `signIn` records the message in a `signInFailed` state and a `LaunchedEffect` shows it as the error and calls `handle`, so `failed`
+  is set — the error screen comes up, the retry waits with the existing backoff, and the network callback retries at once when the connection returns. The 401/403 expired-session path is
+  unchanged (it still signs in once and then leaves the error to Retry).
+- Tests: new `shell/ShellHolderTest` (the release guard's identity cases, and a release with no WebView is a no-op) and `ShellRecoveryTest.signInFailureIsALoadErrorSoTheNetworkComingBackRetriesIt`;
+  `cd phone && ./gradlew --no-daemon testDebugUnitTest validateDebugScreenshotTest assembleDebug` green.
+- Kept as is (the review's INFO findings): a load error keeps retrying at the 30 s cap as the plan asks (only renderer kills cap at five and give up), and no Compose UI test harness was
+  added — the release guard removes the ordering dependency a harness would have had to pin.
+- Parity: n/a, phone app only.
+
 ## 2026-12-24 (ci: a backend commit the mirror does not know yet is a wait, not a red)
 
 - Why: flow-378 was reported "failed and rolled back" at 09:32 UTC. The backend reported 990524b (newest main, live), the train's mirror did not have that commit yet (only the tick fetches it),
@@ -6,6 +24,25 @@
   refreshes the mirror once when the commit is unknown. `await` refreshes once more when it runs as root and looks again; still unknown is a wait; red only after 3 h of that since the first time it was seen.
 - The other use of the commit's age is kept on purpose: a backend that runs a known older commit 3 h after the merge, and an app change with no release after 4 h, are wrong for as long as the commit is old.
 - Tests: `scripts/train/tests` (118), with the flow-378 sequence.
+## 2026-12-24 (UTB-1624: the phone page repairs itself after a renderer kill, a load error or a network drop)
+
+- Why: two failures in the phone shell. `onRenderProcessGone` returned false, so Android killed the whole app when it reclaimed the WebView's renderer, and a failed page load stayed on the
+  full-screen error until someone tapped Retry.
+- New pure `shell/ShellRecovery.kt`: `RecoveryState(failures, failed)`, `RecoveryEvent` (RendererGone, LoadError, NetworkBack, RetryDue, Loaded), `RecoveryAction` (Recreate, RetryAfter(ms),
+  RetryNow, GiveUp, None) and `recover(state, event)`. A renderer kill recreates the page while the count stays at or under `RENDERER_RETRY_LIMIT` (5), then gives up; a load error waits
+  `backoffMs(failures)` — the existing 1 s doubling to 30 s of `state/Reducers.kt` — and retries; the network coming back or the wait ending retries at once while the error screen is up;
+  a loaded page resets the state.
+- Wiring in `PhoneWebScreen`: `onRenderProcessGone` ends the playback gate as before, returns true, destroys the dead WebView, clears the holder and raises the event; the `AndroidView` sits
+  inside `key(generation)` so Recreate builds a new WebView that signs in. A main-frame `onReceivedError` and an `onReceivedHttpError` other than 401/403 go through `recover`; a RetryAfter
+  starts one delayed job that sends RetryDue and signs in, and a new error cancels the old job; `onPageFinished` of the phone page sends Loaded. While the screen is shown a
+  ConnectivityManager default-network callback sends NetworkBack on `onAvailable` and is unregistered on dispose. Every action is logged as `shell: <event> -> <action> failures=<n>` under
+  the tag `UtubotShell`. The 401/403 sign-in-once path is unchanged.
+- `ShellError` gains a second line "Trying again by itself." while a retry is planned; the Retry button stays. After GiveUp the holder has no WebView, so the Retry button (and a RetryNow)
+  rebuilds the page instead of signing into nothing, and GiveUp with no error up yet shows "The page stopped and could not be restored." so the error screen stays as the plan asks.
+- Tests: new `shell/ShellRecoveryTest` (error, error again with the longer wait, network back, loaded; six renderer kills — five Recreate then GiveUp; NetworkBack and RetryDue with no
+  failure give None). `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`: green; `screenshotUpdate` adds the two `ShellErrorRetryingPreview` reference pictures (the
+  existing `ShellErrorPreview` picture is unchanged) and `screenshotCheck` passes.
+- Parity: n/a, phone app only.
 
 ## 2026-12-24 (ci: the train installs whatever passed at once and the suite is not held back for hours by a busy host)
 
