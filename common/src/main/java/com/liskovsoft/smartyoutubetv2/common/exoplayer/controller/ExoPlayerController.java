@@ -69,6 +69,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.VolumeBooster;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.ExoFormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackInfoFormatter2;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.SubtitleTrackLog;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackSelectorManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackSelectorUtil;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.MediaTrack;
@@ -1140,6 +1141,7 @@ public class ExoPlayerController implements Player.EventListener {
         selectUtubotCaptions();
         selectFilmSubtitle();
         handleFilmAudio(trackGroups, trackSelections);
+        SubtitleTrackLog.logTracks(trackGroups, trackSelections);
 
         for (TrackSelection selection : trackSelections.getAll()) {
             if (selection != null && selection.length() > 0) { // a selection of no track has no format to read
