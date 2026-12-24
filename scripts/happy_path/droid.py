@@ -168,6 +168,37 @@ def wait_activity(name, timeout=20):
     raise StepFailed("the %s screen did not open within %d s (top: %s)" % (name, timeout, top_activity()))
 
 
+def playback_state(pkg=PKG):
+    """The app's media-session playback state, the line dumpsys prints for it; "" while the session is not up yet."""
+    return shell("dumpsys media_session | grep -A12 'package=%s' | grep -m1 PlaybackState" % pkg).strip()
+
+
+def wait_playing(what, timeout=20, settle=1.0, poll=0.5):
+    """The player's media session shows a playing state that lasts `settle` seconds, or the step fails.
+
+    The first play of a release whose subtitle is not on the TV fetches the subtitle while the film plays and
+    re-opens the source once for it (UTB-1247, UTB-1654): the start passes through a brief playing state before
+    that re-open drops the buffer and reaches a steady one seconds in, so the state is waited for and not sampled
+    once at a fixed moment (UTB-1936). A player that never plays still fails, at `timeout`.
+    """
+    deadline = time.time() + timeout
+    state = ""
+
+    while time.time() < deadline:
+        state = playback_state()
+
+        if "PLAYING" in state:
+            time.sleep(settle)
+            state = playback_state()
+
+            if "PLAYING" in state:
+                return state
+
+        time.sleep(poll)
+
+    raise StepFailed("%s: the player is not playing (%s)" % (what, state[:120]))
+
+
 def frames_advance(seconds=3.0, name="frames"):
     """Two screenshots `seconds` apart must differ: the test film moves a colour band and counts seconds."""
     from PIL import Image, ImageChops
