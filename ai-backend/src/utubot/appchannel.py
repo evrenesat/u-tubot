@@ -22,6 +22,8 @@ HASH_CHUNK_BYTES = 1 << 20
 APK_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.apk$")
 PHONE_FEED_FILE = "phone.json"
 PHONE_PACKAGE = "dev.utubot.phone"
+PHONE_CHANGELOG_MAX_ITEMS = 8
+PHONE_CHANGELOG_MAX_CHARS = 200
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -163,6 +165,15 @@ def load_latest(cfg: Config) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def phone_changelog(value: object) -> list[str]:
+    """The "what is new" notes of a phone feed: at most `PHONE_CHANGELOG_MAX_ITEMS` non-empty strings, trimmed and
+    cut to `PHONE_CHANGELOG_MAX_CHARS`; anything else is dropped, never fatal."""
+    if not isinstance(value, list):
+        return []
+    notes = [note.strip() for note in value if isinstance(note, str) and note.strip()]
+    return [note[:PHONE_CHANGELOG_MAX_CHARS] for note in notes[:PHONE_CHANGELOG_MAX_ITEMS]]
+
+
 def load_phone_feed(cfg: Config) -> dict | None:
     """The phone's update feed, or None when it is missing or not the shape the phone expects."""
     path = cfg.app_dir / PHONE_FEED_FILE
@@ -181,6 +192,11 @@ def load_phone_feed(cfg: Config) -> dict | None:
         return None
     if not isinstance(feed.get("sha256"), str) or not SHA256_RE.fullmatch(feed["sha256"]):
         return None
+    notes = phone_changelog(feed.get("changelog"))
+    if notes:
+        feed["changelog"] = notes
+    else:
+        feed.pop("changelog", None)
     return feed
 
 

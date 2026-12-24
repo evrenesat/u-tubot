@@ -2539,6 +2539,9 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   `{"package":"dev.utubot.phone","versionCode":11,"versionName":"0.3.8","file":"utubot-phone-0.3.8.apk","sha256":"<64 lower hex>","size":31316901}`.
   The server validates it on every read: package equals `dev.utubot.phone`, `versionCode` an int > 0, `file` matches the APK name
   pattern (no path), `sha256` 64 lower hex, `size` an int > 0. Anything else, or a missing file, answers `404 {"error":"not found"}`.
+- `changelog` is optional: `["short note", ...]`, the "what is new" notes of the newest build. The server serves only the first 8
+  non-empty strings, each trimmed and at most 200 characters; anything else is dropped and the key is left out when no note is left,
+  so a bad `changelog` never makes the feed 404.
 - The APK is `GET /app/<file>` (same route as the other APKs). All phone builds are signed with the same key, so Android accepts
   them as updates of each other.
 - The phone checks the feed through its paired server (the URL is `<server>/app/phone.json`; never logged with a query or token),

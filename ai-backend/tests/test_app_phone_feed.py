@@ -78,3 +78,44 @@ async def test_invalid_fields_are_404(env, tmp_path):
 async def test_path_like_file_name_is_refused_even_if_apk_named(env, tmp_path):
     publish(env, tmp_path, {**VALID, "file": "sub/utubot-phone-0.3.8.apk"})
     assert (await anon(env).get("/app/phone.json")).status_code == 404
+
+
+async def test_changelog_notes_are_served(env, tmp_path):
+    publish(env, tmp_path, {**VALID, "changelog": ["Wake word fixed", "Update row added"]})
+    r = await anon(env).get("/app/phone.json")
+    assert r.status_code == 200
+    assert r.json() == {**VALID, "changelog": ["Wake word fixed", "Update row added"]}
+
+
+async def test_changelog_is_cleaned(env, tmp_path):
+    long = "x" * 500
+    publish(
+        env,
+        tmp_path,
+        {
+            **VALID,
+            "changelog": [
+                7,
+                "",
+                "   ",
+                f"  {long}  ",
+                *[f"note {i}" for i in range(12)],
+            ],
+        },
+    )
+    r = await anon(env).get("/app/phone.json")
+    assert r.status_code == 200
+    notes = r.json()["changelog"]
+    assert all(isinstance(note, str) and note == note.strip() for note in notes)
+    assert all(len(note) <= 200 for note in notes)
+    assert len(notes) <= 8
+    assert notes[0] == long[:200]
+    assert notes[1:] == [f"note {i}" for i in range(7)]
+
+
+async def test_changelog_that_is_not_a_list_is_dropped(env, tmp_path):
+    for changelog in ("one string", {"a": 1}, 5, None, []):
+        publish(env, tmp_path, {**VALID, "changelog": changelog})
+        r = await anon(env).get("/app/phone.json")
+        assert r.status_code == 200, changelog
+        assert "changelog" not in r.json(), changelog

@@ -1,3 +1,16 @@
+## 2026-12-24 (UTB-981-1: the phone update feed can carry "what is new" notes)
+
+- Owner (6 Dec, UTB-981): "I wanted version number to be visible. Updates to be what is new. Is there an update? This information to be visible in
+  the u·tubot admin." The server half: `GET /app/phone.json` may now carry an optional `changelog`, and the server serves only a clean list.
+- `appchannel.py`: `PHONE_CHANGELOG_MAX_ITEMS = 8`, `PHONE_CHANGELOG_MAX_CHARS = 200` and `phone_changelog()`, called by `load_phone_feed` after
+  the existing validation. Notes are the non-empty strings of the list, stripped, cut to 200 characters, 8 at most; a `changelog` that is not a
+  list (or leaves no note) is dropped with `feed.pop`, so a bad one never turns the feed into a 404. Old files without the key are unchanged.
+- Contract: `ai/CONTRACT.md` ("Phone updates (addendum, 2026-12-02, UTB-750)", the Feed bullets) and `docs/server.md` (the `/app/phone.json`
+  bullet). The tool that writes `phone.json` next to the APK is outside this repo (UTB-645) and is not changed here; the phone client reads the
+  notes in UTB-981-2.
+- Tests: `tests/test_app_phone_feed.py` (`test_changelog_notes_are_served`, `test_changelog_is_cleaned`,
+  `test_changelog_that_is_not_a_list_is_dropped`); the feed without notes still answers exactly `VALID`.
+
 ## 2026-12-23 (UTB-681-1: the metadata cache keeps the channel and video facts)
 
 - `extract_meta` (`src/utubot/transcripts.py`) keeps `subscriber_count`, `view_count`, `like_count`, `upload_date`, `channel_verified`, `chapters`
