@@ -144,6 +144,13 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
             audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"}
         )
 
+    @app.post("/v1/me/research/{task_id}/cancel")
+    async def research_cancel(task_id: int, user: UserConfig = Depends(current_user)):
+        view = svc.research.cancel(user.name, task_id)
+        if view is None:
+            raise HTTPException(404, "no such research")
+        return JSONResponse(view, headers={"Cache-Control": "no-store"})
+
     @app.get("/v1/me/research/{task_id}")
     async def research_one(
         request: Request,

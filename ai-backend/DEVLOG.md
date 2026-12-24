@@ -1,3 +1,29 @@
+## 2026-12-24 (UTB-1078-1: cancel a waiting or running answer)
+
+- `src/utubot/research.py`: the status `cancelled` (`CANCELLED`, `CANCELLED_TEXT` "the research was cancelled") next to
+  `done` and `failed`. `_set` never writes over a cancelled row (the UPDATE takes `AND status<>?` unless the new status
+  is `cancelled` itself), so a late finish, a failure or a speech job cannot undo a cancel. New `cancel(user, task_id)`:
+  a queued or working task becomes `cancelled` with `error` and `finished_at` and its running pipeline task is
+  cancelled; anything else (finished, unknown, another user's) is left alone and the current view is returned.
+- `run_one` keeps the pipeline in `self._running[task_id]` under `asyncio.wait` with the `[research] timeout_s` deadline
+  instead of `asyncio.wait_for`: after the timeout it cancels the pipeline and stores `failed` (`TOO_LONG_TEXT`); a
+  cancelled pipeline returns without a status write (the row is already `cancelled`); after an answer it re-reads the
+  row and stores `done` only while it is neither gone nor `cancelled`. A task cancelled just after `working` was set is
+  seen on a re-read before the pipeline starts, so it runs no engine and makes no chat call. Worker shutdown still
+  cancels the pipeline before re-raising.
+- `prune` deletes old `cancelled` tasks like `done` and `failed`; `wait` (the long poll) ends at once on `cancelled`.
+- `src/utubot/research_routes.py`: `POST /v1/me/research/{task_id}/cancel` (session or token, `Cache-Control: no-store`)
+  -> the task view, 404 "no such research" for an unknown or another user's id. No body, no audit row, like
+  `POST /v1/me/research`.
+- `src/utubot/watchalong/session.py`: `_await_research` ends its wait on `cancelled` too, so a cancelled background
+  answer does not keep the persona waiting until its deadline.
+- Tests: `tests/test_research_cancel.py` (a running task stops and stores no answer, the long poll answers
+  `cancelled`; a queued task never runs; a cancel as it starts runs no pipeline or model call; idempotent and a finished
+  answer stays; cancel twice while running; another user and an unknown id get 404, no session 401; a cancelled task is
+  not answered from the cache and is listed as `cancelled`; a browser-session cancel needs the CSRF header; prune deletes
+  an old cancelled task). `tests/test_wa_review.py`: a cancelled research task ends the persona wait at once. Contract:
+  `ai/CONTRACT.md`, "Phone research: cancel"; parity row `phone-research` in `ai/BROWSER_EXTENSION_PLAN.md`.
+
 ## 2026-12-24 (UTB-995-1 r1: the release hook replaces the `submit` listener)
 
 - Review r0: the phone page has no form, so the `submit` listener never fired and a typed question never released the pause. `trackTextFocus`

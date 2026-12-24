@@ -1975,6 +1975,16 @@ All routes take a user token or browser session (a state-changing call from a se
   renews the follow-up mark when transcription starts). Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Phone research: cancel (addendum, 2026-12-24, UTB-1078-1)
+
+- Status `cancelled` (`research_tasks.status`, a finished state like `done` and `failed`, `error` "the research was
+  cancelled", no answer; no migration because the column has no CHECK), listed in history, never reused from the cache
+  because the cache reads only `done` rows.
+- `POST /v1/me/research/{id}/cancel` (owner only; 404 for an unknown or another user's id; 401 without a session) -> the
+  task view. A queued or working task becomes `cancelled` and its pipeline stops; a finished task is returned unchanged
+  (idempotent).
+- The long poll (`GET /v1/me/research/{id}?wait_ms=`) ends at once on `cancelled`, like on `done` and `failed`.
+
 ### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)
 
 - Voice input that is accidental or partial is held before anything thinks or speaks. `source: "voice"` or `"listen"` on `POST /v1/me/research`
