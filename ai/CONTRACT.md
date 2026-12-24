@@ -1974,7 +1974,7 @@ All routes take a user token or browser session (a state-changing call from a se
   get the thread so far (`followup_depth` 4 answers: question, spoken, start of the article; at most `followup_context_chars`).
   `202` also returns `mode_reason` and `session_id`. `session_id` without `parent_id` is 400. `utc_offset_min` (minutes east of UTC, default 0) sets the day of the `other` session.
 - Scene brief (UTB-1073): for a question about the screen, after vision and before the plan, one model call (`[research] scene_model`, empty = the plan model; `scene_max_tokens`, `scene_max_chars`) writes a short brief from the screen title and episode, the captions near the position and the picture description. It is a step (`context`, `Scene: ...`), stored in `research_tasks.scene`, given to the planner and the writer (a person on screen is named with his role in THIS title, never another), and a failure only drops it (`The scene could not be described`). Search queries about the screen carry the title and episode tag (`S01E03`) once (`with_screen_names`).
-- Vague follow-ups (UTB-1073): a question with no subject of its own (a pronoun such as he, this, it, or why, or at most 3 words) on a title (video or film) that has a question asked within `followup_window_min` (default 10) minutes in the same session, and whose playback position is within `followup_position_s` (default 120) seconds of that question's, becomes a follow-up of that question (`parent_id`); a watch-along or background question never links, nor is one linked to; the thread (question, scene, answer, article start) reaches the planner and writer. An explicit question is not linked.
+- Vague follow-ups (UTB-1073): a question with no subject of its own (a pronoun such as he, this, it, or why, or at most 3 words) on a title (video or film) that has a question asked within `followup_window_min` (default 10) minutes in the same session (a cancelled question is no parent), and whose playback position is within `followup_position_s` (default 120) seconds of that question's, becomes a follow-up of that question (`parent_id`); a watch-along or background question never links, nor is one linked to; the thread (question, scene, answer, article start) reaches the planner and writer. An explicit question is not linked.
 - `GET /v1/me/research/sessions?limit=&before=` (newest `updated_at` first; `before` is the `next` of the previous page) -> `{"next","items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
   "created_at","updated_at"}]}` newest first; `GET /v1/me/research/sessions/{id}` -> the session with `tasks` as a tree (`id`, `parent_id`, `question`,
   `mode`, `status`, `error`, `created_at`, `spoken`, `document_title`, `children`); failed and working tasks are in it. `GET /v1/me/research` still works
@@ -1997,6 +1997,9 @@ All routes take a user token or browser session (a state-changing call from a se
 - Status `cancelled` (`research_tasks.status`, a finished state like `done` and `failed`, `error` "the research was
   cancelled", no answer; no migration because the column has no CHECK), listed in history, never reused from the cache
   because the cache reads only `done` rows.
+- A cancelled turn is no part of the thread (UTB-1078-3): it is no parent of a vague follow-up, and `conversation`,
+  `known_words` and `thread_about_screen` skip it (its own parent still counts), so its question, scene, answer and
+  words stay out of the thread.
 - `POST /v1/me/research/{id}/cancel` (owner only; 404 for an unknown or another user's id; 401 without a session) -> the
   task view. A queued or working task becomes `cancelled` and its pipeline stops; a finished task is returned unchanged
   (idempotent).

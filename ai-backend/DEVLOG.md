@@ -1529,3 +1529,9 @@
 - Tests: `tests/test_optional_parts.py` (the table with a fake find_spec: present, missing, used, unused per part; health rows shape), `tests/test_app.py` (the health answer shape and rows), `tests/js/admin.test.mjs` (the card and the page wiring), `scripts/train/tests/test_deploy_check.py` (red, ok unused, ok no field). Contract: `ai/CONTRACT.md` (`GET /v1/health`).
 - Assumption: "research is on" for `used_by_config` means research mode enabled or a phone-research `search_url` set (the phone research feature has no separate switch); a missing part the config does not use is still listed in `optional_missing` with `used: false`, so the admin page shows it and the deploy check stays ok.
 - Review r1: the three classes of `tests/test_optional_parts.py` now follow pytest's `Test*` pattern (`TestProbe`, `TestUsed`, `TestHealthRows`); the `…Tests` suffix matched no class pattern, so the file collected zero tests and the table shipped without coverage.
+
+## 2026-12-24 (UTB-1078-3: a cancelled question is no part of the thread)
+
+- `src/utubot/research.py`: `_followed_task` adds `AND status<>?` with `CANCELLED`, so a cancelled question is never the parent of the next vague question; `conversation`, `known_words` and `thread_about_screen` select `status`, move the parent read up and skip a cancelled turn (its own parent still counts); a missing parent row still ends the walk, a cancelled one contributes nothing.
+- Tests: `tests/test_research_scene.py` (`test_a_cancelled_question_is_neither_a_parent_nor_known_words`, `test_a_cancelled_turn_in_the_middle_of_a_thread_is_skipped`).
+- Review r1 F1: `ai/CONTRACT.md` now says it — "Vague follow-ups" (a cancelled question is no parent) and the cancel addendum (a cancelled turn is skipped by `conversation`, `known_words` and `thread_about_screen`; its own parent still counts). No wire change, no client row moves.

@@ -4,7 +4,7 @@ vague follow-up in the window links to the last question on the same title. Synt
 from __future__ import annotations
 
 from tests.test_research import ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
-from utubot.research import is_vague, screen_names, with_screen_names
+from utubot.research import CANCELLED, is_vague, screen_names, with_screen_names
 
 SERIES = {
     "screen": "film",
@@ -21,6 +21,8 @@ SERIES = {
     },
     "position_s": 73.4,
 }
+SCENE = "Title: Blade Runner 2099 S01E03. Shea Whigham plays the detective."
+
 OTHER_SERIES = {
     "screen": "film",
     "film": {
@@ -100,6 +102,45 @@ async def test_a_vague_question_outside_the_window_or_on_another_title_stands_al
     await with_tv(env, OTHER_SERIES)
     other = await finished(env, (await ask(env, "Why is this guy so calm?"))["id"])
     assert other["parent_id"] is None
+
+
+async def test_a_cancelled_question_is_neither_a_parent_nor_known_words(env, world):  # noqa: F811
+    await with_tv(env, SERIES)
+    env.svc.research._queue = None
+    first = int((await ask(env, "Who is the man in the grey coat?"))["id"])
+    res = await env.client.post(f"/v1/me/research/{first}/cancel")
+    assert res.status_code == 200 and res.json()["status"] == CANCELLED
+    second = int((await ask(env, "Who is he?"))["id"])
+    row = env.svc.db.one("SELECT parent_id FROM research_tasks WHERE id=?", [second])
+    assert row["parent_id"] is None, "the cancelled question parents nothing"
+    whole = env.svc.db.one("SELECT * FROM research_tasks WHERE id=?", [second])
+    assert "grey coat" not in env.svc.research.known_words(whole)
+    # a turn that does follow a cancelled one carries no words of it either
+    env.svc.db.execute("UPDATE research_tasks SET scene=? WHERE id=?", [SCENE, first])
+    child = int((await ask(env, "And the score?", parent_id=first))["id"])
+    turn = env.svc.db.one("SELECT * FROM research_tasks WHERE id=?", [child])
+    assert "grey coat" not in env.svc.research.known_words(turn)
+    assert "grey coat" not in env.svc.research.conversation(turn)
+    assert env.svc.research.thread_about_screen(turn) is False
+
+
+async def test_a_cancelled_turn_in_the_middle_of_a_thread_is_skipped(env, world):  # noqa: F811
+    await with_tv(env, SERIES)
+    first = int(
+        (await finished(env, (await ask(env, "Who is the man in the grey coat?"))["id"]))["id"]
+    )
+    env.svc.research._queue = None
+    middle = int((await ask(env, "Why is he calm?", parent_id=first))["id"])
+    res = await env.client.post(f"/v1/me/research/{middle}/cancel")
+    assert res.status_code == 200 and res.json()["status"] == CANCELLED
+    last = int((await ask(env, "And the score?", parent_id=middle))["id"])
+    turn = env.svc.db.one("SELECT * FROM research_tasks WHERE id=?", [last])
+    conversation = env.svc.research.conversation(turn)
+    assert "Who is the man in the grey coat?" in conversation
+    assert "Why is he calm?" not in conversation
+    words = env.svc.research.known_words(turn)
+    assert "grey coat" in words
+    assert "calm" not in words
 
 
 async def test_an_explicit_question_is_not_linked_even_inside_the_window(env, world):  # noqa: F811
