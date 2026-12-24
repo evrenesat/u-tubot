@@ -30,3 +30,7 @@ a public release of the APK would, so it needs the clean-licence recipe first (`
 - Clips of synthetic speech made with Piper (`piper-tts`, GPL, used as a build-time tool only; nothing of it ships) and the voice
   `en_US-ljspeech-medium` (LJ Speech data, public domain), plus seeded noise. `expected_scores.json` holds the upstream package's
   scores for them. Regenerate: `uv run phone/scripts/wakeword_parity_fixture.py MODELS_DIR VOICE_ONNX OUT_DIR`.
+
+## Test tooling
+
+- Compose Preview Screenshot Testing (`com.android.compose.screenshot:screenshot-test-gradle-plugin` 0.0.1-alpha16 and `com.android.tools.screenshot:screenshot-validation-api` 0.0.1-alpha16, Apache-2.0): a test-only dependency; it renders the previews in `phone/app/src/screenshotTest/` to PNGs on the JVM with layoutlib.

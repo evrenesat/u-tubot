@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.screenshot)
 }
 
 android {
@@ -45,6 +46,7 @@ android {
         buildConfig = true
     }
 
+    experimentalProperties["android.experimental.enableScreenshotTest"] = true
 }
 
 // Gradle compiles with the JVM that runs the build unless the module names a toolchain, and on a runner whose PATH carries
@@ -86,6 +88,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
+    screenshotTestImplementation(libs.androidx.ui.tooling)
+    screenshotTestImplementation(libs.androidx.ui.tooling.preview)
+    screenshotTestImplementation(libs.screenshot.validation.api)
 }
 
 /**
@@ -184,4 +189,16 @@ tasks.withType<Test>().configureEach {
 // Unit tests run on the desktop JVM: they use the JVM build of onnxruntime, not the Android archive.
 configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
     exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
+}
+
+tasks.register("screenshotUpdate") {
+    group = "verification"
+    description = "Writes the phone screenshot reference pictures."
+    dependsOn("updateDebugScreenshotTest")
+}
+
+tasks.register("screenshotCheck") {
+    group = "verification"
+    description = "Fails when a phone screen differs from its reference picture."
+    dependsOn("validateDebugScreenshotTest")
 }

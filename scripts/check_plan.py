@@ -117,7 +117,7 @@ def phone_steps(workers: int | None) -> tuple[Step, ...]:
             "phone-unit-tests",
             "phone",
             "phone",
-            ("./gradlew", "--no-daemon", *gradle_workers(workers), "testDebugUnitTest"),
+            ("./gradlew", "--no-daemon", *gradle_workers(workers), "testDebugUnitTest", "validateDebugScreenshotTest"),
             heavy=True,
             why_not_run="needs the Android SDK and Gradle",
         ),

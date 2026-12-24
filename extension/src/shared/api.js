@@ -20,7 +20,9 @@ export function sendMessage(message) {
 
       if (error) {
         reject(new Error(error.message ?? String(error)));
-      } else if (answer && answer.error) {
+      } else if (answer && answer.error && Object.hasOwn(answer, "code")) {
+        // A failed answer of the background always carries the `code` key; a parsed summary or transcript that says
+        // `error` (a failed video) is an answer, not a failure of the message.
         const failure = new Error(answer.error);
         failure.code = answer.code ?? null;
         failure.status = answer.status ?? null;
@@ -98,6 +100,10 @@ export function storageLocalOnChange(listener) {
 
 export function openOptionsPage() {
   return api.runtime.openOptionsPage();
+}
+
+export function onActionClicked(listener) {
+  api.action.onClicked.addListener(listener);
 }
 
 export function onInstalled(listener) {

@@ -136,6 +136,8 @@ priority (claimed first, interactive engine use); a side-panel job is background
 `{"ok":true,"version":"0.3.202611261430+a1b2c3d","commit":"a1b2c3d"}`. `version` is the real backend version, `0.<series>.<commit time>+<short sha>` from the
 checkout the server runs (the series is the minor of `utubot.version`, the commit time the HEAD commit date in UTC as `YYYYMMDDHHMM`); an install without git reports the package version and no commit.
 It changes with every deploy, so the TV's disk cache keyed on it starts fresh after a deploy.
+`optional_missing` lists the optional parts that are not installed (`research`, `watched`, `asr`), each as `{"part","used","effect"}`: `used` says whether the server's config uses that part and
+`effect` the plain words of what does not work without it; a server with every part installed answers `[]`, and an answer without the field is an older server.
 
 ### `GET /v1/me`
 `{"user":"owner","policy":{...},"admin":false,"backend_version":"0.3.202611261430+a1b2c3d","prime":false,"class":"normal","settings_version":3,"features":{"assess":true,"insight":true,"captions":true}}`

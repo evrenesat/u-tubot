@@ -59,7 +59,8 @@ import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampInputGain
 import dev.utubot.phone.voice.clampMaxRecord
 import dev.utubot.phone.voice.wakeLevelsText
-import android.content.pm.ApplicationInfo
+import dev.utubot.phone.BuildConfig
+import dev.utubot.phone.voice.isDebuggable
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -79,6 +80,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
+    installedVersion: String = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+    debuggable: Boolean = LocalContext.current.isDebuggable(),
 ) {
     val context = LocalContext.current
     val phrase = remember { bundledWakePhrase(context) }
@@ -91,7 +94,6 @@ fun SettingsScreen(
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
     var releaseMic by remember { mutableStateOf(settings.releaseMicForOtherApps) }
-    val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(wake, lifecycle) {
@@ -136,7 +138,7 @@ fun SettingsScreen(
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         Spacer(Modifier.height(8.dp))
-        UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate)
+        UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
         ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {

@@ -15,8 +15,8 @@ def tv(name="tv", installed="", reachable=True, in_use=False, failures=0):
     return t.Device(name, t.TV, reachable, in_use, installed, failures)
 
 
-def facts(releases=(), passes=(), runs=None, lease_free=True, gate_running=False, devices=()):
-    return t.Facts(tuple(releases), frozenset(passes), runs or {}, lease_free, gate_running, tuple(devices))
+def facts(releases=(), passes=(), runs=None, lease_free=True, gate_running=False, devices=(), busy_minutes=0, holder=""):
+    return t.Facts(tuple(releases), frozenset(passes), runs or {}, lease_free, gate_running, tuple(devices), busy_minutes, holder)
 
 
 FAIL4 = t.GateRun(t.FAIL, "4")
@@ -140,6 +140,93 @@ class NextActionTests(unittest.TestCase):
         self.assertEqual(t.next_action(facts()).kind, t.IDLE)
 
 
+class NextActionsTests(unittest.TestCase):
+    def kinds(self, **kwargs):
+        return [(a.kind, a.version, a.device, a.priority) for a in t.next_actions(facts(**kwargs))]
+
+    def test_the_install_never_waits_for_the_suite(self):
+        got = self.kinds(releases=[rel("0.3.189"), rel("0.3.190", True)], passes=["0.3.189"], lease_free=False, devices=[tv("tcl", installed="0.3.188"), tv("onn", installed="0.3.188")])
+        self.assertEqual(got, [(t.INSTALL, "0.3.189", "tcl", False), (t.INSTALL, "0.3.189", "onn", False)])
+
+    def test_every_device_that_is_behind_is_in_the_same_list(self):
+        devices = [tv("a", installed="0.3.171"), tv("b", installed="0.3.170"), tv("c", reachable=False), tv("d", in_use=True), tv("e")]
+        got = self.kinds(releases=[rel("0.3.171")], passes=["0.3.171"], devices=devices)
+        self.assertEqual([item[2] for item in got], ["b", "e"])
+
+    def test_the_suite_starts_beside_an_install_when_the_host_is_free(self):
+        got = self.kinds(releases=[rel("0.3.189"), rel("0.3.190", True)], passes=["0.3.189"], devices=[tv("tcl", installed="0.3.188")])
+        self.assertEqual(got, [(t.GATE, "0.3.190", "", False), (t.INSTALL, "0.3.189", "tcl", False)])
+
+    def test_a_busy_host_holds_the_suite_back_for_thirty_minutes_and_then_it_asks_for_priority(self):
+        base = dict(releases=[rel("0.3.190", True)], lease_free=False)
+        self.assertEqual(self.kinds(**base, busy_minutes=t.PRIORITY_AFTER_MIN - 1), [])
+        self.assertEqual(self.kinds(**base, busy_minutes=t.PRIORITY_AFTER_MIN), [(t.GATE, "0.3.190", "", True)])
+
+    def test_only_the_newest_release_is_gated_so_the_ones_in_between_are_skipped(self):
+        got = self.kinds(releases=[rel("0.3.188", True), rel("0.3.189", True), rel("0.3.190", True)])
+        self.assertEqual(got, [(t.GATE, "0.3.190", "", False)])
+
+    def test_a_suite_that_is_waiting_or_running_is_not_started_again(self):
+        self.assertEqual(self.kinds(releases=[rel("0.3.190", True)], gate_running=True), [])
+        self.assertEqual(self.kinds(releases=[rel("0.3.190", True)], lease_free=False, gate_running=True, busy_minutes=99), [])
+
+    def test_a_pass_promotes_and_installs_together(self):
+        got = self.kinds(releases=[rel("0.3.190", True)], passes=["0.3.190"], devices=[tv("tcl", installed="0.3.188")])
+        self.assertEqual(got, [(t.PROMOTE, "0.3.190", "", False), (t.INSTALL, "0.3.190", "tcl", False)])
+
+
+class ReasonTests(unittest.TestCase):
+    def assess(self, **kwargs):
+        return t.assess(facts(**kwargs))
+
+    def test_a_device_that_is_off_is_a_reason_and_the_state_is_still_live(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.189")], passes=["0.3.189"], devices=[tv("tv-onn", installed="0.3.189"), tv("tv-tcl", reachable=False)])
+        self.assertEqual(state, t.LIVE)
+        self.assertEqual(reasons, [t.Reason(t.DEVICE_OFF, "tv-tcl")])
+        self.assertEqual(t.reason_suffix(reasons), " | device_off: tv-tcl")
+
+    def test_a_device_in_use_is_its_own_reason(self):
+        reasons = self.assess(releases=[rel("0.3.189")], passes=["0.3.189"], devices=[tv("a", installed="0.3.189"), tv("b", in_use=True)])[2]
+        self.assertEqual(reasons, [t.Reason(t.DEVICE_IN_USE, "b")])
+
+    def test_no_device_has_it_yet_never_reads_as_installed(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.189")], passes=["0.3.189"], devices=[tv("tv-tcl", reachable=False), tv("tv-onn", reachable=False)])
+        self.assertEqual(state, t.LIVE)
+        self.assertNotIn("is installed on", line)
+        self.assertEqual([r.token() for r in reasons], ["device_off: tv-tcl", "device_off: tv-onn"])
+
+    def test_a_pending_install_waits_and_says_so(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.189")], passes=["0.3.189"], devices=[tv("tv-tcl", installed="0.3.188")])
+        self.assertEqual(state, t.WAIT)
+        self.assertEqual(reasons, [t.Reason(t.INSTALL_PENDING, "tv-tcl")])
+
+    def test_a_failing_install_is_a_reason_and_red_when_nothing_else_has_it(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.189")], passes=["0.3.189"], devices=[tv("tv-tcl", failures=3)])
+        self.assertEqual((state, reasons), (t.RED, [t.Reason(t.INSTALL_FAILING, "tv-tcl")]))
+
+    def test_the_wait_for_the_host_has_minutes_and_the_holder(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.190", True)], lease_free=False, busy_minutes=42, holder="./gradlew test")
+        self.assertEqual(state, t.WAIT)
+        self.assertEqual(reasons[0].as_dict(), {"code": "gate_waiting_host", "subject": "0.3.190", "minutes": 42, "holder": "./gradlew test"})
+        self.assertIn("host busy for 42 min", line)
+
+    def test_a_worker_that_waits_for_the_lease_and_one_that_runs_the_suite(self):
+        waiting = t.Facts((rel("0.3.190", True),), frozenset(), {}, False, True, (), 35, "gradlew", "0.3.190", "waiting")
+        self.assertEqual(t.assess(waiting)[2][0].code, t.GATE_WAITING_HOST)
+        running = t.Facts((rel("0.3.190", True),), frozenset(), {}, False, True, (), 0, "", "0.3.190", "running")
+        self.assertEqual(t.assess(running)[2][0], t.Reason(t.GATE_RUNNING, "0.3.190"))
+
+    def test_a_passed_prerelease_is_not_promoted_yet(self):
+        reasons = self.assess(releases=[rel("0.3.190", True)], passes=["0.3.190"])[2]
+        self.assertEqual(reasons[0], t.Reason(t.NOT_PROMOTED, "0.3.190"))
+
+    def test_a_device_that_has_been_off_for_a_day_is_not_named(self):
+        old = t.Device("tv-old", t.TV, reachable=False, installed="0.9", stale=True)
+        reasons = self.assess(releases=[rel("0.3.189")], passes=["0.3.189"], devices=[tv("a", installed="0.3.189"), old])[2]
+        self.assertEqual(reasons, [])
+        self.assertEqual(t.reason_suffix(reasons), "")
+
+
 class SummarizeTests(unittest.TestCase):
     def state(self, **kwargs):
         return t.summarize(facts(**kwargs))[0]
@@ -171,9 +258,13 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(state, t.LIVE)
         self.assertNotIn("tv-old", line)
 
-    def test_nothing_installed_and_everything_off_waits_for_a_day_and_then_stops_waiting(self):
+    def test_nothing_installed_and_everything_off_is_live_and_names_the_device_until_it_is_a_day_old(self):
         fresh = [t.Device("tv", t.TV, reachable=False, installed="0.9")]
-        self.assertEqual(t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=fresh))[0], t.WAIT)
+        state, line, reasons = t.assess(facts([rel("1.0.1")], ["1.0.1"], devices=fresh))
+        self.assertEqual(state, t.LIVE)
+        self.assertFalse(line.startswith("1.0.1 is installed on"))
+        self.assertIn("no device has it yet", line)
+        self.assertEqual(reasons, [t.Reason(t.DEVICE_OFF, "tv")])
         old = [t.Device("tv", t.TV, reachable=False, installed="0.9", stale=True)]
         state, line = t.summarize(facts([rel("1.0.1")], ["1.0.1"], devices=old))
         self.assertEqual(state, t.LIVE)
@@ -203,8 +294,8 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv("a", failures=3), tv("b")]), t.WAIT)
 
     def test_an_off_device_never_makes_it_red(self):
-        self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(reachable=False, failures=0)]), t.WAIT)
-        self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(reachable=False, failures=5)]), t.WAIT)
+        self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(reachable=False, failures=0)]), t.LIVE)
+        self.assertEqual(self.state(releases=[rel("1.0.1")], passes=["1.0.1"], devices=[tv(reachable=False, failures=5)]), t.LIVE)
 
     def test_a_newer_unvetted_release_is_not_live_even_if_devices_have_the_older_pass(self):
         self.assertEqual(self.state(releases=[rel("1.0.1"), rel("1.0.2", True)], passes=["1.0.1"], devices=[tv(installed="1.0.1")]), t.WAIT)

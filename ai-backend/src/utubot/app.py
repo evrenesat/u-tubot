@@ -116,6 +116,7 @@ from .models import (
     QueryMeta,
     SummaryAdhoc,
 )
+from .optional_parts import health_rows as optional_missing_rows
 from .playback.routes import install_playback_routes
 from .processed import ProcessedService
 from .prompts import (
@@ -949,6 +950,7 @@ def create_app(
             "version": svc.build.version,
             "commit": svc.build.commit[:7],
             "cache_schema": CACHE_SCHEMA,
+            "optional_missing": optional_missing_rows(cfg),
         }
 
     def setup_payload() -> dict[str, Any]:

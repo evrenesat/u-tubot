@@ -125,3 +125,7 @@ input:focus-visible {
 .allow-access-text {
   overflow-wrap: anywhere;
 }
+
+.pair-button {
+  margin-right: 0.5rem;
+}

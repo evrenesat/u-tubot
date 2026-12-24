@@ -2,7 +2,8 @@
  * Loads the router with the real extension storage and API, and listens for the two message sets. On install the
  * options page opens, where the setup and the YouTube permission notice are the first things shown.
  */
-import { api, extensionBaseUrl, onInstalled, onMessage, openOptionsPage, permissionsContains } from "../shared/api.js";
+import { api, extensionBaseUrl, onActionClicked, onInstalled, onMessage, openOptionsPage, permissionsContains } from "../shared/api.js";
+import { originPattern } from "./permissions.js";
 import { createRouter } from "./router.js";
 
 const storage = {
@@ -21,11 +22,16 @@ const router = createRouter({
   storage,
   extensionBase: extensionBaseUrl(),
   isTest: __UTUBOT_TEST__,
-  hasOrigin: (origin) => permissionsContains([`${origin}/*`]),
+  hasOrigin: (origin) => permissionsContains([originPattern(origin)]),
   openOptions: openOptionsPage,
 });
 
 onMessage((message, sender) => router.handleMessage(message, sender));
+
+// There is no popup yet: the toolbar button opens the settings page.
+onActionClicked(() => {
+  openOptionsPage();
+});
 
 onInstalled((details) => {
   if (details.reason === "install") {

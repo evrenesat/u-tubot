@@ -56,7 +56,10 @@ class StepsForTests(unittest.TestCase):
     def test_phone_code(self):
         steps = check_plan.steps_for(ROOT, ["phone/app/build.gradle"])
         self.assertIn("phone-unit-tests", [s.name for s in steps])
-        self.assertTrue(next(s for s in steps if s.name == "phone-unit-tests").heavy)
+        phone = next(s for s in steps if s.name == "phone-unit-tests")
+        self.assertTrue(phone.heavy)
+        self.assertIn("testDebugUnitTest", phone.argv)
+        self.assertIn("validateDebugScreenshotTest", phone.argv)
 
     def test_the_release_train_has_its_own_tests(self):
         self.assertEqual(names(["scripts/train/driver.py"]), ["scripts", "train", "no-secrets"])

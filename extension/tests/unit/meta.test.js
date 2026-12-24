@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { videoToJson } from "../../src/shared/meta.js";
+import { addMeta, videoToJson } from "../../src/shared/meta.js";
 
 const VIDEO = "abcdefghijk";
 
@@ -59,4 +59,11 @@ test("the numeric context is sent as a number and skipped when not a finite coun
   // A real zero count is a found value and is sent.
   assert.deepEqual(videoToJson({ videoId: VIDEO, likes: 0 }, VIDEO).likes, 0);
   assert.deepEqual(videoToJson({ videoId: VIDEO, likes: "8" }, VIDEO).likes, 8);
+});
+
+test("a duration the player reports with decimals goes to the server as whole seconds", () => {
+  const query = addMeta(new URLSearchParams(), { title: "A film", durationSec: 486.021 });
+
+  assert.equal(query.get("duration_s"), "486");
+  assert.equal(videoToJson({ videoId: VIDEO, durationSec: 213.6 }, VIDEO).duration_s, 214);
 });

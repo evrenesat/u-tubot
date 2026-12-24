@@ -32,6 +32,10 @@
       "all_frames": false
     }
   ],
+  "options_ui": {
+    "page": "pages/options.html",
+    "open_in_tab": true
+  },
   "action": {
     "default_title": "u·tubot",
     "default_icon": {

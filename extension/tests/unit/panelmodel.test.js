@@ -597,3 +597,14 @@ test("a model without a video does nothing", async () => {
   assert.deepEqual(source.calls, { summary: [], cached: [], prompts: [], transcribe: [], transcript: [] });
   assert.equal(states.length, 0);
 });
+test("an unavailable or refused video can be retried, a private one cannot", async () => {
+  for (const [reason, canRetry] of [["unavailable", true], ["forbidden", true], ["private", false], ["too_long", false]]) {
+    const { source, model, last } = harness();
+    source.next.summary.push({ status: "failed", error: "x", reason });
+
+    await model.start();
+    await settle();
+
+    assert.equal(last().canRetry, canRetry, reason);
+  }
+});
