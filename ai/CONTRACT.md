@@ -17,6 +17,21 @@ One token per person (owner, partner, ...). Unknown token: `401
 language) lives on the backend, so two TVs with different tokens behave
 differently with the same APK.
 
+Every call authenticates as one of three kinds: a paired device's token, a config or user token, or
+a browser session (a cookie from a sign-in). A session made from a password, a Tailscale sign-in or
+a config or user token may use the browser-only settings and secrets routes (`GET
+/v1/me/settings/status|history`, `GET/PUT /v1/me/devices/{id}/settings`, `GET/PUT/DELETE
+/v1/me/secrets`); a session made through a one-time web-login link is device-originated and is
+refused there exactly like a device token, since any device token can mint such a link and the link
+does not record which kind asked for it. A paired device's token keeps its own device channel and
+the user's own routes but not those browser-only routes, and it never becomes a browser session:
+`POST /v1/auth/login` with a token exchanges only a config or user token (a device token answers
+`401 {"error":"invalid token"}`), `PUT /v1/me/password` refuses a device-originated caller, and the
+user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
+`PUT /v1/users/{name}/password`) refuse one too, so a TV's key can neither sign in as a browser nor
+choose the password that opens those routes, through its own account or the admin surface. A
+config or user token is treated as a browser.
+
 ## Common objects
 
 `VideoMeta` (what the app knows from the card; every field but `video_id`
@@ -1984,6 +1999,8 @@ All routes take a user token or browser session (a state-changing call from a se
   task view. A queued or working task becomes `cancelled` and its pipeline stops; a finished task is returned unchanged
   (idempotent).
 - The long poll (`GET /v1/me/research/{id}?wait_ms=`) ends at once on `cancelled`, like on `done` and `failed`.
+- Cancel stops a running voice job, clears a pending or ready voice of a cancelled task (`speech_state` `none`, file deleted,
+  `GET .../speech` 404), and clears only a pending voice of a finished task; a ready voice of a finished answer stays.
 
 ### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)
 
@@ -2373,7 +2390,9 @@ TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 
 `GET /v1/users` -> `{"users":[{"name","admin","prime","class","has_password","has_token","devices","sessions","admin_editable","usage","usage_window","provider"}]}`;
 `POST /v1/users` `{"name","admin":false,"prime":false,"password":null}` (a user without a token; `409` if it exists, `400` for a bad name or a short
 password); `PUT /v1/users/{name}` `{"admin":true,"prime":true}` (either field optional; `409` for a user declared in `config.toml` or for your own `admin` flag);
-`PUT /v1/users/{name}/password` `{"password"}`; `GET/PUT /v1/users/{name}/settings` as above. The older `GET /v1/admin/users`,
+`PUT /v1/users/{name}/password` `{"password"}`; `GET/PUT /v1/users/{name}/settings` as above. The three writes (`POST /v1/users`,
+`PUT /v1/users/{name}`, `PUT /v1/users/{name}/password`) refuse a device-originated caller (a paired device's token, or a session a
+one-time web-login link made) with `403 {"error":"forbidden"}`, as `PUT /v1/me/password` does ("Auth"). The older `GET /v1/admin/users`,
 `POST /v1/admin/pair`, `DELETE /v1/admin/devices/{id}` and `PUT /v1/admin/users/{name}/policy` stay. Each user also carries `usage`
 (`{"cost","calls","day"}`, the caller's own cost and calls for the UTC day), `usage_window` (`{"cost","calls"}`, the same over the last
 `[usage] window_days` days, for the owner's page) and `provider` (`{"host","key_sha256"}` or `{"configured": false}`); neither carries a key.

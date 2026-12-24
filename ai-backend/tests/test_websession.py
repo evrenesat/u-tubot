@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 
 from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
+from tests.test_voice_api import as_device, pair_device
 from utubot.passwords import hash_password, verify_password
 from utubot.webauth import csrf_token
 
@@ -81,6 +82,76 @@ async def test_token_login_exchanges_token_for_session(env):
     assert me.json()["user"] == "partner"
     session = await client.get("/v1/auth/session")
     assert session.json()["via"] == "cookie" and session.json()["csrf"]
+
+
+async def test_token_login_refuses_a_paired_device_token(env):
+    """A TV's key is not a browser credential: the sign-in form exchanges a config or user token
+    only, so a leaked device token can no longer mint the session that reaches the browser-only
+    settings and secrets routes. The token itself keeps its own device channel."""
+    _, device_token = await pair_device(env, "Login TV")
+    client = anon_client(env)
+    refused = await client.post(LOGIN, json={"token": device_token})
+    assert refused.status_code == 401 and refused.json() == {"error": "invalid token"}
+    assert "set-cookie" not in refused.headers
+    assert env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"] == 0
+    user_token = await anon_client(env).post(LOGIN, json={"token": OTHER_TOKEN})
+    assert user_token.status_code == 200 and user_token.json()["user"] == "partner"
+
+
+async def test_a_device_token_cannot_set_the_first_password(env):
+    """With no password set, a paired TV's key used to choose the user's password: password
+    sign-in then opens the browser session that reaches Settings and saved keys, and setting a
+    password ends every session, so it was also a lockout vector. A user token still can."""
+    _, device_token = await pair_device(env, "Password TV")
+    refused = await anon_client(env).put(
+        "/v1/me/password",
+        json={"new_password": PASSWORD},
+        headers={"Authorization": f"Bearer {device_token}"},
+    )
+    assert refused.status_code == 403 and refused.json() == {"error": "forbidden"}
+    assert not env.svc.webauth.has_password("owner")
+    ok = await env.client.put("/v1/me/password", json={"new_password": PASSWORD})
+    assert ok.status_code == 200 and env.svc.webauth.has_password("owner")
+
+
+async def test_a_device_token_cannot_administer_users(env):
+    """The admin door of the same property: the owner pairs their TVs under their own account,
+    which is the admin, so a paired TV's key reached `PUT /v1/users/{name}/password` — it chose
+    the password, signed in with it and reached the browser-only routes, and `set_password`
+    ending every session made it a lockout vector. The same key could create an account of its
+    own and make it admin. A user token still can."""
+    _, device_token = await pair_device(env, "Admin TV")
+    tv = as_device(env, device_token)
+    chosen = "a chosen long password"
+    refused = await tv.put("/v1/users/owner/password", json={"password": chosen})
+    assert refused.status_code == 403 and refused.json() == {"error": "forbidden"}
+    assert not env.svc.webauth.has_password("owner")
+    assert (await tv.post(LOGIN, json={"username": "owner", "password": chosen})).status_code == 401
+    assert env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"] == 0
+    created = await tv.post("/v1/users", json={"name": "spoofed", "admin": True})
+    assert created.status_code == 403 and created.json() == {"error": "forbidden"}
+    assert "spoofed" not in env.svc.auth.user_names()
+    promoted = await tv.put("/v1/users/partner", json={"admin": True})
+    assert promoted.status_code == 403
+    assert env.svc.auth.user_config("partner").admin is False
+    ok = await env.client.put("/v1/users/partner/password", json={"password": PASSWORD})
+    assert ok.status_code == 200 and env.svc.webauth.has_password("partner")
+
+
+async def test_a_web_login_session_is_refused_the_admin_password_door(env):
+    """The web-login session is the one a TV's key can mint, so it answers the admin password
+    door like the token that made it; the admin page's password form waits for UTB-424-3's
+    sentence, like the Account page's does."""
+    _, device_token = await pair_device(env, "Admin TV")
+    link = (await as_device(env, device_token).post("/v1/web-login")).json()["token"]
+    browser = anon_client(env)
+    assert (await browser.get("/web-login/" + link)).status_code == 302
+    headers = {"X-CSRF-Token": (await browser.get("/v1/auth/session")).json()["csrf"]}
+    refused = await browser.put(
+        "/v1/users/partner/password", json={"password": PASSWORD}, headers=headers
+    )
+    assert refused.status_code == 403 and refused.json() == {"error": "forbidden"}
+    assert not env.svc.webauth.has_password("partner")
 
 
 async def test_csrf_required_for_cookie_mutations_not_for_bearer(env):

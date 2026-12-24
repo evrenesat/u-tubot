@@ -1,3 +1,48 @@
+## 2026-12-24 (UTB-1121-1: a tolerant reader for the writer's reply, no JSON ever shown as words)
+
+- `src/utubot/research_reply.py` (new): pure reading code for the phone research writer's reply.
+  `parse_reply` reads it tolerantly — strict JSON first, then fenced objects, then the first balanced
+  `{...}` repaired by `json-repair` (imported inside `_repair`, so a missing library gives
+  `REPAIR_FAILED`, never an exception); a cut object comes back with `truncated=True`; nothing raises.
+  `looks_like_json` only decides that a reply is JSON. `extract_text` pulls the `spoken` and first
+  `markdown` strings from a reply that is JSON but could not be parsed. `sanitise_spoken` and
+  `clean_text` strip citations, links and JSON leftovers; `raw_for_log` caps a raw reply at
+  `MAX_RAW_LOG_CHARS` (4000) for the log. Not wired into the answer yet (that is UTB-1121-2).
+- UTB-1336 fix: the cleanup removes JSON key words only in their JSON shape — a quoted `"type"` key with
+  its short identifier value (`JSON_TYPE_PAIR_RE`) and a quoted key of `JSON_KEYS` followed by a colon
+  (`JSON_KEY_RE`, either quote style) — never as bare words, so "the type of bridge", "Blood type: O"
+  and "spoken word" survive the cleanup. The branch's `JSON_KEY_WORD_RE` deleted them from any text.
+- `pyproject.toml` / `uv.lock`: `json-repair>=0.30` in the optional extra `research`; `THIRD_PARTY.md`
+  lists it (MIT, used as a library). Parity row `phone-research` in `ai/BROWSER_EXTENSION_PLAN.md` is
+  "Same", covered by slice UTB-1121-4.
+- Tests: `tests/test_research_reply.py` — the owner's reply shape, a cut reply marked truncated, the
+  sanitiser, `looks_like_json`, every broken reply reading as words or nothing, plain JSON-key words
+  surviving both cleanups, JSON-shaped keys removed, a missing repair library, empty replies.
+
+## 2026-12-24 (UTB-1560: the plain backend test command runs with everything the tests need)
+
+- `pyproject.toml`: the `dev` group now also holds `trafilatura>=2.0` and `lingua-language-detector>=2.2`, the two the
+  research tests import, so a fresh worktree's `uv sync --frozen && uv run pytest -q` no longer fails 20 tests
+  (`test_research_language`, `test_research_tools`, `test_research_final_review`). The `research` extra keeps both for
+  installs that ask by name; the gate (`scripts/check_plan.py`, backend-sync) and CI keep their explicit
+  `--extra research` unchanged for now.
+- `uv lock`: both packages were already in the lock via the extra, so the diff only adds the two dev-group references.
+- The server install does not grow: `uv sync --frozen --no-dev --extra asr --extra watched` (the cd script in evreniops
+  moves to `--no-dev` in its own change) installs neither package, so the dev group can grow without touching it.
+- Verified on a clean checkout: the three research files pass with the plain command, and the whole suite passes
+  (3857 passed); after the server-shaped sync `uv pip list` shows neither package.
+
+## 2026-12-24 (UTB-1078-2: cancelling an answer stops and clears its voice)
+
+- `src/utubot/research.py`: a per-task map of speech jobs (`self._speaking`). `_start_speech` stores the job in
+  `_speaking[task_id]` with a done callback that removes it only when the entry still holds that same job (a newer job
+  is not removed by an older one finishing). `cancel` pops the job and cancels it, then clears the voice state: a
+  cancelled task loses both pending and ready voices (`speech_state` `none`, file deleted); a finished task loses only a
+  pending voice. A ready voice of a finished answer stays.
+- Tests: `tests/test_research_cancel.py`: four speech tests (a pending voice is cleared and the job stops, a ready voice
+  is cleared so the audio is not fetchable, a done answer keeps its ready voice, cancelling releases the speech lock).
+  Contract: `ai/CONTRACT.md`, "Phone research: cancel".
+
 ## 2026-12-24 (UTB-1078-1: cancel a waiting or running answer)
 
 - `src/utubot/research.py`: the status `cancelled` (`CANCELLED`, `CANCELLED_TEXT` "the research was cancelled") next to
@@ -23,6 +68,50 @@
   not answered from the cache and is listed as `cancelled`; a browser-session cancel needs the CSRF header; prune deletes
   an old cancelled task). `tests/test_wa_review.py`: a cancelled research task ends the persona wait at once. Contract:
   `ai/CONTRACT.md`, "Phone research: cancel"; parity row `phone-research` in `ai/BROWSER_EXTENSION_PLAN.md`.
+## 2026-12-24 (UTB-1550 r2: a TV's key can no longer choose a password or administer users through the admin routes)
+
+- Review r1 F1 (major): the property this PR claims ("holds through every door") was still false through the user-administration surface:
+  `PUT /v1/users/{name}/password` is gated only on `admin_user`, and the owner pairs their TVs under the owner account, which is the
+  admin, so a paired TV's key chose the owner's password (`set_password`), signed in with it and reached the browser-only routes with a
+  `via=password` session — and `set_password` ending every session made it a lockout vector. The same key could `POST /v1/users` to
+  create an account of its own and `PUT /v1/users/{name}` to make it admin.
+- `webroutes.py`: one helper, `refuse_device_originated`, answers `403 {"error":"forbidden"}` to a device-originated caller (a paired
+  device's token, or a session a one-time web-login link made — the same `svc.auth.is_device_originated` as `browser_only` in
+  `devicesettings.py`). `PUT /v1/me/password` uses it (r1's inline check, moved), and the three user-administration writes use it too,
+  before `known_user` and before any write: `POST /v1/users`, `PUT /v1/users/{name}`, `PUT /v1/users/{name}/password`. The r1 decision
+  stands for the rest of the admin surface: `GET /v1/users`, `/v1/admin/*` and `/v1/users/{name}/settings` stay open to an admin's
+  device token (they open no session and choose no password); the admin page's user forms answer `403` in a web-login session until
+  UTB-424-3 gives the page a sentence, like the Account page's password form (review r1 F3).
+- Review r1 F2 (minor, docs only): `docs/server.md` ("Sign-in and sessions") now says a session minted before the device-token refusal
+  lives on until it expires or the password is changed — the row does not record which token made it, so it cannot be revoked
+  selectively. No code change: the fix is forward-looking.
+- Tests: `tests/test_websession.py` — a device token is refused all three admin writes and stores no password, creates no user,
+  promotes no one, and the password it chose does not sign in (both new tests fail against the pre-fix code); a web-login session of
+  the admin is refused the admin password door; a user token still sets a password. `sh scripts/check.sh --base origin/main`: pass
+  (the Android heavy step skipped, backend-only change).
+- Contract and docs: `ai/CONTRACT.md` ("Auth", "User administration"), `docs/server.md` ("Sign-in and sessions"). No route shape
+  changed; the three writes answer `403` to a caller they answered `200` before. Clients: no client calls these routes (the TV, the
+  phone and the extension do not administer users), so there is no parity slice.
+
+## 2026-12-24 (UTB-1533 r1: a TV's key cannot open a browser session through token sign-in or the first password)
+
+- Review r0 F1 (blocker): `POST /v1/auth/login` with a token exchanged any resolvable token — including a paired device's — and minted a
+  full browser session (`via=token`) that `browser_only` let through: the identical escalation, one POST, with a leaked or malicious TV's
+  key. `login_token` now refuses a `KIND_DEVICE` principal (`401 {"error":"invalid token"}`, counted as a failed sign-in like any bad
+  token), so the form exchanges only a config or user token; no client (TV app, extension, phone page) signs in with a device token.
+- Review r0 F2: `PUT /v1/me/password` called `set_password` for any authenticated caller when no password was stored, so a paired
+  device's token chose the user's password — and `set_password` ends every session, so it was also a lockout vector; password sign-in
+  then opened the browser-only routes. The route now refuses a device-originated caller (`403 forbidden`): a paired device's token and a
+  web-login session alike. A user token still sets the first password (the CLI and the page keep working).
+- Review r0 F3: `principal_kind` is no longer dead code — the token sign-in branches on it and refuses `KIND_DEVICE`.
+- Review r0 F4: `fresh_session` passes `VIA_PASSWORD`, not the `"password"` literal.
+- Tests: `tests/test_websession.py` — a device-token token sign-in is refused (no cookie, no session row) and a user token still yields
+  a session; a device token is refused the first password and a user token still sets it. `tests/test_device_settings.py` — a user-token
+  session still reaches the browser-only routes (the fix closes the device door only), and a web-login session is refused the first
+  password. The three refusal tests fail against the pre-fix code.
+- Docs: `ai/CONTRACT.md` ("Auth"), `docs/server.md` ("Sign-in and sessions"). Clients: none change — no client token-signs-in with a
+  device token or sets a password with one; in the web admin the Account page's password form is refused in a web-login session until
+  UTB-424-3 gives the page a sentence (like the Settings page).
 
 ## 2026-12-24 (UTB-995-1 r1: the release hook replaces the `submit` listener)
 
@@ -47,6 +136,31 @@
 
 - `ScreenStore` keeps one `asyncio.Event` per user (`_changed`, `_event`); `save` sets the user's event after it writes the row. `wait` now clears the event, reads the store once, then `asyncio.wait_for(event.wait(), ...)` instead of sleeping in a 0.2 s loop, so an idle waiter does almost no database work and a TV report wakes it within milliseconds. The order is clear, read, wait: a `save` between the read and the wait sets the event, so no report is lost (everything runs on one event loop thread, no lock). `LONG_POLL_STEP_S = 0.2` becomes `LONG_POLL_IDLE_S = 2.0`, the longest an idle waiter sleeps without a wake (it still notices a disconnect and a TV that goes quiet); `devicesettings.py` keeps its own `LONG_POLL_STEP_S` for its poll. No route, contract text or setting changed.
 - Tests: `tests/test_screens.py` adds `test_the_long_poll_wakes_from_save_not_from_polling` (raises `LONG_POLL_IDLE_S` to 30 s, so a wake under 2 s can only come from `save`) and `test_an_idle_waiter_reads_the_store_rarely` (counts `latest`/`followed` calls, at most 3 for a 1 s idle poll, about 6 before). The old long poll tests pass unchanged.
+## 2026-12-24 (UTB-1508: a TV's key can no longer open a browser session that reaches Settings and saved keys, issue #282)
+
+- The bypass: `POST /v1/web-login` refuses only a browser session, so a paired TV's token (or an extension or a config token) mints a one-time
+  link, and `GET /web-login/{token}` spends it as a full browser session for that user. `browser_only` in `devicesettings.py` asked only
+  `device_id_of(principal) is not None`, and a session principal carries no device, so with two requests a TV token reached
+  `GET /v1/me/settings/status`, `GET /v1/me/settings/history`, `GET` and `PUT /v1/me/devices/{id}/settings`, and the secrets routes
+  (`GET /v1/me/secrets`, `PUT` and `DELETE /v1/me/secrets/{name}`). The session's `via` was stored but never read back: `resolve_session`
+  selected only `user, last_seen, expires_at` and `Principal` had no `via`.
+- One helper per caller in `auth.py`: `principal_kind` (`device` / `session` / `config`), `is_web_login_session` and `is_device_originated`
+  (a paired TV's token, or a browser session minted by web-login). A session now carries how it was made (`Principal.via`, `SessionInfo.via`,
+  read back by `resolve_session`), and `browser_only` refuses a device-originated caller: the same `403 {"error":"forbidden"}` as before,
+  nothing written, no retry and no downgrade.
+- Decision: every session made by web-login is device-originated, whether a device token or a config token asked for the link, because the
+  link does not record which kind asked. Admin routes (`/v1/admin/*`) are not changed: a web-login session of an admin keeps admin access,
+  as its device token had.
+- The session constants (`SESSION_TOKEN_ID`, `VIA_PASSWORD`, `VIA_TOKEN`, `VIA_TAILSCALE`, `VIA_WEB_LOGIN`) and the new kind constants move
+  to `auth.py`; `webauth.py`, `app.py` and `webroutes.py` read them from there. `from_browser` and the settings audit are untouched (the
+  audit naming the credential is UTB-424-4).
+- Contract: one paragraph in `ai/CONTRACT.md` ("Auth") on what each kind of caller may do.
+- Tests: `tests/test_device_settings.py` — a web-login session made from a device token and one made from the config token are both refused
+  the browser-only routes and write nothing (both fail against the pre-fix code), and a password sign-in still reaches them;
+  `tests/test_principal_kind.py` — the kind and device-originated table over every caller, and a session records the way it was made.
+- Clients: the phone and the TV only mint links (`UtubotApi.webSession`, `UtubotClient.webLogin`), so neither changes; the Firefox extension
+  has no web-login entry, so there is no parity slice. In the web admin the Settings page, its secrets card and the Filters link are closed
+  in a web-login session until UTB-424-3 gives the page a sentence.
 
 ## 2026-12-24 (UTB-681-2: the context pack builder; answers use real context, not the thumbnail)
 

@@ -41,6 +41,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAudioState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionsFollower;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionsOpen;
@@ -760,6 +761,7 @@ public class ExoPlayerController implements Player.EventListener {
             Video video = getVideo();
             UtubotPlayerLog.event("player.open", (video != null && video.isFilm() ? "film " : "video ") + mediaSource.getClass().getSimpleName());
         }
+        UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_OPEN);
 
         mFrameStepper.reset();
         mRangeMuter.reset();
@@ -954,6 +956,7 @@ public class ExoPlayerController implements Player.EventListener {
     
     public void release() {
         UtubotPlayerLog.event("player.release");
+        UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_RELEASE);
 
         if (UtubotSettings.isBuiltIn()) {
             UtubotManager.instance(mContext).stopFollowingCaptions(mUtubotCaptionsListener);

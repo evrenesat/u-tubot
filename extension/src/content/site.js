@@ -99,6 +99,7 @@ export function createSite(environment = {}) {
   const onNavigateFinish = () => signal("yt-navigate-finish");
   const onPopState = () => signal("popstate");
   const onNavigationApi = () => navigationNavigate();
+  const onStateNavigateEnd = () => signal("state-navigateend");
 
   function alive() {
     if (failed || orphaned) {
@@ -158,6 +159,7 @@ export function createSite(environment = {}) {
       env.document?.removeEventListener?.("yt-navigate-finish", onNavigateFinish);
       env.window?.removeEventListener?.("popstate", onPopState);
       env.window?.navigation?.removeEventListener?.("navigate", onNavigationApi);
+      env.window?.removeEventListener?.("state-navigateend", onStateNavigateEnd);
     }
 
     if (removeFallback) {
@@ -403,6 +405,7 @@ export function createSite(environment = {}) {
     env.document?.addEventListener?.("yt-navigate-finish", onNavigateFinish);
     env.window?.addEventListener?.("popstate", onPopState);
     env.window?.navigation?.addEventListener?.("navigate", onNavigationApi);
+    env.window?.addEventListener?.("state-navigateend", onStateNavigateEnd);
 
     pollTimer = schedule(pollTick, POLL_MS);
   }
@@ -625,6 +628,7 @@ export function createSite(environment = {}) {
         return fallbackAnchor;
       }
 
+      cancelPendingAnchor();
       const deadline = env.now() + ANCHOR_WAIT_MS;
 
       return new Promise((resolve) => {

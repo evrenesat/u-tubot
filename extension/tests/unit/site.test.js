@@ -543,6 +543,22 @@ test("the Navigation API navigate event fires the same check", () => {
   assert.deepEqual(calls, [ID_B]);
 });
 
+test("the mobile state-navigateend event fires the same check", () => {
+  const ctx = setup();
+  ctx.location.hostname = "m.youtube.com";
+  const calls = [];
+
+  ctx.site.onVideoChange((change) => calls.push(change.videoId));
+  ctx.location.search = `?v=${ID_B}`;
+  ctx.window.listeners.get("state-navigateend")[0]();
+
+  assert.deepEqual(calls, [ID_B]);
+  assert.equal(ctx.site.diagnostics().navigationSignal, "state-navigateend");
+
+  ctx.clock.advance(1000);
+  assert.deepEqual(calls, [ID_B]);
+});
+
 test("the browser without the Navigation API is watched without it", () => {
   const ctx = setup();
   const calls = [];
@@ -564,6 +580,7 @@ test("the returned unsubscribe stops the listeners and the poll", () => {
   assert.equal((ctx.document.listeners.get("yt-navigate-finish") ?? []).length, 0);
   assert.equal((ctx.document.listeners.get("yt-navigate-start") ?? []).length, 0);
   assert.equal((ctx.window.listeners.get("popstate") ?? []).length, 0);
+  assert.equal((ctx.window.listeners.get("state-navigateend") ?? []).length, 0);
   ctx.clock.advance(2000);
 
   assert.deepEqual(calls, []);
@@ -619,32 +636,6 @@ test("panelAnchor creates a fixed box at the bottom right after five seconds wit
   assert.equal(ctx.site.diagnostics().anchor, "fallback");
 });
 
-test("clearFallback cancels a pending anchor wait so no fallback box appears later", async () => {
-  const ctx = setup();
-  const pending = ctx.site.panelAnchor();
-
-  ctx.clock.advance(1000);
-  ctx.site.clearFallback();
-
-  assert.equal(await pending, null);
-  ctx.clock.advance(6000);
-  assert.equal(ctx.document.body.childNodes.length, 0, "no fallback box is created after the wait was cancelled");
-});
-
-test("a newer panelAnchor that finds a real anchor cancels the older pending wait", async () => {
-  const ctx = setup();
-  const older = ctx.site.panelAnchor();
-
-  ctx.clock.advance(300);
-
-  const below = new FakeElement("div");
-  below.setAttribute("id", "below");
-  ctx.document.below = below;
-
-  assert.equal(await ctx.site.panelAnchor(), below);
-  assert.equal(await older, null, "the older wait ends instead of living on");
-});
-
 test("panelAnchor reuses the fallback and drops it when a real anchor appears", async () => {
   const ctx = setup();
   const pending = ctx.site.panelAnchor();
@@ -661,6 +652,41 @@ test("panelAnchor reuses the fallback and drops it when a real anchor appears", 
   assert.equal(await ctx.site.panelAnchor(), below);
   assert.equal(ctx.document.body.childNodes.includes(box), false);
   assert.equal(ctx.site.diagnostics().anchor, "below");
+});
+
+test("clearFallback cancels a pending anchor wait, so leaving the watch page leaves no stray box", async () => {
+  const ctx = setup();
+  const pending = ctx.site.panelAnchor();
+  ctx.clock.advance(100);
+
+  ctx.site.clearFallback();
+
+  assert.equal(await pending, null, "the wait ended when the page was left");
+  ctx.clock.advance(5000);
+
+  assert.equal(ctx.document.body.childNodes.length, 0, "the old deadline added no box to the page we left");
+  assert.equal(ctx.site.diagnostics().anchor, null);
+  assert.equal(ctx.clock.pending(), 0);
+});
+
+test("a newer panelAnchor call cancels an older pending wait", async () => {
+  const ctx = setup();
+  const first = ctx.site.panelAnchor();
+  ctx.clock.advance(100);
+
+  const below = new FakeElement("div");
+  below.setAttribute("id", "below");
+  ctx.document.below = below;
+
+  const second = await ctx.site.panelAnchor();
+
+  assert.equal(second, below);
+  assert.equal(await first, null, "the older wait resolved null instead of keeping its timer");
+  assert.equal(ctx.site.diagnostics().anchor, "below");
+
+  ctx.clock.advance(5000);
+  assert.equal(ctx.document.body.childNodes.length, 0, "the older deadline added no box");
+  assert.equal(ctx.clock.pending(), 0);
 });
 
 test("diagnostics carries only the site facts, never a title, channel, address or token", () => {

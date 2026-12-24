@@ -17,6 +17,10 @@ def _status(env, task_id):
     )
 
 
+async def _ready_audio(*_args, **_kwargs):
+    return b"mp3"
+
+
 async def test_cancelling_a_running_task_stops_it_and_stores_no_answer(env, world, monkeypatch):  # noqa: F811
     await with_tv(env)
     monkeypatch.setattr(env.svc.research, "_pipeline", _held_forever)
@@ -175,3 +179,79 @@ async def test_prune_deletes_an_old_cancelled_task(env, world, monkeypatch):  # 
     )
     env.svc.research.prune()
     assert env.svc.db.one("SELECT id FROM research_tasks WHERE id=?", [task_id]) is None
+
+
+async def test_cancel_stops_the_speech_of_the_answer(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    gate = asyncio.Event()
+
+    async def slow_synthesize(self, spoken, voice):
+        await gate.wait()
+        return b"mp3"
+
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", slow_synthesize)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "pending":
+            break
+        await asyncio.sleep(0.01)
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200
+    assert _status(env, task_id)["speech_state"] == "none"
+    assert env.svc.research._speaking == {}
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 404
+
+
+async def test_cancel_clears_ready_speech_so_the_audio_is_not_fetchable(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", _ready_audio)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "ready":
+            break
+        await asyncio.sleep(0.01)
+    env.svc.research.db.execute("UPDATE research_tasks SET status=? WHERE id=?", [WORKING, task_id])
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 200
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.json()["status"] == CANCELLED
+    assert _status(env, task_id)["speech_state"] == "none"
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 404
+
+
+async def test_cancel_of_a_done_answer_keeps_its_ready_speech(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", _ready_audio)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "ready":
+            break
+        await asyncio.sleep(0.01)
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200
+    assert res.json()["status"] == DONE
+    assert _status(env, task_id)["speech_state"] == "ready"
+    assert (await env.client.get(f"/v1/me/research/{task_id}/speech")).status_code == 200
+
+
+async def test_cancel_releases_the_speech_lock(env, world, monkeypatch):  # noqa: F811
+    await with_tv(env)
+    gate = asyncio.Event()
+
+    async def slow_synthesize(self, spoken, voice):
+        await gate.wait()
+        return b"mp3"
+
+    monkeypatch.setattr(type(env.svc.research), "_synthesize", slow_synthesize)
+    task_id = int((await ask(env, "quick: q"))["id"])
+    await finished(env, task_id)
+    for _ in range(100):
+        if _status(env, task_id)["speech_state"] == "pending":
+            break
+        await asyncio.sleep(0.01)
+    res = await env.client.post(f"/v1/me/research/{task_id}/cancel")
+    assert res.status_code == 200
+    await asyncio.sleep(0.05)
+    assert not env.svc.research.tts_gate.locked()

@@ -30,7 +30,17 @@ from starlette.datastructures import UploadFile
 from . import appchannel, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
-from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
+from .auth import (
+    CONFIG_TOKEN_ID,
+    SESSION_TOKEN_ID,
+    VIA_TAILSCALE,
+    VIA_WEB_LOGIN,
+    Auth,
+    Forbidden,
+    PairError,
+    Principal,
+    Unauthorized,
+)
 from .autocuts import AutoCuts
 from .batch import BatchQueue
 from .captions import events
@@ -155,9 +165,6 @@ from .voice import VoiceService, install_voice_routes
 from .watchalong.routes import install_watchalong_routes
 from .watchalong.service import WatchAlongService
 from .webauth import (
-    SESSION_TOKEN_ID,
-    VIA_TAILSCALE,
-    VIA_WEB_LOGIN,
     WebAuth,
     WebLoginError,
     csrf_valid,
@@ -688,7 +695,7 @@ def create_app(
                 f"ses:{session.user.name}:{session.id_hash[:12]}",
                 cfg.security.rate_per_token_per_min,
             )
-            request.state.principal = Principal(session.user, SESSION_TOKEN_ID)
+            request.state.principal = Principal(session.user, SESSION_TOKEN_ID, session.via)
             if session.refreshed:
                 request.state.session_refresh = cookie
             return session.user
@@ -706,7 +713,7 @@ def create_app(
         svc.limiter.check(
             f"ses:{user.name}:{hash_session(token)[:12]}", cfg.security.rate_per_token_per_min
         )
-        request.state.principal = Principal(user, SESSION_TOKEN_ID)
+        request.state.principal = Principal(user, SESSION_TOKEN_ID, VIA_TAILSCALE)
         return user
 
     async def authenticated(request: Request, token: str | None) -> UserConfig:

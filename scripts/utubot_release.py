@@ -4,7 +4,7 @@
 next-version  print the next version of a series from the existing release versions
 cert          print the SHA-256 of an APK's signing certificate (nothing when apksigner cannot say)
 manifest      write release.json and SHA256SUMS for the APKs in a directory
-notes         write the release notes; never fails, a release is not held back by its notes
+notes         write the release notes and the lines file beside them; never fails, a release is not held back by its notes
 rewrite-notes optional: rewrite the bodies of existing releases in the short form (dry run unless --apply)
 """
 
@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -43,6 +44,18 @@ TOOL_TIMEOUT_S = 120
 GH_TIMEOUT_S = 60
 MAX_CHANGELOG_LINES = 20
 NOTES_FALLBACK = RELEASENOTES.MAINTENANCE_ONLY
+COMPARE_PAGE_COMMITS = 250  # the largest page GitHub gives
+# The environment the release page's links come from; unset, a line shows its pull request and task as plain text.
+PR_URL_BASE_ENV = "UTUBOT_PR_URL_BASE"
+TASK_URL_BASE_ENV = "UTUBOT_TASK_URL_BASE"
+LINES_FILE_SUFFIX = ".lines.json"
+# The compare answer is read in one go: the totals for the cut warning, the messages newest first, merge commits out.
+COMPARE_TOTAL_JQ = ".total_commits"
+COMPARE_GOT_JQ = ".commits | length"
+COMPARE_MESSAGES_JQ = '[.commits[].commit.message] | map(select(startswith("Merge ") | not)) | reverse'
+COMPARE_JQ = (
+    f"{{total: ({COMPARE_TOTAL_JQ}), got: ({COMPARE_GOT_JQ}), messages: ({COMPARE_MESSAGES_JQ})}}"
+)
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -135,6 +148,7 @@ def build_manifest(
     aapt2: str,
     changelog: list[str],
     cert: str | None,
+    sources: list[dict] | None = None,
 ) -> dict:
     apks = sorted(directory.glob("u-tubot_*.apk"))
     if not apks:
@@ -168,6 +182,8 @@ def build_manifest(
         "files": {abi: files[abi] for abi in abis},
         "changelog": changelog,
     }
+    if sources is not None:
+        manifest["changelog_sources"] = sources
     if cert:
         manifest["signing_cert_sha256"] = cert
     return manifest
@@ -191,35 +207,93 @@ def gh_api(path: str, jq: str) -> str:
     return done.stdout.strip()
 
 
-def commit_subjects(repo: str, previous_tag: str | None, sha: str) -> list[str]:
-    """PR titles (first lines of the squash-merge commits) since the previous release, merge commits left out."""
+def commit_messages(repo: str, previous_tag: str | None, sha: str) -> list[str]:
+    """The full message (subject and body) of every commit since the previous release, newest first; merge commits left out.
+
+    The compare answer is asked for one full page; when its `total_commits` is larger than the commits that came, the
+    page was cut and the notes may miss lines, so the run warns with both numbers (not silent)."""
     if not previous_tag:
         return []
-    out = gh_api(
-        f"repos/{repo}/compare/{previous_tag}...{sha}",
-        '[.commits[].commit.message | split("\\n")[0]] | map(select(startswith("Merge ") | not)) | reverse | .[]',
+    answer = json.loads(
+        gh_api(
+            f"repos/{repo}/compare/{previous_tag}...{sha}?per_page={COMPARE_PAGE_COMMITS}",
+            COMPARE_JQ,
+        )
     )
-    return [line for line in out.splitlines() if line.strip()]
+    if not isinstance(answer, dict):
+        raise ValueError(f"the compare answer is not an object: {type(answer).__name__}")
+    total, got = answer.get("total", 0), answer.get("got", 0)
+    if total > got:
+        print(
+            f"::warning::the compare answer holds {total} commits but {got} came; "
+            "the release notes may miss lines"
+        )
+    return [message for message in answer.get("messages", []) if message.strip()]
+
+
+def _url_base(env_name: str) -> str:
+    return (os.environ.get(env_name) or "").strip().rstrip("/")
+
+
+def pr_url(pr: int | None) -> str | None:
+    """The https address of a pull request, from `UTUBOT_PR_URL_BASE`; None when the variable is not set. Never a
+    GitHub link: the `PR:` line of a squash body holds a LAN address over plain http, which a phone off the home
+    network cannot open and the web page refuses."""
+    base = _url_base(PR_URL_BASE_ENV)
+    return f"{base}/{pr}" if base and pr else None
+
+
+def line_text(line: RELEASENOTES.Line) -> str:
+    """One notes line as it reads on the release page: the plain sentence, then its source — the pull request and the
+    task key, each a markdown link when the environment gives its base, plain text when it does not."""
+    source: list[str] = []
+    if line.pr:
+        url = pr_url(line.pr)
+        source.append(f"[PR {line.pr}]({url})" if url else f"PR {line.pr}")
+    if line.task:
+        base = _url_base(TASK_URL_BASE_ENV)
+        source.append(f"[{line.task}]({base}/{line.task})" if base else line.task)
+    text = RELEASENOTES.plain_line(line)
+    return f"{text} ({', '.join(source)})" if source else text
+
+
+def note_lines(messages: list[str]) -> list[RELEASENOTES.Line]:
+    """The notes lines of a release's commit messages, grouped; a commit with two `Changelog:` lines warns and uses the first."""
+    lines: list[RELEASENOTES.Line] = []
+    for message in messages:
+        if len(RELEASENOTES.parse_changelog_lines(message)) > 1:
+            print("::warning::a commit carries more than one Changelog line; the first is used")
+        line = RELEASENOTES.resolve(message)
+        if line is not None:
+            lines.append(line)
+    return RELEASENOTES.grouped(lines)
 
 
 def release_notes(
     repo: str, version: str, sha: str, existing: list[str], cert: str | None
 ) -> str:
+    """The notes body; `release_notes_with_lines` also gives the lines it renders, for the sources file of `cmd_manifest`."""
+    return release_notes_with_lines(repo, version, sha, existing, cert)[0]
+
+
+def release_notes_with_lines(
+    repo: str, version: str, sha: str, existing: list[str], cert: str | None
+) -> tuple[str, list[RELEASENOTES.Line]]:
     previous = previous_version(version, existing)
     previous_tag = f"utubot-v{previous}" if previous else None
-    lines: list[str] = []
+    lines: list[RELEASENOTES.Line] = []
     try:
-        lines = RELEASENOTES.summarize(commit_subjects(repo, previous_tag, sha))
-    except (OSError, subprocess.SubprocessError) as exc:
+        lines = note_lines(commit_messages(repo, previous_tag, sha))
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"::warning::commit log unavailable: {exc}")
-    parts = ["\n".join(f"- {line}" for line in lines) or NOTES_FALLBACK]
+    parts = ["\n".join(f"- {line_text(line)}" for line in lines) or NOTES_FALLBACK]
     if cert:
         parts.append(f"Signing certificate SHA-256: `{cert}`")
     if previous_tag:
         parts.append(
             f"Full changelog: https://github.com/{repo}/compare/{previous_tag}...utubot-v{version}"
         )
-    return "\n\n".join(parts) + "\n"
+    return "\n\n".join(parts) + "\n", lines
 
 
 def rewrite_notes(repo: str, apply: bool) -> int:
@@ -275,17 +349,54 @@ def cmd_cert(args: argparse.Namespace) -> int:
     return 0
 
 
+def read_lines_payload(path: Path) -> dict | None:
+    """The lines file `cmd_notes` wrote beside the notes; None when it is missing, with a warning when it does not parse."""
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"::warning::the lines file {path} does not parse: {exc}")
+        return None
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("lines"), list)
+        or not isinstance(payload.get("sources"), list)
+    ):
+        print(f"::warning::the lines file {path} does not parse")
+        return None
+    return payload
+
+
 def cmd_manifest(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
     notes = Path(args.notes)
+    lines_path = Path(args.lines) if args.lines else Path(f"{args.notes}{LINES_FILE_SUFFIX}")
+    changelog: list[str] = []
+    sources: list[dict] | None = None
+    payload = read_lines_payload(lines_path)
+    if payload is not None:
+        changelog, sources = payload["lines"], payload["sources"]
+    elif notes.is_file():
+        changelog = bullets(notes.read_text(encoding="utf-8"))
+    if len(changelog) > MAX_CHANGELOG_LINES:
+        cut = len(changelog) - MAX_CHANGELOG_LINES
+        print(
+            f"::warning::the changelog has {len(changelog)} lines; release.json keeps the first "
+            f"{MAX_CHANGELOG_LINES}, {cut} cut"
+        )
+        changelog = changelog[:MAX_CHANGELOG_LINES]
+        if sources is not None:
+            sources = sources[:MAX_CHANGELOG_LINES]
     try:
         manifest = build_manifest(
             directory,
             args.tag,
             args.version,
             args.aapt2,
-            bullets(notes.read_text(encoding="utf-8")) if notes.is_file() else [],
+            changelog,
             args.cert or None,
+            sources,
         )
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -300,8 +411,9 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 
 def cmd_notes(args: argparse.Namespace) -> int:
     text = NOTES_FALLBACK + "\n"
+    lines: list[RELEASENOTES.Line] = []
     try:
-        text = release_notes(
+        text, lines = release_notes_with_lines(
             args.repo,
             args.version,
             args.sha,
@@ -310,7 +422,18 @@ def cmd_notes(args: argparse.Namespace) -> int:
         )
     except Exception as exc:  # the notes must never stop a release
         print(f"::warning::release notes fell back to a stub: {exc}")
+        Path(args.out).write_text(text, encoding="utf-8")
+        return 0
     Path(args.out).write_text(text, encoding="utf-8")
+    payload = {
+        "lines": [RELEASENOTES.plain_line(line) for line in lines],
+        "sources": [
+            {"pr": line.pr, "task": line.task, "pr_url": pr_url(line.pr)} for line in lines
+        ],
+    }
+    Path(f"{args.out}{LINES_FILE_SUFFIX}").write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    )
     return 0
 
 
@@ -339,6 +462,10 @@ def main(argv: list[str] | None = None) -> int:
     man.add_argument("--cert", help="signing certificate SHA-256 to record")
     man.add_argument(
         "--notes", required=True, help="notes file whose bullet lines become the changelog"
+    )
+    man.add_argument(
+        "--lines",
+        help="the lines file cmd_notes wrote beside the notes (default: the notes path plus .lines.json)",
     )
     man.set_defaults(func=cmd_manifest)
     notes = sub.add_parser("notes")
