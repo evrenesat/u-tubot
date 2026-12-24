@@ -1,3 +1,36 @@
+## 2026-12-24 (UTB-1693: a question that arrives before the page collects is kept, not dropped)
+
+- Why: review r1 of UTB-1687 found the gap it left. `pageAttached` turns true when the screen is composed, but its collector subscribes
+  a moment later; a question that arrived in between went into a `SharedFlow` with no subscriber — dropped, and no longer kept, because
+  the hub only kept what arrived with no page attached.
+- `voice/VoiceHub.kt`: `transcribed` keeps the question unless a page is attached *and* the transcripts flow has a subscriber
+  (`subscriptionCount`); `transcripts` is now a `Flow` that hands the kept question over as soon as a page subscribes (`onSubscription`),
+  so the hand-over happens when the page can take it.
+- `PhoneWebScreen`: the transcript effect only collects; the drain moved into the hub, where a unit test can reach it.
+- Tests: two `VoiceHubTranscriptTest` cases (a question while the page is attached but not collecting yet is kept; a kept question is
+  handed over when a page starts collecting, once). `sh scripts/check.sh --base origin/main --gate`: `check: pass` (`phone-unit-tests`
+  612 s, `no-secrets`), nothing skipped.
+- Parity: n/a, phone app only.
+
+## 2026-12-24 (UTB-1687: the phone no longer beeps and records a question nothing can answer)
+
+- Why: the voice service hands every transcript to the page through `VoiceHub.transcripts`, a SharedFlow with no replay whose only
+  collector is in `shell/PhoneWebScreen.kt`. With no page attached (the app swiped away, or the Activity being created again) the phone
+  beeped, recorded, uploaded, and the text reached nobody.
+- `voice/VoiceHub.kt`: `@Volatile var pageAttached`, true while the screen's transcript collector runs. `transcribed` emits as before
+  when a page is attached, and otherwise keeps the text with the time it arrived; `takePending(nowMs)` hands that text over once while
+  it is not older than `TRANSCRIPT_KEEP_MS` (10 s) and drops it afterwards. The clock is a parameter, so no test needs a sleep.
+- `PhoneWebScreen`: a `DisposableEffect` marks the page attached while the screen is composed and clears it on dispose; the transcript
+  effect delivers `takePending(now)` to the page first and then collects.
+- `voice/VoiceLoop.kt`: a `canAnswer: () -> Boolean = { true }` gate. A wake word, or a barge-in, heard while it is false starts no
+  capture — no cue, no recording, no upload — resets the detector, leaves the state as it was, and logs `wake ignored: no page`. A tap is
+  unchanged. `VoiceService` passes `canAnswer = { VoiceHub.pageAttached }`.
+- Tests: `VoiceLoopWakeTest` (a wake word with no page stays Listening, plays no cue and uploads nothing; the same word records with one)
+  and the new `VoiceHubTranscriptTest` (a kept question reaches a page that attaches inside the window exactly once, never one that
+  attaches after it, and a question sent with a page attached is not kept); the hub's new state is reset before and after.
+  `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug` green.
+- Parity: n/a, phone app only.
+
 ## 2026-12-24 (UTB-1670: two holes in the phone page self-repair closed)
 
 - Why: review r1 of the self-repair change (UTB-1624) found two holes. (1) The `AndroidView` `onRelease` released "whatever WebView the holder pointed at": on a recreate path (renderer kill,

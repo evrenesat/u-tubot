@@ -261,6 +261,7 @@ class VoiceService : Service() {
             isPaused = { VoiceHub.paused.value },
             pausedText = { VoiceHub.pausedText() },
             onRefused = { idle.tapRefused() },
+            canAnswer = { VoiceHub.pageAttached },
         )
         loop = voice
         VoiceHub.loop = voice

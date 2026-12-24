@@ -69,6 +69,41 @@ class VoiceLoopWakeTest {
     }
 
     @Test
+    fun aWakeWordWithNoPageToAnswerRecordsNothing() = runTest {
+        val detector = WakeWordFixtures.detector()
+        val api = FakeApi()
+        val cue = FakeCue()
+        val loop = VoiceLoop(this, api, detector, FakeSpeaker(), cue, { 15 }, "en", {}, { error(it) }, canAnswer = { false })
+        loop.start()
+        feed(loop, silence(3.0))
+        feed(loop, silence(0.2))
+        feed(loop, phrase)
+        feed(loop, silence(0.5))
+        assertEquals(VoiceState.Listening, loop.state.value.state)
+        assertEquals("no beep with no page", 0, cue.heard)
+        assertEquals("nothing uploaded with no page", 0, api.speechCalls)
+        loop.stop()
+        detector.close()
+    }
+
+    @Test
+    fun theSameWakeWordRecordsWhenAPageCanAnswer() = runTest {
+        val detector = WakeWordFixtures.detector()
+        val api = FakeApi()
+        val cue = FakeCue()
+        val loop = VoiceLoop(this, api, detector, FakeSpeaker(), cue, { 15 }, "en", {}, { error(it) }, canAnswer = { true })
+        loop.start()
+        feed(loop, silence(3.0))
+        feed(loop, silence(0.2))
+        feed(loop, phrase)
+        feed(loop, silence(0.5))
+        assertEquals(VoiceState.Recording, loop.state.value.state)
+        assertEquals(1, cue.heard)
+        loop.stop()
+        detector.close()
+    }
+
+    @Test
     fun theGateAndTheLoopNeverWaitForEachOther() {
         lateinit var loop: VoiceLoop
         val gate = PlaybackGate { playing -> if (playing) loop.playbackStarted() else loop.playbackEnded() }

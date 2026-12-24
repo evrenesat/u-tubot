@@ -129,6 +129,11 @@ fun PhoneWebScreen(
         if (holder.webView == null) generation += 1 else signIn()
     }
 
+    fun deliver(text: String) {
+        holder.port.transcript(text)
+        onTranscript()
+    }
+
     fun handle(event: RecoveryEvent) {
         val (next, action) = recover(recovery, event)
         recovery = next
@@ -190,11 +195,12 @@ fun PhoneWebScreen(
             VoiceHub.resume(PAUSE_REASON_PAGE)
         }
     }
+    DisposableEffect(Unit) {
+        VoiceHub.pageAttached = true
+        onDispose { VoiceHub.pageAttached = false }
+    }
     LaunchedEffect(pairing) {
-        VoiceHub.transcripts.collect {
-            holder.port.transcript(it)
-            onTranscript()
-        }
+        VoiceHub.transcripts.collect { deliver(it) }
     }
     LaunchedEffect(themeMode) { holder.reloadForTheme() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

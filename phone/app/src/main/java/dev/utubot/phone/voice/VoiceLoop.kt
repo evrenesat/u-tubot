@@ -111,7 +111,8 @@ private fun isNoSpeech(e: Exception) = e is ApiException && e.message == NO_SPEE
  * never records or runs the voice detector then. With a wake word, frames go to that detector only, at the raised barge-in
  * threshold and with the app's volume ducked; a hit stops all playback and starts a prompt. After the playback ends the
  * loop waits [holdOffMs] before it listens again, so the tail of the app's voice is not scored. A transcript that repeats
- * what the app spoke lately ([spoke]) is dropped.
+ * what the app spoke lately ([spoke]) is dropped. A wake word or barge-in with no page that could answer ([canAnswer]) starts no
+ * capture: the beep, the recording and the upload all wait for a page.
  * Audio frames come in through [onFrame]; everything else is injected so the loop runs in unit tests.
  */
 class VoiceLoop(
@@ -138,6 +139,7 @@ class VoiceLoop(
     private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
     private val onRefused: () -> Unit = {},
     private val wakeSpeechMs: Long = WAKE_SPEECH_MIN_MS,
+    private val canAnswer: () -> Boolean = { true },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -368,6 +370,10 @@ class VoiceLoop(
                 stats.listened(count)
                 preTrigger.push(frame, count)
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
+                    if (!canAnswer()) {
+                        ignoreWake()
+                        return
+                    }
                     stats.trigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
                     pendingWake = Trigger.Wake
@@ -380,6 +386,10 @@ class VoiceLoop(
                 if (!appPlaying) {
                     wake.feed(frame)
                 } else if (vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
+                    if (!canAnswer()) {
+                        ignoreWake()
+                        return
+                    }
                     stats.bargeInTrigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
                     pendingWake = Trigger.BargeIn
@@ -388,6 +398,13 @@ class VoiceLoop(
             }
             else -> wake?.feed(frame)
         }
+    }
+
+    /** A wake word or a barge-in with no page that could answer: no capture starts, and the detector starts over. */
+    private fun ignoreWake() {
+        log("wake ignored: no page")
+        wake?.reset()
+        preTrigger.clear()
     }
 
     private fun beginPrompt() {

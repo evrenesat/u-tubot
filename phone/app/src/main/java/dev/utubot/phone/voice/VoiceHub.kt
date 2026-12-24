@@ -1,13 +1,16 @@
 package dev.utubot.phone.voice
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onSubscription
 
 private const val ASK_BUFFER = 8
+
+/** How long a transcript with no page to answer it waits for one that attaches; after that it is dropped. */
+const val TRANSCRIPT_KEEP_MS = 10_000L
 
 /** One voice error shown to the owner; every error is a new event with its own id, so a repeated message shows again. */
 data class VoiceError(val id: Long, val message: String)
@@ -26,6 +29,8 @@ object VoiceHub {
     private var errorCount = 0L
     private val pauseReasonsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
+    private var pendingTranscript: String? = null
+    private var pendingTranscriptAtMs = 0L
     private val pauseReasons = linkedSetOf<String>()
     private val pausedFlow = MutableStateFlow(false)
 
@@ -62,6 +67,9 @@ object VoiceHub {
 
     /** Asks the page to duck (true) or restore (false) its audio volume; set by the screen that holds the WebView. */
     @Volatile var duckPage: ((Boolean) -> Unit)? = null
+
+    /** True while the screen collects transcripts, so a page can answer a question; the voice loop records only then. */
+    @Volatile var pageAttached = false
 
     /** The setting "release the microphone when another app records" (on by default); it gates the page's and the other apps' pauses. */
     @Volatile var releaseEnabled = true
@@ -152,7 +160,10 @@ object VoiceHub {
 
     /** The pause reasons that hold the microphone now; the service decides on each change whether to stay up. */
     val pausesHeld: StateFlow<Set<String>> = pauseReasonsFlow.asStateFlow()
-    val transcripts: SharedFlow<String> = transcriptFlow.asSharedFlow()
+    /** The finished questions, with the one kept while no page was collecting handed over as soon as a page starts collecting. */
+    val transcripts: Flow<String> = transcriptFlow.onSubscription {
+        takePending(System.currentTimeMillis())?.let { emit(it) }
+    }
 
     fun publish(value: VoiceStatus) {
         statusFlow.value = value
@@ -162,7 +173,23 @@ object VoiceHub {
         errorFlow.value = message?.let { VoiceError(++errorCount, it) }
     }
 
+    /** A finished question: to the page at once when one is collecting, kept for [TRANSCRIPT_KEEP_MS] when none is. */
+    @Synchronized
     fun transcribed(text: String) {
-        transcriptFlow.tryEmit(text)
+        if (pageAttached && transcriptFlow.subscriptionCount.value > 0) {
+            transcriptFlow.tryEmit(text)
+            return
+        }
+        pendingTranscript = text
+        pendingTranscriptAtMs = System.currentTimeMillis()
+    }
+
+    /** The question kept while no page was collecting, once, while it is not older than [TRANSCRIPT_KEEP_MS]; null when none or too old. */
+    @Synchronized
+    fun takePending(nowMs: Long): String? {
+        val text = pendingTranscript ?: return null
+        pendingTranscript = null
+        if (nowMs - pendingTranscriptAtMs > TRANSCRIPT_KEEP_MS) return null
+        return text
     }
 }
