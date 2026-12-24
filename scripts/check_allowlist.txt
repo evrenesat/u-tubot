@@ -2,6 +2,7 @@
 # (`path:line: rule: matched text`), not against the source line; every line carries a reason after `::`.
 # Format: <regex> :: <why this match is harmless>
 ^extension/tests/unit/[^:]+:\d+: YouTube host :: the extension runs on YouTube pages, so its unit tests hold page addresses as plain data; they run in node without a network
+^extension/tests/e2e/[^:]+:\d+: YouTube host in a test or check file :: the e2e tests grant and remove the YouTube origins the way the options page does, as match patterns only; no test opens YouTube
 ^ai-backend/src/utubot/screens\.py:\d+: public IP address: 124\.0\.0\.0 :: the Chrome version of a browser user-agent string, not an address
 \b(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}\b :: RFC 5737 documentation addresses used as fake client IPs in backend tests, the same convention tests/test_security.py already uses on main
 ^ai-backend/tests/test_userproviders\.py:\d+: public IP address: 93\.184\.216\.34 :: the user-upstream SSRF guard tests need a real globally-routable literal IP as test data (RFC 5737 documentation addresses fail the guard's is_global check), and the address is example.com's

@@ -209,6 +209,14 @@ Existing extensions read for technique: section 15. Not verifiable from here: se
    Content scripts cannot read `storage.session` themselves on either browser, so the one-shot open requests (captions for a
    Processed tile, a carried cut) are written by a page with `open.set` and fetched once by the watch page's content script
    with `open.take`, which removes them.
+   The toolbar popup talks to the tab it summarizes without the router: over `tabs.sendMessage` it sends `page.video`
+   (the video id, the video's facts and the diagnostics text) and `page.refresh` (a block of the popup became ready, so
+   the page reads the session's cache once more). These are not router messages and are in neither set: only the
+   extension can call `tabs.sendMessage`, and the content script answers only a sender whose `id` is this extension.
+   The answer carries nothing of the server's — no backend address, no token, no user name — and its diagnostics text
+   holds no title either (decision 15). What it does carry is the video's own facts (decision 16): `title`, `channel`
+   and `duration_s`, which every summary request must carry (checkpoint 6). A tab that does not answer leaves the
+   popup the video id in the address.
    Anything else, another sender id, or a video id that does not match `^[A-Za-z0-9_-]{11}$` is rejected. UI handlers in the
    page ignore events with `isTrusted` false.
 7. **Storage**: `storage.local` holds the backend URL, token, user name, switches, panel delay, the session prompt and the

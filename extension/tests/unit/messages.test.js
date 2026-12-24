@@ -42,6 +42,14 @@ test("a content script may call the names both sets share", () => {
   }
 });
 
+test("the popup's tab channel is no router message and stays out of both sets", () => {
+  for (const type of ["page.video", "page.refresh"]) {
+    assert.equal(PAGE_ONLY.has(type), false, type);
+    assert.equal(CONTENT.has(type), false, type);
+    assert.throws(() => checkMessage({ type, payload: {} }, PAGE, BASE, false), /Unknown message/);
+  }
+});
+
 test("the test variant accepts the fixture page and nothing else", () => {
   const fixture = { url: "http://127.0.0.1:8123/watch", tab: { id: 1 } };
   assert.equal(checkMessage({ type: "summary", payload: { video_id: "abcdefghijk" } }, fixture, BASE, true).page, false);

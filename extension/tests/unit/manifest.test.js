@@ -31,6 +31,12 @@ test("every variant allows plain http jobs without the upgrade directive", () =>
   }
 });
 
+test("every variant opens the toolbar popup", () => {
+  for (const variant of [...FIREFOX, "chromium", "chromium-test"]) {
+    assert.equal(variantManifest(variant).action.default_popup, "pages/popup.html", variant);
+  }
+});
+
 test("Firefox variants are event pages with the permanent id and consent categories", () => {
   for (const variant of FIREFOX) {
     const manifest = variantManifest(variant);

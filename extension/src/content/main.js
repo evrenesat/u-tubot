@@ -6,7 +6,7 @@
  * view hook draws a view state into the host's body, and the site hook publishes the site layer's answers in a DOM
  * attribute. All test-only hooks are behind `__UTUBOT_TEST__`, false in a release build.
  */
-import { sendMessage } from "../shared/api.js";
+import { api, onMessage, sendMessage } from "../shared/api.js";
 import { mount, unmount, viewRoot, collapse, expand } from "./ui/host.js";
 import { render } from "./ui/view.js";
 import { createController } from "./controller.js";
@@ -199,6 +199,27 @@ function startInitial() {
 onOrphaned(turnOff);
 onDisabled(turnOff);
 onDiagnostics(reportDiagnostics);
+
+// The toolbar popup asks the page for what it draws. Only this extension's own pages may ask — the sender is the
+// extension, never a script of the page — and the answer holds the video id, the video's facts and the diagnostics
+// text: nothing of the server's. `page.refresh` is the popup saying that a block of it became ready: the page reads
+// the session's cache once more for the blocks that are not ready, as it does when the tab becomes visible.
+onMessage((message, sender) => {
+  if (sender?.id !== api.runtime.id) {
+    return null;
+  }
+
+  if (message?.type === "page.refresh") {
+    controller.refresh();
+    return null;
+  }
+
+  if (message?.type === "page.video") {
+    return { videoId: videoId(window.location), meta: videoMeta(), diagnostics: diagnostics() };
+  }
+
+  return null;
+});
 
 if (typeof document !== "undefined") {
   if (!mark()) {

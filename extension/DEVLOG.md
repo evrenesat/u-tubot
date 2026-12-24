@@ -1,5 +1,104 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (fix r4: the popup e2e waited for the wrong paint)
+
+- `test_the_popup_shows_the_summary_the_page_already_made` failed on acceptance with `drawn["long"]["text"]` being
+  `None` although the popup had drawn blocks. The cause is a race in the test, not in the popup: the controller's cache
+  read starts both slots at once (`models.short.start({ cacheOnly: true })` and the long one), each publishes its own
+  state when its `summary.cached` answer lands, and every publish repaints. The test waited for "a paint with blocks",
+  which the *first* of the two answers already satisfies — when the short (glance) read landed first, that paint holds
+  the glance but the long block is still idle and empty, and the very next assertions read its text. On a fast machine
+  the long read usually wins the race and the test passed; on the acceptance run it lost.
+- The wait now asks for the state the test asserts: a paint whose blocks hold both the long summary's text and the
+  glance's lead (`both_summaries`, built from the same `blocks()` helper the assertions use). The popup shot scene in
+  `test_shots.py` had the same weak predicate and could screenshot a half-drawn popup; it waits for both summaries too.
+- Evidence: `sh extension/scripts/e2e.sh` (54 passed, 23 skipped — the shot scenes with `--shots`), `npm test` (291
+  unit tests), `npm run lint`, `sh scripts/check.sh --base origin/main` (`check: pass`). No test contacted YouTube or
+  any other service.
+
+## 2026-12-24 (review r2 fixes for the toolbar popup)
+
+- Decision 6 said the `page.video` answer "carries no address, token, user or title"; the title part was wrong —
+  `videoMeta()` puts the page's `document.title` in `meta.title`, the unit suite pins that the popup's controller
+  reads it (`tests/unit/popup.test.js`), and every summary request sends it on (`controller.js` `mapMeta`), as
+  checkpoint 6 requires. The sentence now says what the code does: the answer carries nothing of the server's (no
+  backend address, no token, no user name), its diagnostics text holds no title either (decision 15), and the video's
+  own facts — `title`, `channel`, `duration_s` (decision 16) — are what it carries. The r1 entry below carried the same
+  claim and now repeats the corrected wording. Docs only; no code or test change.
+
+## 2026-12-24 (review r1 fixes for the toolbar popup)
+
+- The popup's missing-permission state ships the plan's button now, **Allow on YouTube** (decision 9, the
+  `first-launch-offers` row and checkpoint 4's Done-when all name it): `createPopup`'s `allowYouTube()` calls
+  `permissions.request` for both YouTube origins synchronously — inside the click, before any await, as the rule says —
+  and reopens, so the notice goes on a grant and stays on a refusal. The "Open settings" button and its constant are
+  gone; the footer's Settings stays.
+- The plan's decision 6 names the popup's tab channel: `page.video` and `page.refresh` over `tabs.sendMessage`, not
+  router messages, in neither set, answered only for this extension's sender id, carrying nothing of the server's.
+  `tests/unit/messages.test.js` pins that the two names stay out of both sets.
+- `tests/unit/manifest.test.js` pins `action.default_popup` for all five variants, and the dead `onActionClicked`
+  wrapper is gone from `shared/api.js` (with a popup set, `action.onClicked` never fires).
+- The popup shot pins its palette through a test-build `?dark=` hook (`dark=0` in the light shot), as the scenes pin
+  theirs through the fixture, so the run does not depend on the machine's theme. The popup's words the locale holds go
+  through `t()`: the Copy footer button and the Allow button's label.
+- The e2e footer test lost its debug `print` and its dead window-switch fallback; the wait stays.
+- Evidence: `npm test` (291 unit tests), `npm run lint` and `sh scripts/check.sh --base origin/main` (`check: pass`,
+  11 steps, 86 s). The e2e suite was not rerun in this round — the pinned tools are not in this environment; CI runs
+  it. No test contacted YouTube or any other service.
+
+## 2026-12-24 (preview 0.0.12: the toolbar popup shows the summary of the tab you are on)
+
+- `src/pages/popup.html` and `popup.js` are the popup now: 420 px wide and up to 560 px high, one element with a shadow
+  root that links `content/ui/styles.css` — the file sets every colour on `:host` and `:host([dark])`, so a plain
+  stylesheet link in the page would give none — and `pages/popup.css` for the popup's own rows; the `dark` attribute
+  follows `prefers-color-scheme`. It uses main's `createController` and `ui/view.js` `render`, injected with the
+  popup's own `send`, `meta` (what the page answered) and `draw`: no second controller and no second view.
+- On open the popup asks the active tab of the window it is in (`shared/api.js` gains `tabsQueryActive`, `tabsGet` and
+  `tabsSendMessage`; no new permission — the YouTube host permission makes the tab's address readable), asks that tab's
+  content script with the runtime message `page.video` (the content script answers only when `sender.id` is this
+  extension, with the video id, `site.videoMeta()` and the diagnostics text), and takes the video id from the tab's
+  address alone (`site.js`'s pure `videoId`, which it already exports) when the page does not answer — still loading,
+  or orphaned. `controller.show(id)` then shows the summaries the session holds at once and the Summarize button calls
+  `controller.summarize()`; the background makes the requests and caches them, so one still running when the popup
+  closes ends in the cache.
+- A toolbar popup does not hide the tab, so the page never sees a `visibilitychange`: when a block of the popup becomes
+  ready the popup sends `page.refresh` to the tab and the content script re-reads the session's cache for the blocks
+  that are not ready — the same re-read the tab's visibility does (`controller.refresh()`), once per slot.
+- The other states: a tab that is not a video says "Open a YouTube video to summarize it"; the YouTube permission
+  missing says "u·tubot is not allowed to run on YouTube" with **Allow on YouTube** — decision 9's button: the trusted
+  click requests both origins before any await and reopens the popup, so the notice goes on a grant and stays on a
+  refusal (review r1 replaced the "Open settings" button this preview first shipped); no setup or not paired is
+  the controller's own lines with its Open settings button. The footer row holds Settings (`options.open`) and the
+  diagnostics text with Copy, collapsed.
+- The toolbar button opens the popup: `action.default_popup` in `manifest.base.json`, and the `onActionClicked` handler
+  is gone from `background/main.js` (the settings page stays reachable from the popup's footer and from the install
+  open). `pages.css` holds the popup element's size; `content/site.js` needed no change.
+- Tests: unit — `tests/unit/popup.test.js` 17 cases (the page's answer wins, the address alone when the page does not
+  answer, a tab that is not a video and a missing permission ask nothing, the Allow button's request going out in the
+  click and a refused grant keeping the notice, `page.refresh` once per ready slot and never
+  for a popup with no video, the Summarize button and the settings link, the dark attribute, the `?tab=` hook, and the
+  diagnostics line holding nothing of the server's); e2e — `tests/e2e/test_popup.py` 5 cases (the plain line of a tab
+  that is not a video, the summaries the page already made showing with no `/v1/` call, the Summarize button asking
+  both blocks once, the missing-permission line with its Allow on YouTube click and the notice going, and the footer
+  reaching the settings page) and a
+  `tidy` fixture that leaves one tab with the focus inside its page, because a Tab of the action chains belongs to the
+  focused window and the next file's tests press buttons that way. The shot
+  `docs/screenshots/extension/r1/popup-ready-light.png` comes from `test_shots.py` (the popup shot as its own element
+  at 420x560). `scripts/check_allowlist.txt` gains one line: the e2e tests hold the YouTube match patterns as plain
+  data, as `tests/e2e/test_setup.py` already does.
+- Version 0.0.12.
+- Evidence: `sh scripts/check.sh --base origin/main` ends `check: pass` (287 unit tests, lint, the release builds,
+  web-ext lint with 0 errors, 0 warnings, 0 notices); the e2e suite passes with the pinned tools (54 tests, 23 shots
+  skipped); the release dry run with `UTUBOT_EXT_UPDATE_URL` leaves a non-empty `u-tubot-0.0.12.xpi` carrying
+  `pages/popup.{html,js,css}` and `content/ui/styles.css`. No test contacted YouTube or any other service.
+- Assumptions: `api.js` gains a third function, `tabsGet`, for the test build's `?tab=` hook — the plan named two, but
+  without it the end-to-end tests cannot hand the popup a tab that is not the one it is open in; the popup checks the
+  YouTube origins every time it opens (decision 9) rather than the tab's own origin, so in the test variant the fixture
+  tab needs the Allow on YouTube click like the options page; the popup's own rows live in a new `pages/popup.css`
+  linked inside the shadow root, while `pages.css` (named by the plan) holds the popup element's size; the diagnostics
+  text is one plain line of the site layer's report ("site www · anchor secondary-inner · video found · duration known
+  · poll"), copied as it is shown.
+
 ## 2026-12-24 (automatic release)
 
 - `scripts/ext-release/` (new, outside `extension/`) signs, checks and publishes a higher `extension/version` on main by itself: see

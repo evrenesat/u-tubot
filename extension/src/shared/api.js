@@ -107,8 +107,56 @@ export function openOptionsPage() {
   return api.runtime.openOptionsPage();
 }
 
-export function onActionClicked(listener) {
-  api.action.onClicked.addListener(listener);
+/**
+ * The tab the viewer is on: the active tab of the window the caller is in. Its address needs no `tabs` permission —
+ * the host permission of the site makes it readable — so the popup can tell a watch page from any other page.
+ */
+export function tabsQueryActive() {
+  return new Promise((resolve, reject) => {
+    api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const error = api.runtime.lastError;
+
+      if (error) {
+        reject(new Error(error.message ?? String(error)));
+      } else {
+        resolve(Array.isArray(tabs) ? tabs : []);
+      }
+    });
+  });
+}
+
+/** One tab by its id, in the callback style both browsers accept, as a promise. */
+export function tabsGet(tabId) {
+  return new Promise((resolve, reject) => {
+    api.tabs.get(tabId, (tab) => {
+      const error = api.runtime.lastError;
+
+      if (error) {
+        reject(new Error(error.message ?? String(error)));
+      } else {
+        resolve(tab ?? null);
+      }
+    });
+  });
+}
+
+/**
+ * One message to the content script of one tab. A tab with no listener (the page is still loading, or the content
+ * script is orphaned) answers with `api.runtime.lastError`, which becomes a rejection: the caller reads it as "the
+ * page did not answer" and works from the tab's address alone.
+ */
+export function tabsSendMessage(tabId, message) {
+  return new Promise((resolve, reject) => {
+    api.tabs.sendMessage(tabId, message, (answer) => {
+      const error = api.runtime.lastError;
+
+      if (error) {
+        reject(new Error(error.message ?? String(error)));
+      } else {
+        resolve(answer ?? null);
+      }
+    });
+  });
 }
 
 export function onInstalled(listener) {

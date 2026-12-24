@@ -129,3 +129,15 @@ input:focus-visible {
 .pair-button {
   margin-right: 0.5rem;
 }
+
+/* The toolbar popup: one element of the browser's own width, as high as a popup may take and scrolling as a whole.
+   Its colours, bar and panel body come from content/ui/styles.css and pages/popup.css, both linked inside the
+   popup's shadow root — they set every colour on :host, which a stylesheet link in the page cannot reach. The id
+   beats the :host rules of that file (its margin and its overflow). */
+#utubot-popup {
+  display: block;
+  width: 420px;
+  max-height: 560px;
+  margin: 0;
+  overflow-y: auto;
+}
