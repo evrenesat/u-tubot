@@ -27,6 +27,7 @@ TIMELINE_ITEM = "At {when}, {label}"
 LINE_BREAK_RE = re.compile(r"\n+")
 HEADING_LINE_RE = re.compile(r"\s*#{1,6}\s")
 SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?])\s+")
+CUT_TRAILING_RE = re.compile(r"[,;:\-\s]+$")
 ENDS_SENTENCE_RE = re.compile(r"[.!?:;]$")
 CITATION_RE = re.compile(r"\[\d{1,3}\]")
 LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -70,6 +71,34 @@ def sentences(markdown: str) -> list[str]:
             if part:
                 out.append(part if ENDS_SENTENCE_RE.search(part) else part + ".")
     return out
+
+
+def cut_short(text: str, limit: int) -> str:
+    """The short spoken line: `text` itself when it fits in `limit`; else the longest run of whole sentences (from
+    the first, so the answer stays first) that fits; else the words that fit, cut at the last space so no word is
+    split, with a trailing `, ; : -` removed. Never empty for a non-empty text."""
+    text = " ".join(text.split())
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return text
+    kept = ""
+    for sentence in SENTENCE_BREAK_RE.split(text):
+        candidate = f"{kept} {sentence}" if kept else sentence
+        if len(candidate) > limit:
+            break
+        kept = candidate
+    if kept:
+        return kept
+    words = text.split(" ")
+    taken: list[str] = []
+    for word in words:
+        if len(" ".join([*taken, word])) > limit:
+            break
+        taken.append(word)
+    if not taken:
+        taken = [words[0]]
+    return CUT_TRAILING_RE.sub("", " ".join(taken))
 
 
 def _key(sentence: str) -> str:

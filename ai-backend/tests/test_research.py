@@ -538,6 +538,51 @@ def test_answers_without_sources_need_no_links_and_spoken_is_derived():
     assert problems == [] and ok["spoken"] == "It is blue. And big."
 
 
+def test_a_long_writer_line_is_cut_at_a_sentence_end_and_the_answer_is_kept():
+    long_spoken = (
+        "It is the Sydney Harbour Bridge. It opened in 1932 and spans 503 metres. "
+        "It was painted every few years since then. It links two shores."
+    )
+    ok, problems = validate_answer(
+        {
+            "spoken": long_spoken,
+            "blocks": [{"type": "text", "markdown": "It is blue."}],
+            "document": {"title": "Blue", "markdown": "It is blue."},
+        },
+        ResearchConfig(spoken_max_chars=60),
+        Found(),
+    )
+    assert problems == []
+    assert ok["spoken"] == "It is the Sydney Harbour Bridge."
+
+
+def test_a_missing_writer_line_uses_the_first_sentences_of_the_text_block_cut_at_a_sentence_end():
+    ok, problems = validate_answer(
+        {
+            "blocks": [
+                {
+                    "type": "text",
+                    "markdown": "The harbour bridge opened in 1932 in Sydney. It spans 503 metres.",
+                }
+            ],
+            "document": {"title": "Blue", "markdown": "It is blue."},
+        },
+        ResearchConfig(spoken_max_chars=50),
+        Found(),
+    )
+    assert problems == []
+    assert ok["spoken"] == "The harbour bridge opened in 1932 in Sydney."
+
+
+async def test_the_writer_prompt_asks_for_the_answer_first(env, world):
+    await with_tv(env)
+    await finished(env, (await ask(env, "accurate: q"))["id"])
+    system = world.last_messages[0]["content"]
+    assert "the first sentence contains the answer" in system
+    assert "one or two natural sentences" in system
+    assert "2 to 4 natural" not in system
+
+
 def test_page_text_skips_menus_scripts_and_takes_the_article():
     page = extract_page(PAGE_HTML, 1000)
     assert page["title"] == "The story" and page["image"] == "/og.png"
@@ -1203,7 +1248,7 @@ async def test_a_failing_speech_service_leaves_the_answer_and_marks_the_speech_f
 async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound(env, world):
     task = (await ask(env, "quick: private"))["id"]
     await speech_ready(env, task)
-    assert "friendly, knowledgeable person" in world.last_messages[0]["content"]
+    assert "the first sentence contains the answer" in world.last_messages[0]["content"]
     other = anon_client(env)
     assert (await other.get(f"/v1/me/research/{task}/speech")).status_code in (401, 403)
 

@@ -56,6 +56,7 @@ from .research_reply import (
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
+from .research_spoken import cut_short
 from .researchmode.urls import host_matches
 from .screens import (
     AWAY,
@@ -128,7 +129,7 @@ CAPTION_MAX_CHARS = 240
 FACT_MAX_CHARS = 200
 TABLE_COLUMNS_MAX = 8
 URL_MAX_CHARS = 2000
-SPEECH_FALLBACK_SENTENCES = 2
+SPEECH_FALLBACK_SENTENCES = 2  # only for the short line built when the writer gave none
 SPOILER_NGRAM = 5
 LOG_INDENT = 2
 TEXT_TYPES = ("text/html", "application/xhtml", "text/plain")
@@ -365,6 +366,13 @@ CHATTER_RULE = (
     + CHATTER_ANSWER
     + " It has no search, no screen description, no cards, no links, and spoken equals that sentence."
 )
+SPOKEN_RULE = (
+    "spoken is the answer itself, said out loud to a friend who asked: one or two natural sentences, and the first"
+    " sentence contains the answer (a name, a place, a year, a number, a yes or no). Never open with what the viewer"
+    " is watching or doing, and never describe the screen unless the question asks what is on it. When you really do"
+    " not know, say so plainly in the first sentence. No lists, no markdown, no citation markers, no URLs, no"
+    " spelled-out symbols; write numbers and years the way they are spoken."
+)
 
 PLAN_SYSTEM = (
     "You write web search queries that answer a viewer's question. Build each query from the resolved question: the"
@@ -432,10 +440,7 @@ WRITE_SYSTEM = (
     " sources. Use only the context, the frame description and the numbered sources. Never ask the viewer to name"
     " the film or the episode when the context names one; when the evidence is thin, give the most likely answer and"
     " say what is uncertain. Reply with JSON only, no prose:\n"
-    '{"spoken":"...","blocks":[...],"document":{...}}\n'
-    "spoken is what a friendly, knowledgeable person would say out loud to a friend who asked: 2 to 4 natural"
-    " sentences with a varied rhythm, warm and lively. No lists, no markdown, no"
-    " citation markers, no URLs, no spelled-out symbols; write numbers and years the way they are spoken.\n"
+    '{"spoken":"...","blocks":[...],"document":{...}}\n' + SPOKEN_RULE + "\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
     '{"type":"heading","text":"..."}\n'
@@ -1200,11 +1205,13 @@ def validate_answer(
         problems.append("add a links block with the sources you used and cite them as [n]")
     if problems:
         return None, problems
-    spoken = _text(doc.get("spoken"), cfg.spoken_max_chars)
-    if spoken is None:
+    raw_spoken = doc.get("spoken")
+    if isinstance(raw_spoken, str) and raw_spoken.strip():
+        spoken = cut_short(" ".join(raw_spoken.split()), cfg.spoken_max_chars)
+    else:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
         spoken = speakable(first, cfg.spoken_max_chars)
-    answer = {"spoken": spoken[: cfg.spoken_max_chars], "blocks": blocks}
+    answer = {"spoken": spoken, "blocks": blocks}
     document, doc_problems = validate_document(doc.get(DOCUMENT_KEY), cfg, found, link_count)
     if document is None and not strict_document:
         document = document_from_blocks(answer, found, question)
@@ -1423,13 +1430,14 @@ def document_from_blocks(answer: dict[str, Any], found: Found, question: str) ->
 
 
 def speakable(markdown: str, limit: int) -> str:
-    """Plain words from some Markdown: citations, links and emphasis marks removed, the first sentences kept."""
+    """Plain words from some Markdown: citations, links and emphasis marks removed, the first sentences kept. It only
+    builds the short line when the writer gave none, cut at a sentence end."""
     text = CITATION_RE.sub("", markdown)
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"[*_`#>]+", "", text)
     text = " ".join(text.split())
     sentences = re.split(r"(?<=[.!?])\s+", text)
-    return " ".join(sentences[:SPEECH_FALLBACK_SENTENCES])[:limit]
+    return cut_short(" ".join(sentences[:SPEECH_FALLBACK_SENTENCES]), limit)
 
 
 def _validate_block(
