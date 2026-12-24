@@ -84,6 +84,7 @@ async def download_video(
             "max_filesize": watched.video_max_bytes,
             "progress_hooks": [hook],
         }
+
         def run(player: str | None) -> Path:
             with yt_dlp.YoutubeDL(with_client(opts, player)) as ythelper:
                 info = ythelper.extract_info(VIDEO_URL.format(video_id), download=True)

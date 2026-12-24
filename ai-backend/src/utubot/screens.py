@@ -782,6 +782,7 @@ def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> Str
         "format": fmt,
         "socket_timeout": cfg.screens.frame_timeout_s,
     }
+
     def ask(player: str | None) -> Any:
         with yt_dlp.YoutubeDL(with_client(opts, player)) as ydl:
             return ydl.extract_info(WATCH_URL.format(video_id), download=False)

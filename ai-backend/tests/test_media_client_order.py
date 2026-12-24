@@ -39,7 +39,9 @@ class ScriptedYDL:
 
     def __init__(self, opts):
         self.opts = opts
-        self.client = (opts.get("extractor_args", {}).get("youtube", {}).get("player_client") or [None])[0]
+        self.client = (
+            opts.get("extractor_args", {}).get("youtube", {}).get("player_client") or [None]
+        )[0]
 
     def __enter__(self):
         return self
@@ -55,7 +57,11 @@ class ScriptedYDL:
         if not download:
             return {"url": "https://s.example/v.mp4", "http_headers": {}}
         Path(self.opts["outtmpl"].replace("%(ext)s", "webm")).write_bytes(b"media")
-        return {"duration": 60, "format_id": "251", "requested_formats": [{"format_id": "251", "vcodec": "none"}]}
+        return {
+            "duration": 60,
+            "format_id": "251",
+            "requested_formats": [{"format_id": "251", "vcodec": "none"}],
+        }
 
     def prepare_filename(self, info):
         return self.opts["outtmpl"].replace("%(ext)s", "webm")
@@ -78,8 +84,14 @@ def cfg() -> Config:
 
 async def audio(tmp_path):
     return await download_audio(
-        VID, tmp_path, lambda: None, fmt="bestaudio/best", max_duration_s=MAX_DURATION_S, max_bytes=1 << 30,
-        player_clients=["web", "android"], forbidden_backoff_s=0.0,
+        VID,
+        tmp_path,
+        lambda: None,
+        fmt="bestaudio/best",
+        max_duration_s=MAX_DURATION_S,
+        max_bytes=1 << 30,
+        player_clients=["web", "android"],
+        forbidden_backoff_s=0.0,
     )
 
 
@@ -91,7 +103,9 @@ def test_the_client_order_is_default_then_android_vr_then_the_configured_ones():
 
 def test_the_default_set_names_no_client_and_another_names_one():
     assert with_client({"a": 1}, None) == {"a": 1}
-    assert with_client({"a": 1}, "android_vr")["extractor_args"] == {"youtube": {"player_client": ["android_vr"]}}
+    assert with_client({"a": 1}, "android_vr")["extractor_args"] == {
+        "youtube": {"player_client": ["android_vr"]}
+    }
 
 
 async def test_audio_is_asked_with_the_default_clients_first(tmp_path, ydl):
@@ -137,8 +151,12 @@ async def test_a_429_stops_at_the_first_client_and_opens_the_gate(tmp_path, ydl)
 
 
 def test_a_missing_format_is_told_apart_from_a_refused_download_by_the_classifier():
-    no_format = classify_failure(yt_dlp.utils.DownloadError(NO_FORMAT), 60.0, media=True, klass=CLASS_MEDIA)
-    refused = classify_failure(yt_dlp.utils.DownloadError("ERROR: try again later"), 60.0, media=True, klass=CLASS_MEDIA)
+    no_format = classify_failure(
+        yt_dlp.utils.DownloadError(NO_FORMAT), 60.0, media=True, klass=CLASS_MEDIA
+    )
+    refused = classify_failure(
+        yt_dlp.utils.DownloadError("ERROR: try again later"), 60.0, media=True, klass=CLASS_MEDIA
+    )
     assert no_format.reason == REASON_NO_AUDIO_FORMAT
     assert refused.reason == REASON_FORBIDDEN_MEDIA
 

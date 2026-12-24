@@ -2,3 +2,4 @@
 # (`path:line: rule: matched text`), not against the source line; every line carries a reason after `::`.
 # Format: <regex> :: <why this match is harmless>
 ^extension/tests/unit/[^:]+:\d+: YouTube host :: the extension runs on YouTube pages, so its unit tests hold page addresses as plain data; they run in node without a network
+^ai-backend/src/utubot/screens\.py:\d+: public IP address: 124\.0\.0\.0 :: the Chrome version of a browser user-agent string, not an address
