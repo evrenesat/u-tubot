@@ -500,6 +500,10 @@ LANGUAGE_SOURCE_LAST = "last"
 LANGUAGE_SOURCE_DEFAULT = "default"
 STEP_LANGUAGE_FIX = "Fixing the answer language"
 SPEECH_NO_VOICE = "no voice for {language}"
+SPEECH_OFF_REASON = "off"
+SPOKEN_OFF = "off"
+SPOKEN_DETAILS = ("off", "short", "medium", "full")
+DEFAULT_SPOKEN_DETAIL = "medium"
 SPEECH_DROPPED_LOG = "a spoken sentence in another language was left out (%s)"
 CHATTER_ANSWERS = {
     "en": CHATTER_ANSWER,
@@ -1844,6 +1848,7 @@ class ResearchService:
         onset_source: str | None = None,
         snapshot_of: int | None = None,
         asked_language: str | None = None,
+        spoken_detail: str = DEFAULT_SPOKEN_DETAIL,
     ) -> dict[str, str]:
         """`no_future` marks research for watch along: it reads no transcript after the position and never shares
         an answer with other tasks. `background` also runs its model calls in the background class."""
@@ -1863,6 +1868,8 @@ class ResearchService:
                 raise ResearchRefused(400, "the follow-up belongs to another session")
         if mode not in MODES:
             raise ResearchRefused(400, "mode must be auto, quick or accurate")
+        if spoken_detail not in SPOKEN_DETAILS:
+            raise ResearchRefused(400, "spoken_detail must be off, short, medium or full")
         if len(question) > rc.question_max_chars:
             raise ResearchRefused(400, "the question is too long")
         active = self.db.one(
@@ -1909,8 +1916,8 @@ class ResearchService:
         task_id = self.db.execute_id(
             "INSERT INTO research_tasks(user,device_id,question,mode,status,screen,cache_key,created_at,updated_at,"
             "mode_reason,raw_question,session_id,parent_id,no_future,background,onset_at,onset_source,asr_loop,"
-            "answer_lang,lang_source)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "answer_lang,lang_source,spoken_detail)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 task_device,
@@ -1934,6 +1941,7 @@ class ResearchService:
                 int(looped),
                 answer_lang,
                 lang_source,
+                spoken_detail,
             ],
         )
         self.sessions.touch(session, now)
@@ -2208,7 +2216,7 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, answer["spoken"], row["answer_lang"])
+        self._start_speech(task_id, answer["spoken"], row["answer_lang"], row["spoken_detail"])
 
     def _bind(self, user: UserConfig):
         try:
@@ -2249,8 +2257,15 @@ class ResearchService:
             cached=1,
             finished_at=self.clock(),
         )
-        if not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
-            self._start_speech(task_id, json.loads(earlier["answer"])["spoken"], row["answer_lang"])
+        if row["spoken_detail"] == SPOKEN_OFF:
+            self._start_speech(task_id, "", row["answer_lang"], SPOKEN_OFF)
+        elif not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
+            self._start_speech(
+                task_id,
+                json.loads(earlier["answer"])["spoken"],
+                row["answer_lang"],
+                row["spoken_detail"],
+            )
         return True
 
     # -- the spoken answer
@@ -2282,10 +2297,19 @@ class ResearchService:
             return rc.tts_voices[code]
         return rc.tts_voice if code == rc.answer_default_lang else None
 
-    def _start_speech(self, task_id: int, spoken: str, lang: str | None = None) -> None:
+    def _start_speech(
+        self,
+        task_id: int,
+        spoken: str,
+        lang: str | None = None,
+        detail: str = DEFAULT_SPOKEN_DETAIL,
+    ) -> None:
         """Make the audio of the answer in the background; the answer is already readable. A language with no voice
-        gets no audio and the reason, never a voice that reads another language."""
+        gets no audio and the reason, never a voice that reads another language. Spoken answer off: no audio at all."""
         rc = self.cfg.research
+        if detail == SPOKEN_OFF:
+            self._set(task_id, DONE, speech_state=SPEECH_NONE, speech_reason=SPEECH_OFF_REASON)
+            return
         if not self._speech_on() or not spoken.strip() or self._queue is None:
             return
         lang = lang or rc.answer_default_lang

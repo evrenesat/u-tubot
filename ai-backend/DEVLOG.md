@@ -46,6 +46,14 @@
 - `content.py`: `summary_task_key` appends `cache_scope()` when non-empty (server key unchanged); `_find_summary` returns `None` early on own-upstream; `_start_summary` job skips the `INSERT INTO summaries`; `schedule_long` returns `False` for own-upstream callers; `condensed` disables store/read/write on own-upstream; `insight` skips cache read, scopes the task key, skips the `INSERT INTO insights`, and answers from `task.result()` instead of re-reading the table; `_ask_task_key` appends `cache_scope()`.
 - Known effect: a video summarised only on an own upstream is not listed by `processed.py:99` (it reads `summaries`), because nothing is stored.
 - New tests in `tests/test_own_upstream_cache_content.py`: summary/insight/ask/condensed/schedule_long/cache_scope/summary_task_key coverage. All pass; `test_glance.py`, `test_backpressure.py`, `test_userproviders.py` still pass.
+## 2026-12-24 (UTB-1793: spoken answer off makes no voice)
+
+- `RESEARCH_COLUMNS` gains `spoken_detail TEXT NOT NULL DEFAULT 'medium'` (additive).
+- `ResearchService.submit()` accepts `spoken_detail`; a value outside `(off, short, medium, full)` raises 400. The INSERT stores it.
+- `_start_speech()` checks the detail: when `off`, sets `speech_state=none, speech_reason=off` and returns before any voice or queue check.
+- The finished-answer call passes `row["spoken_detail"]`. The cached-answer path skips `_copy_speech` and calls `_start_speech` with off when the level is off.
+- `research_routes.py` reads `spoken_detail` from the POST body, validates it, and passes it to `submit`. A body without the field defaults to medium.
+- Tests: seven new tests in `test_research_reply.py` covering off (no voice, no synthesis call, 404 on speech URL), on (voice still works), unknown level (400), cached answer with off, voice question with off, old client without the field, and restart with an off task.
 
 ## 2026-12-24 (UTB-423-1: only a browser session can set or clear a user's own upstream)
 

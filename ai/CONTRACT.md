@@ -2771,6 +2771,7 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A reply cut short (`llm.chat` appends `CUT_MARK`) is asked once more with the answer limit doubled (`TRUNCATION_RETRY_FACTOR`) and a note to be shorter. `write_max_tokens` (6000) is the writer's limit.
 - The raw reply of a failed parse is logged to the ledger: component `research`, category `bug`, message `REPLY_FAILED_LEDGER`, detail capped at 4000 characters.
 - Dependency: `json-repair>=0.30` in the `research` extra.
+- The phone sends `spoken_detail` (`off`, `short`, `medium`, `full`) with every research question; the server stores it and obeys `off`: no speech job, no call to the voice service, `speech_reason: "off"` on the task. The server does not shorten the spoken line for `short` or `full`; the page decides what it reads. A body without the field behaves as before (`medium`).
 
 ## Extension version (addendum, 2026-12-24, UTB-1641)
 

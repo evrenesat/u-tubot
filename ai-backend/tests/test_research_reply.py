@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from tests.test_research import GOOD, World, ask, finished
+from tests.test_research import GOOD, World, ask, finished, speech_ready
 from utubot import research
 from utubot.llm import CUT_MARK
 from utubot.research import Found, ResearchConfig, Source, fallback_answer
@@ -284,3 +284,60 @@ async def test_a_ledger_that_fails_does_not_fail_the_answer(env, world):
     world.replies = ["Sorry, I cannot answer that."]
     view = await finished(env, (await ask(env, "quick: q"))["id"])
     assert view["status"] == "done" and view["answer"]["answer_quality"] == "fallback"
+
+
+# ---- spoken answer off ----------------------------------------------------------------------------
+
+
+async def test_spoken_off_makes_no_speech_job_and_no_synthesis_call(env, world):
+    task = (await ask(env, "quick: off", spoken_detail="off"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done" and view["answer"]["spoken"]
+    assert view["speech"] == "none" and view["speech_reason"] == "off"
+    assert world.speech == []
+    got = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert got.status_code == 404
+
+
+async def test_spoken_on_still_makes_the_voice(env, world):
+    task = (await ask(env, "quick: on", spoken_detail="medium"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready" and world.speech
+
+
+async def test_an_unknown_spoken_level_is_refused(env, world):
+    res = await env.client.post(
+        "/v1/me/research", json={"question": "quick: q", "mode": "auto", "spoken_detail": "loud"}
+    )
+    assert res.status_code == 400 and world.speech == []
+
+
+async def test_a_cached_answer_asked_with_spoken_off_makes_no_voice(env, world):
+    first = (await ask(env, "quick: same", spoken_detail="medium"))["id"]
+    await speech_ready(env, first)
+    before = len(world.speech)
+    second = (await ask(env, "quick: same", spoken_detail="off"))["id"]
+    view = await finished(env, second)
+    assert view["speech"] == "none" and view["speech_reason"] == "off"
+    assert len(world.speech) == before
+
+
+async def test_a_voice_question_does_not_override_the_setting(env, world):
+    task = (await ask(env, "quick: is the bridge in the film about the war?", spoken_detail="off"))[
+        "id"
+    ]
+    view = await finished(env, task)
+    assert view["speech"] == "none" and world.speech == []
+
+
+async def test_a_body_without_the_level_still_speaks(env, world):
+    task = (await ask(env, "quick: q"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready" and world.speech
+
+
+async def test_a_restart_does_not_start_the_voice_of_an_off_task(env, world):
+    task = (await ask(env, "quick: off", spoken_detail="off"))["id"]
+    await finished(env, task)
+    env.svc.research.resume_speech()
+    assert world.speech == []
