@@ -136,6 +136,30 @@
       }
     }
   },
+  "utubot_reason_unavailable": {
+    "message": "u·tubot could not read this video. YouTube did not give its captions this time, or the video is gone. Press Retry in a minute."
+  },
+  "utubot_reason_forbidden": {
+    "message": "YouTube refused to hand over this video for now. Press Retry in a few minutes."
+  },
+  "utubot_reason_private": {
+    "message": "This video is private, so u·tubot cannot read it."
+  },
+  "utubot_reason_members_only": {
+    "message": "This video is for channel members only, so u·tubot cannot read it."
+  },
+  "utubot_reason_age_restricted": {
+    "message": "This video is age-restricted, so u·tubot cannot read it without signing in."
+  },
+  "utubot_reason_too_long": {
+    "message": "This video is too long to summarize."
+  },
+  "utubot_reason_live": {
+    "message": "This is a live stream. Summarize it after it has ended."
+  },
+  "utubot_reason_offline": {
+    "message": "This server has no YouTube access and has not stored this video."
+  },
   "utubot_view_source_line": {
     "message": "$1 · Source: $2",
     "placeholders": {
@@ -148,6 +172,9 @@
         "example": "backend"
       }
     }
+  },
+  "utubot_view_idle_hint": {
+    "message": "Press Summarize to summarize this video."
   },
   "utubot_summary": {
     "message": "Summary"

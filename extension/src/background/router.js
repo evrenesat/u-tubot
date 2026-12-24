@@ -17,6 +17,7 @@ const KEYS = {
   pending: "utubot.pendingPromptSets",
   sessionPrompt: "utubot.sessionPrompt",
   diagnostics: "utubot.diagnostics",
+  keptPrompt: "utubot.keptPrompt",
 };
 
 const SUMMARY_WAIT_MS = 20000;
@@ -419,6 +420,20 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
       case "settings.read":
         return readSettings(storage);
+
+      case "prompt.kept.read": {
+        const stored = await storage.local.get([KEYS.keptPrompt]);
+        const key = stored?.[KEYS.keptPrompt];
+
+        return { key: typeof key === "string" && key ? key : null };
+      }
+
+      case "prompt.kept.write":
+        if (typeof payload.key === "string" && payload.key) {
+          await storage.local.set({ [KEYS.keptPrompt]: payload.key });
+        }
+
+        return { ok: true };
 
       case "options.open":
         if (openOptions) {
