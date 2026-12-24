@@ -58,6 +58,7 @@ export function renderOptions(target, helpers = {}) {
 
   function showYoutubeNotice(missing) {
     youtubeNotice.hidden = !missing;
+    youtubeSection.hidden = !missing && !youtubeStatus.textContent;
   }
 
   Promise.resolve(has(YOUTUBE_PATTERNS)).then((granted) => {

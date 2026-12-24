@@ -1,5 +1,37 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (preview 0.0.9: Summarize on demand joined up, pairing by code, first installable package)
+
+- Branch `ext/preview-0.0.9` = main + the heads of the e08 (site layer) and e11 (options page) pull requests, merged
+  unchanged except the two real faults of the e08 review: a pending anchor wait is cancelled when the panel leaves the
+  watch page (`clearFallback`) and when a newer `panelAnchor()` starts, so no stray fallback box appears on a page that is
+  not a watch page. The review's third finding (the mobile `state-navigateend` event) is mobile-only and stays with e08.
+- `src/content/controller.js` (new, the core of e09): per video, joins `view.js`, the two panel models and the background
+  messages. Opening a watch page asks nothing and draws the idle line; Summarize asks the short (`panel`) and the long
+  summary (kept prompt, else the server default) together with the page's title, channel and duration; one prompt list per
+  page; a prompt click asks the long summary once and is kept for the next video; Retry asks again only the blocks that
+  failed; Summarize after a fixed problem (set up, paired) asks again; two blocks in the same unfinished phase are drawn
+  once (the long one speaks). A video change disposes both models, so an answer for the video the viewer left is never
+  drawn (the background still caches it under its own video). Not in this preview: reading the cache when the page opens
+  (a cached summary shows when Summarize is pressed, with no summary request), re-reading it when the tab becomes visible,
+  the prompt kept in `storage.session` (it lives as long as the page).
+- `src/content/ui/host.js`: the Summarize button opens the body and calls the controller (real clicks only); `expand()`.
+- `src/pages/options.js`: "Pair with code" (6 digits, device name "Firefox (desktop)", "Paired as <user>", then health and
+  me, "Connected: ..."), and "Test connection". Wrong code, lockout and "no server set up yet" are worded from the TV's
+  strings. The rest of e13 (Advanced, token field, About) is not built.
+- Faults found only by running the real thing: `api.js` `sendMessage` treated every answer that has an `error` field as a
+  failed message, so a failed video's summary showed as "Failed: -" with no Retry (fixed: only the background's failure
+  answers carry `code`); the manifest had no `options_ui`, so "Open settings" and the open-on-install did nothing (added,
+  and the toolbar button opens it, there is no popup yet); the player's duration has decimals and the server refuses a
+  decimal `duration_s` with HTTP 400 (rounded to whole seconds on the wire); the router's permission re-check after a
+  network failure used the origin with its port (now `originPattern`).
+- Version 0.0.9 (`version`), update address from `UTUBOT_EXT_UPDATE_URL` as before, so 0.1.0 replaces it by itself.
+  `release.test.js` no longer pins the version.
+- Evidence: `npm test` 245 pass, `npm run lint` clean, `web-ext lint` 0 errors 0 warnings 0 notices on `firefox-unlisted`,
+  `sh extension/scripts/e2e.sh` (test_summary.py: 8 cases from an empty profile through Import setup and Pair with code;
+  the rest unchanged), and a real Firefox with the built package against a real backend on loopback and real YouTube
+  watch pages (screenshots light and dark).
+
 ## 2026-12-24 (checkpoint e08: the site layer for the watch page — video, navigation inside YouTube, where the panel goes)
 
 - `src/content/site.js` (new): the only content module that knows YouTube's page. `siteKind()` is `www` or `m` (the
