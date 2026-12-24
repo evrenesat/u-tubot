@@ -776,6 +776,18 @@ def create_app(
             raise Forbidden
         return user
 
+    async def browser_user(request: Request) -> UserConfig:
+        """The caller, only when the request came from a browser session (cookie + CSRF)."""
+        user = await current_user(request)
+        principal = getattr(request.state, "principal", None)
+        if (
+            principal is None
+            or principal.token_id != SESSION_TOKEN_ID
+            or svc.auth.is_device_originated(principal)
+        ):
+            raise Forbidden
+        return user
+
     def client_of(request: Request) -> str:
         """Who is calling, as the job log names it: a paired device by its name, the web UI, or a token."""
         principal = getattr(request.state, "principal", None)
@@ -1119,7 +1131,7 @@ def create_app(
         return svc.user_providers.describe(user.name) or {"configured": False}
 
     @app.put("/v1/me/provider")
-    async def me_provider_set(body: ProviderBody, user: UserConfig = Depends(current_user)):
+    async def me_provider_set(body: ProviderBody, user: UserConfig = Depends(browser_user)):
         """Store the caller's own upstream. Their next model calls run on it instead of the owner's
         modelgate budget, still under their per-user daily budget and request cap; clearing it returns
         them to the server default. A non-admin base url must not resolve to a private or internal
@@ -1136,7 +1148,7 @@ def create_app(
         return {**doc, "configured": True}
 
     @app.delete("/v1/me/provider")
-    async def me_provider_clear(user: UserConfig = Depends(current_user)):
+    async def me_provider_clear(user: UserConfig = Depends(browser_user)):
         if svc.user_providers.remove(user.name):
             return {"ok": True}
         raise HTTPException(404, "no own upstream stored")

@@ -2395,9 +2395,11 @@ TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 
 - `GET /v1/me/devices` -> `{"devices":[{"id","user","device","created_at","last_used"}]}`, `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
 - `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
-   `{"configured": false}`; `PUT /v1/me/provider` `{"base_url","api_key"}` stores it and returns that plus `"configured": true`
-   (`400` for a base url without a scheme, an empty key, or one that points a non-admin at a private/internal address; admins are exempt);
-   `DELETE /v1/me/provider` clears it (`404` when none) and returns the server default for the caller's next calls. The key is stored on
+   `{"configured": false}`; any token works (a paired device may read the fingerprint). `PUT /v1/me/provider` `{"base_url","api_key"}`
+   stores it and returns that plus `"configured": true`; requires a browser session (cookie plus `X-CSRF-Token`) and answers `403 {"error":"forbidden"}`
+   to every other token (a paired device's token, a config-file token, or a session a one-time web-login link made). A base url without a scheme, an
+   empty key, or one that points a non-admin at a private/internal address is `400`; admins are exempt from the SSRF guard. `DELETE /v1/me/provider`
+   clears it (`404` when none) and also requires a browser session; the server default is used for the caller's next calls. The key is stored on
    the server, encrypted at rest in the secret store when `[security] secrets_key_env` is set, never returned.
 - `POST /v1/prompts/validate` with a prompt set -> `{"ok":true,"id","name","prompts":2}` or `400` with the validator's messages.
 - `POST /v1/videos/resolve` `{"text":"https://youtu.be/..."}` -> `{"video_id":"..."}` (an id, or a watch, shorts, live, embed or

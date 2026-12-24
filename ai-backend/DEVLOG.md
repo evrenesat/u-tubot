@@ -1,3 +1,22 @@
+## 2026-12-24 (UTB-423-1: only a browser session can set or clear a user's own upstream)
+
+- `PUT /v1/me/provider` and `DELETE /v1/me/provider` now depend on `browser_user` instead of
+  `current_user`. `browser_user` (added next to `admin_user` in `create_app`) calls `current_user`,
+  then refuses with `403 {"error":"forbidden"}` when the principal is absent, is not a session token
+  (`SESSION_TOKEN_ID`), or is device-originated (`svc.auth.is_device_originated`). A paired TV's
+  token, a config-file token (`CONFIG_TOKEN_ID`), and a browser session made by a one-time web-login
+  link are all refused. `GET /v1/me/provider` stays on `current_user` so a device may read the
+  fingerprint. The route bodies are unchanged; the non-admin SSRF guard is untouched.
+- Tests (`tests/test_userproviders.py`): helpers `browser(env, user)` (password login, returns
+  client + CSRF headers) and `device_token(env, user)` (pair a device, return its token). Existing
+  provider-write tests switched to `browser()`. New tests: `test_device_token_cannot_set_the_upstream`,
+  `test_device_token_cannot_clear_the_upstream`, `test_config_token_cannot_set_the_upstream`,
+  `test_web_login_session_cannot_set_the_upstream`, `test_device_token_pasted_into_login_cannot_set_the_upstream`,
+  `test_device_token_can_read_the_upstream`. All pass; `tests/test_webui.py` still passes.
+- Docs: `ai/CONTRACT.md` (`/v1/me/provider` bullet) and `docs/server.md` ("Per-user upstream") now
+  state that `PUT` and `DELETE` require a browser session (cookie plus `X-CSRF-Token`) and answer
+  `403` to every other token; `GET` works with any token.
+
 ## 2026-12-24 (UTB-1750: sessions that exist before the fix are closed on their first request after it)
 
 - Extended `test_old_token_and_web_login_sessions_are_device_originated` into

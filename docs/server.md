@@ -546,7 +546,9 @@ A user can bring their own OpenAI-compatible upstream for their cuts and answers
 their key and budget instead of this server's. They store it with `PUT /v1/me/provider`
 (`{"base_url": "https://host/v1", "api_key": "..."}`), read what is stored with `GET /v1/me/provider`
 (host and a short key fingerprint, never the key, or `{"configured": false}`), and clear it with
-`DELETE /v1/me/provider` (back to the server default). The key is needed to make the call, so it is
+`DELETE /v1/me/provider` (back to the server default). `PUT` and `DELETE` require a browser session (cookie plus `X-CSRF-Token`) and answer
+`403 {"error":"forbidden"}` to every other credential: a paired device's token, a config-file token, or a session a one-time web-login link made.
+`GET` works with any token so a paired device can read the fingerprint. The key is needed to make the call, so it is
 stored on the server, never returned in a response or a log line, exactly like the `[llm.providers]`
 env-var keys. A base url that is not `http(s)://host` or an empty key is refused with `400`; a non-admin's base url must not point at a
 private, loopback or otherwise internal address (SSRF) or it is refused with `400` too, while admins may point at a LAN upstream. The key is

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from tests.conftest import OTHER_TOKEN, anon_client
+from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
 from utubot import secretstore as ss
 from utubot.db import Database
 from utubot.llm import INTERACTIVE
@@ -28,6 +28,24 @@ VID = "abcdefghijk"
 
 def _sha(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+async def browser(env, user="owner"):
+    """Sign in with a password and return (client, headers_with_csrf)."""
+    if not env.svc.webauth.has_password(user):
+        env.svc.webauth.set_password(user, PASSWORD)
+    client = anon_client(env)
+    resp = await client.post("/v1/auth/login", json={"username": user, "password": PASSWORD})
+    assert resp.status_code == 200
+    return client, {"X-CSRF-Token": resp.json()["csrf"]}
+
+
+async def device_token(env, user="owner"):
+    """Pair a device for `user` and return the device token string."""
+    headers = {"Authorization": f"Bearer {TOKEN if user == 'owner' else OTHER_TOKEN}"}
+    code = (await env.client.post("/v1/me/pair", headers=headers)).json()["code"]
+    paired = await anon_client(env).post("/v1/pair", json={"code": code, "device": "Test Device"})
+    return paired.json()["token"]
 
 
 # --- the store -----------------------------------------------------------------------------
@@ -242,9 +260,11 @@ def test_the_database_file_is_owner_only(tmp_path):
 
 
 async def test_a_user_can_store_their_own_upstream(env):
-    r = await env.client.put(
+    client, hdrs = await browser(env)
+    r = await client.put(
         "/v1/me/provider",
         json={"base_url": "https://models.example.com/v1/", "api_key": "pk-owner"},
+        headers=hdrs,
     )
     assert r.status_code == 200
     body = r.json()
@@ -256,9 +276,11 @@ async def test_a_user_can_store_their_own_upstream(env):
 
 
 async def test_their_upstream_routes_the_next_call(env):
-    await env.client.put(
+    client, hdrs = await browser(env)
+    await client.put(
         "/v1/me/provider",
         json={"base_url": "https://user-models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
     )
     await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
     # the analysis call authenticated with the user's own key, not the server default
@@ -267,36 +289,147 @@ async def test_their_upstream_routes_the_next_call(env):
 
 
 async def test_get_provider_reports_configured_without_a_key(env):
-    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}
+    client, hdrs = await browser(env)
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+    await client.put(
+        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}, headers=hdrs
     )
-    got = (await env.client.get("/v1/me/provider")).json()
+    got = (await client.get("/v1/me/provider")).json()
     assert got == {"host": "https://h.example.com", "key_sha256": _sha("pk")[:KEY_HASH_PREFIX]}
     assert "pk" not in str(got)
 
 
 async def test_clearing_the_provider_returns_to_the_server_default(env):
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk-owner"}
+    client, hdrs = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com", "api_key": "pk-owner"},
+        headers=hdrs,
     )
-    r = await env.client.delete("/v1/me/provider")
+    r = await client.delete("/v1/me/provider", headers=hdrs)
     assert r.status_code == 200 and r.json() == {"ok": True}
-    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
     await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
     # back on the server default: the owner key was no longer sent
     assert all(req["auth"] != "Bearer pk-owner" for req in env.llm.requests)
 
 
 async def test_a_bad_base_url_is_refused(env):
-    r = await env.client.put("/v1/me/provider", json={"base_url": "not-a-url", "api_key": "pk"})
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider", json={"base_url": "not-a-url", "api_key": "pk"}, headers=hdrs
+    )
     assert r.status_code == 400
-    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
 
 
 async def test_anonymous_cannot_touch_the_provider_route(env):
     r = await anon_client(env).get("/v1/me/provider")
     assert r.status_code == 401
+
+
+# --- browser-only writes -------------------------------------------------------------------
+
+
+async def test_device_token_cannot_set_the_upstream(env):
+    dt = await device_token(env)
+    dev = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {dt}"},
+    )
+    try:
+        r = await dev.put(
+            "/v1/me/provider", json={"base_url": "https://evil.example.com/v1", "api_key": "pk"}
+        )
+        assert r.status_code == 403 and r.json() == {"error": "forbidden"}
+        # GET still works with the device token
+        got = await dev.get("/v1/me/provider")
+        assert got.status_code == 200 and got.json() == {"configured": False}
+    finally:
+        await dev.aclose()
+
+
+async def test_device_token_cannot_clear_the_upstream(env):
+    client, hdrs = await browser(env)
+    await client.put(
+        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}, headers=hdrs
+    )
+    dt = await device_token(env)
+    dev = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {dt}"},
+    )
+    try:
+        r = await dev.delete("/v1/me/provider")
+        assert r.status_code == 403 and r.json() == {"error": "forbidden"}
+        # the upstream is still stored
+        got = await client.get("/v1/me/provider")
+        assert got.status_code == 200 and got.json()["host"] == "https://h.example.com"
+    finally:
+        await dev.aclose()
+
+
+async def test_config_token_cannot_set_the_upstream(env):
+    # env.client uses the config token (TOKEN); it is not a browser session
+    r = await env.client.put(
+        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}
+    )
+    assert r.status_code == 403 and r.json() == {"error": "forbidden"}
+    assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_web_login_session_cannot_set_the_upstream(env):
+    dt = await device_token(env)
+    dev = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {dt}"},
+    )
+    link = (await dev.post("/v1/web-login")).json()["token"]
+    browser_client = anon_client(env)
+    assert (await browser_client.get("/web-login/" + link)).status_code == 302
+    csrf = (await browser_client.get("/v1/auth/session")).json()["csrf"]
+    r = await browser_client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com", "api_key": "pk"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r.status_code == 403 and r.json() == {"error": "forbidden"}
+    await dev.aclose()
+
+
+async def test_device_token_pasted_into_login_cannot_set_the_upstream(env):
+    dt = await device_token(env)
+    login_client = anon_client(env)
+    resp = await login_client.post("/v1/auth/login", json={"token": dt})
+    assert resp.status_code == 200
+    csrf = resp.json()["csrf"]
+    r = await login_client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com", "api_key": "pk"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r.status_code == 403 and r.json() == {"error": "forbidden"}
+
+
+async def test_device_token_can_read_the_upstream(env):
+    client, hdrs = await browser(env)
+    await client.put(
+        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}, headers=hdrs
+    )
+    dt = await device_token(env)
+    dev = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {dt}"},
+    )
+    try:
+        got = await dev.get("/v1/me/provider")
+        assert got.status_code == 200 and got.json()["host"] == "https://h.example.com"
+    finally:
+        await dev.aclose()
 
 
 async def test_the_budget_is_enforced_before_a_send(env):
@@ -339,8 +472,11 @@ async def test_admin_users_report_per_user_usage_and_provider(env):
         "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,0.5,2)",
         [PerUserUsage.today()],
     )
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk-owner"}
+    client, hdrs = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com", "api_key": "pk-owner"},
+        headers=hdrs,
     )
     users = {u["name"]: u for u in (await env.client.get("/v1/admin/users")).json()["users"]}
     owner = users["owner"]
@@ -392,8 +528,11 @@ async def test_each_users_calls_use_only_their_own_key(env, caplog):
 
 
 async def test_the_other_users_do_not_see_a_stored_key(env):
-    await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk-private"}
+    client, hdrs = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com", "api_key": "pk-private"},
+        headers=hdrs,
     )
     admin = await env.client.get("/v1/admin/users")
     assert "pk-private" not in admin.text
@@ -461,15 +600,12 @@ async def test_admin_users_report_usage_over_the_window(env):
 
 
 async def test_a_non_admin_cannot_set_a_private_base_url(env):
-    partner = httpx.AsyncClient(
-        transport=env.client._transport,
-        base_url="http://utubot",
-        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
-    )
+    partner, hdrs = await browser(env, "partner")
     try:
         r = await partner.put(
             "/v1/me/provider",
             json={"base_url": "http://127.0.0.1:8000/v1", "api_key": "pk-partner"},
+            headers=hdrs,
         )
         assert r.status_code == 400
         # nothing was stored for the refused address
@@ -480,25 +616,24 @@ async def test_a_non_admin_cannot_set_a_private_base_url(env):
 
 async def test_an_admin_may_set_a_private_base_url(env):
     # the admin is exempt from the SSRF guard, so a LAN address is accepted
-    r = await env.client.put(
+    client, hdrs = await browser(env)
+    r = await client.put(
         "/v1/me/provider",
         json={"base_url": "http://127.0.0.1:8000/v1", "api_key": "pk-owner"},
+        headers=hdrs,
     )
     assert r.status_code == 200
-    assert (await env.client.get("/v1/me/provider")).json()["host"] == "http://127.0.0.1:8000"
+    assert (await client.get("/v1/me/provider")).json()["host"] == "http://127.0.0.1:8000"
 
 
 async def test_a_non_admin_may_set_a_public_base_url(env):
     # a public literal IP is allowed for a non-admin: no DNS is touched for a literal IP
-    partner = httpx.AsyncClient(
-        transport=env.client._transport,
-        base_url="http://utubot",
-        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
-    )
+    partner, hdrs = await browser(env, "partner")
     try:
         r = await partner.put(
             "/v1/me/provider",
             json={"base_url": "http://93.184.216.34/v1", "api_key": "pk-partner"},
+            headers=hdrs,
         )
         assert r.status_code == 200
         assert (await partner.get("/v1/me/provider")).json()["host"] == "http://93.184.216.34"
