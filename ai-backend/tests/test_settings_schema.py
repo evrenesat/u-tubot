@@ -84,6 +84,14 @@ def test_titles_and_descriptions_are_short_and_present(schema):
         assert 0 < len(s["description"]) <= ss.MAX_DESCRIPTION_CHARS
 
 
+def test_help_is_short_and_adds_text_the_search_needs(schema):
+    for s in schema.doc["settings"]:
+        help_text = s.get("help", "")
+        assert len(help_text) <= ss.MAX_HELP_CHARS
+        if help_text:
+            assert help_text != s["title"] and help_text != s["description"]
+
+
 MVP_PREFS = [
     "assess",
     "mark_only",

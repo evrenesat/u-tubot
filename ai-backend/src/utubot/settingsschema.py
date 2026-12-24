@@ -1,7 +1,9 @@
 """The settings schema (`ai/settings/schema.json`): the one place that names a setting.
 
 Loaded from the wheel (`utubot/settings_schema.json`) or, in a checkout, from `ai/settings/`. Clients, the web
-page and the device channel render and validate from it; nothing else lists settings by hand.
+page and the device channel render and validate from it; nothing else lists settings by hand. A setting may carry a
+`help` field: the help text under it, which the settings search (phone, web, TV) reads beside the title, description
+and key (`ai/PHONE_SETTINGS_SEARCH_PLAN.md`).
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ SCOPES = ("user", "device")
 REMOTES = ("rw", "ro", "none")
 MAX_TITLE_CHARS = 60
 MAX_DESCRIPTION_CHARS = 160
+MAX_HELP_CHARS = 160
 MAX_STRING_CHARS = 200
 SYNCED_PHASE = 2
 TV_CLIENT = "tv"
@@ -101,6 +104,8 @@ def validate(schema: dict[str, Any]) -> None:
             raise SchemaError(f"{key}: unknown group {s['group']}")
         if len(s["title"]) > MAX_TITLE_CHARS or len(s["description"]) > MAX_DESCRIPTION_CHARS:
             raise SchemaError(f"{key}: title or description too long")
+        if len(s.get("help", "")) > MAX_HELP_CHARS:
+            raise SchemaError(f"{key}: help too long")
         if s["type"] not in TYPES or s["scope"] not in SCOPES or s["remote"] not in REMOTES:
             raise SchemaError(f"{key}: bad type, scope or remote")
         if s["type"] != "secret" and s["type"] not in ("model",):

@@ -1,0 +1,195 @@
+"""The settings search (UTB-1659): one index of title, description, key and help text serves the phone,
+the web and the TV. Each client keeps its own copy of the rule, so this test reads the three sources and
+applies the rule they share: every word of the query matches inside the title, the description or key
+(web), the title or the help text (phone), or the title, dialog title, path or help text (TV), case and
+accents ignored. The cache settings are checked against the TV index (ai/PHONE_SETTINGS_SEARCH_PLAN.md).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+from utubot import settingsschema as ss
+
+ROOT = Path(__file__).resolve().parents[2]
+WEB_SETTINGS_JS = (
+    ROOT / "ai-backend" / "src" / "utubot" / "web" / "ui" / "js" / "pages" / "settings.js"
+)
+PHONE_MATCHER_KT = (
+    ROOT
+    / "phone"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "dev"
+    / "utubot"
+    / "phone"
+    / "ui"
+    / "SettingsSearch.kt"
+)
+PHONE_SCREEN_KT = (
+    ROOT
+    / "phone"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "dev"
+    / "utubot"
+    / "phone"
+    / "ui"
+    / "SettingsScreen.kt"
+)
+TV_INDEX_JSON = ROOT / "common" / "src" / "main" / "assets" / "settings_index.json"
+TV_SEARCH_JAVA = (
+    ROOT
+    / "common"
+    / "src"
+    / "main"
+    / "java"
+    / "com"
+    / "liskovsoft"
+    / "smartyoutubetv2"
+    / "common"
+    / "app"
+    / "presenters"
+    / "settings"
+    / "SettingsSearch.java"
+)
+
+
+def fold(text: str) -> str:
+    """The rule all three clients share: lower case without accents ("Émission" and "emission" are the same)."""
+    decomposed = unicodedata.normalize("NFD", str(text or ""))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+
+
+def words(query: str) -> list[str]:
+    return fold(query).split()
+
+
+def matches_every_word(query: str, fields: dict[str, str]) -> bool:
+    ws = words(query)
+    if not ws:
+        return True
+    folded = {fold(v) for v in fields.values()}
+    return all(any(word in field for field in folded) for word in ws)
+
+
+# ---- the web admin (settings.js) ----------------------------------------------------------------
+
+
+def web_searchable_fields() -> list[str]:
+    source = WEB_SETTINGS_JS.read_text(encoding="utf-8")
+    found = re.search(r"const SEARCHABLE = \[(.*?)\];", source)
+    assert found, "settings.js has no SEARCHABLE list"
+    return re.findall(r'"([^"]+)"', found.group(1))
+
+
+def web_matches(setting: dict, query: str) -> bool:
+    """The matches() rule of settings.js over the fields its SEARCHABLE names."""
+    return matches_every_word(
+        query, {field: setting.get(field, "") for field in web_searchable_fields()}
+    )
+
+
+def test_the_web_search_reads_the_four_fields_of_the_shared_index():
+    assert web_searchable_fields() == ["title", "description", "key", "help"]
+
+
+def test_the_web_finds_a_setting_by_its_help_text_alone():
+    schema = ss.default_schema()
+    with_help = [s for s in schema.doc["settings"] if s.get("help")]
+    assert with_help, "the schema has no setting with help text"
+    for setting in with_help:
+        others = fold(" ".join(str(setting.get(f, "")) for f in ("title", "description", "key")))
+        help_words = setting["help"].split()
+        phrases = [" ".join(help_words[i : i + 2]) for i in range(len(help_words) - 1)]
+        phrase = next((p for p in phrases if p not in others), None)
+        assert phrase, f"{setting['key']}: no help phrase the other fields do not hold"
+        assert web_matches(setting, phrase)
+
+
+def test_the_web_search_is_case_insensitive_and_matches_partial_words():
+    schema = ss.default_schema()
+    setting = schema.by_key["ai.assess"]
+    assert web_matches(setting, "CLICKBAIT")
+    assert web_matches(setting, "clickbait and unwanted videos in the rows")
+    assert web_matches(setting, "unwant")  # a word inside a longer one
+    assert not web_matches(setting, "clickbait captions")  # every word must match
+
+
+# ---- the phone app (SettingsScreen.kt + SettingsSearch.kt) --------------------------------------
+
+
+def test_the_phone_screen_has_a_search_field_over_the_shared_rule():
+    screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
+    matcher = PHONE_MATCHER_KT.read_text(encoding="utf-8")
+    assert 'label = { Text("Search settings") }' in screen
+    assert "SettingsSearch.search(settingsRows(phrase), query)" in screen
+    # the phone half of the rule: every word in the title or the help text, case and accents ignored
+    assert (
+        "Normalizer.Form.NFD" in matcher
+        and "lowercase()" in matcher
+        and "it.contains(word)" in matcher
+    )
+
+
+def test_the_phone_rows_carry_the_help_text_of_the_screen():
+    screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
+    rows = screen[screen.index("private fun settingsRows") :]
+    # a phrase only the help text holds must be in a row's help, as on the screen
+    for phrase in (
+        "dictation",
+        "resumes by itself",
+        "nothing is read aloud",
+        "Open the app once after a restart",
+    ):
+        assert phrase in rows, f"the settings rows lost the help phrase {phrase!r}"
+
+
+# ---- the TV (settings_index.json + SettingsSearch.java) ------------------------------------------
+
+
+def tv_index() -> list[dict]:
+    return json.loads(TV_INDEX_JSON.read_text(encoding="utf-8"))["entries"]
+
+
+def tv_matches(entry: dict, query: str) -> bool:
+    """The SettingsSearch.rank rule: every word of the query inside the title, dialog title, path or help."""
+    return matches_every_word(
+        query,
+        {
+            "title": entry["title"],
+            "dialog": entry.get("dialog", ""),
+            "path": entry.get("path", ""),
+            "help": entry.get("help", ""),
+        },
+    )
+
+
+def test_the_tv_search_rule_ignores_case_and_accents():
+    java = TV_SEARCH_JAVA.read_text(encoding="utf-8")
+    assert (
+        "HELP_CONTAINS" in java and "Normalizer.Form.NFD" in java
+    )  # the help text is one of the fields
+    entry = {"title": "Émission", "dialog": "", "path": "", "help": "un problème"}
+    assert tv_matches(entry, "EMISSION")
+    assert tv_matches(entry, "probleme")
+
+
+def test_the_cache_settings_are_in_the_tv_index_and_the_tv_search_returns_them():
+    entries = tv_index()
+    by_title = {e["title"]: e for e in entries}
+    assert "Film disk cache" in by_title, "the film cache setting is not in the TV search index"
+    assert by_title["Film disk cache"]["help"], "the film cache setting has no help text"
+    for query in ("cache", "film cache", "FILM CACHE", "usb stick", "plays smoothly"):
+        assert any(e["title"] == "Film disk cache" for e in entries if tv_matches(e, query)), query
+    # the stream cache settings of the Films section are found by "stream" too
+    for title in ("Few-streams fallback", "Stream addon address"):
+        assert title in by_title
+        assert any(e["title"] == title for e in entries if tv_matches(e, "stream")), title

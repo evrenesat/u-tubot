@@ -11,7 +11,7 @@ const MAX_PHASE = 2;
 const FORBIDDEN_STATUS = 403;
 export const SIGN_IN_LINK_REFUSED_TEXT = "This page is closed for a browser that was signed in from a TV or phone link. Sign in with your user name and password to open it.";
 const HISTORY_LIMIT = 100;
-const SEARCHABLE = ["title", "description", "key"];
+const SEARCHABLE = ["title", "description", "key", "help"];
 const LINKED_PAGES = { model: ["#/models", "Models"], prompt: ["#/prompts", "Prompts"] };
 
 // Staged changes live outside the page so a tab switch or a reload keeps them. Key "my" is the user's

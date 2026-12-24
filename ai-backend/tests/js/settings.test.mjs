@@ -12,7 +12,7 @@ const SCHEMA = {
   schema_version: 1,
   groups: [{ id: "ai", title: "AI features", order: 10 }, { id: "cuts", title: "Cuts", order: 50 }],
   settings: [
-    S("ai.summary_panel", "Summary panel", "Show the side panel with a summary while you browse."),
+    S("ai.summary_panel", "Summary panel", "Show the side panel with a summary while you browse.", { help: "A side panel with a short summary of the focused video" }),
     S("ai.auto_cuts", "Apply ready cuts", "Apply a ready director's cut.", { confirm: true, confirm_text: "Apply cuts on all your TVs?" }),
     S("cuts.cut_mode", "Default cut mode", "Quick or watched.", { group: "cuts", type: "enum", default: "quick", choices: [{ value: "quick", label: "Quick" }, { value: "watched", label: "Watched" }] }),
     S("secrets.token", "A secret", "later", { phase: 3 }),
@@ -64,6 +64,14 @@ test("search finds a setting by title, a word of its description and its key", (
   assert.ok(matches(s, "side PANEL"));
   assert.ok(!matches(s, "captions"));
   assert.ok(matches(s, ""));
+});
+
+test("search finds a setting by its help text alone, case and partial words included", () => {
+  const s = SCHEMA.settings[0];
+  assert.ok(matches(s, "focused"));
+  assert.ok(matches(s, "FOCUSED video"));
+  assert.ok(matches(s, "focus"));
+  assert.ok(!matches(s, "focused captions"));
 });
 
 test("groups with no match fold away and later-phase keys are not shown", () => {

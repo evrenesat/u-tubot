@@ -1,3 +1,31 @@
+## 2026-12-24 (UTB-1659: the settings search serves the phone, the web and the TV from one index, and the cache settings are in it)
+
+- Why: owner requests 39 and 15. The TV search already matched the help text (PRs #616/#629), the web Settings search matched only
+  title, description and key (PR #592 never landed on main) and the phone Settings screen had no search field at all; the stream and
+  film cache settings had never been checked against the TV index.
+- `ai/settings/schema.json`: an optional `help` field (the help text the TV shows under the setting) on the nine settings that have a
+  distinct one (`utubot_strings.xml` descriptions): assess, mark only, answer in menu, summary panel, auto captions, auto cuts, trailer
+  for films, update checks, development mode. `settingsschema.py`: `MAX_HELP_CHARS` (160), validated; never a copy of the title or the
+  description (a test).
+- Web (`web/ui/js/pages/settings.js`): `SEARCHABLE` is now `title, description, key, help` — the page draws the schema as it comes, so
+  a setting with help is searched without another UI edit. Showing the matched help inside the row is a later step (plan).
+- Phone: new `ui/SettingsSearch.kt` — the pure phone half of the rule (every word of the query inside the title or the help text, case
+  and accents ignored, a word matches inside a longer one), the same rule the TV applies in `SettingsSearch.java`. `SettingsScreen.kt`:
+  a "Search settings" field under the title; with a query the screen lists the matching rows (section, title, help) from
+  `settingsRows` (every row of the screen with the help text under it), with an empty query the screen is unchanged. The screenshot
+  references of `SettingsScreenPreview` were regenerated at the new scroll height (2588 dp, was 2512).
+- TV: nothing to build — the shipped index already holds "Film disk cache" with its help text and `SettingsSearch.rank` scores the help
+  (`HELP_CONTAINS`); "Few-streams fallback" and "Stream addon address" are found by "stream". Assumption: no TV setting is named
+  "stream cache"; the film cache caches the film's stream and the Films section holds the two stream settings.
+- Tests: new `ai-backend/tests/test_settings_search_help.py` (the three paths from the sources and the index they read: the web
+  `SEARCHABLE` fields and a help-only phrase per schema setting, the phone field, matcher rule and rows, the TV cache settings by title
+  and help text); `test_settings_schema.py` (help length and not-a-copy); phone `SettingsSearchTest.kt` (6); `tests/js/settings.test.mjs`
+  (help-only match, case, partial word). `cd ai-backend && uv run pytest -q tests/test_settings_search_help.py tests/test_settings_schema.py`
+  and `... tests/test_device_settings.py tests/test_server_settings.py` pass; `cd phone && ./gradlew testDebugUnitTest
+  validateDebugScreenshotTest` green; `node --test tests/js/settings.test.mjs` green. No upstream file touched: `ai/APP_INTEGRATION.md`
+  unchanged. Plan: `ai/PHONE_SETTINGS_SEARCH_PLAN.md`.
+- Parity: n/a, not an AI feature; the browser extension has no settings screen.
+
 ## 2026-12-24 (UTB-1693: a question that arrives before the page collects is kept, not dropped)
 
 - Why: review r1 of UTB-1687 found the gap it left. `pageAttached` turns true when the screen is composed, but its collector subscribes
