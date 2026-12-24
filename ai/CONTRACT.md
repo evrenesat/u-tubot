@@ -2706,6 +2706,26 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - Gateway outcomes: a `403` whose body says `host not allowed` is `not_allowed` (the caller falls back to a plain fetch); `5xx` and no answer are `unavailable`; a timeout is `timeout`; other `4xx`, an oversized answer or no `Page URL:` line is `failed`. `read_page` runs the same final-URL and same-site checks on the gateway's answer (the gateway checks only the requested host, not redirects).
 - Clients: backend-only (the research browser reader); the phone and the extension see nothing new: not applicable.
 
+### Phone research: the pages a site needs a session for (addendum, UTB-1656)
+
+- The read step of the research pipeline (`research.py::_read`) has a second way to read a page. `[research] browser_read_hosts`
+  (host suffixes, empty by default) lists the sites read through the research browser instead of a plain fetch; every other page,
+  and every page when the list is empty, is read with plain HTTP as before.
+- A page of a listed host goes to the browser only for a viewer with `research_browser = true` in `users.toml` and when the server
+  has a browser (`browser_mcp_url` + its token, or `browser_gateway_url`); otherwise it is read with plain HTTP.
+- The snapshot is read by `page_outcome.classify`: a page it calls `ok` becomes the source text (folded, cut at `page_max_chars`)
+  and the step says `Read <site> through the browser`. A read that fails, or a page that is not `ok` (a login wall, a blocked
+  page), leaves the source without text and the step says `Could not read <site>`.
+- Every such site is named in the answer: one `{"type":"text"}` block per site with `SIGN_IN_NOTICE` ("You need to sign in to
+  `<site>` to read that page."). It is part of the answer the phone is served (`answer.blocks` of
+  `GET /v1/me/research/{id}`), not only a step.
+- Setting: `research.browser_read_hosts` (server settings, `live`, group "Research: pages and images"); `config.example.toml`
+  carries it with an empty default and the note that the list holds the sites the owner is signed in to.
+- Clients: the phone page shows the block as ordinary text; no wire change. The TV has no research UI. Browser extension: n/a
+  (the `phone-research` row of the parity matrix).
+- Tests: `tests/test_research.py` (a listed site is read through the browser and not with plain HTTP; an unlisted site and the
+  empty default are plain; a failed read and a login wall each put the sign-in notice in the served answer).
+
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
 - Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.

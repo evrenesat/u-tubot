@@ -945,6 +945,8 @@ and goes with the task after `keep_days`. A question's picture (`frame`) is clea
 
 Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
 
+Which pages go to the browser (UTB-1656): `[research] browser_read_hosts` lists the host suffixes research reads through the browser instead of a plain fetch — the sites that need your session. Empty (the default) reads every page with plain HTTP. A page of a listed host that the browser cannot read leaves the answer one line per site: "You need to sign in to `<site>` to read that page."
+
 ## Watch along
 
 Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:

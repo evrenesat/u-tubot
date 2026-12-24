@@ -1593,14 +1593,16 @@ class FakeBrowser:
         return url, self.text
 
 
-def browser(env, driver: FakeBrowser, hosts: list[str] = ["news.example"]) -> None:
+def browser(env, driver: FakeBrowser, hosts: tuple[str, ...] = ("news.example",)) -> None:
     """The viewer may use the research browser and `hosts` are read through it."""
-    env.svc.cfg.research.browser_read_hosts = hosts
+    env.svc.cfg.research.browser_read_hosts = list(hosts)
     env.svc.cfg.users[0].research_browser = True
     env.svc.research.browser = driver
 
 
-async def test_a_listed_site_is_read_through_the_research_browser_and_not_with_plain_http(env, world):
+async def test_a_listed_site_is_read_through_the_research_browser_and_not_with_plain_http(
+    env, world
+):
     driver = FakeBrowser()
     browser(env, driver)
     task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
