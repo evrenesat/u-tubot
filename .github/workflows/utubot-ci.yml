@@ -129,7 +129,8 @@ jobs:
           ./gradlew :common:testStutubotDebugUnitTest :smarttubetv:compileStutubotDebugJavaWithJavac :smarttubetv:testStutubotDebugUnitTest --tests '*UtubotPageScrollViewTest'
 
   phone:
-    # The second screen (phone/): its own Gradle project, its own tests and debug APK. Never part of the TV build or a release.
+    # The second screen (phone/): its own Gradle project, its own tests and debug APK. The signed release APK is built by
+    # utubot-release.yml, which runs these tests first; the debug APK stays out of every artifact (it holds the NC models).
     needs: changes
     if: needs.changes.outputs.phone == 'true'
     runs-on: ubuntu-24.04

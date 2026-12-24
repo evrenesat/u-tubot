@@ -67,6 +67,29 @@ def test_an_old_device_tokens_table_gains_the_extension_version_additively(tmp_p
     database.close()
 
 
+def test_an_old_device_reports_table_gains_the_flavor_additively(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE device_reports(id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL,"
+        " device_id TEXT NOT NULL DEFAULT '', device_name TEXT NOT NULL DEFAULT '', received_at REAL NOT NULL,"
+        " app_version TEXT NOT NULL DEFAULT '', crashes INTEGER NOT NULL DEFAULT 0, anrs INTEGER NOT NULL DEFAULT 0,"
+        " errors INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL, body BLOB NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO device_reports(user,device_id,device_name,received_at,app_version,size,body)"
+        " VALUES('owner','d','Phone',0,'0.3.6',2,'x')"
+    )
+    conn.commit()
+    conn.close()
+    database = db.Database(str(path))
+    row = database.one("SELECT app_version, app_flavor FROM device_reports WHERE device_id='d'")
+    assert row["app_version"] == "0.3.6" and row["app_flavor"] == ""
+    database.close()
+
+
 def test_an_old_cut_requests_table_gains_refetch_additively(tmp_path):
     import sqlite3
 

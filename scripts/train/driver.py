@@ -22,6 +22,7 @@ import argparse
 import concurrent.futures
 import dataclasses
 import datetime as dt
+import hashlib
 import fcntl
 import json
 import os
@@ -54,8 +55,11 @@ STALE_AFTER_S = 24 * 3600
 PASS_DIR = Path(os.environ.get("PASS_DIR", "/root/code/temp/happy-path"))
 FAIL_FILE = "last-fail-{version}.json"
 PASS_FILE = "pass-{version}.json"
-PHONE_APK_DIRS = (Path("/root/code/temp/phone-preview"), Path("/root/code/temp/phone-install/builds"))
-PHONE_APK_GLOB = "utubot-phone-*.apk"
+# The phone build of a release is fetched once into the state dir and installed from there; the loose APK folders of
+# the days before the phone had a release are gone.
+PHONE_DIR = Path(os.environ.get("PHONE_DIR") or str(STATE_DIR / "phone"))
+PHONE_APK_RE = re.compile(r"^utubot-phone-(\d+\.\d+\.\d+)\.apk$")
+PHONE_DOWNLOAD_TIMEOUT_S = 300
 LEASE = "conduktor-lease"
 LEASE_NAME = "android-build"
 LEASE_DIR = Path(os.environ.get("CONDUKTOR_HOST_LEASE_DIR") or "/run/lock/conduktor-lease")
@@ -125,8 +129,17 @@ def read_releases(run=subprocess.run) -> tuple[train.Release, ...]:
             continue
         version = tag[len(TAG_PREFIX):]
         # a tag can have a published release and an older draft of the same name; the published one is the one that counts
-        found.setdefault(version, train.Release(version, bool(item.get("prerelease"))))
+        found.setdefault(version, train.Release(version, bool(item.get("prerelease")), phone_build(item)))
     return tuple(found.values())
+
+
+def phone_build(release: dict) -> str:
+    """The version of the phone build a release carries (utubot-phone-<version>.apk), or "" when it carries none."""
+    for asset in release.get("assets") or []:
+        match = PHONE_APK_RE.match(str((asset or {}).get("name", "")))
+        if match:
+            return match[1]
+    return ""
 
 
 def read_json(path: Path) -> dict:
@@ -224,13 +237,41 @@ def track_busy(state: dict, blocked: bool) -> int:
     return minutes_since(state.setdefault("gate_busy_since", stamp()))
 
 
-def newest_phone_apk() -> str:
-    apks = [path for directory in PHONE_APK_DIRS for path in directory.glob(PHONE_APK_GLOB)]
-    return max(apks, key=lambda path: path.stat().st_mtime).name if apks else ""
+def phone_apk(version: str, run=subprocess.run) -> Path | None:
+    """The signed phone build of a release: fetched into the state dir once, kept there, and checked against the
+    SHA-256 the release's own release.json gives it."""
+    folder = PHONE_DIR / version
+    path = folder / f"utubot-phone-{version}.apk"
+    if path.is_file():
+        return path
+    folder.mkdir(parents=True, exist_ok=True)
+    sh(
+        ["gh", "release", "download", f"{TAG_PREFIX}{version}", "--repo", REPO,
+         "--pattern", path.name, "--dir", str(folder)],
+        run,
+        timeout=PHONE_DOWNLOAD_TIMEOUT_S,
+    )
+    if not path.is_file():
+        return None
+    want = phone_sha256(version, folder, run)
+    if want and hashlib.sha256(path.read_bytes()).hexdigest() != want:
+        path.unlink(missing_ok=True)
+        return None
+    return path
 
 
-def phone_apk_path(name: str) -> Path | None:
-    return next((directory / name for directory in PHONE_APK_DIRS if (directory / name).exists()), None)
+def phone_sha256(version: str, folder: Path, run=subprocess.run) -> str:
+    """The SHA-256 release.json gives the phone build, or "" when the release has none or says nothing about it."""
+    code, _ = sh(
+        ["gh", "release", "download", f"{TAG_PREFIX}{version}", "--repo", REPO, "--pattern",
+         "release.json", "--dir", str(folder), "--clobber"],
+        run,
+        timeout=PHONE_DOWNLOAD_TIMEOUT_S,
+    )
+    if code != 0:
+        return ""
+    phone = read_json(folder / "release.json").get("phone")
+    return str(phone.get("sha256", "")) if isinstance(phone, dict) else ""
 
 
 def tv_in_use(address: str, run=subprocess.run) -> bool:
@@ -285,7 +326,8 @@ def seen_state(record: dict, reachable: bool) -> bool:
 
 def collect(state: dict, run=subprocess.run, waker=waker_busy) -> train.Facts:
     records = state.setdefault("devices", {})
-    phone_wanted = newest_phone_apk()
+    releases = read_releases(run)
+    phone_wanted = train.newest_phone(releases)
     mdns = phones_in_mdns(run)
     devices = []
     for name, kind, address in DEVICES:
@@ -308,7 +350,6 @@ def collect(state: dict, run=subprocess.run, waker=waker_busy) -> train.Facts:
             device = dataclasses.replace(device, failures=0)
         devices.append(device)
     runs = {version: tuple(train.GateRun(**item) for item in items) for version, items in load_gates(state).items()}
-    releases = read_releases(run)
     passes = pass_versions()
     worker_up = lock_held(gate_lock_path())
     info = read_json(STATE_DIR / GATE_WORKER_FILE) if worker_up else {}
@@ -423,9 +464,9 @@ def install_device(device: train.Device, address: str, version: str, state: dict
         env = dict(os.environ, TV=address, WAIT_MAX_S="0", HOME="/root")
         code, out = sh([TV_INSTALL, "--require-pass", version], run, timeout=INSTALL_TIMEOUT_S, env=env)
     else:
-        apk = phone_apk_path(version)
+        apk = phone_apk(version, run)
         if apk is None:
-            return "failed", f"{version} is not in the phone APK folders"
+            return "failed", f"the release {version} has no phone build to install"
         env = dict(os.environ, PHONE_SERIAL=address, HOME="/root")
         code, out = sh([PHONE_INSTALL, str(apk)], run, timeout=INSTALL_TIMEOUT_S, env=env)
         if code == 0:

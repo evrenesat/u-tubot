@@ -399,8 +399,9 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
   booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A release is red when the same step failed twice, or
   three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
 - Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
-  tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the newest phone
-  APK. A device that is off or in use is not a failure and is not parked: it is simply tried again every tick, so a device that comes on is installed within
+  tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the phone build
+  of the newest release that carries one (`utubot-phone-<version>.apk`, fetched once into `/var/lib/utubot-train/phone/<version>/` and checked against the
+  SHA-256 `release.json` gives it). A phone's `wanted` and `installed` are that version, so a phone behind reads like a TV behind. A device that is off or in use is not a failure and is not parked: it is simply tried again every tick, so a device that comes on is installed within
   5 minutes. Three real install failures in a row turn that device red; a device that goes off starts from zero again. One install per device at a time:
   `tv-install` and `phone-install` hold a lock per device (`/run/lock/utubot-install/`) and a second one (the train, the old watchdog's `tv_behind`, or a
   person) exits 6 at once; the train counts exit 6 as busy and tries again at the next tick. `/var/lib/utubot-train/state.json` holds one record per
@@ -654,7 +655,8 @@ versionCode = major * 1000000 + minor * 1000 + patch        (0.3.7 -> 3007; 0.2.
 
 The `stutubot` flavor in `smarttubetv/build.gradle` reads `UTUBOT_VERSION_NAME` (or `-PutubotVersionName`) and derives the code;
 `UTUBOT_VERSION_CODE` / `-PutubotVersionCode` override it. A local build without a name is `<series>.0-dev`. Patch stays below
-1000 and minor below 1000 so the order holds.
+1000 and minor below 1000 so the order holds. The phone follows the same rule: `phone/build.gradle.kts` reads `utubot.version`
+and the same variable, so the phone carries no number of its own that can lag behind the releases.
 
 ### CI
 
@@ -713,7 +715,8 @@ tests, when they ran, did not fail), CI starts `.github/workflows/utubot-release
 earlier push whose release failed or was cancelled is picked up by the next push. Documentation, backend, `scripts/` and
 `.github/` changes alone never release.
 
-The release workflow resolves the next version, builds the signed per-ABI APKs, writes `release.json` and `SHA256SUMS`,
+The release workflow resolves the next version, builds the signed per-ABI APKs and the phone's signed APK
+(`utubot-phone-<version>.apk`, from `phone/` with its own unit tests and the same key), writes `release.json` and `SHA256SUMS`,
 creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only one release runs at a time.
 
 - **Notes**: the release notes are the `Changelog:` lines of the merged pull requests since the previous tag (the rule of
@@ -723,7 +726,8 @@ creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only o
   `release.json` carries the same lines without that suffix and `changelog_sources` (the pull request number, the task key
   and the pull request's https address per line), read from the `.lines.json` file the notes step writes beside the notes;
   notes can never fail a release.
-- **`release.json`**: `version_name`, `version_code`, `abis`, `files` (name, SHA-256, size per ABI), `changelog`,
+- **`release.json`**: `version_name`, `version_code`, `abis`, `files` (name, SHA-256, size per ABI), `phone` (the same for
+  the release's phone build, when it carries one), `changelog`,
   `changelog_sources`, `signing_cert_sha256`. A backend reads it with `utubot app sync-github` ([server.md](server.md#updates)).
 - **By hand**: push a tag `utubot-vX.Y.Z` (or run the workflow with the input `tag`) to build and publish exactly that version; the
   Gradle build gets the name from the tag, the unit tests run first, and the numbers must agree with the APKs or the release stops.
@@ -736,7 +740,8 @@ creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only o
 - Secrets needed: `UTUBOT_KEYSTORE_B64` (`base64 -w0` of the keystore), `UTUBOT_KEYSTORE_PASSWORD`, `UTUBOT_KEY_ALIAS`,
   `UTUBOT_KEY_PASSWORD`. The automatic path is guarded to this repository (`github.repository` in the CI workflow); for a fork or a
   private repository change that guard and the `runs-on` label.
-- Publish to your server with `utubot app sync-github` or by hand with `utubot app publish` ([server.md](server.md#updates)).
+- Publish to your server with `utubot app sync-github` or by hand with `utubot app publish` ([server.md](server.md#updates));
+  the phone build goes with `utubot app publish-phone`, which writes the feed the phone reads (`/app/phone.json`).
 
 Everything in `main` that CI accepts is shipped, so protect `main` (pull requests, required `u-tubot CI` checks).
 

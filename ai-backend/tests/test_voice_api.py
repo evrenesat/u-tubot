@@ -35,7 +35,8 @@ OLD_FEATURE_KEYS = {
     "speech_long_s",
 }
 OLD_SETUP_KEYS = {"utubot_setup", "name", "backend_url", "update_url", "pairing", "defaults"}
-OLD_DEVICE_KEYS = {"id", "user", "device", "created_at", "last_used"}
+# the version and the flavor a device last reported ride on the same answer now; an old client reads the keys it knows and ignores them
+OLD_DEVICE_KEYS = {"id", "user", "device", "created_at", "last_used", "app_version", "app_flavor"}
 VOICE_ROUTES = [
     ("GET", "/v1/me/voice", None),
     ("PUT", "/v1/me/voice", {"retention_days": 1}),
@@ -83,7 +84,9 @@ async def test_old_clients_see_nothing_new_while_voice_is_off(env):
     assert me["features"]["watchalong"] is False
     setup = (await anon_client(env).get("/setup.json")).json()
     assert set(setup) == OLD_SETUP_KEYS
-    devices = (await env.client.get("/v1/me/devices")).json()["devices"]
+    body = (await env.client.get("/v1/me/devices")).json()
+    assert set(body) == {"devices", "phone"}
+    devices = body["devices"]
     assert all(set(d) == OLD_DEVICE_KEYS for d in devices)
     for method, path, body in VOICE_ROUTES:
         res = await env.client.request(method, path, json=body)

@@ -2395,7 +2395,10 @@ TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 
 ### Devices, prompts, videos
 
 - Voice control additions to the web UI: see [Voice control](#voice-control-addendum-2026-11-26).
-- `GET /v1/me/devices` -> `{"devices":[{"id","user","device","created_at","last_used"}]}`, `DELETE /v1/me/devices/{id}` (own devices
+- `GET /v1/me/devices` -> `{"devices":[{"id","user","device","created_at","last_used","app_version","app_flavor"}],"phone":{"version_name","version_code"}|null}`
+  (`app_version`/`app_flavor`: the build the device last reported through `POST /v1/device/reports`, `""` when it never did; `phone`: the
+  newest phone build the server knows, from the published `phone.json` feed, `null` when none is published — see "Phone builds on the wire"),
+  `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
 - `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
    `{"configured": false}`; any token works (a paired device may read the fingerprint). `PUT /v1/me/provider` `{"base_url","api_key"}`
@@ -2771,5 +2774,23 @@ The server learns which extension version each paired browser runs, so a release
 - The extension sends `X-Utubot-Extension-Version: <manifest version>` on every call it makes to its backend (`extension/src/background/client.js`; the version is read once from `runtime.getManifest()` in `extension/src/shared/api.js`). It goes only to the backend's own origin, beside the bearer token, on every call: health, pair, summaries, cuts and the ledger report.
 - The server keeps the last report per paired device: `device_tokens.ext_version` and `device_tokens.ext_seen_at` (additive columns). Only a paired device's token has a row to write. A version that is not a plain one (empty, longer than 64 characters, or not starting with a digit and holding only `0-9A-Za-z.+-`) is dropped and the call still answers; the last report is the one that stands.
 - `GET /v1/admin/browsers` (admin only) -> `{"browsers":[{"id","user","device","ext_version","ext_seen_at","created_at","last_used"}]}`, newest report first. Only a device that has reported a version is in it, so a TV, the phone and a browser that has not called since this revision are absent. `403` for an ordinary user.
-- The device rows of `GET /v1/me/devices` and of `GET /v1/admin/users` carry no new key; `utubot user devices` prints `ext <version>` after the device name of a browser that reported one.
+- The device rows of `GET /v1/me/devices` and of `GET /v1/admin/users` carry no new key (the phone-build addendum below adds `app_version` and `app_flavor` to the rows of `GET /v1/me/devices` only); `utubot user devices` prints `ext <version>` after the device name of a browser that reported one.
 - Clients: the extension is the only sender. The TV app already reports its own app version through settings sync (`app_version`, `UtubotSettingsSync`) and the phone app has no version to report, so neither sends this header (row `extension-version` in the plan's parity matrix).
+
+## Phone builds on the wire (addendum, 2026-12-24, UTB-1764)
+
+The server tells which build each linked device runs and which phone build is newest, so the devices page can say when a phone is behind.
+
+- `GET /v1/me/devices` (the caller's own devices): every device row carries `app_version` (the version the device last reported
+  through `POST /v1/device/reports`, `""` when it never did) and `app_flavor` (the `app.flavor` of that report, `""` when it
+  carried none); a top-level `phone` key carries the newest phone build the server knows — `{"version_name","version_code"}` from
+  the published `phone.json` feed, or `null` when none is published. Old clients read the keys they know and ignore the rest.
+- The phone reports its build once per build on its update check (`UpdateWorker`, `VersionReporter`), with the documented report
+  shape: `schema` 1, `app` `{"version","code","flavor":"phone"}`, `device` `{"model","sdk"}`, empty `failures` and `events`. The
+  server stores the report as it came and keeps the last `app.version` and `app.flavor` per device (`device_reports.app_flavor`,
+  an additive column). The TV reports its own version through the same endpoint with its crash reports.
+- The feed is written by `utubot app publish-phone` from a signed APK (docs/server.md, "Updates"); the release sync writes the
+  TV feeds only, so publishing the phone feed is the owner's step. The train installs the phone build of a release over adb and
+  shows a phone behind in its own status.
+- Clients: the phone is the only sender of a phone build report; the browser extension has no app build to report (row
+  `extension-version` in the plan's parity matrix).

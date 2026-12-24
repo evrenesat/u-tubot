@@ -238,6 +238,20 @@ def cmd_app_publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_app_publish_phone(args: argparse.Namespace) -> int:
+    cfg = load_config(args.config)
+    changelog = [line.strip() for line in args.changelog.splitlines() if line.strip()]
+    try:
+        feed = appchannel.publish_phone(
+            cfg, Path(args.apk), args.version_name, args.version_code, changelog
+        )
+    except appchannel.PublishError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"published phone {args.version_name} ({args.version_code}); feed: {feed}")
+    return 0
+
+
 def cmd_changelog_rebuild(args: argparse.Namespace) -> int:
     from . import buildinfo, changelog
 
@@ -715,6 +729,15 @@ def main(argv: list[str] | None = None) -> int:
     publish.add_argument("--version-code", type=int, required=True)
     publish.add_argument("--changelog", default="")
     publish.set_defaults(func=cmd_app_publish)
+    phone = app.add_parser(
+        "publish-phone",
+        help="publish a signed phone APK and write the phone's update feed (phone.json)",
+    )
+    phone.add_argument("apk")
+    phone.add_argument("--version-name", required=True)
+    phone.add_argument("--version-code", type=int, required=True)
+    phone.add_argument("--changelog", default="")
+    phone.set_defaults(func=cmd_app_publish_phone)
     for name, help_text in (
         (
             "sync-release",

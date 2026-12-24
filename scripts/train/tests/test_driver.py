@@ -27,13 +27,22 @@ RELEASES = [
 ]
 
 
+PHONE_APK = b"a signed phone build"
+
+
+def release(version, phone=""):
+    """A release as the listing gives it, carrying a phone build when `phone` names its version."""
+    assets = [{"name": f"utubot-phone-{phone}.apk"}] if phone else []
+    return {"tag_name": f"utubot-v{version}", "draft": False, "prerelease": False, "assets": assets}
+
+
 class FakeHost:
     """Answers the commands the driver runs; records them."""
 
-    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns="", off=(), lease_acquires=True):
+    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns="", off=(), lease_acquires=True, manifest=b"{}"):
         self.releases, self.tv_installed, self.mdns = releases, tv_installed, mdns
         self.gate_code, self.tv_code, self.lease_code, self.phone_code = gate_code, tv_code, lease_code, phone_code
-        self.off, self.lease_acquires = set(off), lease_acquires
+        self.off, self.lease_acquires, self.manifest = set(off), lease_acquires, manifest
         self.calls = []
         self.cwds = []
         self.on_gate = lambda: None
@@ -75,6 +84,11 @@ class FakeHost:
             self.on_install(address)
             code = self.per_device(self.tv_code, address)
             out = "tv-install: TV done\n" if code == 0 else "tv-install: not reachable\n"
+        elif program == "gh" and argv[1] == "release" and "download" in argv:
+            folder = Path(argv[argv.index("--dir") + 1])
+            folder.mkdir(parents=True, exist_ok=True)
+            name = argv[argv.index("--pattern") + 1]
+            (folder / name).write_bytes(PHONE_APK if name.endswith(".apk") else self.manifest)
         elif program == "phone-install":
             code = self.phone_code
             out = "installed\n"
@@ -93,11 +107,11 @@ class DriverTests(unittest.TestCase):
         root = Path(self.tmp.name)
         (root / "pass").mkdir()
         (root / "state").mkdir()
-        (root / "phones").mkdir()
+        (root / "phone").mkdir()
         self.patches = [
             (driver, "STATE_DIR", root / "state"),
             (driver, "PASS_DIR", root / "pass"),
-            (driver, "PHONE_APK_DIRS", (root / "phones",)),
+            (driver, "PHONE_DIR", root / "phone"),
             (driver, "MIRROR", root / "state" / "repo.git"),
             (driver, "ANDROID_LOCK", str(root / "android.lock")),
             (driver, "LEASE_DIR", root / "lease"),
@@ -345,8 +359,7 @@ class DriverTests(unittest.TestCase):
 
     def test_every_device_that_is_behind_gets_the_install_in_one_tick_at_the_same_time(self):
         self.write_pass("0.3.171")
-        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}])
-        (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
+        host = FakeHost(releases=[release("0.3.171", phone="0.3.171")])
         host.mdns = "adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n"
         record = driver.tick(run=host)
         for name in ("tv-tcl", "tv-onn", "phone-xcover7"):
@@ -456,13 +469,31 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(record["did"].startswith("would gate 0.3.171"))
         self.assertFalse((self.root / "state" / "status.json").exists())
         self.assertFalse((self.root / "state" / "gate-target.json").exists())
-    def test_a_phone_installs_the_newest_apk_and_remembers_it(self):
-        (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
-        host = FakeHost(releases=[], mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
+    def test_a_phone_installs_the_newest_release_build_and_remembers_it(self):
+        host = FakeHost(releases=[release("0.3.171", phone="0.3.171")], mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
         record = driver.tick(run=host)
         self.assertIn("phone-install", host.kinds())
         self.assertIn("on phone-xcover7: done", record["did"])
-        self.assertEqual(record["devices"]["phone-xcover7"]["installed"], "utubot-phone-9.apk")
+        self.assertEqual(record["devices"]["phone-xcover7"]["installed"], "0.3.171")
+
+    def test_a_phone_follows_the_newest_build_when_two_releases_carry_one(self):
+        releases = [release("0.3.170", phone="0.3.170"), release("0.3.171", phone="0.3.171")]
+        host = FakeHost(releases=releases, mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
+        record = driver.tick(run=host)
+        self.assertEqual(record["devices"]["phone-xcover7"]["installed"], "0.3.171")
+
+    def test_a_phone_build_whose_hash_is_not_the_release_s_own_is_not_installed(self):
+        host = FakeHost(releases=[release("0.3.171", phone="0.3.171")], mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
+        host.manifest = json.dumps({"phone": {"sha256": "0" * 64}}).encode()
+        record = driver.tick(run=host)
+        self.assertNotIn("phone-install", host.kinds())
+        self.assertEqual(record["devices"]["phone-xcover7"].get("last_error", ""), "the release 0.3.171 has no phone build to install")
+
+    def test_a_release_without_a_phone_build_leaves_the_phones_alone(self):
+        host = FakeHost(releases=[release("0.3.171")], mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
+        record = driver.tick(run=host)
+        self.assertNotIn("phone-install", host.kinds())
+        self.assertEqual(record["devices"]["phone-xcover7"]["state"], "done")
 
     def test_status_exit_codes(self):
         for state, code in ((train.LIVE, 0), (train.WAIT, 75), (train.RED, 1)):
@@ -554,7 +585,6 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(driver.seen_state({}, False))
 
     def test_a_phone_is_reachable_when_it_is_in_the_mdns_list(self):
-        (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
         host = FakeHost(releases=[], mdns="adb-R3CXB0G2CMP-x _adb-tls-connect._tcp 192.168.1.45:1\n")
         facts = driver.collect({}, host)
         phones = {d.name: d for d in facts.devices if d.kind == train.PHONE}

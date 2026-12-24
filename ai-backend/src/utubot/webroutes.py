@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
-from . import changelog
+from . import appchannel, changelog
 from .auth import SESSION_TOKEN_ID, VIA_PASSWORD, Forbidden, PairError
 from .captions.jobs import JobRefused
 from .config import UserConfig
@@ -299,7 +299,20 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
 
     @app.get("/v1/me/devices")
     async def my_devices(user: UserConfig = Depends(current_user)):
-        return {"devices": svc.auth.list_devices(user.name)}
+        """The user's linked devices, each with the build it last reported and the newest phone build known here."""
+        devices = svc.auth.list_devices(user.name)
+        reports = svc.device_reports.latest_reports(user.name)
+        for device in devices:
+            report = reports.get(device["id"])
+            device["app_version"] = report["version"] if report else ""
+            device["app_flavor"] = report["flavor"] if report else ""
+        feed = appchannel.load_phone_feed(cfg)
+        phone = (
+            {"version_name": feed["versionName"], "version_code": feed["versionCode"]}
+            if feed
+            else None
+        )
+        return {"devices": devices, "phone": phone}
 
     @app.delete("/v1/me/devices/{device_id}")
     async def revoke_my_device(device_id: str, user: UserConfig = Depends(current_user)):

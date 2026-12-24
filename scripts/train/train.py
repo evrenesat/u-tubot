@@ -62,6 +62,12 @@ def version_key(version: str) -> tuple[int, ...]:
 class Release:
     version: str
     prerelease: bool = False
+    phone: str = ""  # the version of the phone build this release carries; empty when it carries none
+
+
+def newest_phone(releases: tuple[Release, ...]) -> str:
+    """The version of the newest phone build any release carries; empty when no release does."""
+    return max((release.phone for release in releases if release.phone), key=version_key, default="")
 
 
 @dataclass(frozen=True)

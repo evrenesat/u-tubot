@@ -2,6 +2,8 @@ name: u-tubot release
 
 # Builds the signed per-ABI release APKs and publishes them as a GitHub Release: the APKs, SHA256SUMS and release.json
 # (version, versionCode, ABIs, SHA-256 per file), which a backend reads with `utubot app sync-github`.
+# The phone's signed APK (utubot-phone-<version>.apk, built from phone/ with its own tests and the same key) goes out
+# with them, so the release train has a phone build to install on the phones and the phone feed has a file to point at.
 # The release is created as a prerelease: the in-app updater and `sync-github` skip prereleases, so a build the happy-path suite
 # has not signed off reaches no device through them. The release train (scripts/train) promotes it after the pass.
 #
@@ -209,10 +211,42 @@ jobs:
 
       - name: Collect the APKs
         run: |
-          rm -f "$RUNNER_TEMP/utubot-release.jks"
           mkdir release
           cp u-tubot/smarttubetv/build/outputs/apk/stutubot/release/u-tubot_*.apk release/
           ls -l release
+
+      - name: Set up JDK 17 for the phone
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # The phone's AGP resolves build-tools 36.0.0 by default; the android-env action installs 30.0.3 for the TV.
+      # Installing it here (as the CI phone job does) keeps the release off AGP's auto-download.
+      - name: Install the phone's build tools
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" >/dev/null
+
+      # The phone is its own Gradle project with its own tests; its APK goes out with the TV's, signed with the same
+      # key and named the way the release train and the phone feed look for it (utubot-phone-<version>.apk).
+      - name: Build the signed phone APK
+        working-directory: u-tubot/phone
+        env:
+          UTUBOT_VERSION_NAME: ${{ env.VERSION }}
+          UTUBOT_KEYSTORE_PASSWORD: ${{ secrets.UTUBOT_KEYSTORE_PASSWORD }}
+          UTUBOT_KEY_ALIAS: ${{ secrets.UTUBOT_KEY_ALIAS }}
+          UTUBOT_KEY_PASSWORD: ${{ secrets.UTUBOT_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon -PwakewordCache="$RUNNER_TEMP/wakeword-cache" testDebugUnitTest :app:assembleRelease
+
+      - name: Collect the phone APK
+        run: |
+          cp u-tubot/phone/app/build/outputs/apk/release/app-release.apk "release/utubot-phone-$VERSION.apk"
+          ls -l release
+          rm -f "$RUNNER_TEMP/utubot-release.jks"
 
       - name: Read the signing certificate
         run: |

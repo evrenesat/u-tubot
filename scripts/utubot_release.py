@@ -27,7 +27,9 @@ sys.modules[_spec.name] = RELEASENOTES  # the dataclasses of the file resolve th
 _spec.loader.exec_module(RELEASENOTES)  # the same rules as the backend's deploy notes
 
 APPLICATION_ID = "dev.utubot.tv"
+PHONE_APPLICATION_ID = "dev.utubot.phone"
 APK_NAME_RE = re.compile(r"^u-tubot_(?P<version>\d+\.\d+\.\d+)_(?P<abi>[a-z0-9_-]+)\.apk$")
+PHONE_APK_NAME_RE = re.compile(r"^utubot-phone-(?P<version>\d+\.\d+\.\d+)\.apk$")
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 SERIES_RE = re.compile(r"^\d+\.\d+$")
 BADGING_RE = re.compile(
@@ -141,6 +143,24 @@ def bullets(text: str) -> list[str]:
     return [" ".join(parts) for parts in items][:MAX_CHANGELOG_LINES]
 
 
+def phone_apk_name(version: str) -> str:
+    """The name of a release's phone APK: the one `phone-install` and the phone feed look for."""
+    return f"utubot-phone-{version}.apk"
+
+
+def _phone_apk(directory: Path, version: str, aapt2: str) -> dict | None:
+    """The phone APK of this release when it is there, checked the way the TV's are: same version, phone package."""
+    apk = directory / phone_apk_name(version)
+    if not apk.is_file():
+        return None
+    package, _code, apk_version = apk_badging(aapt2, apk)
+    if package != PHONE_APPLICATION_ID or apk_version != version:
+        raise ValueError(
+            f"{apk.name} is {package} {apk_version}, expected {PHONE_APPLICATION_ID} {version}"
+        )
+    return {"file": apk.name, "sha256": file_sha256(apk), "size": apk.stat().st_size}
+
+
 def build_manifest(
     directory: Path,
     tag: str,
@@ -186,11 +206,15 @@ def build_manifest(
         manifest["changelog_sources"] = sources
     if cert:
         manifest["signing_cert_sha256"] = cert
+    phone = _phone_apk(directory, version, aapt2)
+    if phone is not None:
+        manifest["phone"] = phone
     return manifest
 
 
 def write_checksums(directory: Path, manifest: dict) -> None:
-    lines = [f"{meta['sha256']}  {meta['file']}\n" for meta in manifest["files"].values()]
+    metas = [*manifest["files"].values(), *([manifest["phone"]] if manifest.get("phone") else [])]
+    lines = [f"{meta['sha256']}  {meta['file']}\n" for meta in metas]
     (directory / CHECKSUMS).write_text(
         "".join(sorted(lines, key=lambda line: line.split("  ", 1)[1]))
     )

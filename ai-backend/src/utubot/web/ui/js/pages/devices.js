@@ -2,6 +2,32 @@ import { api, session } from "../api.js";
 import { h, mount } from "../dom.js";
 import { bigCode, button, card, empty, every, errorText, fmtAgo, fmtDuration, note, numberInput, field, segmented, switchRow, toast } from "../components.js";
 
+// The build a device runs, next to the newest phone build the server has: a phone that is behind says so here.
+// A phone is noticed by the flavor its build report carried; the name is the fallback of the reports that carried none.
+const PHONE_NAME = /phone/i;
+
+const isPhone = (device) => device.app_flavor === "phone" || PHONE_NAME.test(device.device);
+
+export function versionLine(device, phone) {
+  const newest = phone ? phone.version_name : "";
+  const installed = device.app_version || "";
+  if (!installed) {
+    return h("small", {
+      class: "muted",
+      text: newest ? "No version reported; the newest phone build is " + newest + "." : "No version reported.",
+    });
+  }
+  if (!newest || !isPhone(device)) {
+    return h("small", { class: "muted", text: "Version " + installed + "." });
+  }
+  return h("small", {
+    class: "muted",
+    text: installed === newest
+      ? "Version " + installed + ", the newest phone build."
+      : "Version " + installed + "; the newest phone build is " + newest + ".",
+  });
+}
+
 // Settings the TV will read from the server in a later release.
 export function tvSettingsForm(settingsPath, doc, onUpdate) {
   const current = doc.settings.tv;
@@ -190,7 +216,7 @@ export async function render(view) {
   let stopCountdown = null;
 
   async function loadDevices() {
-    const { devices } = await api("/v1/me/devices");
+    const { devices, phone } = await api("/v1/me/devices");
     mount(
       devicesHost,
       devices.length
@@ -205,6 +231,7 @@ export async function render(view) {
                 await loadDevices();
               }, { kind: "danger" })),
               h("small", { class: "muted", text: "Linked " + fmtAgo(d.created_at) + ", last used " + fmtAgo(d.last_used) }),
+              versionLine(d, phone),
               session.settingsSync ? h("a", { href: "#/settings/tv/" + encodeURIComponent(d.id), text: "Settings of this TV" }) : null,
             ),
           )

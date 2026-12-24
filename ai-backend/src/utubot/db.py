@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS user_secret_deliveries(
 CREATE TABLE IF NOT EXISTS device_reports(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT '',
   device_name TEXT NOT NULL DEFAULT '', received_at REAL NOT NULL, app_version TEXT NOT NULL DEFAULT '',
+  app_flavor TEXT NOT NULL DEFAULT '',
   crashes INTEGER NOT NULL DEFAULT 0, anrs INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
   size INTEGER NOT NULL, body BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS device_reports_user ON device_reports(user, id);
@@ -473,6 +474,7 @@ CUT_REQUEST_SESSION_COLUMNS = {"session_id": "TEXT"}
 # The extension version a paired browser last reported and when it did (UTB-1641). Empty on a TV, on the
 # phone and on a browser that has not called this server since the revision added the columns.
 DEVICE_TOKEN_COLUMNS = {"ext_version": "TEXT NOT NULL DEFAULT ''", "ext_seen_at": "REAL"}
+DEVICE_REPORT_COLUMNS = {"app_flavor": "TEXT NOT NULL DEFAULT ''"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
 MODE_RULE_USER = "user"
@@ -542,6 +544,7 @@ class Database:
         self._add_missing_columns("cut_requests", CUT_REQUEST_BACKGROUND_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_SESSION_COLUMNS)
         self._add_missing_columns("device_tokens", DEVICE_TOKEN_COLUMNS)
+        self._add_missing_columns("device_reports", DEVICE_REPORT_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(

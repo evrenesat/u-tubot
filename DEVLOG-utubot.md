@@ -86,6 +86,28 @@
   gain that changed in between). `sh scripts/check.sh --base origin/main --heavy`: `check: pass` (`phone-unit-tests`
   173 s). `screenshotUpdate` re-wrote the two Settings reference pictures (search field, Save button gone); `screenshotCheck` passes.
 - Parity: n/a, phone app only.
+## 2026-12-24 (fix: the phone build review round 2 — the contract, the report shape, the phone's name)
+
+- Why: review r1 of the phone-build PR (UTB-1764) asked for the contract to follow the changed `GET /v1/me/devices` wire, the phone's
+  build report to carry the documented shape, the devices page to notice a phone by what it reports and not by its name, and the
+  release job to stop leaning on AGP's build-tools auto-download.
+- `ai/CONTRACT.md`: the devices endpoint documents `app_version`, `app_flavor` and the top-level `phone`; the UTB-1641 addendum's
+  "no new key" line is amended; a new addendum ("Phone builds on the wire") says the phone feed is written by `utubot app
+  publish-phone` and the release sync writes the TV feeds only (the manual step is the intended design; the train still shows a phone
+  behind through its own status).
+- Server: `device_reports.app_flavor` (additive column, default `''`), kept from the report's `app.flavor`; `latest_versions` became
+  `latest_reports` (version and flavor per device); `GET /v1/me/devices` carries `app_flavor` beside `app_version`.
+- Phone: `update/VersionReport.kt` — `versionReportBody` (the documented schema-1 shape with `app.flavor: "phone"`), the
+  once-per-build `VersionReporter` and its prefs store; `UpdateWorker.reportInstalled` uses them, so the report no longer deviates
+  from the contract.
+- Web UI: `devices.js` notices a phone by `app_flavor === "phone"` (the name stays the fallback of the reports that carried no
+  flavor); `versionLine` is exported and tested.
+- CI: `utubot-release.yml` installs `build-tools;36.0.0` before the phone build, as the CI phone job does.
+- Tests: `VersionReportTest` (3), `tests/js/devices.test.mjs` (5), the flavor cases in `test_device_reports.py`,
+  `test_phone_release_feed.py`, `test_voice_api.py` and `test_db_migrations.py`. `sh scripts/check.sh --base origin/main`:
+  `check: pass`; with `--heavy`: `check: pass` (`app-unit-tests`, `phone-unit-tests`).
+- Assumption (review finding 6, kept as in the first round): the signed phone APK carries the CC BY-NC-SA wake word models and the
+  release is public, as the owner asked; the models stay out of the git tree.
 
 ## 2026-12-24 (UTB-1693: a question that arrives before the page collects is kept, not dropped)
 
@@ -165,6 +187,26 @@
   window, the high percentile of the window, samples older than 20 minutes forgotten, preference round trip, non-positive speeds ignored, and `aMeasurementOnlyLowersTheLinkAfterARealStall` moved from the branch's
   `UtubotStreamChoiceTest` — its nine `effective(...)` assertions); green on this branch.
 - Parity: TV only, device-local; the `film-link` matrix row and the contract addendum come with UTB-1120-7.
+## 2026-12-24 (feat: phone builds reach the phones, and he is told when a phone is behind)
+
+- Why (owner, requests 7, 5 and 6): both phones ran a hand-built 0.3.16 of 7 Dec while main's phone versionName was 0.3.6, and no release path
+  existed for the phone, so every phone fix (including PR 613's 350 ms wake threshold) never reached him.
+- The phone's version is no longer its own number: `phone/build.gradle.kts` derives versionName and versionCode from `utubot.version` and
+  `UTUBOT_VERSION_NAME`, the TV's rule, so a phone build is 0.3.<the release's patch> and its code grows with the name.
+- `utubot-release.yml` runs the phone's unit tests and builds its signed APK with the same key, and the release carries it as
+  `utubot-phone-<version>.apk`; `release.json` and `SHA256SUMS` cover it (`phone` entry).
+- The train installs that build: it reads the phone build a release carries, fetches it once into `/var/lib/utubot-train/phone/<version>/`,
+  checks its SHA-256 against `release.json`, and installs it with `phone-install`. A phone's `wanted` and `installed` are the version, so a
+  phone behind reads like a TV behind; the loose APK folders of the days before the phone had a release are gone.
+- The server now knows what each device runs: `utubot app publish-phone` writes `phone.json` from a signed APK, `/v1/me/devices` carries the
+  version each device last reported and the newest phone build, and the devices page shows them side by side. The phone tells the server its
+  build once per build, on its update check.
+- Assumption: the signed phone APK carries the CC BY-NC-SA wake word models, and the release is public; the task asks for a signed phone APK in
+  every release, so it is published as asked and the models stay out of the git tree. The alternative (a model-free APK) would leave the phone
+  without "hey jarvis", and a private spot would leave the public release without a phone build.
+- Tests: `ai-backend/tests/test_release_script.py` (28), `test_phone_release_feed.py` (5, new), `test_device_reports.py` (10),
+  `test_app_phone_feed.py` (8), `scripts/train/tests` (125). `phone/app` compiles (`:app:compileDebugKotlin`); the phone unit tests need the
+  wake word models, which are not fetched here.
 
 ## 2026-12-24 (ci: a backend commit the mirror does not know yet is a wait, not a red)
 

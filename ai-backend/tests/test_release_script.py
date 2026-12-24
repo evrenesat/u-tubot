@@ -34,6 +34,21 @@ def make_apks(directory: Path, version: str, abis=("arm64-v8a", "universal")) ->
         (directory / f"u-tubot_{version}_{abi}.apk").write_bytes(f"apk {abi}".encode())
 
 
+def fake_aapt2_named(tmp_path: Path, table: dict[str, tuple[str, int, str]]) -> str:
+    """An aapt2 that answers per APK file name: {file: (package, versionCode, versionName)}."""
+    cases = "\n".join(
+        f"  {name}) echo \"package: name='{package}' versionCode='{code}' versionName='{version}'\" ;;"
+        for name, (package, code, version) in table.items()
+    )
+    path = tmp_path / "aapt2"
+    path.write_text(
+        '#!/bin/sh\nlast=""\nfor a in "$@"; do last="$a"; done\n'
+        'case "$(basename "$last")" in\n' + cases + "\n  *) exit 3 ;;\nesac\n"
+    )
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
 def compare_answer(messages: list[str], total: int | None = None) -> str:
     """A fake compare answer: the totals and the messages, the shape `commit_messages` reads."""
     return json.dumps(
@@ -113,6 +128,56 @@ def test_manifest_lists_hashes_codes_and_abis(tmp_path):
     sums = (tmp_path / "rel" / "SHA256SUMS").read_text().splitlines()
     assert [line.split("  ")[1] for line in sums] == sorted(line.split("  ")[1] for line in sums)
     assert len(sums) == 3
+
+
+def test_phone_apk_is_the_name_the_train_and_the_feed_look_for():
+    assert release.phone_apk_name("0.3.7") == "utubot-phone-0.3.7.apk"
+    assert release.PHONE_APK_NAME_RE.match("utubot-phone-0.3.7.apk")
+    assert not release.PHONE_APK_NAME_RE.match("u-tubot_0.3.7_arm64-v8a.apk")
+
+
+def test_manifest_records_the_phone_apk_and_its_checksum(tmp_path):
+    make_apks(tmp_path / "rel", "0.3.4", abis=("universal",))
+    (tmp_path / "rel" / release.phone_apk_name("0.3.4")).write_bytes(b"phone apk")
+    aapt2 = fake_aapt2_named(
+        tmp_path,
+        {
+            "u-tubot_0.3.4_universal.apk": ("dev.utubot.tv", 3004, "0.3.4"),
+            "utubot-phone-0.3.4.apk": ("dev.utubot.phone", 3004, "0.3.4"),
+        },
+    )
+    manifest = release.build_manifest(tmp_path / "rel", "utubot-v0.3.4", "0.3.4", aapt2, [], None)
+    assert manifest["phone"] == {
+        "file": "utubot-phone-0.3.4.apk",
+        "sha256": release.file_sha256(tmp_path / "rel" / "utubot-phone-0.3.4.apk"),
+        "size": (tmp_path / "rel" / "utubot-phone-0.3.4.apk").stat().st_size,
+    }
+    release.write_checksums(tmp_path / "rel", manifest)
+    sums = (tmp_path / "rel" / "SHA256SUMS").read_text().splitlines()
+    assert "utubot-phone-0.3.4.apk" in [line.split("  ")[1] for line in sums]
+    assert len(sums) == 2
+
+
+def test_manifest_leaves_the_phone_out_when_there_is_none(tmp_path):
+    make_apks(tmp_path / "rel", "0.3.4", abis=("universal",))
+    manifest = release.build_manifest(
+        tmp_path / "rel", "t", "0.3.4", fake_aapt2(tmp_path), [], None
+    )
+    assert "phone" not in manifest
+
+
+def test_manifest_rejects_a_phone_apk_that_is_not_the_phone(tmp_path):
+    make_apks(tmp_path / "rel", "0.3.4", abis=("universal",))
+    (tmp_path / "rel" / "utubot-phone-0.3.4.apk").write_bytes(b"phone apk")
+    aapt2 = fake_aapt2_named(
+        tmp_path,
+        {
+            "u-tubot_0.3.4_universal.apk": ("dev.utubot.tv", 3004, "0.3.4"),
+            "utubot-phone-0.3.4.apk": ("dev.utubot.tv", 3004, "0.3.4"),
+        },
+    )
+    with pytest.raises(ValueError, match="expected dev.utubot.phone"):
+        release.build_manifest(tmp_path / "rel", "t", "0.3.4", aapt2, [], None)
 
 
 def test_manifest_rejects_wrong_name_package_or_version(tmp_path):
