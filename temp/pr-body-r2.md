@@ -1,26 +1,24 @@
-- [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`. (Not an AI feature: tick and write "n/a".)
-      n/a — release tooling is not an AI feature; it packages the extension for distribution.
-
+- [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why
+      one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`.
+      (Not an AI feature: tick and write "n/a".)
+      AI feature (the summary view): the TV app has it (`UtubotSummaryOverlay`); this change builds the extension's side, and row `summary-view` is in `ai/BROWSER_EXTENSION_PLAN.md` (section 3). The words and buttons stay the TV's (`statetext.js`, `State.action()`), which the review fixes keep.
 - [x] `ai/CONTRACT.md` changed together with the code that changes the wire.
-      ai/CONTRACT.md was not changed; this change does not touch the wire contract.
-
+      No wire change: the view draws the state objects `panelmodel.js` already publishes, and the review fixes add no endpoint, request or response field, so `ai/CONTRACT.md` stays.
 - [x] No test or check contacts YouTube; no host, token or key in the tree.
-      All tests use mocks and fixtures; the release script reads signing keys from environment variables only (AMO_JWT_ISSUER, AMO_JWT_SECRET) and the update URL from UTUBOT_EXT_UPDATE_URL. No hardcoded hosts, tokens or keys.
-
+      Tests are DOM-only (`view.test.js`) and the Selenium scenes run on the local watch fixture behind the refusing proxy; no test contacts YouTube, and no host, token or key appears in the diff.
 - [x] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).
-      check: pass — all 10 steps passed including backend tests, extension lint, extension tests, and extension build. Heavy steps (Android SDK) were not needed for this change.
+      Ends with `check: pass (1 heavy steps skipped)`; the skipped heavy step is app-unit-tests (Android SDK) — the change touches only extension files, so nothing needs it.
 
 ## Summary
 
-Release tooling for the browser extension: the update address comes from the environment (UTUBOT_EXT_UPDATE_URL), a release script with --dry-run support, and comprehensive tests.
+The extension's Summary view: `src/content/ui/view.js` draws the whole panel body (short and long summary, prompt list, every state) from plain data with no state, no request and no page knowledge; the words and buttons follow the TV's (`statetext.js`, `State.action()`); `host.js` exposes the body element; `main.js` adds the test-only DOM hook; `styles.css` the view's classes.
 
-**Changes:**
-- `build.mjs`: firefox-unlisted takes gecko.update_url from UTUBOT_EXT_UPDATE_URL (https only); no raw.githubusercontent.com constant; without the variable, no update_url and one warning line.
-- `scripts/release.mjs` (new): reads extension/version, refuses without the update address, builds firefox-unlisted, runs web-ext lint (0 errors), signs with AMO_JWT_ISSUER/AMO_JWT_SECRET from environment only, writes u-tubot-<version>.xpi, SHA256SUMS and updates.json. --publish-dir copies package first and updates.json last through temporary names, keeping newest five packages. --dry-run uses unsigned zip and sends nothing. Missing keys without --dry-run: exit 2 with one line message.
-- `.gitignore`: keeps release/ out.
-- `package.json`: gains release and release:dry-run commands.
-- `docs/development.md`: documents both commands.
-- Tests: 13 new cases in tests/unit/release.test.js, manifest/icons tests pin the environment paths.
+Review fixes (round 2):
 
-**Assumption:** The 15-minute approval timeout is passed to web-ext's approvalTimeout parameter (its default is the same).  
-**Assumption:** check.sh and CI build firefox-unlisted without UTUBOT_EXT_UPDATE_URL — a warning line there is expected.
+- the state line and the action row speak for the block that has something to say (`speakingState`: a working block first, the long one then the short one, else a block that offers an action, else the long one then the short one), so a working short summary is never invisible behind a long one that is not working — the panel's first paint and a pending short summary that could be neither seen nor asked again;
+- `bad_request`, the code the background gives a refused message, is worded ("the request was refused") instead of falling through to "Failed: bad_request";
+- the session-kept prompt button carries an `aria-label` ("<label> kept") so the marker no longer runs into the name;
+- the clipboard fallback attaches a catch, so a write the browser refuses stays inside the content script;
+- `.gitignore` ignores `docs/screenshots/extension/r1/`, so a `--shots` run no longer leaves the seventeen regenerated PNGs untracked.
+
+Tests: 18 unit cases in `view.test.js` (the four new ones cover the review's two block mixes, a failed short block's Retry, the `bad_request` wording, the kept button's label and the clipboard catch); `npm test` 186 pass, `npm run lint` clean, `sh extension/scripts/e2e.sh test_view.py` passes (7 tests), `sh scripts/check.sh --base origin/main` passes with the Android heavy step skipped. No test contacted YouTube or any other service.

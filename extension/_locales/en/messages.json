@@ -106,6 +106,36 @@
       }
     }
   },
+  "utubot_view_kept": {
+    "message": "kept"
+  },
+  "utubot_view_copy": {
+    "message": "Copy"
+  },
+  "utubot_view_open_settings": {
+    "message": "Open settings"
+  },
+  "utubot_view_reload_page": {
+    "message": "Reload this page"
+  },
+  "utubot_panel_ready": {
+    "message": "Source: $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "backend"
+      }
+    }
+  },
+  "utubot_panel_failed": {
+    "message": "Failed: $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "HTTP 503"
+      }
+    }
+  },
   "utubot_view_source_line": {
     "message": "$1 · Source: $2",
     "placeholders": {
@@ -124,6 +154,18 @@
   },
   "utubot_error_connect": {
     "message": "can't connect to the server"
+  },
+  "utubot_error_not_configured": {
+    "message": "no u·tubot server is set up yet"
+  },
+  "utubot_error_not_paired": {
+    "message": "pair with the u·tubot server first"
+  },
+  "utubot_error_rate_limited": {
+    "message": "the server is rate limiting us"
+  },
+  "utubot_error_server": {
+    "message": "the server answered with an error"
   },
   "utubot_error_timeout": {
     "message": "the server did not answer in time"
@@ -212,6 +254,9 @@
   },
   "utubot_error_reloaded": {
     "message": "u·tubot was updated: reload this page"
+  },
+  "utubot_error_bad_request": {
+    "message": "the request was refused"
   },
   "utubot_summary_cached": {
     "message": "The server could not be reached, so this is the summary saved earlier"

@@ -101,3 +101,163 @@
   color: var(--utubot-muted);
   font-size: 13px;
 }
+
+/* The panel body (view.js): the short summary, the Summary view, the state line and the action row. The text of a
+   block scrolls inside the block past 60 vh, and every button takes the Tab focus with a visible outline. */
+
+.block {
+  padding: 8px 0 0;
+}
+
+.block + .block {
+  margin-top: 8px;
+  border-top: 1px solid var(--utubot-border);
+}
+
+.block-label,
+.block-heading {
+  color: var(--utubot-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.prompt {
+  padding: 4px 10px;
+  border: 1px solid var(--utubot-border);
+  border-radius: 999px;
+  background: var(--utubot-chip);
+  color: var(--utubot-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.prompt.selected {
+  border-color: var(--utubot-accent);
+  background: var(--utubot-accent);
+  color: var(--utubot-on-accent);
+  font-weight: 600;
+}
+
+.kept {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--utubot-border);
+  color: var(--utubot-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.block-body {
+  max-height: 60vh;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.block-text,
+.block-lead,
+.block-words {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.block-lead {
+  font-weight: 700;
+}
+
+.block-words {
+  color: var(--utubot-muted);
+}
+
+.block-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.block-source {
+  color: var(--utubot-muted);
+  font-size: 12px;
+}
+
+.state-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--utubot-border);
+  color: var(--utubot-muted);
+  font-size: 13px;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: utubot-dot 1.2s infinite ease-in-out;
+}
+
+.dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes utubot-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0 0;
+}
+
+.action {
+  padding: 6px 14px;
+  border: 1px solid var(--utubot-border);
+  border-radius: 999px;
+  background: var(--utubot-chip);
+  color: var(--utubot-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.action-copy {
+  margin-left: auto;
+}
+
+.prompt:focus-visible,
+.action:focus-visible {
+  outline: 2px solid var(--utubot-accent);
+  outline-offset: 2px;
+}

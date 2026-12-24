@@ -1,5 +1,77 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (review fixes for e05: the working block's state line, `bad_request`, the kept label, the clipboard catch)
+
+- `src/content/ui/view.js`: the state line and the action row now speak for the block that has something to say —
+  `speakingState`: a block in a working phase first (the long one, then the short one), else a block that offers an
+  action, else the long one, then the short one — so a working short summary is never invisible behind a long one that
+  is not working (the panel's first paint, and a pending short summary that could be neither seen nor asked again).
+  `bad_request`, the code the background gives a refused message, is worded (`utubot_error_bad_request`: "the request
+  was refused") instead of falling through to "Failed: bad_request" with no way out. The session-kept prompt button
+  carries an `aria-label` ("<label> kept") so the marker no longer runs into the name. The clipboard fallback attaches
+  a `catch`, so a write the browser refuses (an unfocused document) stays inside the content script.
+- `.gitignore`: `docs/screenshots/extension/r1/` is ignored — a `--shots` run regenerates seventeen PNGs beyond the
+  four the tree names, and they no longer sit untracked for the leftover commit to sweep in.
+- `tests/unit/view.test.js`: the two mixes from the review (a loading short block with an idle long one; a pending
+  short block with a ready long one), a failed short block offering its Retry while no block works, the `bad_request`
+  wording, the kept button's `aria-label`, and the clipboard fallback's catch.
+- Evidence: `npm test` 186 pass, `npm run lint` clean, `sh extension/scripts/e2e.sh test_view.py` passes (7 tests),
+  `sh scripts/check.sh --base origin/main` ends with `check: pass (1 heavy steps skipped)` — the skipped heavy step is
+  app-unit-tests (Android SDK); the change touches only extension files. No test contacted YouTube or any other service.
+
+## 2026-12-23 (checkpoint e05: the summary view — short and long, the prompt list, every state drawn)
+
+- `src/content/ui/view.js` (new): `render(root, viewState, handlers)` draws the whole panel body from plain data and
+  holds no state, no request and no page knowledge, so the popup uses it unchanged. The view state is
+  `{ short, long }` — the state objects `panelmodel.js` publishes for its two slots, the long one also carrying
+  `prompts`, `selectedKey` and `keptKey` — so the short summary can be ready while the long one still works. Top to
+  bottom: the short block (the panel prompt's label, the text with `white-space: pre-wrap`, and a first line that
+  starts with "→ " drawn stronger — the port of the TV's `UtubotPanelText.split`, exported as `splitLead`); the long
+  block (the heading "Summary", the prompt list as a row of buttons that wraps with the selected one marked
+  `aria-current` and the session-kept one marked "kept", the text, and the source line in the TV's form
+  `<prompt label> · Source: <source>`); the state line with the three-dot working indicator; and the action row.
+- The words are the TV's and the server's: `statetext.js` for the transcript states and the countdown, the
+  server's message, error or reason over the client's own, "Failed: <error>" for a failure, and the code's wording
+  for a typed error (`not_configured`, `not_paired`, `no_permission`, `unreachable`, `timeout`, `rate_limited`,
+  `server`, `http`, `reloaded`). The buttons follow the TV's `State.action()`: the transcription of a video without
+  captions wins over a Retry, a failure with a reason offers nothing, pending, delayed and a retryable failure offer
+  a Retry, and a typed error offers a Retry (not while its rate-limit countdown runs), "Open settings" or
+  "Reload this page". Every handler is spent only for a real event (`isTrusted`), the text is selectable, a block's
+  text scrolls inside the block past 60 vh, and the DOM is built with `textContent` only.
+- `src/content/ui/styles.css`: the view's classes — the two blocks, the prompt row, the lead line, the source line
+  with its Copy button, the state line with the three animated dots, the action row, and a visible focus outline on
+  every button. `src/content/ui/host.js` gained `viewRoot()`, the body element the view draws into (the one change
+  outside this checkpoint's file list: the shadow root is closed, so nothing else can reach it).
+- `src/content/main.js`: the test-only hook, through the one thing the page and the content script share — the DOM:
+  a view state in `data-utubot-view` on the root element is drawn and answered in `data-utubot-drawn`, and what the
+  handlers spent goes to `data-utubot-calls`. A `window.__utubotView` global was the first attempt and the test
+  driver could not see it (a Firefox content script's `window` is not the page's), so the hook went to the DOM.
+  Both this and `?utubot-host=off` are behind `__UTUBOT_TEST__`; the release build keeps the branch as `if (false)`
+  (esbuild does not drop a side-effectful dead block), so nothing in it runs there.
+- `_locales/en/messages.json`: `utubot_panel_ready` ("Source: $1"), `utubot_panel_failed` ("Failed: $1"),
+  `utubot_view_kept`, `utubot_view_copy`, `utubot_view_open_settings`, `utubot_view_reload_page`, and the four
+  typed-error words that were missing (`utubot_error_not_configured`, `utubot_error_not_paired`,
+  `utubot_error_rate_limited`, `utubot_error_server`).
+- `tests/unit/view.test.js` (new): 14 cases on a DOM small enough to read — the two ready blocks with the source
+  line and Copy, the lead split, the prompt marks, every phase's words and the three working phases' state line,
+  the short block ready while the long one works, the action table, trusted against untrusted events, Copy to the
+  handler and to the clipboard, real buttons a Tab reaches, the root replaced, and an empty state drawing nothing.
+- `tests/e2e/view_scenes.py` (new) holds the twelve scenes as data and the way they are fed through the hook;
+  `tests/e2e/test_view.py` (new) checks what the hook drew for every scene, the server's words over the code's, the
+  estimated minutes on the Transcribe button, the long summary scrolling inside its block with selectable text, a
+  real Tab and Enter spending the Retry, and no backend address in what was drawn; `tests/e2e/test_shots.py` adds
+  the twelve scenes at 1440x900 in the light palette and both ready blocks in the dark one.
+- Evidence: `sh extension/scripts/check.sh` passes (182 unit tests, `web-ext lint` 0 errors, `check: ok`);
+  `sh extension/scripts/e2e.sh test_view.py test_host.py` passes (14 tests); `sh extension/scripts/e2e.sh --shots`
+  passes (39 tests) and writes `docs/screenshots/extension/r1/`; the two it names are `ready-both-1440-light.png`
+  and `ready-both-1440-dark.png` (1440x900), and a run regenerates the rest, as e04 did.
+  No test contacted YouTube or any other service.
+- Assumptions: the state line carries the three working phases (loading, pending, transcribing) with the indicator
+  and the other phases' words are drawn inside their block, so no state is drawn twice; Copy sits in the long
+  block's foot beside the source line, because the checkpoint's action row names only the four state buttons; the
+  prompt row is drawn only when the state carries prompts; and the twelve scenes are shot in the light palette plus
+  the dark ready-both, the palette itself being the host's and already proven by `test_host.py`.
+
 ## 2026-12-23 (checkpoint e07: release tooling — the update address from the environment, a release script with a dry run)
 
 - `build.mjs`: the constant that pointed at `raw.githubusercontent.com` is gone (that branch never existed; GitHub is only

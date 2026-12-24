@@ -146,6 +146,14 @@ export function mount(anchorElement) {
   return host;
 }
 
+/**
+ * The element the panel body is drawn into (`view.js`): the host's body inside the shadow root, or null while the
+ * host is not mounted. The page still cannot reach it — the shadow root is closed.
+ */
+export function viewRoot() {
+  return bodyElement;
+}
+
 export function unmount() {
   if (anchorObserver) {
     anchorObserver.disconnect();
