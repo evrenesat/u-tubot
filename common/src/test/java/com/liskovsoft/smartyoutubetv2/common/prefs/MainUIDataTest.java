@@ -174,22 +174,101 @@ public class MainUIDataTest {
     }
 
     /**
-     * An updated install whose account never saved settings (all defaults) keeps the classic look
+     * An updated install whose account never saved settings (all defaults) gets the skin of new users: every account
+     * opens the same screens, the search one included (UTB-1323)
      */
     @Test
-    public void updatedInstallWithoutSettingsIsClassic() {
+    public void updatedInstallWithoutSettingsGetsTheNewUserSkin() {
         setUpdated();
         MainUIData.resetInstanceForTesting();
 
-        assertEquals(MainUIData.SKIN_CLASSIC, getData().getSkinId());
+        assertEquals(MainUIData.SKIN_HYBRID, getData().getSkinId());
+
+        ShadowLooper.shadowMainLooper().idle();
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(MainUIData.SKIN_HYBRID, getData().getSkinId());
     }
 
     /**
-     * Saved before there were skins: the look stays the one they were made with
+     * The daughter's case (UTB-1323): an account added after an update that never saved settings opens the same screens
+     * as the account that has them, the search one included; the saved pick of the first account is kept
      */
     @Test
-    public void settingsSavedBeforeSkinsAreClassic() {
+    public void anAccountAddedAfterAnUpdateGetsTheNewUserSkin() {
+        AppPrefs prefs = getPrefs();
+        MainUIData data = getData();
+        setUpdated();
+        MainUIData.resetInstanceForTesting();
+
+        prefs.onAccountChanged(FIRST_ACCOUNT);
+        data.setSkinId(MainUIData.SKIN_MODERN);
+        ShadowLooper.shadowMainLooper().idle();
+
+        prefs.onAccountChanged(SECOND_ACCOUNT);
+
+        assertEquals(MainUIData.SKIN_HYBRID, data.getSkinId());
+
+        prefs.onAccountChanged(FIRST_ACCOUNT);
+
+        assertEquals(MainUIData.SKIN_MODERN, data.getSkinId());
+    }
+
+    /**
+     * Saved before there were skins: no skin was ever picked, so the account gets the skin of new users and its saved
+     * values are kept (UTB-1323)
+     */
+    @Test
+    public void settingsSavedBeforeSkinsGetTheNewUserSkin() {
         getPrefs().setProfileData(DATA_KEY, oldMenuSettings(MainUIData.MENU_ITEM_DEFAULT, new ArrayList<>()));
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(MainUIData.SKIN_HYBRID, getData().getSkinId());
+
+        ShadowLooper.shadowMainLooper().idle();
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(MainUIData.SKIN_HYBRID, getData().getSkinId());
+    }
+
+    /**
+     * The skin is the slot before the hide-unused-sidebar one, and the two are read apart: a saved sidebar value is not the skin
+     * (UTB-1323)
+     */
+    @Test
+    public void theSidebarSettingIsNotReadAsTheSkin() {
+        Object[] data = new Object[34];
+        data[32] = MainUIData.SKIN_MODERN;
+        data[33] = 30;
+        getPrefs().setProfileData(DATA_KEY, Helpers.mergeData(data));
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(MainUIData.SKIN_MODERN, getData().getSkinId());
+        assertEquals(30, getData().getSidebarHideAfterDays());
+    }
+
+    /**
+     * A blob that ends at the skin slot keeps the skin it saved: the two slots are not both required
+     */
+    @Test
+    public void aBlobEndingAtTheSkinSlotKeepsIt() {
+        Object[] data = new Object[33];
+        data[32] = MainUIData.SKIN_MODERN;
+        getPrefs().setProfileData(DATA_KEY, Helpers.mergeData(data));
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(MainUIData.SKIN_MODERN, getData().getSkinId());
+    }
+
+    /**
+     * The slot is there but its value cannot be read: the account did store something, so the old default stays and nothing
+     * throws (UTB-1323)
+     */
+    @Test
+    public void aSkinSlotThatCannotBeReadKeepsTheClassicDefault() {
+        Object[] data = new Object[33];
+        data[32] = "not-a-number";
+        getPrefs().setProfileData(DATA_KEY, Helpers.mergeData(data));
         MainUIData.resetInstanceForTesting();
 
         assertEquals(MainUIData.SKIN_CLASSIC, getData().getSkinId());
@@ -235,6 +314,46 @@ public class MainUIDataTest {
         prefs.onAccountChanged(FIRST_ACCOUNT);
 
         assertEquals(MainUIData.SKIN_MODERN, data.getSkinId());
+    }
+
+    /**
+     * The skin of the signed-out account is its own too: an account added under it still opens the new users' screens (UTB-1323)
+     */
+    @Test
+    public void aSkinPickedWhileSignedOutIsNotTheAccountsOwn() {
+        AppPrefs prefs = getPrefs();
+        MainUIData data = getData();
+
+        data.setSkinId(MainUIData.SKIN_CLASSIC);
+        ShadowLooper.shadowMainLooper().idle();
+
+        prefs.onAccountChanged(FIRST_ACCOUNT);
+
+        assertEquals(MainUIData.SKIN_HYBRID, data.getSkinId());
+    }
+
+    /**
+     * The daughter's case on the screen (UTB-1323): an account whose settings were saved before the skins existed opens the
+     * screens of new users, the search one included, while the account that picked a skin keeps it
+     */
+    @Test
+    public void anAccountWithSettingsFromBeforeTheSkinsOpensTheSameScreens() {
+        AppPrefs prefs = getPrefs();
+        MainUIData data = getData();
+
+        prefs.onAccountChanged(FIRST_ACCOUNT);
+        data.setSkinId(MainUIData.SKIN_CLASSIC);
+        ShadowLooper.shadowMainLooper().idle();
+
+        prefs.onAccountChanged(SECOND_ACCOUNT);
+        getPrefs().setProfileData(DATA_KEY, oldMenuSettings(MainUIData.MENU_ITEM_DEFAULT, new ArrayList<>()));
+        MainUIData.resetInstanceForTesting();
+
+        assertEquals(MainUIData.SKIN_HYBRID, getData().getSkinId());
+
+        prefs.onAccountChanged(FIRST_ACCOUNT);
+
+        assertEquals("the pick of the account that made it is kept", MainUIData.SKIN_CLASSIC, getData().getSkinId());
     }
 
     @Test
