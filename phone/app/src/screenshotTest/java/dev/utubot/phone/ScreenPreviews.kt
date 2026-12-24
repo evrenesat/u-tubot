@@ -209,7 +209,17 @@ private fun ShellChromeErrorPreview() {
 @Composable
 private fun ShellErrorPreview() {
     PreviewSurface {
-        ShellError(message = SHELL_ERROR, voiceState = VoiceState.Idle, onRetry = {}, onSettings = {}, onMic = {})
+        ShellError(message = SHELL_ERROR, voiceState = VoiceState.Idle, retrying = false, onRetry = {}, onSettings = {}, onMic = {})
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShellErrorRetryingPreview() {
+    PreviewSurface {
+        ShellError(message = SHELL_ERROR, voiceState = VoiceState.Idle, retrying = true, onRetry = {}, onSettings = {}, onMic = {})
     }
 }
 

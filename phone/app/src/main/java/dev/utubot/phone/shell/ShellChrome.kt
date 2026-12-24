@@ -50,9 +50,9 @@ fun BoxScope.ShellChrome(micLabel: String, errorText: String?, onSettings: () ->
     }
 }
 
-/** The page did not load: the reason, a Retry, Settings and the microphone. */
+/** The page did not load: the reason, a line while the shell retries by itself, a Retry, Settings and the microphone. */
 @Composable
-fun ShellError(message: String, voiceState: VoiceState, onRetry: () -> Unit, onSettings: () -> Unit, onMic: () -> Unit) {
+fun ShellError(message: String, voiceState: VoiceState, retrying: Boolean, onRetry: () -> Unit, onSettings: () -> Unit, onMic: () -> Unit) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier.padding(24.dp),
@@ -61,6 +61,9 @@ fun ShellError(message: String, voiceState: VoiceState, onRetry: () -> Unit, onS
         ) {
             Text("Cannot load the page", style = MaterialTheme.typography.titleLarge)
             Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
+            if (retrying) {
+                Text("Trying again by itself.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp))
+            }
             Button(onClick = onRetry) { Text("Retry") }
             Button(onClick = onSettings, modifier = Modifier.padding(top = 8.dp)) { Text("Settings") }
             MicButton(voiceState) { onMic() }

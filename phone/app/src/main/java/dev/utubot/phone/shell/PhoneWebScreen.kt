@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -24,6 +27,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +58,7 @@ import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
 import dev.utubot.phone.voice.VoiceStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -61,6 +66,8 @@ private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
 private const val ERROR_AUTO_HIDE_MS = 6_000L
 private const val PERMISSION_ERROR_ID = -1L
+private const val SHELL_LOG_TAG = "UtubotShell"
+private const val RENDERER_GONE_ERROR = "The page stopped and could not be restored."
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -106,9 +113,60 @@ fun PhoneWebScreen(
         }
     }
 
+    var signInFailed by remember { mutableStateOf<String?>(null) }
+
     fun signIn() {
         error = null
-        scope.launch { holder.signIn(scope, api, server) { error = it } }
+        scope.launch { holder.signIn(scope, api, server) { signInFailed = it } }
+    }
+
+    var recovery by remember { mutableStateOf(RecoveryState()) }
+    var generation by remember { mutableStateOf(0) }
+    var retryPlanned by remember { mutableStateOf(false) }
+    val retryJob = remember { mutableStateOf<Job?>(null) }
+
+    fun loadPage() {
+        if (holder.webView == null) generation += 1 else signIn()
+    }
+
+    fun handle(event: RecoveryEvent) {
+        val (next, action) = recover(recovery, event)
+        recovery = next
+        Log.i(SHELL_LOG_TAG, "shell: $event -> $action failures=${next.failures}")
+        retryJob.value?.cancel()
+        retryJob.value = null
+        retryPlanned = false
+        when (action) {
+            RecoveryAction.Recreate -> generation += 1
+            is RecoveryAction.RetryAfter -> {
+                retryPlanned = true
+                retryJob.value = scope.launch {
+                    delay(action.ms)
+                    handle(RecoveryEvent.RetryDue)
+                }
+            }
+            RecoveryAction.RetryNow -> loadPage()
+            RecoveryAction.GiveUp -> error = error ?: RENDERER_GONE_ERROR
+            RecoveryAction.None -> Unit
+        }
+    }
+
+    LaunchedEffect(signInFailed) {
+        val message = signInFailed ?: return@LaunchedEffect
+        signInFailed = null
+        error = message
+        handle(RecoveryEvent.LoadError)
+    }
+
+    DisposableEffect(Unit) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch { handle(RecoveryEvent.NetworkBack) }
+            }
+        }
+        runCatching { manager.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { manager.unregisterNetworkCallback(callback) } }
     }
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
@@ -156,40 +214,42 @@ fun PhoneWebScreen(
     BackHandler(enabled = canGoBack) { holder.webView?.goBack() }
 
     Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val web = WebView(ctx)
-                val refresh = SwipeRefreshLayout(ctx)
-                refresh.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                holder.webView = web
-                holder.port = PagePort { script -> web.post { web.evaluateJavascript(script, null) } }
-                configure(web)
-                web.addJavascriptInterface(
-                    NativeBridge(
-                        trusted = { sameOrigin(holder.currentUrl, server) },
-                        speaker = TtsHolder.get(ctx),
-                        scope = scope,
-                        canSpeak = { holder.spokenDetail != SpokenDetail.Off },
-                        onStartVoice = { withMic(onMic) },
-                        state = { currentVoice.state },
-                        gate = VoiceHub.playback,
-                        onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
-                        phrase = { VoiceHub.status.value.wakePhrase },
-                        onSpoke = { VoiceHub.loop?.spoke(it) },
-                    ),
-                    BRIDGE_NAME,
-                )
-                web.webViewClient = holder.client(scope, api, server, refresh, { canGoBack = it }, { error = it }, ctx)
-                refresh.setOnChildScrollUpCallback { _, _ -> childCanScrollUp(web.canScrollVertically(-1)) }
-                refresh.setOnRefreshListener {
-                    if (error != null) signIn() else web.reload()
-                }
-                signIn()
-                refresh
-            },
-            onRelease = { holder.release() },
-        )
+        key(generation) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val web = WebView(ctx)
+                    val refresh = SwipeRefreshLayout(ctx)
+                    refresh.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    holder.webView = web
+                    holder.port = PagePort { script -> web.post { web.evaluateJavascript(script, null) } }
+                    configure(web)
+                    web.addJavascriptInterface(
+                        NativeBridge(
+                            trusted = { sameOrigin(holder.currentUrl, server) },
+                            speaker = TtsHolder.get(ctx),
+                            scope = scope,
+                            canSpeak = { holder.spokenDetail != SpokenDetail.Off },
+                            onStartVoice = { withMic(onMic) },
+                            state = { currentVoice.state },
+                            gate = VoiceHub.playback,
+                            onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
+                            phrase = { VoiceHub.status.value.wakePhrase },
+                            onSpoke = { VoiceHub.loop?.spoke(it) },
+                        ),
+                        BRIDGE_NAME,
+                    )
+                    web.webViewClient = holder.client(scope, api, server, refresh, { canGoBack = it }, { error = it }, ctx) { handle(it) }
+                    refresh.setOnChildScrollUpCallback { _, _ -> childCanScrollUp(web.canScrollVertically(-1)) }
+                    refresh.setOnRefreshListener {
+                        if (error != null) signIn() else web.reload()
+                    }
+                    signIn()
+                    refresh
+                },
+                onRelease = { refresh -> holder.release(ownedWebView(refresh)) },
+            )
+        }
         val errorLine = if (permissionDenied) VoiceError(PERMISSION_ERROR_ID, "Microphone permission is needed.") else voiceError
         var dismissed by remember { mutableStateOf<Long?>(null) }
         LaunchedEffect(errorLine?.id) {
@@ -212,7 +272,8 @@ fun PhoneWebScreen(
             ShellError(
                 message = message,
                 voiceState = voice.state,
-                onRetry = { signIn() },
+                retrying = retryPlanned,
+                onRetry = { loadPage() },
                 onSettings = onSettings,
                 onMic = { withMic(onMic) },
             )
@@ -222,6 +283,20 @@ fun PhoneWebScreen(
 
 @Composable
 private fun <T> rememberUpdatedStateOf(value: T) = androidx.compose.runtime.rememberUpdatedState(value)
+
+/** The WebView inside the released SwipeRefreshLayout, if it still has one. */
+private fun ownedWebView(refresh: SwipeRefreshLayout): WebView? {
+    for (i in 0 until refresh.childCount) {
+        val child = refresh.getChildAt(i)
+        if (child is WebView) return child
+    }
+    return null
+}
+
+/** True when [released] — the WebView of the node being released — is still the WebView the holder owns.
+ *  Identity only: a node released after a recreate (renderer kill, GiveUp → Retry) must never destroy the
+ *  holder's fresh WebView, whatever order Compose applies the factory and the onRelease in. */
+internal fun isCurrentWebView(current: Any?, released: Any?): Boolean = current != null && current === released
 
 private fun WebView.runWebAction(action: WebAction) {
     when (action) {
@@ -254,9 +329,12 @@ internal class ShellHolder {
         }
     }
 
-    /** The screen is gone: the page stops, loses the bridge and is torn down. */
-    fun release() {
-        val web = webView ?: return
+    /** The screen is gone: the page stops, loses the bridge and is torn down — but only while the holder still
+     *  owns the released node's WebView. After a recreate the old node is released once the fresh one may
+     *  already exist, and destroying "whatever the holder points at" would then kill the new page. */
+    fun release(released: WebView?) {
+        val web = webView
+        if (web == null || !isCurrentWebView(web, released)) return
         web.stopLoading()
         web.removeJavascriptInterface(BRIDGE_NAME)
         web.destroy()
@@ -281,6 +359,7 @@ internal class ShellHolder {
         setCanGoBack: (Boolean) -> Unit,
         fail: (String) -> Unit,
         context: android.content.Context,
+        onRecovery: (RecoveryEvent) -> Unit,
     ) = object : WebViewClient() {
         private fun expired() {
             if (reloginTried) {
@@ -317,6 +396,7 @@ internal class ShellHolder {
                 return
             }
             reloginTried = false
+            if (isPhonePage(url, server)) onRecovery(RecoveryEvent.Loaded)
             port.resend()
             port.voiceState(dev.utubot.phone.voice.VoiceHub.status.value.state)
             port.spokenDetail(spokenDetail)
@@ -324,13 +404,17 @@ internal class ShellHolder {
 
         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
             VoiceHub.playback.end(PlaybackGate.PAGE)
-            return false
+            this@ShellHolder.webView = null
+            view.destroy()
+            onRecovery(RecoveryEvent.RendererGone)
+            return true
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) {
                 refresh.isRefreshing = false
                 fail("${error.description}. Check the connection and the server.")
+                onRecovery(RecoveryEvent.LoadError)
             }
         }
 
@@ -339,7 +423,10 @@ internal class ShellHolder {
             refresh.isRefreshing = false
             when (errorResponse.statusCode) {
                 HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> expired()
-                else -> fail("The server answered HTTP ${errorResponse.statusCode}.")
+                else -> {
+                    fail("The server answered HTTP ${errorResponse.statusCode}.")
+                    onRecovery(RecoveryEvent.LoadError)
+                }
             }
         }
     }
