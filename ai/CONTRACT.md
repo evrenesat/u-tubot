@@ -1619,12 +1619,14 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   `0|2|1` (unreachable forge `75`, configuration error `1`) for the deploy script.
 
 - `GET /v1/changelog?kind=app|backend&limit=50` (any signed-in user; `kind` defaults to `backend`) -> `{"kind","current":"<backend version>"|null,
-  "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null}]}]}`,
-  newest first. `backend` entries are deploys: written at server start when the running commit differs from the last recorded
+  "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null,"task":"<KEY>"|null,"pr_url":"<url>"|null}]}]}`,
+  newest first. A sourced row (a release whose `release.json` lists `changelog_sources`) always carries `task` and
+  `pr_url`, null when the release does not know them, so it is told from an unsourced row (unsourced and older rows carry neither). `backend` entries are deploys: written at server start when the running commit differs from the last recorded
   one (never twice for a restart), `changes` are the merged first-parent commit subjects between the two commits in plain words
   (`type/scope: summary (#n)` becomes "Scope: summary" under New or Fixed; docs, test, chore, ci and refactor commits are left out). `app` entries are
   the app releases the release sync saw: `version` is the app version name, `at` its GitHub release time, `changes` the lines of
-  its `release.json` changelog (older releases: the bullets of the release body), all in group `other`.
+  its `release.json` changelog as their authors wrote them (older releases: the bullets of the release body), each under its own
+  group (`New:`/`Fixed:`/`Changed:` become features/fixes/other; a line without a known group is `other`).
   The TV shows both lists as text under Settings, Updates, What's new (no QR code); the web UI shows them under Updates.
 
 ### Crash reports and player logs (addendum, 2026-11-28, issue 301)

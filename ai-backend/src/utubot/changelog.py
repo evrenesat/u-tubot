@@ -62,19 +62,47 @@ def record_deploy(db: Database, build: buildinfo.Build, now: float | None = None
     return added > 0
 
 
+def _sourced_lines(notes: list[str]) -> list[str]:
+    """The author's lines as written: kept whole when labelled, clipped only at SOURCED_LINE_MAX, an unlabelled line
+    stored under Changed:; no count and no "+ N smaller fixes"."""
+    out = []
+    for line in notes:
+        text = line.strip()
+        if not releasenotes.LABELLED_RE.match(text):
+            text = f"{releasenotes.CHANGED}: {text}"
+        out.append(releasenotes.clip(text, releasenotes.SOURCED_LINE_MAX))
+    return out
+
+
 def record_app_release(
-    db: Database, version: str, notes: list[str], released_at: float | None, *, overwrite: bool
+    db: Database,
+    version: str,
+    notes: list[str],
+    released_at: float | None,
+    *,
+    overwrite: bool,
+    sources: list[dict | None] | None = None,
 ) -> None:
-    """Keep an app release's notes and release time. A release already stored keeps its row unless `overwrite`."""
-    changes = json.dumps(releasenotes.as_changes(releasenotes.normalize(notes)))
+    """Keep an app release's notes and release time. A release already stored keeps its row unless `overwrite`.
+
+    With `sources` (the release's own source links, parallel to the notes) the lines are the author's: kept as
+    written, clipped only at SOURCED_LINE_MAX, every line kept and no short form; without them the short form
+    (normalize) applies as before."""
+    if sources is not None:
+        changes = releasenotes.as_changes(_sourced_lines(notes), sources)
+    else:
+        changes = releasenotes.as_changes(releasenotes.normalize(notes))
     verb = "INSERT OR REPLACE" if overwrite else "INSERT OR IGNORE"
     db.execute(
         f"{verb} INTO changelog(kind, version, at, commit_sha, changes) VALUES('app', ?, ?, '', ?)",
-        [version, released_at if released_at else time.time(), changes],
+        [version, released_at if released_at else time.time(), json.dumps(changes)],
     )
 
 
 def _is_short_form(changes: list[dict]) -> bool:
+    if any(isinstance(c, dict) and ("pr_url" in c or "task" in c) for c in changes):
+        return True  # a sourced row: the author's lines, left alone by rebuild (both keys are on every change
+        # of a sourced row, so a source with only a pr number is told apart too)
     texts = [str(c.get("text", "")) for c in changes]
     return len(texts) <= releasenotes.MAX_LINES + 1 and all(
         t == releasenotes.MAINTENANCE_ONLY
@@ -87,8 +115,10 @@ def _is_short_form(changes: list[dict]) -> bool:
 def rebuild(db: Database, root: Path | None = None) -> int:
     """Bring every stored entry to the short form; the number of rows rewritten. Idempotent.
 
-    App releases: their stored lines are shortened. Backend deploys: re-derived from the git history between the
-    deploy and the one before it when the checkout has both commits, else their stored lines are shortened."""
+    App releases: their stored lines are shortened, except a sourced row (its changes carry the task and pr_url
+    keys, null when the release does not know them), which keeps the author's lines as they are. Backend deploys:
+    re-derived from the git history between the deploy and the one before it when the checkout has both commits,
+    else their stored lines are shortened."""
     rows = db.all("SELECT rowid AS id, * FROM changelog ORDER BY kind, at, rowid")
     rewritten = 0
     previous_commit = {"app": "", "backend": ""}

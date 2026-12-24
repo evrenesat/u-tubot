@@ -71,7 +71,7 @@ NEW_WORDS_RE = re.compile(r"^(add|adds|new|support|introduce\w*)\b", re.IGNORECA
 SCOPE_NAMES = {"tv": "TV", "web": "web UI", "ui": "web UI", "webui": "web UI"}
 
 
-def _clip(text: str, room: int) -> str:
+def clip(text: str, room: int) -> str:
     if len(text) <= room:
         return text
     cut = text[: max(room - len(ELLIPSIS), 1)]
@@ -85,7 +85,7 @@ def _line(label: str, text: str, scope: str = "") -> str:
     if scope and scope.lower() not in text.lower():
         suffix = f" ({scope})"
     head = f"{label}: "
-    return head + _clip(text, MAX_LINE_CHARS - len(head) - len(suffix)) + suffix
+    return head + clip(text, MAX_LINE_CHARS - len(head) - len(suffix)) + suffix
 
 
 def _paths_internal(paths: Iterable[str] | None) -> bool:
@@ -148,6 +148,8 @@ def to_line(subject: str, paths: Iterable[str] | None = None) -> str | None:
 
 # The `Changelog:` line of a pull request body (the rule of `AGENTS.md`, checked by scripts/utubot_changelog_line.py).
 CHANGELOG_LINE_MAX = 140
+# A stored line that carries its source keeps the author's cap, the same as the checker's (imported, not retyped).
+SOURCED_LINE_MAX = CHANGELOG_LINE_MAX
 CHANGELOG_NONE = "none"
 CHANGELOG_GROUPS = (NEW, FIXED, CHANGED)
 GROUP_BY_WORD = {word.lower(): word for word in CHANGELOG_GROUPS}
@@ -325,7 +327,34 @@ def group_of(line: str) -> str:
     return GROUP_OF_LABEL.get(line.split(":", 1)[0], "other")
 
 
-def as_changes(lines: Iterable[str], *, empty_means_maintenance: bool = False) -> list[dict]:
-    """The stored shape of note lines: {"group", "text", "pr"}."""
+def as_changes(
+    lines: Iterable[str],
+    sources: Iterable[dict | None] | None = None,
+    *,
+    empty_means_maintenance: bool = False,
+) -> list[dict]:
+    """The stored shape of note lines: {"group", "text", "pr"}, plus "task" and "pr_url" when `sources` is given
+    (parallel to `lines`): the two keys are then present on every change, null when the line's source does not
+    carry them, so a sourced row is told from an unsourced one even when the release knows no task and no PR url."""
     lines = list(lines) or ([MAINTENANCE_ONLY] if empty_means_maintenance else [])
-    return [{"group": group_of(line), "text": line, "pr": None} for line in lines]
+    given = sources is not None
+    sources = list(sources) if sources else []
+    out: list[dict] = []
+    for index, line in enumerate(lines):
+        change: dict = {"group": group_of(line), "text": line, "pr": None}
+        if given:
+            change["task"] = None
+            change["pr_url"] = None
+        source = sources[index] if index < len(sources) else None
+        if isinstance(source, dict):
+            pr = source.get("pr")
+            if isinstance(pr, int) and not isinstance(pr, bool):
+                change["pr"] = pr
+            task = source.get("task")
+            if isinstance(task, str) and task:
+                change["task"] = task
+            url = source.get("pr_url")
+            if isinstance(url, str) and url:
+                change["pr_url"] = url
+        out.append(change)
+    return out

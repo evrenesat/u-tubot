@@ -228,3 +228,44 @@ def test_grouped_puts_new_fixed_changed_in_order():
 def test_grouped_keeps_commit_order_and_drops_duplicate_texts():
     lines = [rn.Line("Fixed", "b"), rn.Line("Fixed", "a"), rn.Line("Fixed", "b")]
     assert [line.text for line in rn.grouped(lines)] == ["b", "a"]
+
+
+def test_as_changes_carries_the_source_keys_when_sources_are_given():
+    lines = ["New: one", "Fixed: two"]
+    sources = [
+        {
+            "pr": 7,
+            "task": "UTB-1261",
+            "pr_url": "https://forge.example.com/o/r/pulls/7",
+            "extra": "x",
+        },
+        {"pr": None, "task": None, "pr_url": None},
+    ]
+    assert rn.as_changes(lines, sources) == [
+        {
+            "group": "features",
+            "text": "New: one",
+            "pr": 7,
+            "task": "UTB-1261",
+            "pr_url": "https://forge.example.com/o/r/pulls/7",
+        },
+        {"group": "fixes", "text": "Fixed: two", "pr": None, "task": None, "pr_url": None},
+    ]
+    # A source with only a pr number still marks the row: the two keys ride along as null, so rebuild tells a
+    # sourced row from an unsourced one without a task and without a pr_url.
+    assert rn.as_changes(lines, [{"pr": 1}, {"pr": 2}]) == [
+        {"group": "features", "text": "New: one", "pr": 1, "task": None, "pr_url": None},
+        {"group": "fixes", "text": "Fixed: two", "pr": 2, "task": None, "pr_url": None},
+    ]
+    assert rn.as_changes(lines, [None]) == [
+        {"group": "features", "text": "New: one", "pr": None, "task": None, "pr_url": None},
+        {"group": "fixes", "text": "Fixed: two", "pr": None, "task": None, "pr_url": None},
+    ]
+    assert rn.as_changes(lines) == [
+        {"group": "features", "text": "New: one", "pr": None},
+        {"group": "fixes", "text": "Fixed: two", "pr": None},
+    ]
+
+
+def test_sourced_line_max_is_the_changelog_line_cap():
+    assert rn.SOURCED_LINE_MAX == rn.CHANGELOG_LINE_MAX == 140

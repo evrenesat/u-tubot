@@ -10,11 +10,13 @@ agree with the release metadata: package `dev.utubot.tv`, its versionName and, w
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
 import tempfile
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -23,7 +25,7 @@ from typing import Any
 
 import httpx
 
-from . import apkmanifest, apksig, appchannel, changelog
+from . import apkmanifest, apksig, appchannel, changelog, releasenotes
 from . import forge as forges
 from .config import Config
 from .db import Database
@@ -49,6 +51,12 @@ CHECKSUMS = "SHA256SUMS"
 MANIFEST_SCHEMA = 1
 HASH_CHUNK_BYTES = appchannel.HASH_CHUNK_BYTES
 MAX_CHANGELOG_LINES = 20
+# One source entry of `changelog_sources`: the three known keys, each within its rule (a value outside it is null).
+URL_MAX_CHARS = 300
+TASK_KEY_MAX_CHARS = 24
+# The task key rule is the release notes' own (`releasenotes.TASK_KEY_RE`), matched whole, so a key parses at the
+# release and is kept by the server under one rule.
+TASK_KEY_RE = releasenotes.TASK_KEY_RE
 # Same rule as the Gradle build: versionCode = major * 1000000 + minor * 1000 + patch.
 VERSION_CODE_MAJOR_STEP = 1_000_000
 VERSION_CODE_MINOR_STEP = 1_000
@@ -152,6 +160,7 @@ class ReleaseInfo:
     changelog: list[str]
     files: list[ReleaseFile]
     has_manifest: bool
+    changelog_sources: list[dict] | None = None
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -298,7 +307,67 @@ def _manifest_info(
             )
         files.append(_checked_file(forge, repo, tag, asset, abi, meta.get("sha256"), version_name))
     changelog = [str(line) for line in data.get("changelog", []) if isinstance(line, str)]
-    return ReleaseInfo(version_name, code, changelog[:MAX_CHANGELOG_LINES], files, True)
+    sources = _line_sources(data.get("changelog_sources"), len(changelog))
+    cut = slice(0, MAX_CHANGELOG_LINES)
+    return ReleaseInfo(
+        version_name,
+        code,
+        changelog[cut],
+        files,
+        True,
+        sources[cut] if sources is not None else None,
+    )
+
+
+def _https_url(url: str) -> bool:
+    """True when `url` parses (urllib.parse) to the https scheme and a host."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme == "https" and bool(parsed.netloc)
+
+
+def _source_item(item: dict) -> dict:
+    """One source entry with the three known keys only; a value outside its rule becomes null."""
+    pr = item.get("pr")
+    if not isinstance(pr, int) or isinstance(pr, bool):
+        pr = None
+    task = item.get("task")
+    if (
+        not isinstance(task, str)
+        or len(task) > TASK_KEY_MAX_CHARS
+        or not TASK_KEY_RE.fullmatch(task)
+    ):
+        task = None
+    url = item.get("pr_url")
+    if not isinstance(url, str) or len(url) > URL_MAX_CHARS or not _https_url(url):
+        url = None
+    return {"pr": pr, "task": task, "pr_url": url}
+
+
+def _line_sources(given: Any, count: int) -> list[dict] | None:
+    """The release's source links, one per changelog line; None when the manifest lists none or the list does not
+    fit: it is used only as a list of `count` objects, else all of it is dropped (the lines stay) and logged."""
+    if given is None:
+        return None
+    if not isinstance(given, list):
+        logging.getLogger(__name__).info("changelog_sources ignored: not a list")
+        return None
+    if len(given) != count:
+        logging.getLogger(__name__).info(
+            "changelog_sources ignored: %d entries for %d changelog lines", len(given), count
+        )
+        return None
+    sources = []
+    for index, item in enumerate(given):
+        if not isinstance(item, dict):
+            logging.getLogger(__name__).info(
+                "changelog_sources ignored: entry %d is not an object", index
+            )
+            return None
+        sources.append(_source_item(item))
+    return sources
 
 
 def _checksums(text: str) -> dict[str, str]:
@@ -400,7 +469,12 @@ def record_history(
                 picked.changelog if exact and picked else _bullets(str(release.get("body") or ""))
             )
             changelog.record_app_release(
-                db, version, notes, _published_epoch(release), overwrite=exact
+                db,
+                version,
+                notes,
+                _published_epoch(release),
+                overwrite=exact,
+                sources=picked.changelog_sources if exact and picked else None,
             )
     except Exception:
         return
