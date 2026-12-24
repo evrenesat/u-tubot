@@ -19,6 +19,8 @@ import {
   personaHeader,
   reloadNotice,
   emptyForm,
+  feedbackChoices,
+  feedbackToast,
   formErrors,
   formFromPersona,
   mergeItems,
@@ -126,6 +128,21 @@ test("what the page does with a remark", () => {
   assert.equal(dropText({ state: "dropped", drop_reason: "below_threshold" }), "held back: below your talkativeness");
   assert.equal(dropText({ state: "text" }), "Shown, not spoken");
   assert.equal(dropText({ state: "released" }), "");
+});
+
+test("the feedback buttons and their toasts", () => {
+  assert.deepEqual(
+    feedbackChoices().map((c) => c.value),
+    ["good", "late", "bad"]
+  );
+  assert.deepEqual(
+    feedbackChoices().map((c) => c.label),
+    ["Good", "Too late", "Not useful"]
+  );
+  assert.notEqual(feedbackToast("good"), feedbackToast("bad"));
+  assert.equal(feedbackToast("good"), "Noted, it will say more like that");
+  assert.equal(feedbackToast("late"), "Noted, it will say less like that");
+  assert.equal(feedbackToast("bad"), "Noted, it will say less like that");
 });
 
 test("items merge once by id in the server's order and the held back ones are set apart", () => {

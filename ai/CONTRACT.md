@@ -2471,7 +2471,8 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
 - `GET /v1/me/watch/events?after=<seq>&have=<rev>&wait_ms=` (long poll): `{"rev","items","last","session"}`; an item has `id`, `seq`, `kind`
   (`remark`, `answer`, `research`, `question`, `note`), `role`, `text`, `state`, `drop_reason`, `position_s`, `interest`, `speech`
   (`none|pending|ready|failed`), `research_task_id`, `reply_to`, `feedback`. Audio: `GET /v1/me/watch/utterances/{id}/speech` (MP3).
-  `PUT /v1/me/watch/utterances/{id} {"feedback":"good|bad|late"}`.
+  `PUT /v1/me/watch/utterances/{id} {"feedback":"good|bad|late"}`: `good` lowers the session's threshold bias (the persona says more like that),
+  `bad` and `late` raise it (less like that); each moves it by `bias_step`, bounded at ±0.3, while a session is running.
 - `POST /v1/me/watch/ask {"text","source":"voice"|"text"}` -> 202 `{"id","command"}`: a short control phrase ("quiet", "more", "less") is applied at
   once without a model call; any other text is answered with one model call from what the persona already knows (the append-only prefix
   or the stored notes), no transcript fetch, frame or search first; the answer is an event, and a needed web check follows as a second one.

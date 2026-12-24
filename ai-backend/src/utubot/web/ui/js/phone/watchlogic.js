@@ -150,6 +150,19 @@ export function dropText(item) {
   return "";
 }
 
+// The feedback buttons of a remark and what the toast says after each one.
+export function feedbackChoices() {
+  return [
+    { value: "good", label: "Good" },
+    { value: "late", label: "Too late" },
+    { value: "bad", label: "Not useful" },
+  ];
+}
+
+export function feedbackToast(value) {
+  return value === "good" ? "Noted, it will say more like that" : "Noted, it will say less like that";
+}
+
 export function personaHeader(session) {
   return session.persona.name + " v" + session.persona.version;
 }

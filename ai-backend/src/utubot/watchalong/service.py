@@ -361,8 +361,13 @@ class WatchAlongService:
         if not self.deps.utter.set_feedback(user, utterance_id, value):
             return False
         sess = self.session_of(user)
-        if sess is not None and value in (FEEDBACK_BAD, FEEDBACK_LATE):
-            sess.bias = min(BIAS_LIMIT, sess.bias + self.cfg.watchalong.bias_step)
+        if sess is not None:
+            if value in (FEEDBACK_BAD, FEEDBACK_LATE):
+                sess.bias = min(BIAS_LIMIT, sess.bias + self.cfg.watchalong.bias_step)
+            elif value == FEEDBACK_GOOD:
+                sess.bias = max(-BIAS_LIMIT, sess.bias - self.cfg.watchalong.bias_step)
+            else:
+                return True
             sess.save()
         return True
 

@@ -164,6 +164,25 @@ async def test_feedback_late_raises_the_bar_and_a_failed_voice_leaves_text(env, 
     assert bad.status_code == 400
 
 
+async def test_feedback_good_lowers_the_bar_down_to_the_limit(env, stage):
+    captions(env, VIDEO, talk(0, 80, step=6, length=2))
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30)
+    item = next(i for i in (await stage.events())["items"] if i["kind"] == "remark")
+    before = stage.session().bias
+    ok = await env.client.put(f"/v1/me/watch/utterances/{item['id']}", json={"feedback": "good"})
+    assert ok.status_code == 200
+    assert stage.session().bias < before
+    for _ in range(20):
+        again = await env.client.put(
+            f"/v1/me/watch/utterances/{item['id']}", json={"feedback": "good"}
+        )
+        assert again.status_code == 200
+    assert stage.session().bias >= -0.3
+
+
 async def test_the_session_survives_a_restart_and_keeps_its_place(env, stage):
     captions(env, VIDEO, talk(0, 80, step=6, length=2))
     await stage.tv(position=0)
