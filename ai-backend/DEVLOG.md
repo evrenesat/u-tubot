@@ -1,3 +1,27 @@
+## 2026-12-24 (UTB-1085-1: the server accepts the browse context)
+
+- `screens.py`: new named constants next to `VISIBLE_MAX` — `BROWSE_ROWS_MAX` 12, `BROWSE_CARDS_MAX` 30 per row,
+  `BROWSE_CARDS_TOTAL_MAX` 150, `CARD_KIND_MAX_CHARS` 20, `CARD_YEAR_MIN`/`CARD_YEAR_MAX` 1800/2200,
+  `CARD_RATING_MAX` and `CARD_PROGRESS_MAX` 100.0 (percent watched, a whole number 0 to 100 as the TV sends it),
+  `CARD_KINDS` (`video`, `movie`, `series`, `channel`, `playlist`).
+- New helpers: `_clip` (text trimmed and cut, `None` when empty), `_card_text`, `_card_number` (a number inside the
+  range or `None`; a bool or a string is `None`), `_card_year`, `_card` (`None` for a card with no title; a bad field
+  is dropped and the card kept; `video_id` optional so a film or series card passes) and `_browse_rows`.
+- `validate_state` after the `visible` block keeps `section` (text, or an object whose `label` is stored as text; any
+  other type dropped), `row`, `filter` (both clipped like `query`), `detail` (`{title, year, season, episode}`, only
+  valid fields, an empty one left out) and `rows` (at most 12 rows of at most 30 cards each, 150 in all; past a cap or
+  on a wrong container type 400 with the limit named; a card with no title is dropped before the cards are counted; a
+  row left with no card is left out). The old `visible` list keeps working unchanged. Slice 1 of 10 for UTB-1085: this
+  only stores the context; slice 2 makes the answer use it, slices 3 to 6 make the TV send it.
+- Docs: `ai/CONTRACT.md` ("Screen state: what is being browsed", addendum 2026-12-24) and one clause on the
+  `POST /v1/device/screen` line naming the new keys.
+- Tests: `tests/test_screens_browse.py` (fields kept, section object as label, wrong-type section dropped, progress as
+  whole percent, row/filter/detail kept, a film detail without an episode, text clipped not refused, out-of-range year
+  rating and progress dropped with the card kept, unknown kind dropped, a title-less card dropped before counting, an
+  empty row left out, the caps refused naming the limit, wrong container types refused, `visible` unchanged, a focused
+  film card without a `video_id`, and over the route: the browse context stored and read back, a state over the byte
+  limit 413). The suite, `ruff check` and `ruff format --check` pass.
+
 ## 2026-12-24 (UTB-1814: the spoken line starts with the answer itself and is never cut mid-sentence)
 
 - `WRITE_SYSTEM` now carries `SPOKEN_RULE`: `spoken` is the answer itself, one or two natural sentences with the

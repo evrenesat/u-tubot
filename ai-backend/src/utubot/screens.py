@@ -76,6 +76,15 @@ TV_SCREEN_TITLES = {
 ONSET_KEY = "_onset"
 FILM_EXACT_BUCKET_S = 0.5
 VISIBLE_MAX = 30
+BROWSE_ROWS_MAX = 12
+BROWSE_CARDS_MAX = 30
+BROWSE_CARDS_TOTAL_MAX = 150
+CARD_KIND_MAX_CHARS = 20
+CARD_YEAR_MIN = 1800
+CARD_YEAR_MAX = 2200
+CARD_RATING_MAX = 100.0
+CARD_PROGRESS_MAX = 100.0
+CARD_KINDS = ("video", "movie", "series", "channel", "playlist")
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
@@ -156,6 +165,126 @@ def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
     if not isinstance(value, str) or len(value) > limit:
         raise ScreenRefused(400, "a text field is not a short string")
     return value
+
+
+def _clip(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    """Text trimmed and cut to `limit`; None when nothing is left."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()[:limit]
+    return text or None
+
+
+def _card_text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    """Text kept as it came (no trim), cut to `limit`; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    return value[:limit] or None
+
+
+def _card_number(value: Any, low: float, high: float) -> float | None:
+    """A number inside `[low, high]`; a bool, a string or an out-of-range value is None."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    if not (low <= value <= high):
+        return None
+    return float(value)
+
+
+def _card_year(value: Any) -> int | None:
+    """A whole year inside `[CARD_YEAR_MIN, CARD_YEAR_MAX]`; anything else is None."""
+    number = _card_number(value, CARD_YEAR_MIN, CARD_YEAR_MAX)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _card(value: Any) -> dict[str, Any] | None:
+    """One browse card as stored; a card with no title (or not an object) is None. A bad field is dropped, the
+    card kept; `video_id` is optional (a film or series card has none)."""
+    if not isinstance(value, dict):
+        return None
+    kind = _card_text(value.get("kind"), CARD_KIND_MAX_CHARS)
+    video_id = value.get("video_id")
+    if video_id is not None:
+        if not isinstance(video_id, str) or not VIDEO_ID_RE.match(video_id):
+            video_id = None
+    rating = _card_number(value.get("rating"), 0.0, CARD_RATING_MAX)
+    card = {
+        "kind": kind if kind in CARD_KINDS else None,
+        "video_id": video_id,
+        "id": _card_text(value.get("id"), ID_MAX_CHARS),
+        "title": _card_text(value.get("title")),
+        "subtitle": _card_text(value.get("subtitle")),
+        "year": _card_year(value.get("year")),
+        "rating": rating,
+        "progress": _card_number(value.get("progress"), 0.0, CARD_PROGRESS_MAX),
+        "thumbnail": _card_text(value.get("thumbnail"), URL_MAX_CHARS),
+    }
+    focused = value.get("focused")
+    card["focused"] = focused if isinstance(focused, bool) else None
+    return {k: v for k, v in card.items() if v is not None} or None
+
+
+def _browse_rows(value: Any) -> list[dict[str, Any]]:
+    """The browse rows as stored: at most `BROWSE_ROWS_MAX` rows of at most `BROWSE_CARDS_MAX` cards each and
+    `BROWSE_CARDS_TOTAL_MAX` cards in all (past a cap the report is refused with the limit named); a bad card field
+    is dropped, a card with no title goes before the cards are counted, a row left with no card is left out."""
+    if not isinstance(value, list):
+        raise ScreenRefused(400, "rows must be a list")
+    if len(value) > BROWSE_ROWS_MAX:
+        raise ScreenRefused(400, f"rows is a list of at most {BROWSE_ROWS_MAX} rows")
+    for row in value:
+        if not isinstance(row, dict):
+            raise ScreenRefused(400, "a browse row is an object")
+        cards = row.get("cards")
+        if cards is None:
+            continue
+        if not isinstance(cards, list):
+            raise ScreenRefused(400, "the cards of a browse row are a list")
+    rows: list[dict[str, Any]] = []
+    total = 0
+    for row in value:
+        cards = row.get("cards") or []
+        kept = [c for c in (_card(c) for c in cards) if c]
+        if len(kept) > BROWSE_CARDS_MAX:
+            raise ScreenRefused(400, f"the cards of a browse row are at most {BROWSE_CARDS_MAX}")
+        total += len(kept)
+        if total > BROWSE_CARDS_TOTAL_MAX:
+            raise ScreenRefused(
+                400, f"the browse cards are at most {BROWSE_CARDS_TOTAL_MAX} in all"
+            )
+        kept = kept[: min(BROWSE_CARDS_MAX, BROWSE_CARDS_TOTAL_MAX - (total - len(kept)))]
+        stored: dict[str, Any] = {"title": _clip(row.get("title")), "cards": kept}
+        focused = row.get("focused")
+        if isinstance(focused, bool):
+            stored["focused"] = focused
+        rows.append({k: v for k, v in stored.items() if v is not None})
+    return [row for row in rows if row.get("cards")]
+
+
+def _browse_section(value: Any) -> str | None:
+    """The section as text: a string kept (clipped), or the label of an object `{id, label}`; any other type is None."""
+    if isinstance(value, str):
+        return _clip(value)
+    if isinstance(value, dict):
+        return _clip(value.get("label"))
+    return None
+
+
+def _browse_detail(value: Any) -> dict[str, Any] | None:
+    """A film page's detail as stored: the valid fields only; an empty detail is None."""
+    if not isinstance(value, dict):
+        raise ScreenRefused(400, "detail must be an object")
+    season = value.get("season")
+    episode = value.get("episode")
+    detail = {
+        "title": _clip(value.get("title")),
+        "year": _card_year(value.get("year")),
+        "season": season if isinstance(season, int) and not isinstance(season, bool) else None,
+        "episode": episode if isinstance(episode, int) and not isinstance(episode, bool) else None,
+    }
+    return {k: v for k, v in detail.items() if v is not None} or None
 
 
 def _video_id(value: Any) -> str | None:
@@ -311,6 +440,21 @@ def validate_state(doc: Any) -> dict[str, Any]:
             out["visible"].append(
                 {"video_id": _video_id(card.get("video_id")), "title": _text(card.get("title"))}
             )
+    section = _browse_section(doc.get("section"))
+    if section is not None:
+        out["section"] = section
+    row = _clip(doc.get("row"))
+    if row is not None:
+        out["row"] = row
+    filter_text = _clip(doc.get("filter"))
+    if filter_text is not None:
+        out["filter"] = filter_text
+    detail = _browse_detail(doc.get("detail")) if doc.get("detail") is not None else None
+    if detail is not None:
+        out["detail"] = detail
+    rows = _browse_rows(doc.get("rows")) if doc.get("rows") is not None else []
+    if rows:
+        out["rows"] = rows
     return {k: v for k, v in out.items() if v is not None}
 
 

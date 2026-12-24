@@ -1712,7 +1712,7 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
   `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}` (optional release facts as in "Screen state" above),
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
-  `at`. Unknown keys are dropped; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
+  `at`. Unknown keys are dropped; `section`, `row`, `rows`, `filter` and `detail` are described below; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
   and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).
 - `/v1/me/screen*` accept a user token, a browser session or the user's own paired device token (same user only: a device sees
@@ -1846,6 +1846,36 @@ TV is never in this user's list, and a device of another user is 404 on every ca
   offers "Switch to <name>" for the TV Auto would follow; a list older than 60 s shows no notice (the phone may have lost its network). The page
   never switches by itself. A watch-along session keeps the TV it started on; a new choice applies to the next session.
 - Clients: the phone page. Not applicable to the TV app (it is the screen) and to the extension (row `tv-selector` in the parity matrix).
+
+### Screen state: what is being browsed (addendum, 2026-12-24, UTB-1085-1)
+
+The TV reports what it is browsing next to the screen state (`POST /v1/device/screen`, new optional keys); the server stores it
+for the answers that use it (slice 2 of UTB-1085). The old `visible` list keeps working unchanged.
+
+- `section`: text, or an object `{"id": number, "label": text}` — the label is stored as text (clipped to 300 characters).
+  Any other type is dropped without a word.
+- `row`: the title of the focused row (text, clipped like `query`).
+- `filter`: the search chip label (text, clipped like `query`).
+- `detail`: `{"title": text, "year": whole number, "season": number, "episode": number}` for a film page; season and episode
+  as `_episode_number` reads them (whole numbers, a missing one left out). Only valid fields are kept; an empty `detail` is
+  left out. A `detail` that is not an object is 400.
+- `rows`: a list of at most 12 (`BROWSE_ROWS_MAX`) objects `{"title": text, "focused": true?, "cards": [card]}`; a row left
+  with no card after the drops is left out. A card is
+  `{"kind", "video_id"?, "id"?, "title", "subtitle"?, "year"?, "rating"?, "progress"?, "thumbnail"?, "focused"?}`:
+  - `kind` one of `video|movie|series|channel|playlist` (an unknown kind is dropped, the card kept);
+  - `video_id` optional — a film or series card has none (a focused card without it is accepted);
+  - `year` a whole number from 1800 to 2200 (`CARD_YEAR_MIN`/`CARD_YEAR_MAX`);
+  - `rating` a number from 0 to 100 (`CARD_RATING_MAX`);
+  - `progress` the percent watched, a whole number from 0 to 100 as the TV sends it (`CARD_PROGRESS_MAX`);
+  - text fields clipped to 300 characters (`id` to 200, `thumbnail` to 4000), never refused for length;
+  - a card with no title is dropped before the cards are counted.
+- Caps: at most 30 cards per row (`BROWSE_CARDS_MAX`) and 150 in all (`BROWSE_CARDS_TOTAL_MAX`). Past a cap the report is
+  refused with 400 and a message that names the limit; a wrong container type (`rows` not a list, a row not an object,
+  `cards` not a list, `detail` not an object) is 400. A single bad field inside one card (a year of 99, a rating of 500, an
+  unknown `kind`) is dropped and the card is kept; nothing is retried. The whole state stays under `[screens] max_state_bytes`
+  (32 KiB, above it 413 as before); the TV app trims itself under that limit.
+- Clients: the TV app sends these keys from slice 6 of UTB-1085; the phone page only reads answers (nothing to do); the
+  extension sending the same keys for YouTube pages is slice 10.
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 
