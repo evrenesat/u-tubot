@@ -1,3 +1,16 @@
+## 2026-12-24 (UTB-1560: the plain backend test command runs with everything the tests need)
+
+- `pyproject.toml`: the `dev` group now also holds `trafilatura>=2.0` and `lingua-language-detector>=2.2`, the two the
+  research tests import, so a fresh worktree's `uv sync --frozen && uv run pytest -q` no longer fails 20 tests
+  (`test_research_language`, `test_research_tools`, `test_research_final_review`). The `research` extra keeps both for
+  installs that ask by name; the gate (`scripts/check_plan.py`, backend-sync) and CI keep their explicit
+  `--extra research` unchanged for now.
+- `uv lock`: both packages were already in the lock via the extra, so the diff only adds the two dev-group references.
+- The server install does not grow: `uv sync --frozen --no-dev --extra asr --extra watched` (the cd script in evreniops
+  moves to `--no-dev` in its own change) installs neither package, so the dev group can grow without touching it.
+- Verified on a clean checkout: the three research files pass with the plain command, and the whole suite passes
+  (3857 passed); after the server-shaped sync `uv pip list` shows neither package.
+
 ## 2026-12-24 (UTB-1078-1: cancel a waiting or running answer)
 
 - `src/utubot/research.py`: the status `cancelled` (`CANCELLED`, `CANCELLED_TEXT` "the research was cancelled") next to

@@ -2454,12 +2454,14 @@ watched = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "lingua-language-detector" },
     { name = "pillow" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-rerunfailures" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "trafilatura" },
 ]
 
 [package.metadata]
@@ -2485,12 +2487,14 @@ provides-extras = ["asr", "diarization", "watched", "research"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "lingua-language-detector", specifier = ">=2.2" },
     { name = "pillow", specifier = ">=12.1.1" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "pytest-rerunfailures", specifier = ">=16.7" },
     { name = "pytest-xdist", specifier = ">=3.9.0" },
     { name = "ruff", specifier = ">=0.7" },
+    { name = "trafilatura", specifier = ">=2.0" },
 ]
 
 [[package]]
