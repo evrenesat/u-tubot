@@ -189,9 +189,7 @@ def test_cut_short_leaves_a_fitting_text_alone():
 
 
 def test_cut_short_keeps_whole_sentences():
-    text = (
-        "It is the Sydney harbour bridge. It opened in 1932. It spans 503 metres across the harbour."
-    )
+    text = "It is the Sydney harbour bridge. It opened in 1932. It spans 503 metres across the harbour."
     assert spoken.cut_short(text, 55) == "It is the Sydney harbour bridge. It opened in 1932."
     assert spoken.cut_short(text, 40) == "It is the Sydney harbour bridge."
 

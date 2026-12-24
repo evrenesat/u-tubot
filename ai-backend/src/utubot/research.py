@@ -55,8 +55,8 @@ from .research_reply import (
     sanitise_spoken,
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
-from .research_spoken import cut_short
 from .research_speech import SpeechFailed, read_key, synthesize
+from .research_spoken import cut_short
 from .researchmode.urls import host_matches
 from .screens import (
     AWAY,
@@ -440,9 +440,7 @@ WRITE_SYSTEM = (
     " sources. Use only the context, the frame description and the numbered sources. Never ask the viewer to name"
     " the film or the episode when the context names one; when the evidence is thin, give the most likely answer and"
     " say what is uncertain. Reply with JSON only, no prose:\n"
-    '{"spoken":"...","blocks":[...],"document":{...}}\n'
-    + SPOKEN_RULE
-    + "\n"
+    '{"spoken":"...","blocks":[...],"document":{...}}\n' + SPOKEN_RULE + "\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
     '{"type":"heading","text":"..."}\n'
