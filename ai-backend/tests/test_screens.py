@@ -115,6 +115,49 @@ async def test_the_long_poll_wakes_when_the_tv_reports(env):
     assert time.monotonic() - started < 5
 
 
+async def test_the_long_poll_wakes_from_save_not_from_polling(env, monkeypatch):
+    monkeypatch.setattr(screens, "LONG_POLL_IDLE_S", 30.0)
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def report_later():
+        await asyncio.sleep(0.3)
+        await client.post("/v1/device/screen", json={**PLAYER, "title": "Next"})
+
+    started = time.monotonic()
+    waiting = asyncio.create_task(
+        env.client.get("/v1/me/screen", params={"have": 1, "wait_ms": 10000})
+    )
+    await report_later()
+    answer = (await waiting).json()
+    assert answer["rev"] == 2 and answer["state"]["title"] == "Next"
+    assert time.monotonic() - started < 2
+
+
+async def test_an_idle_waiter_reads_the_store_rarely(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    store = env.svc.screens
+    calls = {"n": 0}
+    real_latest, real_followed = store.latest, store.followed
+
+    def counting_latest(user, device=None):
+        calls["n"] += 1
+        return real_latest(user, device)
+
+    def counting_followed(user):
+        calls["n"] += 1
+        return real_followed(user)
+
+    monkeypatch.setattr(store, "latest", counting_latest)
+    monkeypatch.setattr(store, "followed", counting_followed)
+
+    held = (await client.get("/v1/me/screen", params={"have": 1, "wait_ms": 1000})).json()
+    assert held["rev"] == 1
+    assert calls["n"] <= 3
+
+
 async def test_nothing_reported_answers_a_null_state(env):
     assert (await env.client.get("/v1/me/screen")).json() == {"state": None}
 

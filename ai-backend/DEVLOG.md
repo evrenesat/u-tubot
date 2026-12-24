@@ -43,6 +43,10 @@
   timer path clears `held` too, so a resume is never sent twice. `MIC_RESUME_MS`, `micPause`, `micResume` and the pause order are unchanged.
 - Tests: `tests/js/phone-mic.test.mjs` (submit and hide resume at once; no resume without a pause; a second resume is not sent; stop removes the
   new listeners). Contract: `ai/CONTRACT.md`, "Microphone release".
+## 2026-12-24 (UTB-1489: the phone's screen long poll wakes from `save`, not from polling)
+
+- `ScreenStore` keeps one `asyncio.Event` per user (`_changed`, `_event`); `save` sets the user's event after it writes the row. `wait` now clears the event, reads the store once, then `asyncio.wait_for(event.wait(), ...)` instead of sleeping in a 0.2 s loop, so an idle waiter does almost no database work and a TV report wakes it within milliseconds. The order is clear, read, wait: a `save` between the read and the wait sets the event, so no report is lost (everything runs on one event loop thread, no lock). `LONG_POLL_STEP_S = 0.2` becomes `LONG_POLL_IDLE_S = 2.0`, the longest an idle waiter sleeps without a wake (it still notices a disconnect and a TV that goes quiet); `devicesettings.py` keeps its own `LONG_POLL_STEP_S` for its poll. No route, contract text or setting changed.
+- Tests: `tests/test_screens.py` adds `test_the_long_poll_wakes_from_save_not_from_polling` (raises `LONG_POLL_IDLE_S` to 30 s, so a wake under 2 s can only come from `save`) and `test_an_idle_waiter_reads_the_store_rarely` (counts `latest`/`followed` calls, at most 3 for a 1 s idle poll, about 6 before). The old long poll tests pass unchanged.
 
 ## 2026-12-24 (UTB-981-1: the phone update feed can carry "what is new" notes)
 

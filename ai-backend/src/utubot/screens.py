@@ -94,7 +94,7 @@ FILM_SEEK_HEAD_END = b"\r\n\r\n"
 FILM_SEEK_HEAD_TIMEOUT_S = 10.0
 HTTP_OK = 200
 HTTP_PARTIAL = 206
-LONG_POLL_STEP_S = 0.2
+LONG_POLL_IDLE_S = 2.0
 SECONDS_PER_DAY = 86400
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
 WATCH_URL = "https://www.youtube.com/watch?v={}"
@@ -381,6 +381,11 @@ class ScreenStore:
 
     def __init__(self, cfg: Config, db: Database, clock=time.time):
         self.cfg, self.db, self.clock = cfg, db, clock
+        self._changed: dict[str, asyncio.Event] = {}
+
+    def _event(self, user: str) -> asyncio.Event:
+        """The user's wake-up event, created on first use. One per user, set by `save` to wake long pollers."""
+        return self._changed.setdefault(user, asyncio.Event())
 
     def save(self, user: str, device_id: str, state: dict[str, Any]) -> int:
         state = dict(state)
@@ -409,6 +414,7 @@ class ScreenStore:
             [device_id, user, rev, now, body, changed_at, sampled_at],
         )
         self._prune(device_id, now)
+        self._event(user).set()
         return rev
 
     def prune_old(self) -> None:
@@ -639,15 +645,20 @@ class ScreenStore:
         def current() -> dict[str, Any] | None:
             return self.followed(user) if device is None else self.latest(user, device)
 
-        answer = current()
+        event = self._event(user)
         deadline = time.monotonic() + wait_s
-        while unchanged(answer):
+        while True:
+            event.clear()
+            answer = current()
+            if not unchanged(answer):
+                return answer
             remaining = deadline - time.monotonic()
             if remaining <= 0 or await disconnected():
-                break
-            await asyncio.sleep(min(LONG_POLL_STEP_S, remaining))
-            answer = current()
-        return answer
+                return answer
+            try:
+                await asyncio.wait_for(event.wait(), timeout=min(LONG_POLL_IDLE_S, remaining))
+            except TimeoutError:
+                pass
 
 
 class FrameCache:
