@@ -24,11 +24,16 @@ a config or user token may use the browser-only settings and secrets routes (`GE
 /v1/me/secrets`); a session made through a one-time web-login link is device-originated and is
 refused there exactly like a device token, since any device token can mint such a link and the link
 does not record which kind asked for it. A paired device's token keeps its own device channel and
-the user's own routes but not those browser-only routes, and it never becomes a browser session:
-`POST /v1/auth/login` with a token exchanges only a config or user token (a device token answers
-`401 {"error":"invalid token"}`), `PUT /v1/me/password` refuses a device-originated caller, and the
+the user's own routes but not those browser-only routes, and it never becomes a full browser
+session: `POST /v1/auth/login` with a token always signs in, but a session made from a paired
+device's token — through the one-time web-login link or by pasting the token into the sign-in form
+— is device-originated (its stored `via` is `"device-token"`) and is refused the browser-only
+routes exactly like the token itself, while a session made from a config or user token stores
+`"user-token"` and keeps the browser powers; a session stored with the older `"token"` value, made
+before the split and whose origin is unknown, counts as device-originated too. `PUT /v1/me/password`
+refuses a device-originated caller, and the
 user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
-`PUT /v1/users/{name}/password`) refuse one too, so a TV's key can neither sign in as a browser nor
+`PUT /v1/users/{name}/password`) refuse one too, so a TV's key can neither sign in as a full browser nor
 choose the password that opens those routes, through its own account or the admin surface. A
 config or user token is treated as a browser.
 

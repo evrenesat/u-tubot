@@ -84,16 +84,19 @@ async def test_token_login_exchanges_token_for_session(env):
     assert session.json()["via"] == "cookie" and session.json()["csrf"]
 
 
-async def test_token_login_refuses_a_paired_device_token(env):
-    """A TV's key is not a browser credential: the sign-in form exchanges a config or user token
-    only, so a leaked device token can no longer mint the session that reaches the browser-only
-    settings and secrets routes. The token itself keeps its own device channel."""
+async def test_token_login_of_a_paired_device_token_makes_a_device_originated_session(env):
+    """A TV's key is not a browser credential: pasting it into the sign-in form still signs in
+    (the owner may do it on purpose), but the session records "device-token" and is
+    device-originated, so the browser-only settings and secrets routes stay closed to it. The
+    token itself keeps its own device channel."""
     _, device_token = await pair_device(env, "Login TV")
+    env.cfg.settings_sync.enabled = True
     client = anon_client(env)
-    refused = await client.post(LOGIN, json={"token": device_token})
-    assert refused.status_code == 401 and refused.json() == {"error": "invalid token"}
-    assert "set-cookie" not in refused.headers
-    assert env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"] == 0
+    signed_in = await client.post(LOGIN, json={"token": device_token})
+    assert signed_in.status_code == 200
+    cookie = client.cookies.get(env.cfg.security.session_cookie)
+    assert env.svc.webauth.resolve_session(cookie).via == "device-token"
+    assert (await client.get("/v1/me/settings/status")).status_code == 403
     user_token = await anon_client(env).post(LOGIN, json={"token": OTHER_TOKEN})
     assert user_token.status_code == 200 and user_token.json()["user"] == "partner"
 

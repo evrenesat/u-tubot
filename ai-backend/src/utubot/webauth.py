@@ -16,9 +16,9 @@ import uuid
 from dataclasses import dataclass
 
 from .auth import (
-    KIND_DEVICE,
+    VIA_DEVICE_TOKEN,
     VIA_PASSWORD,
-    VIA_TOKEN,
+    VIA_USER_TOKEN,
     Auth,
     PairError,
     Unauthorized,
@@ -220,9 +220,11 @@ class WebAuth:
         return self.create_session(user.name, ip, agent, VIA_PASSWORD), user
 
     def login_token(self, token: str, ip: str, agent: str) -> tuple[str, UserConfig]:
-        """Exchange a config or user token for a session. A paired device's token is refused: it
-        is a TV's key, not a browser credential, and a session made from it would reach the
-        browser-only settings and secrets routes the device token itself cannot."""
+        """Exchange a config, user or paired device's token for a session. A paired device's token
+        signs in too (the owner may paste it on purpose), but its session records `VIA_DEVICE_TOKEN`
+        and is device-originated: the browser-only settings and secrets routes stay closed to it,
+        exactly like a web-login session. A config or user token records `VIA_USER_TOKEN` and keeps
+        the browser powers the token itself has."""
         wait = self.locked_for(ip, None)
         if wait:
             raise LoginError(LOCKED_MESSAGE, 429, wait)
@@ -230,9 +232,8 @@ class WebAuth:
             principal = self.auth.resolve(token)
         except Unauthorized:
             raise self._fail(ip, None, GENERIC_TOKEN_ERROR) from None
-        if self.auth.principal_kind(principal) == KIND_DEVICE:
-            raise self._fail(ip, None, GENERIC_TOKEN_ERROR)
-        return self.create_session(principal.user.name, ip, agent, VIA_TOKEN), principal.user
+        via = VIA_DEVICE_TOKEN if self.auth.device_id_of(principal) is not None else VIA_USER_TOKEN
+        return self.create_session(principal.user.name, ip, agent, via), principal.user
 
     # ---- sessions -------------------------------------------------------------------------
 

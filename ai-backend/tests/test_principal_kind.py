@@ -10,9 +10,11 @@ from utubot.auth import (
     KIND_DEVICE,
     KIND_SESSION,
     SESSION_TOKEN_ID,
+    VIA_DEVICE_TOKEN,
     VIA_PASSWORD,
     VIA_TAILSCALE,
     VIA_TOKEN,
+    VIA_USER_TOKEN,
     VIA_WEB_LOGIN,
     Principal,
 )
@@ -20,14 +22,27 @@ from utubot.auth import (
 
 async def test_every_caller_has_one_kind_and_one_device_originated_flag(env):
     """The table a route reads: no principal, a config token, a session of every way it can be made,
-    and a real paired TV. Only a paired TV's token and a web-login session are device-originated."""
+    and a real paired TV. A paired TV's token and every device-originated session (web-login, a
+    pasted device token, the old token value) are device-originated; a user token's session is not."""
     _, token = await pair_device(env, "Kind TV")
     user = env.svc.auth.user_config("owner")
     cases = [
         ("no principal", None, None, False),
         ("config token", Principal(user, CONFIG_TOKEN_ID), KIND_CONFIG, False),
         ("password session", Principal(user, SESSION_TOKEN_ID, VIA_PASSWORD), KIND_SESSION, False),
-        ("token session", Principal(user, SESSION_TOKEN_ID, VIA_TOKEN), KIND_SESSION, False),
+        ("token session", Principal(user, SESSION_TOKEN_ID, VIA_TOKEN), KIND_SESSION, True),
+        (
+            "device-token session",
+            Principal(user, SESSION_TOKEN_ID, VIA_DEVICE_TOKEN),
+            KIND_SESSION,
+            True,
+        ),
+        (
+            "user-token session",
+            Principal(user, SESSION_TOKEN_ID, VIA_USER_TOKEN),
+            KIND_SESSION,
+            False,
+        ),
         (
             "tailscale session",
             Principal(user, SESSION_TOKEN_ID, VIA_TAILSCALE),

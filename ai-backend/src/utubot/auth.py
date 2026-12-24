@@ -22,13 +22,17 @@ PAIR_SALT = "utubot-pair:"
 CONFIG_TOKEN_ID = "config"
 SESSION_TOKEN_ID = "session"
 VIA_PASSWORD = "password"
+# The value every token sign-in stored BEFORE the device-token split: the row does not say
+# whose token was pasted, so it is treated as device-originated.
 VIA_TOKEN = "token"
 VIA_TAILSCALE = "tailscale"
 VIA_WEB_LOGIN = "web-login"
+VIA_DEVICE_TOKEN = "device-token"
+VIA_USER_TOKEN = "user-token"
 KIND_DEVICE = "device"
 KIND_SESSION = "session"
 KIND_CONFIG = "config"
-DEVICE_ORIGINATED_VIAS = frozenset({VIA_WEB_LOGIN})
+DEVICE_ORIGINATED_VIAS = frozenset({VIA_WEB_LOGIN, VIA_DEVICE_TOKEN, VIA_TOKEN})
 
 
 class Unauthorized(Exception):
@@ -453,8 +457,9 @@ class Auth:
         return KIND_DEVICE
 
     def is_web_login_session(self, principal: Principal | None) -> bool:
-        """A browser session minted through one-time web-login: it is device-originated, not a
-        password sign-in, so it does not get the browser powers (`is_device_originated`)."""
+        """A browser session whose stored `via` is device-originated (a one-time web-login link, a
+        pasted paired device's token, or a token pasted before the split): it is not a password
+        sign-in, so it does not get the browser powers (`is_device_originated`)."""
         return (
             principal is not None
             and principal.token_id == SESSION_TOKEN_ID
@@ -463,8 +468,9 @@ class Auth:
 
     def is_device_originated(self, principal: Principal | None) -> bool:
         """A caller the browser-only settings and secrets routes refuse: a paired TV's token, or a
-        browser session minted by web-login, which any device token can create. A config or user
-        token and a password or Tailscale sign-in are not device-originated."""
+        browser session device-originated by its stored `via` (web-login, a pasted device token, or
+        the old token value). A config or user token and a password or Tailscale sign-in are not
+        device-originated."""
         if principal is None:
             return False
         if principal.token_id == SESSION_TOKEN_ID:

@@ -70,6 +70,34 @@
 - Other yt-dlp calls (`screens.youtube_stream`, caption audio, watch video) need a real format; a missing one stays
   an error there.
 - Tests: `tests/test_youtube_extract_clients.py`, `tests/test_video_hold_repair.py`.
+## 2026-12-24 (UTB-1626: a device token pasted into the sign-in form no longer becomes a full browser session)
+
+- The second door to the hole UTB-424-1 closed (step 1 refused a paired device's token at `POST /v1/auth/login`
+  outright): pasting a TV's token into the web sign-in form now signs in (the owner may do it on purpose), but the
+  session it makes is device-originated, so the browser-only settings and secrets routes answer
+  `403 {"error":"forbidden"}` from the first request.
+- `src/utubot/auth.py`: two new markers next to the other `VIA_*` constants — `VIA_DEVICE_TOKEN = "device-token"`
+  (a session made from a paired device's token) and `VIA_USER_TOKEN = "user-token"` (a config or user token, which
+  keeps the browser powers the token itself has). `VIA_TOKEN = "token"` stays: it is the value every token
+  sign-in stored BEFORE this change, and the row does not say whose token was pasted, so it cannot be told apart
+  and counts as device-originated too. `DEVICE_ORIGINATED_VIAS` is now `{web-login, device-token, token}`;
+  `resolve_session` reads the stored `via` on every request, so sessions that exist at the deploy are refused the
+  browser-only routes at once and nothing has to be deleted.
+- `src/utubot/webauth.py` `login_token`: after `resolve`, `via = VIA_DEVICE_TOKEN` when
+  `auth.device_id_of(principal)` is not None, else `VIA_USER_TOKEN`; the step-1 `401` refusal is gone. The sign-in
+  itself still succeeds for a device token; an unknown token still answers the generic `invalid token` error and is
+  counted as a failed sign-in, as today. No other code reads the stored `via` for display (`GET /v1/auth/session`
+  reports cookie vs bearer, not the stored value), so the account page needed no change.
+- Cost: an owner who signed in with his own user token before the deploy signs in again after it (the new sign-in
+  stores `"user-token"` and Settings opens as before); a password or Tailscale sign-in is unaffected.
+- `ai/CONTRACT.md` ("Auth") and `docs/server.md` (Sign-in): the device-token paragraph now says a pasted device
+  token signs in but stays device-originated, and old `"token"` sessions count as device-originated.
+- Tests: `tests/test_device_settings.py` — a pasted TV token signs in with `via "device-token"` and gets `403` on
+  `/v1/me/settings/status|history`; a pasted config token gets `via "user-token"` and `200`; hand-inserted old
+  rows (`via "token"`, `via "web-login"`) are refused while `via "password"` stays open; an unknown token answers
+  `401` and creates no session. `tests/test_principal_kind.py` — the `("session", VIA_TOKEN)` row now expects
+  `True`, plus rows for `VIA_DEVICE_TOKEN` (`True`) and `VIA_USER_TOKEN` (`False`).
+  `tests/test_websession.py` — the old refusal test now asserts the signed-in, device-originated session.
 
 ## 2026-12-24 (UTB-1601: the pure reader that makes the short, medium and full spoken text of an answer)
 

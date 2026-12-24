@@ -445,11 +445,14 @@ Failure text is the scrubbed exception, never a raw yt-dlp message. Jobs from be
   device-originated caller (a paired device's token, or a session a one-time web-login link made), so a TV's key cannot choose the password
   that opens the browser-only routes; the user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
   `PUT /v1/users/{name}/password`) refuse a device-originated caller the same way, so the admin surface cannot be used to choose one either.
-- **Token.** The old way still works: paste the user token on the sign-in form. It is exchanged for a session; the page never keeps
-  the token. A paired device's token (a TV's key) is refused the form — `401` with the generic token error — so it never becomes a
-  browser session; it keeps its own device channel and `Authorization: Bearer` for every endpoint except the browser-only settings and
-  secrets routes, `PUT /v1/me/password` and the user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
-  `PUT /v1/users/{name}/password`).
+- **Token.** The old way still works: paste the user token on the sign-in form. It is exchanged for a session
+  (stored with `via "user-token"`, not device-originated); the page never keeps the token. A paired device's
+  token (a TV's key) pasted into the form also signs in, but its session is stored with `via "device-token"`
+  and is device-originated: the browser-only settings and secrets routes, `PUT /v1/me/password` and the
+  user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
+  `PUT /v1/users/{name}/password`) stay closed to it. The token itself keeps its own device channel and
+  `Authorization: Bearer` for every endpoint except those. An unknown token still answers `401` with the
+  generic token error.
 - **Tailscale identity.** With `[auth] tailscale_identity = true`, a safe request (`GET`, `HEAD`, `OPTIONS`) from a loopback peer
   that carries `Tailscale-User-Login` signs in as the local user that login maps to in `tailscale_users`, and the page gets a normal
   session cookie. The header is ignored from any other peer, unmapped logins and unknown local users are refused, and writes still
@@ -457,10 +460,10 @@ Failure text is the scrubbed exception, never a raw yt-dlp message. Jobs from be
 - **Session cookie.** `utubot_session`, `HttpOnly`, `SameSite=Lax`, `Secure` whenever the browser reached the service over HTTPS: the
   request itself is HTTPS, or the peer is in `[security] trusted_proxies` and sent `X-Forwarded-Proto: https`. The server stores only the
   SHA-256 of the session id. A session lasts 30 days from the last use (the cookie is re-issued at most hourly) and at most
-  `max_sessions_per_user` (20) exist per user. Changing a password signs the user out everywhere else. A session minted before the
-  device-token refusal landed (the sign-in form used to exchange a paired device's token) lives on until it expires or the password is
-  changed: the row does not record which token made it, so it cannot be told apart from a user-token session and cannot be revoked
-  selectively.
+  `max_sessions_per_user` (20) exist per user. Changing a password signs the user out everywhere else. A session whose row stores
+  `via "token"` (made by pasting any token before the device-token split, whose origin the row cannot tell) counts as
+  device-originated from the first request after the deploy: the browser-only routes refuse it, and an owner who signed in with his
+  own user token signs in again (a password or Tailscale sign-in is unaffected).
 - **CSRF.** A write (`POST`, `PUT`, `DELETE`) authenticated by the cookie must carry the `X-CSRF-Token` header (a per-session value the
   page gets from sign-in or `GET /v1/auth/session`) and, when the browser sends `Origin`, the origin must be this server (the `Host`
   header or `server.public_base_url`). Requests with a bearer token need neither, since a browser never adds that header by itself.

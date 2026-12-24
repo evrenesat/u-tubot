@@ -10,9 +10,10 @@ import time
 import httpx
 import pytest
 
-from tests.conftest import OTHER_TOKEN, PASSWORD, anon_client
+from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
 from tests.test_voice_api import as_device, pair_device
 from utubot import db as dbmod
+from utubot.auth import VIA_DEVICE_TOKEN, VIA_TOKEN, VIA_USER_TOKEN, VIA_WEB_LOGIN
 
 
 @pytest.fixture
@@ -500,6 +501,54 @@ async def test_a_token_login_session_from_a_user_token_still_reaches_the_browser
     assert signed_in.status_code == 200 and signed_in.json()["user"] == "partner"
     for path in ("/v1/me/settings/status", "/v1/me/settings/history"):
         assert (await client.get(path)).status_code == 200, path
+
+
+async def test_a_pasted_device_token_makes_a_device_originated_session(env):
+    """The second door: a paired TV's token pasted into the sign-in form signs in (the owner may
+    do it on purpose), but the session records "device-token" and the browser-only routes answer
+    403 from the first request."""
+    _, device_token = await pair_device(env, "Sign-in TV")
+    client = anon_client(env)
+    signed_in = await client.post("/v1/auth/login", json={"token": device_token})
+    assert signed_in.status_code == 200
+    cookie = client.cookies.get(env.cfg.security.session_cookie)
+    assert env.svc.webauth.resolve_session(cookie).via == VIA_DEVICE_TOKEN
+    for path in ("/v1/me/settings/status", "/v1/me/settings/history"):
+        assert (await client.get(path)).status_code == 403, path
+
+
+async def test_a_pasted_config_token_makes_a_user_token_session(env):
+    """The config token pasted into the sign-in form records "user-token": it is not
+    device-originated, so the browser-only routes stay open to it."""
+    client = anon_client(env)
+    signed_in = await client.post("/v1/auth/login", json={"token": TOKEN})
+    assert signed_in.status_code == 200
+    cookie = client.cookies.get(env.cfg.security.session_cookie)
+    assert env.svc.webauth.resolve_session(cookie).via == VIA_USER_TOKEN
+    assert (await client.get("/v1/me/settings/status")).status_code == 200
+
+
+async def test_old_token_and_web_login_sessions_are_device_originated(env):
+    """Sessions that exist when the change goes live: a row whose stored via is "token" (made by
+    any pasted token, origin unknown) or "web-login" is refused from the first request after the
+    deploy; a password session stays open."""
+    for via, expected in (
+        (VIA_TOKEN, 403),
+        (VIA_WEB_LOGIN, 403),
+        ("password", 200),
+    ):
+        session_token = env.svc.webauth.create_session("owner", "192.0.2.1", "test", via)
+        client = anon_client(env)
+        client.cookies.set(env.cfg.security.session_cookie, session_token)
+        assert (await client.get("/v1/me/settings/status")).status_code == expected, via
+
+
+async def test_an_unknown_token_sign_in_creates_no_session(env):
+    """The generic failure stays: an unknown token answers 401 and leaves no session behind."""
+    before = env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"]
+    refused = await anon_client(env).post("/v1/auth/login", json={"token": "utb_nope"})
+    assert refused.status_code == 401 and refused.json() == {"error": "invalid token"}
+    assert env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"] == before
 
 
 async def test_a_web_login_session_cannot_set_the_first_password(env):
