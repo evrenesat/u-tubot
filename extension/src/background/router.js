@@ -26,6 +26,13 @@ const SETTINGS_CHECK_MS = 60000;
 const RETRY_AFTER_MIN_S = 1;
 const RETRY_AFTER_MAX_S = 600;
 const RETRY_AFTER_DEFAULT_S = 10;
+/**
+ * The default key of the last `prompts.list` answer, kept in the session caches (the `utubot.cache.` prefix, cleared
+ * with the others on a backend or token change). A summary asked or read without a prompt is the server's default:
+ * it is cached and found under this key, not under an empty prompt, so a cache-only read of the page finds it
+ * without asking the prompt list.
+ */
+const DEFAULT_PROMPT_KEY = "utubot.cache.defaultPrompt";
 
 export class RouterError extends Error {
   constructor(code, message, { status = null, retryAfterSec = null } = {}) {
@@ -53,6 +60,21 @@ function connectionFrom(values) {
     token: values?.[KEYS.token] ?? "",
     user: values?.[KEYS.user] ?? "",
   };
+}
+
+async function rememberDefaultKey(storage, list) {
+  const key = list?.defaultKey;
+
+  if (typeof key === "string" && key) {
+    await storage.session.set({ [DEFAULT_PROMPT_KEY]: { key } });
+  }
+}
+
+async function defaultPromptKey(storage) {
+  const stored = await storage.session.get([DEFAULT_PROMPT_KEY]);
+  const key = stored?.[DEFAULT_PROMPT_KEY]?.key;
+
+  return typeof key === "string" && key ? key : null;
 }
 
 export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, isTest = false, hasOrigin = null, openOptions = null }) {
@@ -269,8 +291,11 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "me":
         return (await clientFor(await connection())).me();
 
-      case "prompts.list":
-        return (await clientFor(await connection())).prompts();
+      case "prompts.list": {
+        const list = await (await clientFor(await connection())).prompts();
+        await rememberDefaultKey(storage, list);
+        return list;
+      }
 
       case "prompts.import":
         return forgetSummariesAfter((await clientFor(await connection())).importPrompts(payload.url));
@@ -315,7 +340,10 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "summary": {
         const client = await clientFor(await connection());
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
-        const key = `${payload.video_id}|${payload.prompt ?? ""}`;
+        // No prompt in the payload: the server's default stands, and the answer is cached under the default key the
+        // last prompts.list left in the session, so a cache-only read without a prompt finds it.
+        const prompt = payload.prompt ?? (await defaultPromptKey(storage));
+        const key = `${payload.video_id}|${prompt ?? ""}`;
 
         // The user's Retry: the backend forgets what it remembers about a failure of the video (its outcome is
         // ignored, the request is asked anyway) and the summaries of the video are asked again, not answered
@@ -354,7 +382,8 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
       case "summary.cached": {
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
-        const key = `${payload.video_id}|${payload.prompt ?? ""}`;
+        const prompt = payload.prompt ?? (await defaultPromptKey(storage));
+        const key = `${payload.video_id}|${prompt ?? ""}`;
         const cached = await cache.get(key);
         return cached?.status === "ready" ? cached : null;
       }
@@ -368,8 +397,11 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "transcript":
         return (await clientFor(await connection())).transcript(payload.video_id);
 
-      case "prompts.list":
-        return (await clientFor(await connection())).prompts();
+      case "prompts.list": {
+        const list = await (await clientFor(await connection())).prompts();
+        await rememberDefaultKey(storage, list);
+        return list;
+      }
 
       case "captions.status": {
         const client = await clientFor(await connection());

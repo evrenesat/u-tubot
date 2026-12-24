@@ -1,8 +1,11 @@
 /**
  * The per-video controller of the Summary panel: it joins the view (`ui/view.js`), the two panel models
- * (`shared/panelmodel.js`) and the background messages. Nothing is asked of the server until the viewer clicks
- * Summarize; then the short summary (the glance slot, prompt `panel`) and the long one (the kept prompt, else the
- * server's default) are asked together.
+ * (`shared/panelmodel.js`) and the background messages. When the page opens for a video, the kept key is read with
+ * `prompt.kept.read` alone and both models read the session's cache only: a summary the session already holds shows
+ * by itself and opens the panel, with no backend call at all. Nothing else is asked of the server until the viewer
+ * clicks Summarize; then only the blocks that have no answer are asked (the short summary with prompt `panel`, the
+ * long one with the kept prompt, else the server's default). A tab that becomes visible again re-reads the cache for
+ * the blocks that are not ready, so a summary made in another tab shows without a click.
  *
  * The answer for another video is never drawn: a video change disposes both models (a disposed model publishes
  * nothing and drops its late answer), raises the generation and every draw checks it. The answer itself still
@@ -14,12 +17,16 @@
 import { Phase, Slot, createPanelModel } from "../shared/panelmodel.js";
 import { t } from "../shared/strings.js";
 
+/** How long a request must be up before its working indicator is drawn: a fast answer never flashes it */
+export const WORKING_DELAY_MS = 300;
 /** The phases a block can be asked again from by the Summarize button: it has no answer and is not working */
 const RESTART_PHASES = [Phase.IDLE, Phase.PROBLEM, Phase.FAILED, Phase.NEEDS_TRANSCRIPT, Phase.PENDING, Phase.DELAYED];
 /** The phases the Retry button asks again from */
 const RETRY_PHASES = [Phase.PENDING, Phase.DELAYED, Phase.FAILED, Phase.PROBLEM];
 /** Two blocks in the same unfinished phase say the same thing: only the long one speaks */
 const SHARED_PHASES = [Phase.PROBLEM, Phase.NEEDS_TRANSCRIPT, Phase.FAILED, Phase.DELAYED, Phase.PENDING];
+/** The phases a visibility refresh must not touch: the answer is already there, or work is under way */
+const BUSY_PHASES = [Phase.READY, Phase.LOADING, Phase.TRANSCRIBING, Phase.DELAYED];
 
 function flatPrompts(list) {
   return (list?.sets ?? []).flatMap((set) => set?.prompts ?? []).map((prompt) => ({ key: prompt.key, label: prompt.label }));
@@ -30,13 +37,19 @@ function flatPrompts(list) {
  *   `code`, `status` and `retry_after_s`
  * @param deps.meta the video facts of the page now (`site.videoMeta()`)
  * @param deps.draw `(viewState | null, handlers)`: draws a view state; null means nothing was asked yet
+ * @param deps.expand opens the panel body (a cached summary shows without a click); it reports whether it applied —
+ *   `false` while the host is not mounted — and the one-shot auto-open is kept until it does
  * @param deps.openSettings opens the settings page
  * @param deps.reload reloads the page
- * @param deps.timer `{ now, setTimer, clearTimer }` for the models, the real ones by default
+ * @param deps.timer `{ now, setTimer, clearTimer }` for the models and the working delay, the real ones by default
  */
 export function createController(deps) {
   const { send, draw } = deps;
   const meta = typeof deps.meta === "function" ? deps.meta : () => ({});
+  const injected = deps.timer ?? {};
+  const now = injected.now ?? (() => Date.now());
+  const setTimer = injected.setTimer ?? ((task, ms) => setTimeout(task, ms));
+  const clearTimer = injected.clearTimer ?? ((handle) => clearTimeout(handle));
 
   let videoId = null;
   let generation = 0;
@@ -47,8 +60,11 @@ export function createController(deps) {
   let promptList = [];
   let defaultKey = null;
   let keptKey = null;
-  let keptRestored = false;
+  let cacheRead = null;
   let transcribing = false;
+  let workingHandle = null;
+  let panelOpened = false;
+  let loadingSince = { short: 0, long: 0 };
 
   function mapMeta() {
     const facts = meta() ?? {};
@@ -98,13 +114,51 @@ export function createController(deps) {
     return showShort ? { short: states.short, long } : { long };
   }
 
+  function hasAnswer() {
+    return states.short.phase === Phase.READY || states.long.phase === Phase.READY;
+  }
+
   function redraw() {
-    if (!started) {
+    if (workingHandle !== null) {
+      clearTimer(workingHandle);
+      workingHandle = null;
+    }
+
+    // The working indicator of a request shows only after WORKING_DELAY_MS: a fast answer replaces the loading state
+    // before the timer runs, so nothing flashes
+    const fresh = ["short", "long"].some(
+      (slot) => states[slot].phase === Phase.LOADING && now() - loadingSince[slot] < WORKING_DELAY_MS,
+    );
+
+    if (fresh) {
+      workingHandle = setTimer(() => {
+        workingHandle = null;
+        redraw();
+      }, WORKING_DELAY_MS);
+      return;
+    }
+
+    if (!started && !hasAnswer()) {
       draw(null, handlers);
       return;
     }
 
     draw(viewState(), handlers);
+  }
+
+  /**
+   * A summary that shows by itself opens the panel: the answer is in view without a click. `expand` reports whether
+   * it applied — while the host is not mounted it does not — and the one-shot is spent only then, so an answer that
+   * arrives before the mount still opens the panel: `expandIfAnswer` runs again once the host is mounted.
+   */
+  function expandIfAnswer() {
+    if (started || panelOpened || !hasAnswer() || typeof deps.expand !== "function") {
+      return;
+    }
+
+    if (deps.expand() !== false) {
+      panelOpened = true;
+    }
   }
 
   function track(slot, token, state) {
@@ -115,6 +169,7 @@ export function createController(deps) {
     const before = states[slot].phase;
 
     states = { ...states, [slot]: state };
+    loadingSince[slot] = state.phase === Phase.LOADING ? now() : 0;
 
     // A transcription ends in the long block asking its summary again: the short block asks again with it
     if (slot === "long" && transcribing && before === Phase.TRANSCRIBING && state.phase !== Phase.TRANSCRIBING) {
@@ -125,16 +180,21 @@ export function createController(deps) {
       }
     }
 
+    // A summary that shows by itself opens the panel: the answer is in view without a click
+    if (state.phase === Phase.READY) {
+      expandIfAnswer();
+    }
+
     redraw();
   }
 
-  function createModels() {
+  function createModels(phase = Phase.LOADING) {
     const token = generation;
     const source = sourceFor(videoId);
 
     models.short?.dispose();
     models.long?.dispose();
-    states = { short: { phase: Phase.LOADING }, long: { phase: Phase.LOADING } };
+    states = { short: { phase }, long: { phase } };
     models = {
       short: createPanelModel({ source, slot: Slot.GLANCE, videoId, onState: (state) => track("short", token, state), timer: deps.timer }),
       long: createPanelModel({
@@ -161,29 +221,35 @@ export function createController(deps) {
     models[slot].start();
   }
 
-  /** The prompt the viewer chose last, kept across page loads; one that this server does not list is dropped */
-  async function restoreKept() {
-    if (keptRestored) {
-      return;
-    }
-
-    keptRestored = true;
+  /**
+   * The page opened for this video: the kept key is read with `prompt.kept.read` alone — no backend call, no prompt
+   * list — and both models read the session's cache only. A cached summary shows by itself; with nothing cached the
+   * idle hint stays and nothing is asked until the viewer clicks Summarize.
+   */
+  async function readCache() {
+    const token = generation;
 
     try {
       const stored = await send({ type: "prompt.kept.read", payload: {} });
 
-      if (typeof stored?.key !== "string" || !stored.key) {
+      if (token !== generation) {
         return;
       }
 
-      await ensurePrompts();
-
-      if (keptKey == null && promptList.some((prompt) => prompt.key === stored.key)) {
+      if (typeof stored?.key === "string" && stored.key) {
         keptKey = stored.key;
       }
     } catch {
-      // The kept choice is a convenience: the default prompt stands in
+      // The kept choice is a convenience: the server's default key stands in
     }
+
+    if (token !== generation || started) {
+      return;
+    }
+
+    createModels(Phase.IDLE);
+    models.short.start({ cacheOnly: true });
+    models.long.start({ cacheOnly: true });
   }
 
   async function summarize() {
@@ -196,16 +262,24 @@ export function createController(deps) {
 
       const token = generation;
 
-      await restoreKept();
+      await Promise.all([cacheRead, ensurePrompts().catch(() => {})]);
 
       if (token !== generation || !started) {
         return;
       }
 
-      createModels();
-      models.short.start();
-      models.long.start();
-      ensurePrompts().then(redraw, () => {});
+      // A kept prompt the server does not list any more is dropped; the default stands in
+      if (keptKey != null && !promptList.some((prompt) => prompt.key === keptKey)) {
+        keptKey = null;
+      }
+
+      // Only the blocks that have no answer are asked: a cached summary that already shows stays
+      for (const slot of ["short", "long"]) {
+        if (states[slot].phase !== Phase.READY) {
+          startSlot(slot);
+        }
+      }
+
       redraw();
       return;
     }
@@ -217,6 +291,27 @@ export function createController(deps) {
     }
 
     redraw();
+  }
+
+  /**
+   * The tab became visible again: the blocks that are not ready read the session's cache once more, so a summary
+   * made in another tab shows without a click. A block that is ready, or has work under way (a request, a
+   * transcription, a countdown), is never touched.
+   */
+  function refresh() {
+    if (!videoId) {
+      return;
+    }
+
+    for (const slot of ["short", "long"]) {
+      const state = states[slot];
+
+      if (BUSY_PHASES.includes(state.phase) || (state.phase === Phase.PROBLEM && Number(state.retryInSec) > 0)) {
+        continue;
+      }
+
+      models[slot]?.start({ cacheOnly: true });
+    }
   }
 
   function choosePrompt(key) {
@@ -270,13 +365,15 @@ export function createController(deps) {
   };
 
   /**
-   * The panel shows this video. The same video keeps what it has (the host was only mounted again), another one starts
-   * from nothing: its models are fresh and nothing is asked until the viewer clicks Summarize.
+   * The panel shows this video. The same video keeps what it has (the host was only mounted again); another one starts
+   * from nothing: its models read the cache only, and nothing is asked of the server until the viewer clicks
+   * Summarize — unless a summary is already cached, which then shows by itself.
    */
   function show(id) {
     if (id !== videoId) {
       dispose();
       videoId = id;
+      cacheRead = readCache();
     }
 
     redraw();
@@ -284,25 +381,36 @@ export function createController(deps) {
 
   function dispose() {
     generation += 1;
+
+    if (workingHandle !== null) {
+      clearTimer(workingHandle);
+      workingHandle = null;
+    }
+
+    loadingSince = { short: 0, long: 0 };
     models.short?.dispose();
     models.long?.dispose();
     models = { short: null, long: null };
     states = { short: { phase: Phase.IDLE }, long: { phase: Phase.IDLE } };
     started = false;
     transcribing = false;
+    panelOpened = false;
     promptList = [];
     defaultKey = null;
     promptsPromise = null;
+    cacheRead = null;
     videoId = null;
   }
 
   return {
     show,
     summarize,
+    refresh,
     dispose,
+    expandIfAnswer,
     handlers,
     hint: () => t("utubot_view_idle_hint"),
     getVideoId: () => videoId,
-    getViewState: () => (started ? viewState() : null),
+    getViewState: () => (started || hasAnswer() ? viewState() : null),
   };
 }

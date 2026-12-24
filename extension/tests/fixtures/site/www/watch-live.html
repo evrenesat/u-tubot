@@ -344,7 +344,7 @@
   <script>
     /* The query switches of this fixture. The fixture server serves the file unchanged, so the switches are read
        here: ?dark=1 sets html[dark], ?narrow=1 puts #secondary below #primary, ?bare=1 serves the page without
-       #secondary and #below. */
+       #secondary and #below, ?late-anchor=1 removes the panel anchors at load and puts them back a moment later. */
     const fixtureParams = new URLSearchParams(location.search);
 
     if (fixtureParams.has("dark")) {
@@ -360,6 +360,22 @@
     if (fixtureParams.has("bare")) {
       document.getElementById("secondary")?.remove();
       document.getElementById("below")?.remove();
+    }
+
+    /* The anchors are missing while the page opens and come back after a moment, the way YouTube rebuilds the watch
+       layout after a navigation: the host mounts late, after the session cache was already read. */
+    if (fixtureParams.has("late-anchor")) {
+      const fixturePrimary = document.getElementById("primary");
+      const fixtureSecondary = document.getElementById("secondary");
+      const fixtureBelow = document.getElementById("below");
+
+      fixtureSecondary?.remove();
+      fixtureBelow?.remove();
+
+      setTimeout(() => {
+        fixturePrimary?.append(fixtureBelow);
+        fixtureFlexy?.append(fixtureSecondary);
+      }, 1500);
     }
 
     /* A MediaSource gives the stand-in videos the native durations the page's player reports: the live main video

@@ -267,6 +267,57 @@ test("a cached answer that is not ready is not kept", async () => {
   assert.equal(last().text, "asked again");
 });
 
+test("a cache-only start draws the held summary and sends no request", async () => {
+  const { source, model, last } = harness();
+  source.next.cached.push(ready("held"));
+
+  await model.start({ cacheOnly: true });
+  await settle();
+
+  assert.equal(source.calls.summary.length, 0);
+  assert.equal(source.calls.prompts.length, 0);
+  assert.equal(last().phase, Phase.READY);
+  assert.equal(last().text, "held");
+});
+
+test("a cache-only start with nothing held stays idle and sends nothing", async () => {
+  const { source, states, model } = harness();
+
+  await model.start({ cacheOnly: true });
+  await settle();
+
+  assert.deepEqual(source.calls.cached, [[VIDEO, PANEL_PROMPT]]);
+  assert.equal(source.calls.summary.length, 0);
+  assert.equal(source.calls.prompts.length, 0);
+  assert.equal(model.getState().phase, Phase.IDLE);
+  assert.deepEqual(states, [], "no state is published when nothing is held");
+});
+
+test("a cache-only long start without a kept prompt reads the cache without a prompt and the list", async () => {
+  const { source, model } = harness({ slot: Slot.LONG });
+  source.next.cached.push(null);
+
+  await model.start({ cacheOnly: true });
+  await settle();
+
+  assert.deepEqual(source.calls.cached, [[VIDEO, null]]);
+  assert.equal(source.calls.prompts.length, 0);
+  assert.equal(source.calls.summary.length, 0);
+});
+
+test("a cache-only long start reads the kept prompt", async () => {
+  const { source, model, last } = harness({ slot: Slot.LONG, prompt: "builtin/short" });
+  source.next.cached.push(ready("kept"));
+
+  await model.start({ cacheOnly: true });
+  await settle();
+
+  assert.deepEqual(source.calls.cached, [[VIDEO, "builtin/short"]]);
+  assert.equal(source.calls.summary.length, 0);
+  assert.equal(last().phase, Phase.READY);
+  assert.equal(last().text, "kept");
+});
+
 test("a pending answer is asked again at most six long polls, then pending with Retry", async () => {
   const { source, model, last } = harness();
   for (let poll = 0; poll < MAX_POLLS; poll += 1) {

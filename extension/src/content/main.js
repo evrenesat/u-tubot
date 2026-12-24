@@ -7,7 +7,7 @@
  * attribute. All test-only hooks are behind `__UTUBOT_TEST__`, false in a release build.
  */
 import { sendMessage } from "../shared/api.js";
-import { mount, unmount, viewRoot, collapse } from "./ui/host.js";
+import { mount, unmount, viewRoot, collapse, expand } from "./ui/host.js";
 import { render } from "./ui/view.js";
 import { createController } from "./controller.js";
 import {
@@ -58,6 +58,7 @@ const controller = createController({
   send: (message) => sendMessage(message),
   meta: () => videoMeta(),
   draw: drawPanel,
+  expand,
   reload: () => window.location.reload(),
 });
 
@@ -170,6 +171,10 @@ async function syncPage({ resetCollapsed = false } = {}) {
     collapse();
   }
 
+  // The anchor can be missing while the cache is read (YouTube rebuilds the watch layout): an answer that arrived
+  // while the host was not mounted opens the panel now, so the one-shot is never lost with an unmounted host.
+  controller.expandIfAnswer();
+
   reportDiagnostics();
 }
 
@@ -201,6 +206,14 @@ if (typeof document !== "undefined") {
   }
 
   onVideoChange(handleNavigation);
+
+  // The tab became visible again: the blocks that are not ready read the session's cache once more, so a summary
+  // made in another tab shows without a click.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      controller.refresh();
+    }
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", startInitial, { once: true });

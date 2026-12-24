@@ -1,7 +1,9 @@
 """Summarize on demand on the watch fixture, from an empty profile: Import setup, Pair with code, open the page, nothing
-is asked until Summarize, both summaries show, a second visit asks nothing, an answer for the video the viewer left is
-never drawn, and the honest failures (no server set up, no captions, no answer from the server). The mock backend and the
-fixture are on loopback behind the refusing proxy; no test contacts YouTube.
+is asked until Summarize, both summaries show, a summary the session already holds shows by itself when the page opens
+(and a summary made in another tab shows when the tab becomes visible), a fast answer never flashes the working
+indicator, an answer for the video the viewer left is never drawn, and the honest failures (no server set up, no
+captions, no answer from the server). The mock backend and the fixture are on loopback behind the refusing proxy; no
+test contacts YouTube.
 """
 
 import json
@@ -111,7 +113,8 @@ def open_watch(suite, query=""):
     WebDriverWait(driver, 10).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
     driver.execute_script("document.activeElement.blur()")
 
-    return wait_live(driver, lambda state: state.get("hint") is not None)
+    # The idle hint, or — when the session already holds a summary — the text that shows by itself
+    return wait_live(driver, lambda state: state.get("hint") is not None or (state.get("long") or {}).get("text"))
 
 
 def press(suite, label):
@@ -198,20 +201,113 @@ def test_opening_the_panel_with_the_arrow_asks_nothing_until_summarize_is_presse
     assert len(summary_requests(suite)) == 2
 
 
-def test_a_second_visit_shows_the_same_summaries_with_no_new_summary_request(suite):
+def test_a_second_visit_shows_the_cached_summaries_with_no_new_summary_request(suite):
     driver = suite.driver
     set_up_and_pair(suite)
     open_watch(suite)
     press(suite, "Summarize")
     wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
-    first = len(summary_requests(suite))
+    mock_call(suite, "/__mock/requests?clear=1")
 
+    # The page opens: the cache shows the summaries by itself, with no request at all
     open_watch(suite)
+    state = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+
+    assert state["long"]["text"]
+    assert len(summary_requests(suite)) == 0, [(e["path"], e["query"]) for e in requests_of(suite)]
+
+    # A later Summarize asks only the blocks that are not ready: both are, so nothing new is asked
+    press(suite, "Summarize")
+    time.sleep(1)
+    assert len(summary_requests(suite)) == 0
+
+
+def test_a_cached_summary_shows_by_itself_when_the_page_opens(suite):
+    """The bar starts collapsed; a summary the session already holds opens it and shows, with no backend call at all"""
+    driver = suite.driver
+    set_up_and_pair(suite)
+    open_watch(suite)
+    press(suite, "Summarize")
+    wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+    mock_call(suite, "/__mock/requests?clear=1")
+
+    driver.execute_script("sessionStorage.removeItem('utubot.host.collapsed')")
+    driver.get(suite.fixture(PAGE))
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+    state = wait_live(driver, lambda s: (s.get("hint") is not None) or (s.get("long") or {}).get("text"))
+    state = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+
+    assert state["long"]["text"]
+    assert state["long"]["prompts"] == [], "the prompt list is not asked; the row appears on the first Summarize"
+    assert driver.execute_script("return sessionStorage.getItem('utubot.host.collapsed')") == "false", "the panel opened by itself"
+    assert [entry for entry in requests_of(suite) if entry["path"].startswith("/v1/")] == []
+
+
+def test_a_cached_summary_shows_by_itself_when_the_anchor_arrives_late(suite):
+    """The panel anchor is not in the DOM while the cache is read (YouTube rebuilds the watch layout): the summary
+    that showed while the host was not mounted still opens the panel, with no backend call at all"""
+    driver = suite.driver
+    set_up_and_pair(suite)
+    open_watch(suite)
+    press(suite, "Summarize")
+    wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+    mock_call(suite, "/__mock/requests?clear=1")
+
+    driver.execute_script("sessionStorage.removeItem('utubot.host.collapsed')")
+    driver.get(suite.fixture(PAGE + "&late-anchor=1"))
+    WebDriverWait(driver, 15).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+    state = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+
+    assert state["long"]["text"]
+    assert driver.execute_script("return sessionStorage.getItem('utubot.host.collapsed')") == "false", "the panel opened by itself"
+    assert [entry for entry in requests_of(suite) if entry["path"].startswith("/v1/")] == []
+
+
+def test_a_summary_made_in_another_tab_shows_when_the_tab_becomes_visible(suite):
+    driver = suite.driver
+    set_up_and_pair(suite)
+    mock_call(suite, "/__mock/requests?clear=1")
+
+    # The second tab: the watch page, idle — opened before any summary exists
+    driver.switch_to.new_window("tab")
+    second = driver.current_window_handle
+    driver.get(suite.fixture(PAGE))
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+    wait_live(driver, lambda state: state.get("hint") is not None)
+
+    # The first tab: the same video, Summarize
+    driver.switch_to.window(driver.window_handles[0])
+    open_watch(suite)
+    press(suite, "Summarize")
+    wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+    before = len(summary_requests(suite))
+    assert before == 2
+
+    # Back to the second tab: it becomes visible and re-reads the cache — no click, no new request
+    driver.switch_to.window(second)
+    driver.execute_script("document.dispatchEvent(new Event('visibilitychange'))")
+    state = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+
+    assert state["long"]["text"]
+    assert len(summary_requests(suite)) == before, "the summary made in the other tab shows with no new request"
+
+    driver.close()
+    driver.switch_to.window(driver.window_handles[0])
+
+
+def test_a_fast_answer_never_flashes_the_working_indicator(suite):
+    driver = suite.driver
+    set_up_and_pair(suite)
+    open_watch(suite)
+    mock_call(suite, "/__mock/requests?clear=1")
+    start_recording(driver)
+
     press(suite, "Summarize")
     state = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
 
     assert state["long"]["text"]
-    assert len(summary_requests(suite)) == first, [(e['path'], e['query']) for e in requests_of(suite)]
+    records = [json.loads(entry) for entry in drawn(driver) if entry]
+    assert all(not (record["state"] or {}).get("working") for record in records), "the indicator never showed"
 
 
 def test_choosing_another_prompt_asks_once_and_the_short_summary_stays(suite):
@@ -347,8 +443,14 @@ def test_the_chosen_prompt_is_kept_after_a_reload(suite):
     wait_live(driver, lambda s: s["long"] and s["long"]["text"] and any(p["selected"] and p["label"] == other for p in s["long"]["prompts"]))
     mock_call(suite, "/__mock/requests?clear=1")
 
+    # The reload: the kept key is read without a backend call and the kept summary shows from the cache
     open_watch(suite)
+    state = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+    assert len(summary_requests(suite)) == 0
+
     press(suite, "Summarize")
     state = wait_live(driver, lambda s: s["long"] and s["long"]["text"] and any(p["selected"] for p in s["long"]["prompts"]))
 
     assert [p["label"] for p in state["long"]["prompts"] if p["selected"]] == [other]
+    assert any(p["kept"] for p in state["long"]["prompts"])
+    assert len(summary_requests(suite)) == 0

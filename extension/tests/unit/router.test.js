@@ -505,6 +505,57 @@ test("summary.cached answers the cached ready summary and makes no network call"
   assert.equal(fake.calls.length, warm);
 });
 
+function promptsAndSummary() {
+  const calls = [];
+  return {
+    calls,
+    fetchImpl: async (url) => {
+      const target = new URL(url);
+      calls.push(target);
+      const pathname = target.pathname;
+      let body;
+
+      if (pathname.endsWith("/me")) {
+        body = { user: "emu", features: {}, settings_version: 1 };
+      } else if (pathname.endsWith("/prompts")) {
+        body = { default: "builtin/tldr", sets: [{ id: "builtin", prompts: [{ key: "builtin/tldr", label: "TL;DR" }] }] };
+      } else {
+        body = { status: "ready", text: "T" };
+      }
+
+      const payload = JSON.stringify(body);
+      return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+    },
+  };
+}
+
+test("prompts.list keeps the default key, and a summary asked without a prompt is cached under it", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = promptsAndSummary();
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  await router.handleMessage({ type: "prompts.list", payload: {} }, CONTENT);
+  assert.deepEqual(storage.areas.session["utubot.cache.defaultPrompt"], { key: "builtin/tldr" });
+
+  await router.handleMessage({ type: "summary", payload: { video_id: VIDEO } }, CONTENT);
+  assert.deepEqual(storage.areas.session["utubot.cache.summaries"].map((entry) => entry.key), [`${VIDEO}|builtin/tldr`]);
+
+  const cached = await router.handleMessage({ type: "summary.cached", payload: { video_id: VIDEO } }, CONTENT);
+  assert.equal(cached.status, "ready");
+  assert.equal(cached.text, "T");
+});
+
+test("the kept default key goes with the session caches on a connection change", async () => {
+  const storage = memory();
+  prepared(storage);
+  storage.areas.session["utubot.cache.defaultPrompt"] = { key: "builtin/tldr" };
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  await router.handleMessage({ type: "backend.set", payload: { url: "http://127.0.0.3:8790" } }, PAGE);
+  assert.equal(storage.areas.session["utubot.cache.defaultPrompt"], undefined);
+});
+
 test("options.open opens the options page and takes no payload", async () => {
   const storage = memory();
   let opened = 0;

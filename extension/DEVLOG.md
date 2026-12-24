@@ -9,6 +9,54 @@
 
 - The backend names a download with no usable format `no_audio_format` (it was "YouTube refused"). `utubot_reason_no_audio_format` tells it in
   plain words and `RETRY_REASONS` offers Retry. No version change.
+## 2026-12-24 (preview 0.0.11: a summary you already have shows by itself when the page opens)
+
+- `panelmodel.js`: `start({ cacheOnly: true })` reads the session's cache only — a ready summary is drawn, anything
+  else leaves the model idle and sends no request, not even the prompt list. The long slot then reads the cache
+  without a prompt; the background falls back to the default key it kept from the last prompt list.
+- `background/router.js`: every `prompts.list` answer keeps its `defaultKey` in `storage.session` under
+  `utubot.cache.defaultPrompt` (the `utubot.cache.` prefix, so a backend or token change clears it with the other
+  caches). A `summary` asked without a prompt and a `summary.cached` read without a prompt both resolve to that key:
+  the long summary is cached as `video|<default key>`, not under an empty prompt, so the cache-only read finds it.
+- `controller.js`: when the page opens, `show(id)` reads the kept key with `prompt.kept.read` alone (no backend call,
+  no prompt list) and starts both models cache-only — the glance with prompt `panel`, the long one with the kept key,
+  else the server's default. With at least one cached the panel opens expanded with the text (`host.js` `expand`,
+  injected as a dep) and no backend call happens at all; the prompt row appears on the first Summarize, as before.
+  `expand` reports whether it applied, so an answer that arrives while the host is not mounted — the anchor is still
+  missing, the normal case right after a navigation — keeps the one-shot, and `main.js` re-checks with
+  `expandIfAnswer` after the mount (after the forced collapse, so a cached summary opens the panel there too).
+  With nothing cached the idle hint stays. A later Summarize asks only the blocks that are not ready; a kept key the
+  server does not list any more is dropped when the prompt list arrives.
+- `controller.js` `refresh()`, wired to `visibilitychange` in `main.js`: a tab that becomes visible again re-reads
+  the cache for the blocks that are not ready, so a summary made in another tab shows without a click. A block that
+  is ready or has work under way (a request, a transcription, a countdown) is never touched.
+- `controller.js`: the working indicator of a request shows only after `WORKING_DELAY_MS` 300 (the injected timer),
+  so a fast answer never flashes it.
+- Tests: unit — `panelmodel.test.js` 5 cache-only cases (drawn held answer, idle with nothing held and no request,
+  the long slot's prompt-less and kept reads); `controller.test.js` the open page reads the kept key and the cache
+  only, a cached summary opens the panel once and asks no prompt list, the idle hint stays with nothing cached, the
+  one-shot survives an expand that did not apply and the after-mount re-check opens the panel once, a
+  later Summarize asks only the block that is not ready, the working indicator both shows after the delay and never
+  flashes on a fast answer, and the visibility refresh re-reads the cache without disturbing a running block;
+  `router.test.js` the kept default key, the summary cached under it and the cache-only read that finds it, and the
+  key cleared with the caches. E2E — `test_summary.py` 4 new cases (a cached summary opens the collapsed panel by
+  itself with no `/v1/` call and no prompt row; the same when the panel anchor arrives late, the `?late-anchor=1`
+  fixture switch removes the anchors at load and puts them back after a moment, and the host mounts after the cache
+  was read; a summary made in another tab shows when the tab becomes visible, with no new request; a fast answer
+  never draws the working indicator) and 2 changed (the second visit shows the cached summaries with no request and a
+  later Summarize asks nothing; the chosen prompt is kept across the reload, read without a backend call, and the kept
+  summary shows from the cache).
+- Version 0.0.11.
+- Evidence: `sh scripts/check.sh --base origin/main` ends `check: pass` (269 unit tests, lint, the release builds);
+  the e2e suite passes with the pinned tools cached (49 tests, 22 shots skipped; `test_summary.py` alone 15, and the
+  late-anchor case fails without the fix); the release dry run with `UTUBOT_EXT_UPDATE_URL` leaves a non-empty
+  `u-tubot-0.0.11.xpi`. No test contacted YouTube or any other service.
+- Assumptions: the `visibilitychange` listener lives in `main.js` and calls the controller's `refresh()`, which the
+  unit tests drive directly; `expand` is injected into the controller so the view modules stay untouched; the
+  cache-only long read sends no prompt and the router resolves the kept default key, instead of the client learning
+  the key; the visibility refresh skips the blocks that are ready, loading, transcribing, delayed or counting a
+  rate limit down ("never disturbs a block that is running"); the after-mount re-check runs after the forced collapse
+  of a navigation, so a cached summary opens the panel there too.
 
 ## 2026-12-24 (preview 0.0.10: plain words for a video problem, one loading state, the chosen prompt is kept)
 

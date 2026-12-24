@@ -282,14 +282,18 @@ export function viewRoot() {
   return bodyElement;
 }
 
-/** Open the panel body (the Summarize button does it, so the answer is in view). */
+/**
+ * Open the panel body (the Summarize button does it, so the answer is in view). Reports whether it applied: while
+ * the host is not mounted there is nothing to open, and the caller must keep its one-shot for the next mount.
+ */
 export function expand() {
   if (!host) {
-    return;
+    return false;
   }
 
   writeCollapsed(false);
   applyCollapsed(false);
+  return true;
 }
 
 /** Show the collapsed bar again (a new video starts with its bar closed). */

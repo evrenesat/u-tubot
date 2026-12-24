@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createController } from "../../src/content/controller.js";
+import { createController, WORKING_DELAY_MS } from "../../src/content/controller.js";
 
 const A = "aaaaaaaaaaa";
 const B = "bbbbbbbbbbb";
@@ -16,7 +16,7 @@ function ready(text, prompt) {
  * A `send` that answers by message type from a table of functions; every message is recorded. An answer is a value,
  * an Error (rejects with its fields) or a promise.
  */
-function harness(table = {}, stored = { key: null }) {
+function harness(table = {}, stored = { key: null }, options = {}) {
   const sent = [];
   const drawn = [];
   const answers = {
@@ -45,10 +45,12 @@ function harness(table = {}, stored = { key: null }) {
     },
     meta: () => FACTS,
     draw: (state, handlers) => drawn.push({ state, handlers }),
+    expand: options.expand ?? (() => {}),
     openSettings: () => {
       opened += 1;
     },
     reload: () => {},
+    timer: options.timer,
   });
 
   return { controller, sent, drawn, last: () => drawn.at(-1).state, opened: () => opened };
@@ -60,12 +62,48 @@ function failure(code, fields = {}) {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-test("a video page makes no request and draws the idle hint", async () => {
+/** A clock and a timer the test drives, as `panelmodel.test.js` has */
+function fakeClock() {
+  let now = 0;
+  let nextId = 1;
+  const pending = new Map();
+
+  return {
+    now: () => now,
+    setTimer: (task, ms) => {
+      const id = nextId++;
+      pending.set(id, { at: now + ms, task });
+      return id;
+    },
+    clearTimer: (id) => pending.delete(id),
+    pending: () => pending.size,
+    advance(ms) {
+      const until = now + ms;
+
+      for (;;) {
+        const due = [...pending.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+
+        if (!due) {
+          break;
+        }
+
+        const [id, timer] = due;
+        pending.delete(id);
+        now = timer.at;
+        timer.task();
+      }
+
+      now = until;
+    },
+  };
+}
+
+test("a video page asks nothing of the server: the kept key and the cache are read, the idle hint drawn", async () => {
   const h = harness();
   h.controller.show(A);
   await settle();
 
-  assert.deepEqual(h.sent, []);
+  assert.deepEqual(h.sent.map((message) => message.type), ["prompt.kept.read", "summary.cached", "summary.cached"]);
   assert.equal(h.last(), null);
 });
 
@@ -129,17 +167,18 @@ test("an answer for the video the viewer already left is never drawn", async () 
   assert.equal(h.controller.getVideoId(), B);
 });
 
-test("a video change starts from nothing and asks nothing until Summarize", async () => {
+test("a video change starts from nothing and asks nothing of the server until Summarize", async () => {
   const h = harness();
   h.controller.show(A);
   h.controller.summarize();
   await settle();
-  const before = h.sent.length;
+  const asked = () => h.sent.filter((message) => message.type === "summary" || message.type === "prompts.list").length;
+  const before = asked();
 
   h.controller.show(B);
   await settle();
 
-  assert.equal(h.sent.length, before);
+  assert.equal(asked(), before, "only the cache is read for the new video");
   assert.equal(h.last(), null);
   assert.equal(h.controller.getViewState(), null);
 });
@@ -307,10 +346,200 @@ test("a kept prompt this server does not list is dropped and the default stands"
   assert.deepEqual(long.map((message) => message.payload.prompt), ["summary"]);
 });
 
-test("nothing is read or written about the kept prompt before Summarize", async () => {
+test("the kept prompt is read when the page opens and written only by a prompt click", async () => {
   const h = harness();
   h.controller.show(A);
   await settle();
 
-  assert.deepEqual(h.sent, []);
+  assert.deepEqual(h.sent.map((message) => message.type), ["prompt.kept.read", "summary.cached", "summary.cached"]);
+
+  h.controller.summarize();
+  await settle();
+  h.drawn.at(-1).handlers.onPrompt("brief");
+  await settle();
+
+  assert.equal(h.sent.filter((message) => message.type === "prompt.kept.write").length, 1);
+});
+
+test("show reads the kept key alone and the two models read the cache only", async () => {
+  const h = harness({
+    "summary.cached": (payload) => (payload.prompt === "panel" ? ready(`short of ${payload.video_id}`) : null),
+  }, { key: "brief" });
+  h.controller.show(A);
+  await settle();
+
+  const cached = h.sent.filter((message) => message.type === "summary.cached");
+  assert.deepEqual(cached.map((message) => message.payload.prompt).sort(), ["brief", "panel"]);
+  assert.equal(h.sent.some((message) => message.type === "prompts.list" || message.type === "summary"), false);
+
+  const state = h.last();
+  assert.equal(state.short.phase, "ready");
+  assert.equal(state.short.text, `short of ${A}`);
+  assert.equal(state.long.phase, "idle");
+});
+
+test("a cached summary shows when the page opens, the panel expands once, the prompt list is not asked", async () => {
+  let expanded = 0;
+  const h = harness({ "summary.cached": () => ready("held") }, { key: null }, { expand: () => { expanded += 1; } });
+  h.controller.show(A);
+  await settle();
+
+  assert.equal(expanded, 1, "the panel opens once, for the first cached answer");
+  assert.deepEqual(h.sent.map((message) => message.type), ["prompt.kept.read", "summary.cached", "summary.cached"]);
+
+  const state = h.last();
+  assert.equal(state.short.text, "held");
+  assert.equal(state.long.text, "held");
+  assert.deepEqual(state.long.prompts, [], "the prompt row appears on the first Summarize");
+});
+
+test("with nothing cached the idle hint stays and the panel stays closed", async () => {
+  let expanded = 0;
+  const h = harness({}, { key: null }, { expand: () => { expanded += 1; } });
+  h.controller.show(A);
+  await settle();
+
+  assert.equal(expanded, 0);
+  assert.equal(h.last(), null);
+});
+
+test("an answer that arrives while the panel host is not mounted opens the panel when it is mounted", async () => {
+  let mounted = false;
+  let expanded = 0;
+  const h = harness({ "summary.cached": () => ready("held") }, { key: null }, {
+    expand: () => {
+      if (!mounted) {
+        return false;
+      }
+
+      expanded += 1;
+      return true;
+    },
+  });
+  h.controller.show(A);
+  await settle();
+
+  assert.equal(expanded, 0, "the host is not mounted: the one-shot is not spent");
+
+  mounted = true;
+  h.controller.expandIfAnswer();
+  assert.equal(expanded, 1, "the answer that showed while the host was down opens the panel after the mount");
+
+  h.controller.expandIfAnswer();
+  assert.equal(expanded, 1, "the panel opens once");
+});
+
+test("the re-check after the mount opens nothing when nothing is cached", async () => {
+  let expanded = 0;
+  const h = harness({}, { key: null }, { expand: () => { expanded += 1; return true; } });
+  h.controller.show(A);
+  await settle();
+  h.controller.expandIfAnswer();
+
+  assert.equal(expanded, 0);
+  assert.equal(h.last(), null);
+});
+
+test("a later Summarize asks only the blocks that are not ready", async () => {
+  const h = harness({ "summary.cached": (payload) => (payload.prompt === "panel" ? ready("held short") : null) });
+  h.controller.show(A);
+  await settle();
+
+  h.controller.summarize();
+  await settle();
+
+  const asked = h.sent.filter((message) => message.type === "summary");
+  assert.equal(asked.length, 1, "only the long block is asked");
+  assert.equal(asked[0].payload.prompt, "summary");
+
+  const state = h.last();
+  assert.equal(state.short.text, "held short", "the cached short summary stays");
+  assert.equal(state.long.text, `text of ${A} for summary`);
+});
+
+test("the working indicator shows only after WORKING_DELAY_MS", async () => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const clock = fakeClock();
+  const h = harness({ summary: () => held }, { key: null }, { timer: clock });
+  h.controller.show(A);
+  await settle();
+
+  h.controller.summarize();
+  await settle();
+
+  assert.equal(h.last(), null, "the fresh loading state is not drawn");
+  assert.equal(clock.pending(), 1, "the indicator waits for the injected timer");
+
+  clock.advance(WORKING_DELAY_MS);
+  assert.equal(h.last().long.phase, "loading");
+
+  release(ready("slow", "panel"));
+  await settle();
+  assert.equal(h.last().short.phase, "ready");
+});
+
+test("a fast answer never flashes the working indicator", async () => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const clock = fakeClock();
+  const h = harness({ summary: () => held }, { key: null }, { timer: clock });
+  h.controller.show(A);
+  await settle();
+
+  h.controller.summarize();
+  await settle();
+  assert.equal(h.last(), null);
+
+  release(ready("fast", "panel"));
+  await settle();
+
+  assert.equal(h.last().short.phase, "ready");
+  assert.equal(clock.pending(), 0, "the armed timer is dropped by the fast answer");
+
+  clock.advance(WORKING_DELAY_MS * 2);
+  assert.equal(h.drawn.filter((entry) => entry.state && [entry.state.short?.phase, entry.state.long?.phase].includes("loading")).length, 0);
+});
+
+test("a tab that becomes visible again re-reads the cache for the blocks that are not ready", async () => {
+  let cached = false;
+  const h = harness({ "summary.cached": () => (cached ? ready("made in another tab") : null) });
+  h.controller.show(A);
+  await settle();
+  assert.equal(h.last(), null, "nothing is cached at the open");
+
+  cached = true;
+  h.controller.refresh();
+  await settle();
+
+  const state = h.last();
+  assert.equal(state.short.text, "made in another tab");
+  assert.equal(state.long.text, "made in another tab");
+});
+
+test("a visibility refresh never disturbs a block that is running", async () => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = harness({ summary: () => held });
+  h.controller.show(A);
+  await settle();
+
+  h.controller.summarize();
+  await settle();
+  const cachedBefore = h.sent.filter((message) => message.type === "summary.cached").length;
+
+  h.controller.refresh();
+  await settle();
+
+  assert.equal(h.sent.filter((message) => message.type === "summary.cached").length, cachedBefore, "the running block is not re-read");
+
+  release(ready("done", "panel"));
+  await settle();
+  assert.equal(h.last().short.phase, "ready");
 });

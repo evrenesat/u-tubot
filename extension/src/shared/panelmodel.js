@@ -21,6 +21,10 @@
  * Only the latest request counts: a new start, a Retry, a prompt change or `dispose()` drops the request under way
  * and its late answer is never drawn. Nothing that is not ready is kept: a cached answer is drawn only when it is
  * ready, and every state that is not `ready` is the answer of the moment.
+ *
+ * `start({ cacheOnly: true })` reads the cache only: a ready summary the session holds is drawn, anything else
+ * leaves the model idle and sends no request at all — not even the prompt list. The long slot then reads the cache
+ * without a prompt, and the background falls back to the default key it kept from the last prompt list.
  */
 import { createCountdown } from "./countdown.js";
 import { isReadySummary } from "./models.js";
@@ -428,15 +432,27 @@ export function createPanelModel(options = {}) {
     await askAgain(token, promptKey, { retry: false });
   }
 
-  async function start() {
+  /**
+   * The request chain. `start({ cacheOnly: true })` reads the cache only: a ready summary is drawn, anything else
+   * leaves the model where it is (idle when fresh) and sends no request, not even the prompt list.
+   */
+  async function start(options = {}) {
     if (disposed || !videoId) {
       return;
     }
 
+    const cacheOnly = options.cacheOnly === true;
     const token = begin();
-    publish({ phase: Phase.LOADING, promptLabel: labelOf(promptKey) });
 
-    const key = await resolveKey(token);
+    if (!cacheOnly) {
+      publish({ phase: Phase.LOADING, promptLabel: labelOf(promptKey) });
+    }
+
+    const key = cacheOnly
+      ? slot === Slot.GLANCE
+        ? fallbackKey ?? PANEL_PROMPT
+        : keptPrompt ?? promptKey
+      : await resolveKey(token);
 
     if (!isCurrent(token)) {
       return;
@@ -451,6 +467,10 @@ export function createPanelModel(options = {}) {
 
     if (cached) {
       publish(readyState(cached, key));
+      return;
+    }
+
+    if (cacheOnly) {
       return;
     }
 
