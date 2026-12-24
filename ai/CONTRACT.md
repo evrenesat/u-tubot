@@ -2657,3 +2657,8 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - `GET /v1/admin/server-settings/history?limit=` -> `{"entries":[{id,key,old,new,by,token,at}]}` (token is the token id, never the token).
 - Overlay table `server_settings(key, json, changed_at, changed_by)`; audit `server_settings_audit(id, key, old_json, new_json, by_user, token_id, at)`; both additive.
 - Merge: `build_services` merges the overlay over `config.toml` before any service is built. A `live` change replaces `cfg.research` (read per use). A `restart` key (`workers`, `image_cache_mb`, `browser_mcp_url`, `browser_gateway_url`) is saved and reported `restart_needed` until the server restarts.
+
+## Video facts in the metadata cache (addendum, UTB-681, research 1.1)
+
+- `video_meta` rows written from a yt-dlp answer (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD` string), `channel_verified`, `chapters` (`[{start_s, title}]`, titles capped at 200 chars, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null (and absent from a stored row).
+- Server-only: no endpoint returns these keys yet. The research pack (research-context plan, phase 1) reads them; the wire shapes above stay as they are until then.

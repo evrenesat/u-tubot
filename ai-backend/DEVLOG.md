@@ -1,3 +1,11 @@
+## 2026-12-23 (UTB-681-1: the metadata cache keeps the channel and video facts)
+
+- `extract_meta` (`src/utubot/transcripts.py`) keeps `subscriber_count`, `view_count`, `like_count`, `upload_date`, `channel_verified`, `chapters`
+  (`_chapters_of`, 40 at most, titles 200 chars), `categories` and `tags` (15 at most) from the yt-dlp answer; the existing `store_meta` writes
+  them into `video_meta` as it does the rest. Old keys and values are unchanged; no caller changes, and no endpoint returns the new keys yet.
+- Tests: `tests/test_transcript_flow.py` (extraction, the caps, the cache round trip), `tests/test_youtube_fixtures.py` (the offline cassette
+  serves the facts). Contract: `ai/CONTRACT.md`, "Video facts in the metadata cache".
+
 ## 2026-12-23 (UTB-1397: a follow-up stays in the conversation of the answer it was asked on)
 
 - Two places on the phone page lost the parent of a spoken follow-up. `followup.js` gains `renew()`: a recording runs as long as the user lets
