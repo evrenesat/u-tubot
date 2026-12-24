@@ -11,7 +11,10 @@ import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -41,8 +44,19 @@ fun sameOrigin(url: String?, server: HttpUrl): Boolean {
 fun jsString(text: String): String =
     JsonPrimitive(text).toString().replace(LINE_SEPARATOR, "\\u2028").replace(PARAGRAPH_SEPARATOR, "\\u2029")
 
-fun askScript(text: String, mode: String = "auto"): String =
-    "window.utubotPhone && window.utubotPhone.ask(${jsString(text)}, ${jsString(mode)})"
+/**
+ * The page's ask. [language] is the language the recogniser heard the question in, when the server said one: it goes
+ * as the turn's `meta`, and the page sends it as the question's `question_language`, so the answer comes in that
+ * language (`ai/CONTRACT.md`, "Voice prompts"). An older page ignores the third argument; a turn with no language
+ * keeps the two-argument call.
+ */
+fun askScript(text: String, mode: String = "auto", language: String? = null): String {
+    val meta = language?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { Json.encodeToString(buildJsonObject { put("language", JsonPrimitive(it)) }) }
+    return "window.utubotPhone && window.utubotPhone.ask(${jsString(text)}, ${jsString(mode)}" +
+        (meta?.let { ", $it" } ?: "") +
+        ")"
+}
 
 /** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by. */
 fun spokenDetailScript(level: SpokenDetail): String =
@@ -67,8 +81,9 @@ class PagePort(private val run: (String) -> Unit) {
     private var lastState: String? = null
     private var lastLevel = -1 to -1
 
-    fun transcript(text: String) {
-        if (text.isNotBlank()) run(askScript(text.trim()))
+    /** A finished question and the language it was heard in; the page asks with both. */
+    fun transcript(text: String, language: String? = null) {
+        if (text.isNotBlank()) run(askScript(text.trim(), language = language))
     }
 
     fun voiceState(state: VoiceState) {

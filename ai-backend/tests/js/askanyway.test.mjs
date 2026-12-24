@@ -267,3 +267,37 @@ test("a follow-up the server holds keeps its parent when Ask anyway is tapped", 
   assert.equal(posts[1].body.force, true);
   assert.equal(posts[1].body.parent_id, id, "the held follow-up keeps the answer it was asked on");
 });
+
+test("a spoken question carries the language the recogniser heard, a typed one none, and Ask anyway keeps it", async () => {
+  hashTo("");
+  await flush();
+  requests.length = 0;
+  phone.ask("Bu köprü neden önemli?", "auto", { language: "tr", onset_ago_ms: 100, source: "voice" });
+  await flush();
+  const asked = requests.filter((r) => r.method === "POST");
+  assert.equal(asked.length, 1, "the spoken question is sent");
+  assert.equal(asked[0].body.question_language, "tr");
+  assert.equal(asked[0].body.source, "voice");
+
+  requests.length = 0;
+  phone.ask("Who is the keeper?", "auto");
+  await flush();
+  const typed = requests.filter((r) => r.method === "POST");
+  assert.equal(typed.length, 1);
+  assert.equal(typed[0].body.question_language, undefined, "a typed question carries no language");
+
+  requests.length = 0;
+  heldNext = "short";
+  phone.ask("neden önemli", "auto", { language: "tr", source: "voice" });
+  await flush();
+  assert.ok(heldTexts().includes("neden önemli"), "the held question draws the card");
+  const card = allIn(stage()).find((n) => n.className === "held-card rise" && allIn(n).some((p) => p.className === "held-text" && p.textContent.slice(1, -1) === "neden önemli"));
+  const askBtn = tags(card, "BUTTON").find((n) => n.textContent === "Ask anyway");
+  assert.ok(askBtn, "the held card has Ask anyway");
+  askBtn.dispatch("click");
+  await flush();
+  const posts = requests.filter((r) => r.method === "POST");
+  assert.equal(posts.length, 2, "the held send and the Ask anyway send");
+  assert.equal(posts[1].body.force, true);
+  assert.equal(posts[1].body.question_language, "tr", "Ask anyway keeps the language it was heard in");
+});

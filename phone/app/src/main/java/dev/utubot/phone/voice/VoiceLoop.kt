@@ -3,6 +3,7 @@ package dev.utubot.phone.voice
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.net.NO_SPEECH_MESSAGE
 import dev.utubot.phone.net.PhoneApi
+import dev.utubot.phone.net.Spoken
 import dev.utubot.phone.state.errorLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -123,7 +124,7 @@ class VoiceLoop(
     private val cue: Cue,
     private val maxRecordS: () -> Int,
     private val language: String?,
-    private val onTranscript: (String) -> Unit,
+    private val onTranscript: (Spoken) -> Unit,
     private val onError: (String) -> Unit,
     private val onStopPlayback: () -> Unit = {},
     private val onPlaybackStuck: () -> Unit = {},
@@ -492,16 +493,16 @@ class VoiceLoop(
         job = scope.launch {
             val started = System.currentTimeMillis()
             try {
-                val text = api.speech(result.wav, language)
-                log("speech: ${text.length} chars in ${System.currentTimeMillis() - started} ms")
-                if (fromWake != null && echo.isEcho(text)) {
+                val spoken = api.speech(result.wav, language)
+                log("speech: ${spoken.text.length} chars in ${System.currentTimeMillis() - started} ms")
+                if (fromWake != null && echo.isEcho(spoken.text)) {
                     falseTrigger(fromWake)
                     onError(ECHO_HINT)
-                } else if (text.isBlank()) {
+                } else if (spoken.text.isBlank()) {
                     if (fromWake != null) falseTrigger(fromWake)
                     onError(NO_WORDS)
                 } else {
-                    onTranscript(text)
+                    onTranscript(spoken)
                 }
             } catch (e: CancellationException) {
                 throw e

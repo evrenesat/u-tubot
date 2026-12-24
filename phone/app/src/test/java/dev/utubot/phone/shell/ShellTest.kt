@@ -254,6 +254,32 @@ class PageHandOffTest {
     }
 
     @Test
+    fun theHeardLanguageRidesWithTheQuestionToThePage() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.transcript("  Bu köprü neden önemli?  ", "tr")
+        port.transcript("who is this", null)
+        port.transcript("who is this", "   ")
+        assertEquals(
+            listOf(
+                "window.utubotPhone && window.utubotPhone.ask(\"Bu köprü neden önemli?\", \"auto\", {\"language\":\"tr\"})",
+                "window.utubotPhone && window.utubotPhone.ask(\"who is this\", \"auto\")",
+                "window.utubotPhone && window.utubotPhone.ask(\"who is this\", \"auto\")",
+            ),
+            scripts,
+        )
+    }
+
+    @Test
+    fun aHeardLanguageIsPastedAsAJsonStringAndCannotBreakOutOfTheScript() {
+        val evil = "\"); alert(1); (\""
+        assertEquals(
+            "window.utubotPhone && window.utubotPhone.ask(\"who?\", \"auto\", {\"language\":" + jsString(evil) + "})",
+            askScript("who?", "auto", evil),
+        )
+    }
+
+    @Test
     fun transcriptsAndStatesReachThePage() {
         val scripts = mutableListOf<String>()
         val port = PagePort { scripts += it }

@@ -402,7 +402,9 @@ first; `heard` frames sent at start, t2 and t3 so the screen changes within 150 
 - End of speech is decided by the client: release of Talk, or in hands-free mode R2T4's `PromptRecorder` with the
   silence wait lowered from 1,500 ms to 700 ms and the 15 s cap kept (both settings; checkpoint 10 tunes them on the
   recorded set). No server-side voice detection.
-- Language: the `[speech] language` hint, per user later if decision 11 adds a language.
+- Language: the `[speech] language` hint, per user later if decision 11 adds a language. The language the recogniser *heard*
+  travels with the question: the phone keeps it beside the words and sends it as `question_language`, so an answer (text and
+  speech) comes in the language the question was spoken in, never in the server's default (UTB-1663, `ai/CONTRACT.md`).
 - Platform recogniser: only on a TV where #176's probe finds no usable raw audio and the owner picks "use the TV's own
   recogniser" for that device; the text then enters as `say`. Off by default and labelled as Google's.
 - Wake word (robot mode only): an interface `WakeWordEngine` in the phone library with three implementations: none

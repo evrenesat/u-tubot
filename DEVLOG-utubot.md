@@ -25,6 +25,30 @@
   validateDebugScreenshotTest` green; `node --test tests/js/settings.test.mjs` green. No upstream file touched: `ai/APP_INTEGRATION.md`
   unchanged. Plan: `ai/PHONE_SETTINGS_SEARCH_PLAN.md`.
 - Parity: n/a, not an AI feature; the browser extension has no settings screen.
+## 2026-12-24 (UTB-1663: the phone answers a spoken question in the language it was spoken in)
+
+- Why (owner): language detection and its enforcement must be consistent at every level — a question asked in Turkish or Dutch by
+  voice must be answered in that language in text and in speech. PR 605 made the server decide one answer language per task, but the
+  phone's voice path dropped the recogniser's language, so the server guessed from the transcribed words, and the spoken answer had
+  only an English voice.
+- `net/UtubotApi.kt`: `POST /v1/speech` is read as `{text, language}` (`Spoken`); an answer that is not JSON, or carries no
+  language, says none. `net/PhoneApi.kt` returns it, so the words and the heard language cannot part company.
+- `voice/VoiceLoop.kt`, `voice/VoiceHub.kt`, `shell/PhoneWebScreen.kt`: the transcript channel carries the `Spoken` (so a question
+  kept while no page was collecting keeps its language too, UTB-1693's window included). `shell/Shell.kt`: `askScript` passes the
+  language as the turn's `meta` (`{"language":"tr"}`), pasted as a JSON string like the question, and keeps the two-argument call
+  an older page expects when there is no language.
+- The page (`ai-backend/src/utubot/web/ui/js/phone/logic.js`, `main.js`): `spokenLanguage(meta)` reduces it to the plain code the
+  server answers in and a spoken ask sends it as `question_language`; the server's `asked` then beats its guess from the words
+  (`ai/CONTRACT.md`, "One language end to end"). A question the intent gate held keeps the language on its card, so "Ask anyway"
+  sends the question the way it was asked. Server side and the voice per language: `ai-backend/DEVLOG.md`.
+- Tests: phone `:app:testDebugUnitTest` green (the heard language rides with the question in the loop and the hub, the API reads it
+  and none when the server says no language, the page script carries it and cannot be broken out of); `node --test tests/js/*.test.mjs`
+  239 green (the page's own ask, held and sent again); backend `tests/test_voice_language.py` 15 green. No emulator or phone run: the path is pinned by those tests.
+- Not verified: the sound. The built-in speech service (`kitten-tts-nano`) speaks English only, so a Turkish answer is read with the
+  Turkish entry of `tts_voices` and sounds Turkish only once `[research] tts_url` points at a service that speaks it; the contract and
+  `config.example.toml` say so.
+- Parity: the phone app and its page. The TV has no voice question yet (`ai/VOICE_CONTROL_PLAN.md` checkpoint 9) and the extension
+  none (checkpoint 12); the `voice-control` row of the parity matrix already covers voice for both.
 
 ## 2026-12-24 (UTB-1719: every setting of the phone app saves the moment you change it)
 

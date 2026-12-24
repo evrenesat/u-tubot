@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import dev.utubot.phone.net.Spoken
 import dev.utubot.phone.audio.SAMPLE_RATE
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -53,7 +54,7 @@ class ExplicitCaptureTest {
     @Test
     fun aSecondTapSendsEverythingRecorded() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 60 }, null, { transcripts += it }, { error(it) })
         loop.tap()
         frames(12_000, 0).forEach { loop.onFrame(it) }
@@ -63,14 +64,14 @@ class ExplicitCaptureTest {
         assertEquals(1, api.speechCalls)
         val frames = (12_000 / FRAME_MS + 2_000 / FRAME_MS).toInt()
         assertEquals("every frame of the recording is sent, silence included", frames * TEST_FRAME_SAMPLES * 2, dataBytes(api.lastWav))
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
     }
 
     @Test
     fun aWakeStartedCaptureKeepsThePreRollMinusThePhraseTail() = runTest {
         val wake = FakeWake()
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 60 }, "en", { transcripts += it }, { error(it) })
         loop.start()
         frames(4_000, 0).forEach { loop.onFrame(it) }

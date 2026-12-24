@@ -928,10 +928,13 @@ Tables `research_tasks`, `research_steps`, `research_urls` and `research_session
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 
 The answer's language follows the question (`[research] answer_languages`, default `en tr de fr es it pt nl`): the speech recogniser's
-language when the phone sends it, else the typed question judged offline by the `lingua-language-detector` library (installed with the
+language when the phone sends it (a spoken question carries `question_language`, the plain code the recogniser heard; a code outside
+`answer_languages` is no instruction), else the typed question judged offline by the `lingua-language-detector` library (installed with the
 `research` extra, Apache-2.0, no network at runtime), else the user's last answer when the question is short or unclear, else
 `answer_default_lang` (default `en`). A language the library is not sure of, or one not listed, keeps that fallback; it is never forced into English.
-The spoken answer uses `tts_voices` (a map from language to voice, default `{en = "Jasper"}`); a language with no entry uses `tts_voice`
+The spoken answer uses `tts_voices` (a map from language to voice, with an entry for every answer language by default:
+`{en = "Jasper", tr = "Bella", de = "Luna", fr = "Bruno", es = "Rosie", it = "Hugo", pt = "Kiki", nl = "Leo"}` — the built-in voice names,
+which the built-in service speaks in English only, so set the voices your own service offers); a language with no entry uses `tts_voice`
 only for `answer_default_lang`, and any other language gets no spoken audio with the reason "no voice for <Language>".
 
 Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks are grouped in sessions (one per video or film, one `other` per day;

@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import dev.utubot.phone.net.Spoken
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,8 +29,8 @@ object VoiceHub {
     private val errorFlow = MutableStateFlow<VoiceError?>(null)
     private var errorCount = 0L
     private val pauseReasonsFlow = MutableStateFlow<Set<String>>(emptySet())
-    private val transcriptFlow = MutableSharedFlow<String>(extraBufferCapacity = ASK_BUFFER)
-    private var pendingTranscript: String? = null
+    private val transcriptFlow = MutableSharedFlow<Spoken>(extraBufferCapacity = ASK_BUFFER)
+    private var pendingTranscript: Spoken? = null
     private var pendingTranscriptAtMs = 0L
     private val pauseReasons = linkedSetOf<String>()
     private val pausedFlow = MutableStateFlow(false)
@@ -161,7 +162,7 @@ object VoiceHub {
     /** The pause reasons that hold the microphone now; the service decides on each change whether to stay up. */
     val pausesHeld: StateFlow<Set<String>> = pauseReasonsFlow.asStateFlow()
     /** The finished questions, with the one kept while no page was collecting handed over as soon as a page starts collecting. */
-    val transcripts: Flow<String> = transcriptFlow.onSubscription {
+    val transcripts: Flow<Spoken> = transcriptFlow.onSubscription {
         takePending(System.currentTimeMillis())?.let { emit(it) }
     }
 
@@ -173,23 +174,24 @@ object VoiceHub {
         errorFlow.value = message?.let { VoiceError(++errorCount, it) }
     }
 
-    /** A finished question: to the page at once when one is collecting, kept for [TRANSCRIPT_KEEP_MS] when none is. */
+    /** A finished question, with the language the recogniser heard it in: to the page at once when one is collecting,
+     * kept for [TRANSCRIPT_KEEP_MS] when none is. */
     @Synchronized
-    fun transcribed(text: String) {
+    fun transcribed(spoken: Spoken) {
         if (pageAttached && transcriptFlow.subscriptionCount.value > 0) {
-            transcriptFlow.tryEmit(text)
+            transcriptFlow.tryEmit(spoken)
             return
         }
-        pendingTranscript = text
+        pendingTranscript = spoken
         pendingTranscriptAtMs = System.currentTimeMillis()
     }
 
     /** The question kept while no page was collecting, once, while it is not older than [TRANSCRIPT_KEEP_MS]; null when none or too old. */
     @Synchronized
-    fun takePending(nowMs: Long): String? {
-        val text = pendingTranscript ?: return null
+    fun takePending(nowMs: Long): Spoken? {
+        val spoken = pendingTranscript ?: return null
         pendingTranscript = null
         if (nowMs - pendingTranscriptAtMs > TRANSCRIPT_KEEP_MS) return null
-        return text
+        return spoken
     }
 }

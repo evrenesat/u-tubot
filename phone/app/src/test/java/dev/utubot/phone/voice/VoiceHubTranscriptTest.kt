@@ -1,5 +1,6 @@
 package dev.utubot.phone.voice
 
+import dev.utubot.phone.net.Spoken
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -25,15 +26,15 @@ class VoiceHubTranscriptTest {
 
     @Test
     fun aQuestionWithNoPageReachesAPageThatAttachesInsideTheWindow() = runTest {
-        VoiceHub.transcribed("what is this")
+        VoiceHub.transcribed(Spoken("what is this"))
         VoiceHub.pageAttached = true
-        assertEquals("what is this", VoiceHub.takePending(System.currentTimeMillis()))
+        assertEquals(Spoken("what is this"), VoiceHub.takePending(System.currentTimeMillis()))
         assertNull("it reaches the page once", VoiceHub.takePending(System.currentTimeMillis()))
     }
 
     @Test
     fun aQuestionWithNoPageDoesNotReachAPageThatAttachesAfterTheWindow() = runTest {
-        VoiceHub.transcribed("what is this")
+        VoiceHub.transcribed(Spoken("what is this"))
         val late = System.currentTimeMillis() + TRANSCRIPT_KEEP_MS + 1
         assertNull(VoiceHub.takePending(late))
         assertNull(VoiceHub.takePending(System.currentTimeMillis()))
@@ -41,29 +42,36 @@ class VoiceHubTranscriptTest {
 
     @Test
     fun aQuestionWithAPageAttachedGoesToThePageAndIsNotKept() = runTest {
-        val seen = mutableListOf<String>()
+        val seen = mutableListOf<Spoken>()
         val collector = launch(UnconfinedTestDispatcher(testScheduler)) { VoiceHub.transcripts.collect { seen += it } }
         VoiceHub.pageAttached = true
-        VoiceHub.transcribed("what is this")
+        VoiceHub.transcribed(Spoken("what is this"))
         collector.cancel()
-        assertEquals(listOf("what is this"), seen)
+        assertEquals(listOf(Spoken("what is this")), seen)
         assertNull(VoiceHub.takePending(System.currentTimeMillis()))
     }
 
     @Test
     fun aQuestionWhileThePageIsAttachedButNotCollectingYetIsKept() = runTest {
         VoiceHub.pageAttached = true
-        VoiceHub.transcribed("what is this")
-        assertEquals("what is this", VoiceHub.takePending(System.currentTimeMillis()))
+        VoiceHub.transcribed(Spoken("what is this"))
+        assertEquals(Spoken("what is this"), VoiceHub.takePending(System.currentTimeMillis()))
+    }
+
+    @Test
+    fun aKeptQuestionKeepsTheLanguageItWasHeardIn() = runTest {
+        VoiceHub.transcribed(Spoken("Bu köprü neden önemli?", "tr"))
+        VoiceHub.pageAttached = true
+        assertEquals(Spoken("Bu köprü neden önemli?", "tr"), VoiceHub.takePending(System.currentTimeMillis()))
     }
 
     @Test
     fun aKeptQuestionIsHandedOverWhenAPageStartsCollecting() = runTest {
-        VoiceHub.transcribed("what is this")
-        val seen = mutableListOf<String>()
+        VoiceHub.transcribed(Spoken("what is this"))
+        val seen = mutableListOf<Spoken>()
         val collector = launch(UnconfinedTestDispatcher(testScheduler)) { VoiceHub.transcripts.collect { seen += it } }
         collector.cancel()
-        assertEquals(listOf("what is this"), seen)
+        assertEquals(listOf(Spoken("what is this")), seen)
         assertNull("it is handed over once", VoiceHub.takePending(System.currentTimeMillis()))
     }
 }

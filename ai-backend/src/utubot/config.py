@@ -838,7 +838,22 @@ class ResearchConfig(BaseModel):
     tts_url: str = ""
     tts_model: str = "kitten-tts-nano-0.8-int8"
     tts_voice: str = "Jasper"
-    tts_voices: dict[str, str] = Field(default_factory=lambda: {"en": "Jasper"})
+    # one voice per answer language, so an answer is read in the language it was written in and never with the
+    # default voice: `answer_default_lang` keeps `tts_voice`, the rest take the built-in voices in their listed
+    # order. The built-in service speaks English only, so these are the names to replace with the voices of the
+    # service the owner points `tts_url` at. `tests/test_voice_language.py` holds every answer language to an entry.
+    tts_voices: dict[str, str] = Field(
+        default_factory=lambda: {
+            "en": "Jasper",
+            "tr": "Bella",
+            "de": "Luna",
+            "fr": "Bruno",
+            "es": "Rosie",
+            "it": "Hugo",
+            "pt": "Kiki",
+            "nl": "Leo",
+        }
+    )
     tts_key_file: str = ""
     tts_speed: float = Field(1.0, gt=0)
     tts_timeout_s: float = Field(30.0, gt=0)

@@ -13,7 +13,7 @@ import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDev
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -276,8 +276,8 @@ let textFocus = null;
 
 // `typedOnset` is the onset of a question typed in the ask field; `snapshotOf` retries a task about the screen it already used.
 // A voice question the intent gate held: a quiet card on the home view, nothing spoken and no navigation.
-function holdQuestion(text, reason, parentId = null) {
-  app.held = addHeld(app.held, text, Date.now(), parentId);
+function holdQuestion(text, reason, parentId = null, language = null) {
+  app.held = addHeld(app.held, text, Date.now(), parentId, language);
   showNotice(ignoredNotice(text, reason));
   if (["home", "doc", "session"].includes(app.route.view)) renderStage();
 }
@@ -288,7 +288,8 @@ function heldSection() {
 
 function askAnyway(card) {
   app.held = dismissHeld(app.held, card.id);
-  ask(card.text, modeToSend(app.toggle, card.text), true, card.parent, null, { force: true });
+  const meta = card.language ? { language: card.language } : null;
+  ask(card.text, modeToSend(app.toggle, card.text), true, card.parent, meta, { force: true });
 }
 
 function dismissHeldCard(card) {
@@ -300,12 +301,15 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   const text = String(question || "").trim();
   if (app.signedOut) return;
   textFocus.release();
+  // a spoken question carries the language the recogniser heard, so the answer comes in that language, also when
+  // the question is held first and sent again by "Ask anyway"
+  const language = fromVoice ? spokenLanguage(meta) : null;
   const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
   if (check.action !== "send") {
     onsets.take({ fromVoice, meta });
     if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
     else if (app.route.view === "watch" && along.active()) along.heldAsk(text, check.reason);
-    else holdQuestion(text, check.reason, parentId);
+    else holdQuestion(text, check.reason, parentId, language);
     return;
   }
   if (fromVoice) showNotice(heardNotice(text));
@@ -325,9 +329,9 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
   }
   let accepted;
   try {
-    accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", force: force || undefined, default_question: defaultQuestion || undefined, ...onset }) });
+    accepted = await api("/v1/me/research", { method: "POST", body: askBody(text, mode, app.spokenDetail, { device, parent_id: parentId || undefined, utc_offset_min: -new Date().getTimezoneOffset(), snapshot_of: snapshotOf || undefined, source: fromVoice ? "voice" : "text", question_language: language || undefined, force: force || undefined, default_question: defaultQuestion || undefined, ...onset }) });
     if (isHeld(accepted)) {
-      holdQuestion(text, accepted.reason, parentId);
+      holdQuestion(text, accepted.reason, parentId, language);
       return;
     }
   } catch (err) {

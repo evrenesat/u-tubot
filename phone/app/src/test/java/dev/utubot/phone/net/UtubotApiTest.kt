@@ -110,10 +110,10 @@ class UtubotApiTest {
 
     @Test
     fun speechUploadsWavAsMultipartWithTokenAndLanguage() = runBlocking {
-        server.enqueue(MockResponse().setBody("""{"text":" what is this "}"""))
-        val text = api().speech(byteArrayOf(1, 2, 3, 4), "tr")
+        server.enqueue(MockResponse().setBody("""{"text":" what is this ","language":"tr"}"""))
+        val spoken = api().speech(byteArrayOf(1, 2, 3, 4), "tr")
 
-        assertEquals("what is this", text)
+        assertEquals(Spoken("what is this", "tr"), spoken)
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/v1/speech", request.requestUrl!!.encodedPath)
@@ -122,6 +122,17 @@ class UtubotApiTest {
         val body = request.body.readUtf8()
         assertTrue(body.contains("""name="audio"; filename="recording.wav""""))
         assertTrue(body.contains("""name="language""""))
+    }
+
+    @Test
+    fun speechReadsTheHeardLanguageAndNoneWhenTheServerSaysNoLanguage() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"text":"wat is dit","language":"nl-NL"}"""))
+        server.enqueue(MockResponse().setBody("""{"text":"wat is dit"}"""))
+        server.enqueue(MockResponse().setBody("""{"text":"wat is dit","language":null}"""))
+
+        assertEquals("nl-NL", api().speech(byteArrayOf(1), null).language)
+        assertNull(api().speech(byteArrayOf(1), null).language)
+        assertNull(api().speech(byteArrayOf(1), null).language)
     }
 
     @Test

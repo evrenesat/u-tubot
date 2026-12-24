@@ -10,6 +10,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl
@@ -24,6 +25,13 @@ import java.util.concurrent.TimeUnit
 
 /** What `speech` throws when the server heard nothing; the loop counts a wake word prompt that ends this way as a false trigger. */
 const val NO_SPEECH_MESSAGE = "No speech heard"
+
+/**
+ * What `POST /v1/speech` answered: the words of the recording and the language the recogniser heard them in
+ * (null when it did not say). The language rides with the words to the page, which sends it as the question's
+ * `question_language`, so the server answers in the language the question was spoken in (`ai/CONTRACT.md`).
+ */
+data class Spoken(val text: String, val language: String? = null)
 
 class ApiException(val status: Int?, message: String) : IOException(message)
 
@@ -71,22 +79,28 @@ class UtubotApi(
         call(request("v1/device/reports").post(json.toRequestBody(JSON)).build()) { }
     }
 
-    override suspend fun speech(wav: ByteArray, language: String?): String = withContext(Dispatchers.IO) {
+    override suspend fun speech(wav: ByteArray, language: String?): Spoken = withContext(Dispatchers.IO) {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("audio", "recording.wav", wav.toRequestBody("audio/wav".toMediaType()))
         if (!language.isNullOrBlank()) form.addFormDataPart("language", language)
         val request = request("v1/speech").post(form.build()).build()
         val client = http.newBuilder().writeTimeout(SPEECH_TIMEOUT_S, TimeUnit.SECONDS).readTimeout(SPEECH_TIMEOUT_S, TimeUnit.SECONDS).build()
         client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw ApiException(response.code, speechError(response.code, text))
-            val spoken = try {
-                json.parseToJsonElement(text).jsonObject["text"]?.jsonPrimitive?.content
-            } catch (e: Exception) {
-                null
-            }
-            spoken?.trim().takeUnless { it.isNullOrEmpty() } ?: throw ApiException(response.code, NO_SPEECH_MESSAGE)
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiException(response.code, speechError(response.code, body))
+            val spoken = heard(body)
+            val text = spoken.text.trim()
+            if (text.isEmpty()) throw ApiException(response.code, NO_SPEECH_MESSAGE)
+            spoken.copy(text = text)
         }
+    }
+
+    /** The words and the heard language of a `POST /v1/speech` answer; an answer that is not JSON says nothing. */
+    private fun heard(body: String): Spoken {
+        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return Spoken("")
+        val text = runCatching { parsed["text"]?.jsonPrimitive?.content }.getOrNull()
+        val language = runCatching { parsed["language"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        return Spoken(text ?: "", language?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     private fun speechError(code: Int, text: String): String {

@@ -1,6 +1,7 @@
 package dev.utubot.phone.voice
 
 import dev.utubot.phone.net.PhoneApi
+import dev.utubot.phone.net.Spoken
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
@@ -23,10 +24,13 @@ internal class FakeApi : PhoneApi {
     var speechCalls = 0
     var lastWav = ByteArray(0)
     var speechText = "what is this"
-    override suspend fun speech(wav: ByteArray, language: String?): String {
+
+    /** The language the recogniser heard, as the server answers it; null when it says none. */
+    var speechLanguage: String? = null
+    override suspend fun speech(wav: ByteArray, language: String?): Spoken {
         speechCalls++
         lastWav = wav
-        return speechText
+        return Spoken(speechText, speechLanguage)
     }
 }
 
@@ -96,7 +100,7 @@ class VoiceLoopTest {
         val speaker = FakeSpeaker()
         val cue = FakeCue()
         val wake = FakeWake()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, wake, speaker, cue, { 15 }, "en", { transcripts += it }, { error("unexpected $it") })
         val seen = mutableListOf<VoiceState>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { loop.state.collect { if (seen.lastOrNull() != it.state) seen += it.state } }
@@ -114,12 +118,37 @@ class VoiceLoopTest {
             listOf(VoiceState.Idle, VoiceState.Listening, VoiceState.Recording, VoiceState.Transcribing, VoiceState.Listening),
             seen,
         )
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
         assertTrue("the page speaks, not the loop", speaker.spoken.isEmpty())
         assertEquals(1, cue.heard)
         assertEquals(1, cue.finished)
         assertEquals("RIFF", String(api.lastWav, 0, 4))
         assertTrue(api.lastWav.size > 44)
+    }
+
+    @Test
+    fun theLanguageTheRecogniserHeardRidesWithTheQuestionToThePage() = runTest {
+        val api = FakeApi().apply { speechLanguage = "tr" }
+        val transcripts = mutableListOf<Spoken>()
+        val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, { transcripts += it }, { error(it) })
+        loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
+        repeat(40) { loop.onFrame(LOUD) }
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals("the page asks in the language the question was spoken in", listOf(Spoken("what is this", "tr")), transcripts)
+    }
+
+    @Test
+    fun aQuestionWithNoHeardLanguageRidesWithNone() = runTest {
+        val transcripts = mutableListOf<Spoken>()
+        val loop = VoiceLoop(this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null, { transcripts += it }, { error(it) })
+        loop.tap()
+        repeat(20) { loop.onFrame(ROOM) }
+        repeat(40) { loop.onFrame(LOUD) }
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals(listOf(Spoken("what is this")), transcripts)
     }
 
     @Test
@@ -231,7 +260,7 @@ class VoiceLoopTest {
     fun tapWorksWithoutWakeWordAndSecondTapEndsTheRecording() = runTest {
         val api = FakeApi()
         val speaker = FakeSpeaker()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, null, speaker, FakeCue(), { 15 }, null, { transcripts += it }, { error(it) })
         loop.tap()
         assertEquals(VoiceState.Recording, loop.state.value.state)
@@ -258,7 +287,7 @@ class VoiceLoopTest {
     fun transcriptionErrorIsReportedAndTheLoopRests() = runTest {
         val errors = mutableListOf<String>()
         val api = object : PhoneApi by FakeApi() {
-            override suspend fun speech(wav: ByteArray, language: String?): String = throw java.io.IOException("Busy, try again")
+            override suspend fun speech(wav: ByteArray, language: String?): Spoken = throw java.io.IOException("Busy, try again")
         }
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 15 }, null, {}, { errors += it })
         loop.start()
@@ -309,21 +338,21 @@ class VoiceLoopTest {
     @Test
     fun tapRecordingHitsTheCapAndIsSentAsIfTapped() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 2 }, null, { transcripts += it }, { error(it) })
         loop.tap()
         repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(1, api.speechCalls)
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
         assertEquals(VoiceState.Idle, loop.state.value.state)
     }
 
     @Test
     fun wakeRecordingWithSpeechReachingTheCapIsSentAutomatically() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val wake = FakeWake()
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 4 }, "en", { transcripts += it }, { error(it) })
         loop.start()
@@ -331,7 +360,7 @@ class VoiceLoopTest {
         speechWithPauses(loop, 5)
         advanceUntilIdle()
         assertEquals("a wake capture with speech is sent at the cap without a tap", 1, api.speechCalls)
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
         assertEquals(VoiceState.Listening, loop.state.value.state)
     }
 
@@ -359,7 +388,7 @@ class VoiceLoopTest {
     @Test
     fun aShortWakeQuestionOfAboutAThirdOfASecondIsSent() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val wake = FakeWake()
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 240 }, "en", { transcripts += it }, { error(it) })
         loop.start()
@@ -370,7 +399,7 @@ class VoiceLoopTest {
         loop.tap()
         advanceUntilIdle()
         assertEquals("a 0.35 s spoken word is sent", 1, api.speechCalls)
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
         loop.stop()
     }
 
@@ -448,7 +477,7 @@ class VoiceLoopTest {
     @Test
     fun aTapRecordingEndsAtThePromptTimeoutAndIsSent() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, { transcripts += it }, { error(it) }, promptTimeoutS = { 2 })
         loop.tap()
         assertEquals(2, loop.state.value.timeoutS)
@@ -504,14 +533,14 @@ class VoiceLoopTest {
     @Test
     fun aTapRecordingAtTheCapIsSentAsIfTapped() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 2 }, null, { transcripts += it }, { error(it) })
         loop.tap()
         repeat(20) { loop.onFrame(ROOM) }
         repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { loop.onFrame(LOUD) }
         advanceUntilIdle()
         assertEquals(1, api.speechCalls)
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
         assertEquals(VoiceState.Idle, loop.state.value.state)
         loop.stop()
     }
@@ -554,7 +583,7 @@ class VoiceLoopTest {
     @Test
     fun aSecondTapSendsTheRecordingAndTheTranscriptArrives() = runTest {
         val api = FakeApi()
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 240 }, null, { transcripts += it }, { error(it) })
         loop.tap()
         repeat(20) { loop.onFrame(ROOM) }
@@ -565,7 +594,7 @@ class VoiceLoopTest {
         loop.tap()
         advanceUntilIdle()
         assertEquals(1, api.speechCalls)
-        assertEquals(listOf("what is this"), transcripts)
+        assertEquals(listOf(Spoken("what is this")), transcripts)
     }
 
     @Test
@@ -588,9 +617,9 @@ class VoiceLoopTest {
     fun aSecondWakePhraseEndsAWakeRecordingAndTheLastSecondsAreCut() = runTest {
         val wavs = mutableListOf<ByteArray>()
         val api = object : PhoneApi by FakeApi() {
-            override suspend fun speech(wav: ByteArray, language: String?): String {
+            override suspend fun speech(wav: ByteArray, language: String?): Spoken {
                 wavs += wav
-                return "a question"
+                return Spoken("a question")
             }
         }
         val wake = FakeWake()
@@ -773,13 +802,13 @@ class VoiceLoopTest {
     fun aTooLargeUploadShowsTheShorterQuestionMessageWithoutADraft() = runTest {
         val api = object : PhoneApi by FakeApi() {
             var calls = 0
-            override suspend fun speech(wav: ByteArray, language: String?): String {
+            override suspend fun speech(wav: ByteArray, language: String?): Spoken {
                 calls++
                 if (calls == 1) throw dev.utubot.phone.net.ApiException(413, "too large")
-                return "what is this film"
+                return Spoken("what is this film")
             }
         }
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val errors = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 60 }, null, { transcripts += it }, { errors += it })
         loop.tap()
@@ -787,7 +816,7 @@ class VoiceLoopTest {
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
-        assertEquals("the failed upload is not sent to the answer", emptyList<String>(), transcripts)
+        assertEquals("the failed upload is not sent to the answer", emptyList<Spoken>(), transcripts)
         assertEquals(VoiceState.Idle, loop.state.value.state)
         assertEquals(listOf(TOO_LONG_TEXT), errors)
         loop.tap()
@@ -795,7 +824,7 @@ class VoiceLoopTest {
         repeat(10) { loop.onFrame(LOUD) }
         loop.tap()
         advanceUntilIdle()
-        assertEquals(listOf("what is this film"), transcripts)
+        assertEquals(listOf(Spoken("what is this film")), transcripts)
         loop.stop()
     }
 
@@ -818,7 +847,7 @@ class VoiceLoopTest {
     fun aTranscriptThatRepeatsWhatTheAppSaidIsDropped() = runTest {
         var now = 1_000L
         val api = FakeApi().apply { speechText = "The film is about a lighthouse keeper" }
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val wake = FakeWake()
         val notices = mutableListOf<String>()
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 15 }, "en", { transcripts += it }, { notices += it }, echo = SpokenEcho { now })
@@ -845,7 +874,7 @@ class VoiceLoopTest {
     @Test
     fun pushToTalkIsNeverFilteredAndShortTranscriptsNeitherBy() = runTest {
         val api = FakeApi().apply { speechText = "The film is about a lighthouse keeper" }
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val wake = FakeWake()
         val loop = VoiceLoop(this, api, wake, FakeSpeaker(), FakeCue(), { 15 }, "en", { transcripts += it }, { error(it) })
         loop.start()
@@ -1017,7 +1046,7 @@ class VoiceLoopTest {
     @Test
     fun aWakeRecordingWithNoSpeechHeardIsAFalseTriggerToo() = runTest {
         val api = object : PhoneApi by FakeApi() {
-            override suspend fun speech(wav: ByteArray, language: String?): String =
+            override suspend fun speech(wav: ByteArray, language: String?): Spoken =
                 throw dev.utubot.phone.net.ApiException(200, dev.utubot.phone.net.NO_SPEECH_MESSAGE)
         }
         val wake = FakeWake()

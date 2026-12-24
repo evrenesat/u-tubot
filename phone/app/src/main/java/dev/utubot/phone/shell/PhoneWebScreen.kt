@@ -41,6 +41,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.utubot.phone.data.Pairing
+import dev.utubot.phone.net.Spoken
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.ui.ThemeMode
@@ -129,8 +130,8 @@ fun PhoneWebScreen(
         if (holder.webView == null) generation += 1 else signIn()
     }
 
-    fun deliver(text: String) {
-        holder.port.transcript(text)
+    fun deliver(spoken: Spoken) {
+        holder.port.transcript(spoken.text, spoken.language)
         onTranscript()
     }
 

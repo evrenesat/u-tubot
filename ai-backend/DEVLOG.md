@@ -52,6 +52,32 @@
   piece is over the chunk cap the recogniser refuses over. Nothing else changed: the default `[speech] max_upload_bytes` (8 MiB) is the
   only size rule the route has, and the test asserts the recording fits under it.
 - `tests/synth_speech.py`: `make_timeline(..., long_pause=False)` is one continuous talk (the timing tests keep the 25 s pause).
+## 2026-12-24 (UTB-1663: a voice question is answered and read in the language it was asked in)
+
+- Why: the phone's voice path never sent `question_language`, so the server guessed the answer's language from the words the
+  recogniser wrote, and `[research] tts_voices` held one English voice. A question spoken in Turkish or Dutch got an English
+  answer and, with speech on, no spoken one at all ("no voice for Turkish").
+- `src/utubot/config.py`: `tts_voices` has an entry for every language of `answer_languages` by default (`en Jasper`, `tr Bella`,
+  `de Luna`, `fr Bruno`, `es Rosie`, `it Hugo`, `pt Kiki`, `nl Leo` — the built-in voice names, `answer_default_lang` keeping
+  `tts_voice`). `voice_of` is unchanged: a language with no entry still gets no audio and the reason, and `tts_voice` stays the
+  one fallback, for `answer_default_lang`. `config.example.toml` and `ai/settings/server_schema.json` carry the same default and
+  the two help texts (`test_every_default_is_the_code_default` holds them together).
+- `src/utubot/web/ui/js/phone/logic.js`: `spokenLanguage(meta)` — the language the shell heard with the words, as the plain code
+  the server answers in (`tr-TR` is `tr`), null when it said none or the value is not a code. `main.js` sends it as
+  `question_language` of a spoken ask (`source: "voice"`), never for a typed one, so the server's `asked` beats its guess from
+  the transcript (`research.py answer_language`, unchanged). A question the intent gate held keeps the language on its card, so
+  "Ask anyway" sends the question the way it was asked.
+- Tests: `tests/test_voice_language.py` (15, new): the recogniser's language wins over English words, a Turkish and a Dutch voice
+  question are answered in that language and read with that language's voice, a region code is used as its language, a code
+  outside `answer_languages` or an unreadable one is no instruction, the `language` of `POST /v1/speech` is what
+  `POST /v1/me/research` takes, every answer language has a voice by default, and the fallback when no voice is configured.
+  `tests/js/spoken-language.test.mjs` (2, new): `spokenLanguage` and the body a spoken ask carries.
+  `tests/js/askanyway.test.mjs` (+1, the real `main.js` on a stubbed DOM and backend): a spoken question sends
+  `question_language`, a typed one sends none, and a question the gate held keeps it through "Ask anyway"
+  (`addHeld` and `holdQuestion` carry it on the card). `tests/test_research_language.py`: the "no Turkish voice" case
+  narrows the map, now that the default covers every answer language.
+- Parity: the phone app and its page. The TV has no voice question yet (`ai/VOICE_CONTROL_PLAN.md` checkpoint 9) and the
+  extension none (checkpoint 12); the `voice-control` row of the parity matrix already says so.
 
 ## 2026-12-24 (UTB-1078-4: the page logic for Send after)
 

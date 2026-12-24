@@ -156,6 +156,17 @@ export function askBody(question, mode, spokenDetail, extra = {}) {
   return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
 }
 
+// The language the recogniser heard a spoken question in (`meta.language`, what the shell hands over with the
+// transcript), as the plain code the server answers in (`tr-TR` is `tr`), or null when the shell said none. It rides
+// as `question_language`, so the server answers in the language the question was spoken in instead of guessing from
+// the transcribed words.
+const LANGUAGE_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/;
+
+export function spokenLanguage(meta) {
+  const value = meta && typeof meta.language === "string" ? meta.language.trim().toLowerCase() : "";
+  return LANGUAGE_CODE.test(value) ? value.split("-")[0] : null;
+}
+
 export function clock(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
   const h = Math.floor(total / 3600);
@@ -407,8 +418,15 @@ export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
 export const HELD_TTL_MS = 24 * 60 * 60 * 1000;
 export const HELD_KEEP = 5;
 
-export function addHeld(list, text, now, parentId = null) {
-  const card = { id: now + ":" + text, text: String(text || ""), at: now, parent: parentId || null };
+export function addHeld(list, text, now, parentId = null, language = null) {
+  const card = {
+    id: now + ":" + text,
+    text: String(text || ""),
+    at: now,
+    parent: parentId || null,
+    // the language the recogniser heard, kept so "Ask anyway" sends the question the way it was asked
+    language: language || null,
+  };
   return [card, ...list.filter((c) => c.text !== card.text)].slice(0, HELD_KEEP);
 }
 
