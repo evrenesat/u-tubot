@@ -77,3 +77,63 @@ def test_normalize_is_idempotent_and_shortens_prose():
     assert rn.normalize(once) == once
     capped = rn.summarize([f"fix/tv: problem number {n}" for n in range(10)])
     assert rn.normalize(capped) == capped
+
+
+def test_a_plain_line_is_one_entry():
+    body = (
+        "Some words.\n\nChangelog: Fixed: The TV no longer loses the film position after a pause.\n"
+    )
+    assert rn.parse_changelog_line(body) == rn.Line(
+        "Fixed", "The TV no longer loses the film position after a pause"
+    )
+    assert (
+        rn.parse_changelog_line("changelog: changed: the settings screen opens faster").group
+        == "Changed"
+    )
+    assert rn.parse_changelog_line("no line at all") is None
+    assert rn.parse_changelog_line(None) is None
+
+
+def test_none_stands_for_the_none_line():
+    assert rn.parse_changelog_lines("- Changelog: none") == [None]
+    assert rn.parse_changelog_line("Changelog: NONE") is None
+    assert rn.plain_line(None) == ""
+
+
+def test_a_line_without_a_group_is_not_an_entry():
+    assert rn.parse_changelog_lines("Changelog: the settings open faster") == []
+    assert rn.parse_changelog_line("Changelog:") is None
+
+
+def test_the_sentence_is_plain():
+    assert (
+        rn.parse_changelog_line("Changelog: New:  the  films   shelf  \n").text == "the films shelf"
+    )
+    assert rn.parse_changelog_line("Changelog: Fixed: done.").text == "done"
+
+
+def test_plain_line_renders_the_group_and_the_text():
+    assert rn.plain_line(rn.Line("New", "films browse in rows")) == "New: films browse in rows"
+    assert rn.plain_line(
+        rn.parse_changelog_line("Changelog: Fixed: the cut menu keeps its place")
+    ) == ("Fixed: the cut menu keeps its place")
+
+
+def test_two_lines_are_two_entries():
+    assert rn.parse_changelog_lines("Changelog: none\nChangelog: New: a second one\n") == [
+        None,
+        rn.Line("New", "a second one"),
+    ]
+
+
+def test_the_pr_and_the_task_key_are_read_from_the_squash_body():
+    body = (
+        "UTB-1325: Films: episode details for series (#444)\n"
+        "\n"
+        "Changelog: New: episode details for a series\n"
+        "\n"
+        "PR: http://192.168.1.211:3000/evrenesat/u-tubot/pulls/444\n"
+    )
+    line = rn.parse_changelog_line(body)
+    assert line.pr == 444
+    assert line.task == "UTB-1325"

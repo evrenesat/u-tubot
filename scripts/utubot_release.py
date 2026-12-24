@@ -22,6 +22,7 @@ from pathlib import Path
 RULES_PATH = Path(__file__).resolve().parents[1] / "ai-backend" / "src" / "utubot" / "releasenotes.py"
 _spec = importlib.util.spec_from_file_location("utubot_releasenotes", RULES_PATH)
 RELEASENOTES = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = RELEASENOTES  # the dataclasses of the file resolve their module by name
 _spec.loader.exec_module(RELEASENOTES)  # the same rules as the backend's deploy notes
 
 APPLICATION_ID = "dev.utubot.tv"

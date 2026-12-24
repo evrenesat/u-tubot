@@ -6,12 +6,17 @@ one set of rules.
 A version gets at most MAX_LINES lines, each at most MAX_LINE_CHARS long and starting with "New:", "Fixed:" or "Changed:",
 then "+ N smaller fixes". Internal work (docs, tests, CI, refactors, plans, devlog, parity/contract text, dependency bumps) is
 skipped; a version with nothing left says "Maintenance only" (backend) or has no lines (app).
+
+The source of a new release note is the `Changelog:` line a pull request body carries (the rule of `AGENTS.md`):
+`parse_changelog_lines` reads it, `scripts/utubot_changelog_line.py` checks it; the title rules above stay the fallback
+for pull requests without the line.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 MAX_LINES = 6
 MAX_LINE_CHARS = 90
@@ -137,6 +142,86 @@ def to_line(subject: str, paths: Iterable[str] | None = None) -> str | None:
         return None
     label = FIXED if FIX_WORDS_RE.search(text) else NEW if NEW_WORDS_RE.match(text) else CHANGED
     return _line(label, text)
+
+
+# The `Changelog:` line of a pull request body (the rule of `AGENTS.md`, checked by scripts/utubot_changelog_line.py).
+CHANGELOG_LINE_MAX = 140
+CHANGELOG_NONE = "none"
+CHANGELOG_GROUPS = (NEW, FIXED, CHANGED)
+GROUP_BY_WORD = {word.lower(): word for word in CHANGELOG_GROUPS}
+# Words a plain owner-facing sentence never names; the rule of `AGENTS.md` lists them.
+INTERNAL_WORDS = ("refactor", "test", "contract", "devlog", "parity", "CI")  # fmt: skip
+INTERNAL_WORD_RE = re.compile(r"\b(" + "|".join(INTERNAL_WORDS) + r")\b", re.IGNORECASE)
+CHANGELOG_LINE_RE = re.compile(r"^\s*(?:[-*]\s*)?Changelog:\s*(?P<rest>.*?)\s*$", re.IGNORECASE)
+CHANGELOG_GROUP_RE = re.compile(r"^(?P<group>New|Fixed|Changed):\s*(?P<text>.*)$", re.IGNORECASE)
+TASK_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d{1,7})\b")
+PR_LINE_RE = re.compile(r"^\s*PR:\s*(?P<ref>.+)$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Line:
+    """One user-facing change: its group, the plain sentence, and its source (the pull request, the owner task)."""
+
+    group: str
+    text: str
+    pr: int | None = None
+    task: str | None = None
+
+
+def parse_changelog_lines(text: str | None) -> list[Line | None]:
+    """Every `Changelog:` line of a PR or squash-commit body, in the order they appear; `None` stands for
+    `Changelog: none`.
+
+    The pull request number is read from the body's `PR: <url>` line and the owner task key from the text (the first
+    one it names); both stay None when the text carries neither. A line whose group word is missing or unknown is not
+    an entry: the checker names it, a release falls back to the title."""
+    text = text or ""
+    pr = _pr_number(text)
+    task = _task_key(text)
+    found: list[Line | None] = []
+    for raw in text.splitlines():
+        match = CHANGELOG_LINE_RE.match(raw)
+        if not match:
+            continue
+        rest = match["rest"]
+        if rest.lower() == CHANGELOG_NONE:
+            found.append(None)
+            continue
+        group = CHANGELOG_GROUP_RE.match(rest)
+        if group is None:
+            continue
+        sentence = " ".join(group["text"].split()).rstrip(".")
+        found.append(Line(GROUP_BY_WORD[group["group"].lower()], sentence, pr, task))
+    return found
+
+
+def parse_changelog_line(text: str | None) -> Line | None:
+    """The one `Changelog:` line of a PR or squash-commit body; None when there is no such line (the caller falls
+    back to the title)."""
+    lines = parse_changelog_lines(text)
+    return lines[0] if lines else None
+
+
+def plain_line(line: Line | None) -> str:
+    """The line as the owner reads it, "<Group>: <text>"; empty for a `none` line."""
+    return f"{line.group}: {line.text}" if line is not None else ""
+
+
+def _pr_number(text: str) -> int | None:
+    """The pull request number of a body: the last number of its `PR: <url>` line."""
+    for raw in text.splitlines():
+        match = PR_LINE_RE.match(raw)
+        if match:
+            numbers = re.findall(r"\d+", match["ref"])
+            if numbers:
+                return int(numbers[-1])
+    return None
+
+
+def _task_key(text: str) -> str | None:
+    """The owner task key the text names (`UTB-1325`), the first one when it names several."""
+    match = TASK_KEY_RE.search(text)
+    return match[1] if match else None
 
 
 def cap(lines: Iterable[str]) -> list[str]:
