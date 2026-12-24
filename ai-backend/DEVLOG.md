@@ -1,3 +1,24 @@
+## 2026-12-24 (UTB-1814: the spoken line starts with the answer itself and is never cut mid-sentence)
+
+- `WRITE_SYSTEM` now carries `SPOKEN_RULE`: `spoken` is the answer itself, one or two natural sentences with the
+  answer in the first sentence; no opening with what the viewer is watching, no screen description unless asked,
+  an honest "I do not know" said plainly. The old "2 to 4 natural sentences, warm and lively" line is gone; no
+  repair round and no second writer field were added (UTB-854 showed repairs on this line destroy good answers).
+- `research_spoken.cut_short(text, limit)`: the text when it fits, else the longest run of whole sentences from
+  the first that fits, else the words that fit cut at the last space with a trailing `, ; : -` removed; never
+  empty for a non-empty text.
+- `validate_answer` reads the writer's `spoken` as a string, collapses spaces and shortens it with `cut_short`
+  (the second `[: spoken_max_chars]` cut is gone); a too-long line is shortened, never a problem, never retried.
+  `speakable` (the no-writer-line fallback) keeps `SPEECH_FALLBACK_SENTENCES` and ends with `cut_short` instead
+  of `[:limit]`, so a missing line now ends at a sentence end; `fallback_answer` and `conform_language` inherit
+  this through `speakable`.
+- Comments: `spoken_max_chars` is the limit of the short spoken answer (`config.py`, `config.example.toml`).
+- Docs: `ai/CONTRACT.md` ("Write step output" bullet) states the new rule.
+- Tests: `tests/test_research_spoken.py` (`cut_short` fitting text, whole sentences, one long sentence at a
+  space, never empty) and `tests/test_research.py` (a long writer line cut at a sentence end through
+  `validate_answer`, a missing writer line cut at a sentence end, the writer prompt asks for the answer first).
+  The suite, `ruff check` and `ruff format --check` pass.
+
 ## 2026-12-24 (UTB-423-1: only a browser session can set or clear a user's own upstream)
 
 - `PUT /v1/me/provider` and `DELETE /v1/me/provider` now depend on `browser_user` instead of

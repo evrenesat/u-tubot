@@ -181,3 +181,28 @@ def test_spoken_for_falls_back_to_the_spoken_line_when_an_old_answer_has_no_leve
     assert spoken.spoken_for(answer, "short") == "The harbour bridge opened in 1932."
     assert spoken.spoken_for(answer, "medium") == "The harbour bridge opened in 1932."
     assert spoken.spoken_for(answer, "full") == "The harbour bridge opened in 1932."
+
+
+def test_cut_short_leaves_a_fitting_text_alone():
+    text = "It is blue. And big."
+    assert spoken.cut_short(text, 400) == text
+
+
+def test_cut_short_keeps_whole_sentences():
+    text = (
+        "It is the Sydney harbour bridge. It opened in 1932. It spans 503 metres across the harbour."
+    )
+    assert spoken.cut_short(text, 55) == "It is the Sydney harbour bridge. It opened in 1932."
+    assert spoken.cut_short(text, 40) == "It is the Sydney harbour bridge."
+
+
+def test_cut_short_of_one_long_sentence_cuts_at_a_space():
+    text = "word " * 30
+    cut = spoken.cut_short(text, 50)
+    assert cut == " ".join(["word"] * 10)
+    assert spoken.cut_short("alpha, beta, gamma, delta epsilon", 20) == "alpha, beta, gamma"
+
+
+def test_cut_short_is_never_empty_for_a_non_empty_text():
+    assert spoken.cut_short("", 10) == ""
+    assert spoken.cut_short("supercalifragilistic", 5) == "supercalifragilistic"
