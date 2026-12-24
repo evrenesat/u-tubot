@@ -20,11 +20,12 @@ import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
 
 import httpx
 
+from . import page_outcome
 from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
@@ -55,6 +56,7 @@ from .research_reply import (
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
+from .researchmode.urls import host_matches
 from .screens import (
     AWAY,
     ONSET_KEY,
@@ -74,6 +76,9 @@ from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
 from .vision_strip import contact_sheet, offset_label, strip_times
 from .youtube import YoutubeError
+
+if TYPE_CHECKING:
+    from .web_reader import BrowserDriver
 
 log = logging.getLogger("utubot.research")
 
@@ -144,6 +149,8 @@ QUALITY_FALLBACK = "fallback"
 SCREEN_FALLBACK_TEXT = "On screen: {screen}."
 GIVEUP_KEY = "giveup"
 GIVEUP_STEP = "The answer says the sources do not tell; searching again with wider queries"
+# what the answer says about a site the research browser could not read: the viewer has to sign in there
+SIGN_IN_NOTICE = "You need to sign in to {site} to read that page."
 WIDE_QUERY_FORMS = ("wiki", "episode guide")
 WIDE_RELATED_MAX = 2
 # the canonical plot query shapes (UTB-1238): a short plain keyword query, never a stuffed or quoted one
@@ -1729,7 +1736,22 @@ def client_answer(
     return out
 
 
+def sign_in_blocks(sites: list[str]) -> list[dict[str, Any]]:
+    """One text block per site the research browser could not read: the answer says a sign-in is needed there."""
+    return [{"type": "text", "markdown": SIGN_IN_NOTICE.format(site=site)} for site in sites]
+
+
 # ---- the service ---------------------------------------------------------------------------------------
+
+
+def _reader_of(cfg: Config) -> BrowserDriver | None:
+    """The research browser of this server, or None when it is not configured: pages are read with plain HTTP."""
+    from .web_reader import ReaderError, WebReader
+
+    try:
+        return WebReader.from_config(cfg)
+    except ReaderError:
+        return None
 
 
 def _label(t: float, position: float, relative: bool) -> str:
@@ -1759,11 +1781,13 @@ class ResearchService:
         clock=time.time,
         transport: httpx.AsyncBaseTransport | None = None,
         resolver=system_resolver,
+        browser: Any = None,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.llm = user_providers, llm
         self.screens, self.frames, self.transcripts = screens, frames, transcripts
         self.clock, self.transport, self.resolver = clock, transport, resolver
+        self.browser = browser if browser is not None else _reader_of(cfg)
         self.speech_transport: httpx.AsyncBaseTransport | None = None
         self.images = FrameCache(cfg.research.image_cache_mb * 1024 * 1024)
         self.sessions = SessionStore(db, clock)
@@ -2449,6 +2473,7 @@ class ResearchService:
         film_subject = subject if is_film_screen(state) else ""
         terms = subject_terms(state, film_subject) if film_subject else []
         looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
+        sign_in: list[str] = []
         if quick:
             description, (scene, found) = await asyncio.gather(
                 self._within_budget(
@@ -2500,12 +2525,12 @@ class ResearchService:
                 state,
             )
             if rc.read_pages:
-                await self._read(task_id, found)
+                sign_in.extend(await self._read(task_id, found, user))
                 wider = wider_queries(state, film_subject, related) if terms else []
                 if wider and not any_mentions_subject(found, terms):
                     self.step(task_id, STEP_SEARCH, EVIDENCE_STEP)
                     more = await self._search(task_id, wider)
-                    await self._read(task_id, more)
+                    sign_in.extend(await self._read(task_id, more, user))
                     found = merge_found(found, more)
             if terms:
                 subject_first(found, terms)
@@ -2541,7 +2566,7 @@ class ResearchService:
                 self.step(task_id, STEP_SEARCH, GIVEUP_STEP)
                 more = await self._search(task_id, piece)
                 if rc.read_pages:
-                    await self._read(task_id, more)
+                    sign_in.extend(await self._read(task_id, more, user))
                 found = merge_found(found, more)
                 answer = await self._write(
                     task_id,
@@ -2555,6 +2580,9 @@ class ResearchService:
                     terms,
                     known,
                 )
+        if sign_in:
+            # a site the research browser could not read is never silent: the answer says a sign-in is needed
+            answer["blocks"].extend(sign_in_blocks(sign_in))
         if is_giveup(answer):
             answer[GIVEUP_KEY] = True
         fill_card_images(answer, found)
@@ -3134,15 +3162,24 @@ class ResearchService:
         except (UrlRejected, RequestTooLarge, httpx.HTTPError, httpx.InvalidURL, OSError):
             return None
 
-    async def _read(self, task_id: int, found: Found) -> None:
+    async def _read(self, task_id: int, found: Found, user: UserConfig) -> list[str]:
+        """The top pages, read with plain HTTP; a page of a host in `[research] browser_read_hosts` is read through
+        the research browser instead (the sites that need the owner's session). Returns the sites whose page the
+        browser could not read, so the answer can say a sign-in is needed."""
         rc = self.cfg.research
         gate = asyncio.Semaphore(rc.read_concurrency)
         found.sources = rank_sources(found.sources, rc)
         targets = found.sources[: rc.read_pages]
         leads: dict[str, tuple[str, tuple[str, str]]] = {}
+        signed: list[str] = []
 
         async def one(source: Source) -> None:
             async with gate:
+                if self._browser_reads(source.url, user):
+                    if not await self._browser_page(task_id, source, user):
+                        signed.append(source.site)
+                        self.step(task_id, STEP_READ, f"Could not read {source.site}")
+                    return
                 got = await self._get(
                     source.url,
                     allow_hosts=[],
@@ -3168,6 +3205,35 @@ class ResearchService:
         await asyncio.gather(*(one(s) for s in targets))
         first = dict(leads[s.url] for s in targets if s.url in leads)
         found.images = {**first, **{u: m for u, m in found.images.items() if u not in first}}
+        return signed
+
+    def _browser_reads(self, url: str, user: UserConfig) -> bool:
+        """True when this page goes to the research browser: its host is in `[research] browser_read_hosts`, the
+        browser is configured and the viewer may use it (their signed-in sessions)."""
+        from .web_reader import browser_allowed
+
+        return bool(
+            self.browser is not None
+            and browser_allowed(user)
+            and host_matches(site_of(url), self.cfg.research.browser_read_hosts)
+        )
+
+    async def _browser_page(self, task_id: int, source: Source, user: UserConfig) -> bool:
+        """One page through the research browser. True when its text is on the source; False when the read gave no
+        page (a failure, a login wall, a blocked page): the caller then says the site needs a sign-in."""
+        from .web_reader import read_page as browser_read
+
+        result = await browser_read(
+            source.url, user=user, driver=self.browser, resolver=self.resolver
+        )
+        if result.outcome != "ok":
+            return False
+        outcome = page_outcome.classify(source.url, result.page_url, None, result.text)
+        if outcome.kind != page_outcome.OK:
+            return False
+        source.text = " ".join(result.text.split())[: self.cfg.research.page_max_chars]
+        self.step(task_id, STEP_READ, f"Read {source.site} through the browser")
+        return True
 
     async def _wikipedia_lead(self, url: str) -> str | None:
         """The lead picture of a Wikipedia article from its REST summary, or None."""

@@ -27,6 +27,7 @@ from utubot.research import (
     validate_answer,
     validate_document,
 )
+from utubot.web_reader import ReaderError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 PAGE_URL = "https://news.example/story"
@@ -1567,3 +1568,92 @@ async def test_without_a_search_address_the_answer_uses_the_screen_and_says_so(e
 
 def test_the_search_address_has_no_personal_default():
     assert ResearchConfig().search_url == ""
+
+
+# ---- the research browser ------------------------------------------------------------------------------
+
+ARTICLE_SNAPSHOT = "\n".join(
+    f'- paragraph "Sentence {i} of the page the browser read for the viewer."' for i in range(20)
+)
+LOGIN_SNAPSHOT = '- textbox "Password" [ref=1]\n- button "Sign in" [ref=2]'
+
+
+class FakeBrowser:
+    """The research browser of a test: it records the URLs it was asked to open and answers with one snapshot."""
+
+    def __init__(self, text: str = ARTICLE_SNAPSHOT, error: Exception | None = None) -> None:
+        self.urls: list[str] = []
+        self.text = text
+        self.error = error
+
+    async def open_page(self, url: str) -> tuple[str, str]:
+        self.urls.append(url)
+        if self.error is not None:
+            raise self.error
+        return url, self.text
+
+
+def browser(env, driver: FakeBrowser, hosts: list[str] = ["news.example"]) -> None:
+    """The viewer may use the research browser and `hosts` are read through it."""
+    env.svc.cfg.research.browser_read_hosts = hosts
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+
+
+async def test_a_listed_site_is_read_through_the_research_browser_and_not_with_plain_http(env, world):
+    driver = FakeBrowser()
+    browser(env, driver)
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    assert driver.urls == [PAGE_URL]
+    assert not [url for url in world.requests if "news.example" in url]
+    assert "Read news.example through the browser" in [step["text"] for step in view["steps"]]
+
+
+async def test_an_unlisted_site_is_still_read_with_plain_http(env, world):
+    driver = FakeBrowser()
+    browser(env, driver, hosts=["reddit.com"])
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    assert driver.urls == []
+    assert any("news.example/story" in url for url in world.requests)
+
+
+@pytest.mark.parametrize(
+    "driver",
+    [FakeBrowser(text=LOGIN_SNAPSHOT), FakeBrowser(error=ReaderError("failed", "no"))],
+    ids=["login_wall", "read_failed"],
+)
+async def test_a_page_the_browser_could_not_read_says_a_sign_in_is_needed(env, world, driver):
+    browser(env, driver)
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
+    assert any("sign in" in text and "news.example" in text for text in texts)
+    assert not [url for url in world.requests if "news.example" in url]
+
+
+async def test_the_sign_in_notice_is_in_the_answer_the_phone_is_served(env, world):
+    browser(env, FakeBrowser(text=LOGIN_SNAPSHOT))
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    served = (await env.client.get(f"/v1/me/research/{task}")).json()["answer"]
+    assert served == view["answer"]
+    assert any(
+        block["type"] == "text" and "sign in" in block["markdown"] for block in served["blocks"]
+    )
+
+
+async def test_without_the_setting_every_page_is_read_with_plain_http(env, world):
+    driver = FakeBrowser()
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
+    view = await finished(env, task)
+    assert view["status"] == "done"
+    assert driver.urls == []
+    assert any("news.example/story" in url for url in world.requests)
+    assert ResearchConfig().browser_read_hosts == []
