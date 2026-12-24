@@ -55,6 +55,7 @@ import dev.utubot.phone.update.mayInstallNow
 import dev.utubot.phone.update.openInstallSettings
 import dev.utubot.phone.update.openNotificationSettings
 import dev.utubot.phone.update.tapShouldRun
+import dev.utubot.phone.voice.ListenScope
 import dev.utubot.phone.voice.VoiceStatus
 
 class MainActivity : AppCompatActivity() {
@@ -164,7 +165,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 voice = voice,
                 voiceError = voiceError,
                 spokenDetail = voiceSettings.spokenDetail,
-                listensInBackground = voiceSettings.wakeWordEnabled,
+                listensInBackground = voiceSettings.wakeWordEnabled && voiceSettings.listenScope == ListenScope.Always,
                 themeMode = appSettings.themeMode,
                 onTranscript = vm::closeSettings,
                 onMic = vm::micTap,

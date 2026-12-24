@@ -46,6 +46,7 @@ import dev.utubot.phone.voice.MAX_INPUT_GAIN
 import dev.utubot.phone.voice.MAX_MAX_RECORD_S
 import dev.utubot.phone.voice.MIN_INPUT_GAIN
 import dev.utubot.phone.voice.MIN_MAX_RECORD_S
+import dev.utubot.phone.voice.ListenScope
 import dev.utubot.phone.voice.MicSource
 import dev.utubot.phone.voice.MicStatus
 import dev.utubot.phone.voice.VoiceService
@@ -70,6 +71,15 @@ private const val DIAGNOSTICS_INTERVAL_MS = 500L
 private const val GAIN_STEPS = 6
 private const val WAKE_OFF = "Wake word off"
 private const val MAX_RECORD_DIGITS = 3
+private const val LISTEN_ON_SCREEN = "Listen only while u·tubot is on screen"
+private const val LISTEN_ON_SCREEN_HELP =
+    "Off: the wake word listens while the phone runs, also with the screen off. On: it stops when the app is not on screen."
+private const val WAKE_LISTENS_WHEN_RUNNING = "The wake word listens while the app is running. Open the app once after a restart."
+private const val WAKE_LISTENS_ON_SCREEN = "The wake word listens while the app is on screen. Open the app once after a restart."
+
+/** The wake word's help line: where it listens depends on the scope. */
+private fun wakeWordHelp(scope: ListenScope): String =
+    if (scope == ListenScope.ForegroundOnly) WAKE_LISTENS_ON_SCREEN else WAKE_LISTENS_WHEN_RUNNING
 
 @Composable
 fun SettingsScreen(
@@ -146,6 +156,14 @@ fun SettingsScreen(
             ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", settings.wakeWordEnabled) {
                 onSave(currentSettings.copy(wakeWordEnabled = it))
             }
+            ToggleRow(LISTEN_ON_SCREEN, settings.listenScope == ListenScope.ForegroundOnly) { onScreenOnly ->
+                onSave(
+                    currentSettings.copy(
+                        listenScope = if (onScreenOnly) ListenScope.ForegroundOnly else ListenScope.Always,
+                    ),
+                )
+            }
+            Text(LISTEN_ON_SCREEN_HELP, style = MaterialTheme.typography.bodySmall)
             ToggleRow("Release the microphone when another app records", settings.releaseMicForOtherApps) {
                 onSave(currentSettings.copy(releaseMicForOtherApps = it))
             }
@@ -161,10 +179,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Pause listening for 10 minutes") }
             }
-            Text(
-                "The wake word listens while the app is running. Open the app once after a restart.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(wakeWordHelp(settings.listenScope), style = MaterialTheme.typography.bodySmall)
             if (settings.wakeWordEnabled) {
                 Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
                 Slider(
@@ -261,7 +276,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         } else {
-            val results = SettingsSearch.search(settingsRows(phrase), query)
+            val results = SettingsSearch.search(settingsRows(phrase, settings.listenScope), query)
             if (results.isEmpty()) {
                 Text("No setting matches \"$query\"", style = MaterialTheme.typography.bodyMedium)
             }
@@ -279,12 +294,12 @@ fun SettingsScreen(
 }
 
 /** Every row the Settings screen shows, with the help text under it: what the search field reads. */
-private fun settingsRows(phrase: String?): List<SettingsRow> = listOf(
+private fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow> = listOf(
     SettingsRow("Server", "Server", ""),
     SettingsRow("Server", "Unpair this phone", ""),
     SettingsRow("App updates", "App updates", ""),
-    SettingsRow("Voice", phrase?.let { "Wake word \"$it\"" } ?: "Wake word",
-        "The wake word listens while the app is running. Open the app once after a restart."),
+    SettingsRow("Voice", phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wakeWordHelp(scope)),
+    SettingsRow("Voice", LISTEN_ON_SCREEN, LISTEN_ON_SCREEN_HELP),
     SettingsRow("Voice", "Release the microphone when another app records",
         "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself."),
     SettingsRow("Voice", "Pause listening for 10 minutes", ""),

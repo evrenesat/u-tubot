@@ -190,12 +190,13 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     /** Starts the wake word when the app opens (asking for the microphone first when it is missing); never twice. */
     fun openListening(ask: Boolean) {
         viewModelScope.launch {
-            val wake = voiceStore.settings.first().wakeWordEnabled
+            val stored = voiceStore.settings.first()
+            val wake = stored.wakeWordEnabled
             val granted = microphoneGranted(getApplication())
             if (ask && wake && paired.value != null && !granted) {
                 micRequest.value = true
             } else {
-                listening.sync(paired.value != null, wake, granted)
+                listening.sync(paired.value != null, wake, granted, VoiceHub.appVisible, stored.listenScope)
             }
         }
     }
@@ -282,9 +283,20 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         return action
     }
 
-    fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
+    /** The app left the screen: with the scope "only on screen" the wake word stops, the update bookkeeping stays. */
+    fun backgrounded() {
+        VoiceHub.appVisible = false
+        listening.hidden(VoiceHub.appVisible, voiceSettings.value.listenScope)
+        UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
+    }
 
-    fun foregrounded() = UpdateHub.foregrounded(updatePrefs())
+    /** The app came to the screen: listening starts as before, a stop the hide armed for a running capture is called off, and the
+     *  scope "only on screen" reads [VoiceHub.appVisible]. */
+    fun foregrounded() {
+        VoiceHub.appVisible = true
+        openListening(ask = false)
+        UpdateHub.foregrounded(updatePrefs())
+    }
 
     private fun updatePrefs() = getApplication<Application>().getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
 

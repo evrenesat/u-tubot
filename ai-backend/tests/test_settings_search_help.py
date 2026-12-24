@@ -130,7 +130,7 @@ def test_the_phone_screen_has_a_search_field_over_the_shared_rule():
     screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
     matcher = PHONE_MATCHER_KT.read_text(encoding="utf-8")
     assert 'label = { Text("Search settings") }' in screen
-    assert "SettingsSearch.search(settingsRows(phrase), query)" in screen
+    assert "SettingsSearch.search(settingsRows(phrase, settings.listenScope), query)" in screen
     # the phone half of the rule: every word in the title or the help text, case and accents ignored
     assert (
         "Normalizer.Form.NFD" in matcher
@@ -147,9 +147,13 @@ def test_the_phone_rows_carry_the_help_text_of_the_screen():
         "dictation",
         "resumes by itself",
         "nothing is read aloud",
-        "Open the app once after a restart",
     ):
         assert phrase in rows, f"the settings rows lost the help phrase {phrase!r}"
+    # the wake word's help line follows the listening scope: the row reads it, and both of its lines carry the phrase
+    assert "wakeWordHelp(scope)" in rows, "the wake word row does not read the scope-aware help"
+    assert screen.count("Open the app once after a restart") == 2, (
+        "both wake word help lines must carry the phrase"
+    )
 
 
 # ---- the TV (settings_index.json + SettingsSearch.java) ------------------------------------------

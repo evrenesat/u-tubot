@@ -1,6 +1,7 @@
 package dev.utubot.phone.voice
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -73,6 +74,36 @@ class VoiceSettingsStoreTest {
         val read = store.settings.first()
         assertEquals(MicSource.VoiceRecognition, read.micSource)
         assertEquals(2.5f, read.inputGain, 0f)
+    }
+
+    @Test
+    fun theListenScopeIsAlwaysByDefault() = runTest {
+        assertEquals(ListenScope.Always, VoiceSettings().listenScope)
+        assertEquals(ListenScope.Always, store().settings.first().listenScope)
+    }
+
+    @Test
+    fun theListenScopeSurvivesASaveAndARead() = runTest {
+        val store = store()
+        store.save(VoiceSettings(listenScope = ListenScope.ForegroundOnly))
+        assertEquals(ListenScope.ForegroundOnly, store.settings.first().listenScope)
+        store.save(VoiceSettings())
+        assertEquals(ListenScope.Always, store.settings.first().listenScope)
+    }
+
+    @Test
+    fun theListenScopeIsStoredUnderItsOwnKey() = runTest {
+        val data = PreferenceDataStoreFactory.create { folder.newFile("utubot_scope_${System.nanoTime()}.preferences_pb") }
+        VoiceSettingsStore(data).save(VoiceSettings(listenScope = ListenScope.ForegroundOnly))
+        assertEquals("foreground", data.data.first()[stringPreferencesKey("listen_scope")])
+    }
+
+    @Test
+    fun aStoredScopeItDoesNotKnowReadsAsAlways() {
+        assertEquals(ListenScope.ForegroundOnly, ListenScope.fromParam("foreground"))
+        assertEquals(ListenScope.Always, ListenScope.fromParam("always"))
+        assertEquals(ListenScope.Always, ListenScope.fromParam("a-later-scope"))
+        assertEquals(ListenScope.Always, ListenScope.fromParam(null))
     }
 }
 

@@ -54,6 +54,18 @@ enum class Sensitivity(val label: String) {
     }
 }
 
+/** Where the wake word listens: always (the service outlives the screen), or only while the app is on screen. */
+enum class ListenScope(val param: String) {
+    Always("always"),
+    ForegroundOnly("foreground");
+
+    companion object {
+        val DEFAULT = Always
+
+        fun fromParam(value: String?): ListenScope = entries.firstOrNull { it.param == value } ?: DEFAULT
+    }
+}
+
 /** The input gain the user can pick (the Samsung microphone can be quiet); 1 is no gain. */
 const val MIN_INPUT_GAIN = 0.5f
 const val MAX_INPUT_GAIN = 4f
@@ -85,6 +97,7 @@ data class VoiceSettings(
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
     val releaseMicForOtherApps: Boolean = true,
+    val listenScope: ListenScope = ListenScope.DEFAULT,
 )
 
 fun clampMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_MAX_RECORD_S, MAX_MAX_RECORD_S)
@@ -121,6 +134,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val gain = floatPreferencesKey("input_gain")
     /** Stored only when the user turned the release off; no value means the default (on). */
     private val micReleaseOff = booleanPreferencesKey("mic_release_off")
+    private val scopeKey = stringPreferencesKey("listen_scope")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -135,6 +149,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
             releaseMicForOtherApps = prefs[micReleaseOff] != true,
+            listenScope = ListenScope.fromParam(prefs[scopeKey]),
         )
     }
 
@@ -163,6 +178,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
             if (value.releaseMicForOtherApps) it.remove(micReleaseOff) else it[micReleaseOff] = true
+            it[scopeKey] = value.listenScope.param
         }
     }
 }

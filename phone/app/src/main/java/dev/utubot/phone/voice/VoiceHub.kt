@@ -72,6 +72,9 @@ object VoiceHub {
     /** True while the screen collects transcripts, so a page can answer a question; the voice loop records only then. */
     @Volatile var pageAttached = false
 
+    /** True while the app is on screen; the scope "only on screen" reads it, and the service refuses to listen when it is false. */
+    @Volatile var appVisible = false
+
     /** The setting "release the microphone when another app records" (on by default); it gates the page's and the other apps' pauses. */
     @Volatile var releaseEnabled = true
         private set

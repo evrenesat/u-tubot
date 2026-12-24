@@ -57,6 +57,36 @@
 - Assumption: the four letters of UTB-1017's open line are read as (a) the cold add-on connection, (b) the length ask downloading every subtitle, (c) the event loop and the database lock, (e) a background job sharing the process — the four server-side suspects of that investigation; (d) is the client re-prepare they were measured against. If the owner's list meant something else, the numbers above still stand on their own.
 - Review round 1 of this branch: the trace's "no title" guarantee is now true on the picker path, and the four emulator frames that had been committed at the repo root are gone. `ExoPlayerController.setFilmSubtitle` took the picker's label and wrote it into the subtitle line, and on a viewer pick that label is the language and the name of the subtitle's file (`UtubotSubtitlePicker.build`, the backend's `subtitleFileName`), which carries the title of the film, so a trace pasted into an issue leaked it. The label is dropped from the player's call (`PlayerEngine.setFilmSubtitle(file, id, lang)`, its two delegates, the controller, the harness and the tests), the line names the language alone (`subtitle attach … reopened en`), and `FilmSubtitleLiveSwitchTest.theSubtitleLineOfAPick_holdsTheLanguageAndNothingOfThePick` reads the line back off logcat and pins it. The measured blocks above are from the build before this, so their `eng English` reads `eng` now. The frames are in `temp/` (scratch, not committed); nothing referenced them and the two text blocks above are the evidence.
 - Verified: `sh scripts/check.sh --base origin/main --gate` ends `check: pass`; `:common:testStutubotDebugUnitTest` is green on the delivered tree (3006 tests, 0 failures, 0 errors, 7 skipped pre-existing).
+## 2026-12-24 (UTB-1790: the phone can listen for the wake word only while u·tubot is on screen)
+
+- Why: the voice service is a sticky foreground service that outlives the screen, so the wake word listens all the time. The owner
+  wants a setting: listen only while the app is on screen.
+- `voice/VoiceSettings.kt`: `ListenScope` (`Always`, `ForegroundOnly`; stored as `listen_scope`, default `Always`) and
+  `VoiceSettings.listenScope`. `voice/ListeningLauncher.kt`: `shouldStart` also takes the app's visibility and the scope, and the new
+  `shouldStop(running, appVisible, scope)` and `mayRun(scope, appVisible)` join it; `ListeningController.sync` takes both, and the new
+  `hidden(appVisible, scope)` ends the wake word through the stop that lets a running capture finish first.
+- `voice/VoiceHub.kt`: `appVisible`. `PhoneViewModel.foregrounded()` sets it and opens listening, `backgrounded()` clears it and calls
+  `listening.hidden(appVisible, scope)`; both keep their UpdateHub calls. The Activity's ON_START and ON_STOP drive them (ON_PAUSE would stop the
+  listening for a dialog on top).
+- `voice/VoiceService.kt`: the task-removed restart only for `Always`; the start shuts down when `mayRun(scope, VoiceHub.appVisible)`
+  is false, which covers the system's sticky restart with no screen. `MainActivity` passes
+  `listensInBackground = wakeWordEnabled && listenScope == Always` to the page.
+- Settings: the toggle "Listen only while u·tubot is on screen" under the wake word, with its search row; it saves and applies at once
+  (on while the app is visible changes nothing, off is as before). Assumption: the scope ends the wake word, never a capture the user
+  started. The help under the wake word says where it listens in either scope.
+- Review round 2 (UTB-1920): a hide during a capture armed a stop the return never called off, so the wake word stayed dead while the
+  app was on screen. `ListeningController.sync` now keeps a running service's wake word when the app is on screen (the service's new
+  `WAKE_KEEP` clears the armed stop), and `hidden` takes the visibility as a parameter instead of reading the global.
+- Screens: `screenshotUpdate` wrote the two `SettingsScreenPreview` references at the new scroll height (2708 dp, was 2588) and the
+  two old pictures are gone; `screenshotCheck` passes.
+- Tests: `ListeningLauncherTest` is a table over paired, wake, granted, running, visible and scope (ForegroundOnly off screen never
+  starts and always stops; Always gives the old answers for every row) plus four rows for the return during a capture;
+  `VoiceSettingsStoreTest` covers the new key, its default and a value it does not know. `cd phone && ./gradlew --no-daemon
+  testDebugUnitTest validateDebugScreenshotTest` green (443 unit tests and 34 screenshot references, none failed). No emulator, no device.
+- Contract: `ai/CONTRACT.md` gains the addendum "Where the wake word listens (addendum, 2026-12-24, UTB-1790)" (the setting, the
+  start and stop rules, the restarts, `listensInBackground`) and the UTB-759 section's `shouldStart` signature names the two new
+  arguments. The wire is unchanged: the scope is a local phone setting.
+- Parity: n/a, phone app only.
 
 ## 2026-12-24 (UTB-1659: the settings search serves the phone, the web and the TV from one index, and the cache settings are in it)
 

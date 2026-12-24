@@ -2155,14 +2155,27 @@ All routes take a user token or browser session (a state-changing call from a se
 ### Phone listening starts by itself (addendum, 2026-12-03, UTB-759)
 
 - The phone listens for the wake word as soon as the app opens (after pairing, with the wake word on and the microphone granted), and again when the app
-  returns to the foreground. `ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, alreadyRunning)` decides; a second start is ignored. A missing
-  microphone permission is requested at the first open; a denial leaves the wake word off until the next app open (no restart loop).
+  returns to the foreground. `ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, alreadyRunning, appVisible, scope)` decides; a second start is
+  ignored. A missing microphone permission is requested at the first open; a denial leaves the wake word off until the next app open (no restart loop).
 - Settings: turning the wake word on starts listening at once, off stops it (after a capture the user started, once that capture ends). The home screen
   label follows the service state (`Listening` = "Say <phrase> or tap the mic"), never the last tap.
 - A tap never changes the wake state: it starts a capture directly; when the capture ends or is cancelled the loop returns to Listening.
 - The service is sticky, and `onTaskRemoved` restarts it when the wake word is on. There is no boot receiver: Android 14 forbids a microphone service started
   from boot or the background, so the Settings help reads "The wake word listens while the app is running. Open the app once after a restart."
 - Clients: phone only (the TV has no microphone loop; the extension has no phone app); not an AI feature of either.
+
+### Where the wake word listens (addendum, 2026-12-24, UTB-1790)
+
+- The phone's Settings toggle "Listen only while u·tubot is on screen" (`listen_scope`, `always` or `foreground`, default `always`, the old behaviour) says
+  where the wake word listens. With `foreground` the wake word runs only while the app is on screen (`VoiceHub.appVisible`, set by the Activity's ON_START and
+  cleared by ON_STOP): leaving the screen ends it through the stop that lets a running capture finish (`ListeningLauncher.shouldStop`), a start is refused
+  while the app is not on screen (`ListeningLauncher.mayRun`, which the service also checks at its own start, so the system's sticky restart with no screen
+  shuts down), and coming back to the screen calls that stop off, so a capture that outlives the hide leaves the wake word listening. `always` keeps every
+  rule above, and the task-removed restart. The scope never ends a capture the user started. The Settings help under the wake word says where it listens in
+  either scope.
+- The home screen tells the page whether the wake word listens with the screen off (`listensInBackground`, false with `foreground`), so the page's own
+  microphone hint follows the scope.
+- Clients: phone only (the TV has no microphone loop; the extension has no phone app); not an AI feature of either, and no parity row.
 
 ### Subtitle picker of a film (addendum, 2026-11-28, issue 300)
 
