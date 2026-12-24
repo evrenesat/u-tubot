@@ -1,3 +1,4 @@
 # Allowlist for scripts/check_no_secrets.py: one regex per line, matched against the offending
 # source line and the matched text; every line carries a reason after `::`.
 # Format: <regex> :: <why this match is harmless>
+192\.0\.2\.1 :: the blackhole DNS address of the UTB-1264 emulator run recorded in DEVLOG-utubot.md, a range reserved for documentation and examples, not a host of this tree
