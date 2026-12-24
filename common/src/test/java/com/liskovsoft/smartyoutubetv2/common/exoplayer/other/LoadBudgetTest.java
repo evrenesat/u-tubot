@@ -33,6 +33,15 @@ public class LoadBudgetTest {
     }
 
     @Test
+    public void loadingHeldByTheCapIsKnown() {
+        long cap = 100 * MIB;
+
+        assertTrue(LoadBudget.heldByCap(100 * MIB, cap, 20_000_000));
+        assertFalse("under 4 s ahead the loading goes on", LoadBudget.heldByCap(120 * MIB, cap, 1_000_000));
+        assertFalse("below the cap it is not the cap holding", LoadBudget.heldByCap(50 * MIB, cap, 20_000_000));
+    }
+
+    @Test
     public void theBackBufferGivesWayOverHalfTheCap() {
         assertEquals(50_000_000L, LoadBudget.backBufferUs(50_000_000L, 40 * MIB, 100 * MIB));
         assertEquals(0L, LoadBudget.backBufferUs(50_000_000L, 60 * MIB, 100 * MIB));
