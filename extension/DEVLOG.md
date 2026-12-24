@@ -1,5 +1,61 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (checkpoint e08: the site layer for the watch page — video, navigation inside YouTube, where the panel goes)
+
+- `src/content/site.js` (new): the only content module that knows YouTube's page. `siteKind()` is `www` or `m` (the
+  test variant reads the fixture's `utubot-fixture-site` meta override, else `m.youtube.com` is mobile and anything
+  else desktop). `videoId(location)` reads `/watch?v=`, `/shorts/<id>` and `/live/<id>` only when the id is exactly 11
+  characters, else null. `onVideoChange(listener)` fires once per change of video id or path from `yt-navigate-start`
+  and `yt-navigate-finish` on document, the Navigation API's `navigate` event (when the window has it), `popstate` and a
+  500 ms URL poll; duplicate signals for the same snapshot fire nothing, and the poll only names itself when it detects
+  a change. `videoMeta()` gives `video_id`, `title` (document title without the ` - YouTube` suffix, else the h1 text),
+  `channel` (the owner link's text), `duration_s` when the main video's duration is finite and `is_live` when it is
+  not; each field is omitted when not found. The main video is the visible `<video>` inside `#movie_player` with a
+  duration, so a hover preview outside the player is never taken. `panelAnchor()` prefers `#secondary-inner`, then
+  `#below` (the host is prepended as the first child), waits up to 5 s for either and then creates the fixed box
+  `#utubot-fallback-anchor` at the bottom right of the window; it is looked up again after every navigation and when
+  the host is removed. `diagnostics()` carries only `siteKind`, `navigationSignal`, `anchor`, `videoFound` and
+  `durationKnown`, sent with `diagnostics.report` (refreshed when the main video's signature changes on the poll), with
+  no title, address or token. Every timer and listener checks the extension context's runtime id first, tears
+  everything down when it is gone and calls the `onOrphaned` listeners; a thrown error logs once under the `u-tubot`
+  prefix, calls the `onDisabled` listeners and changes no page node.
+- `src/content/main.js`: uses the site layer instead of e04's temporary selectors. On a `www` watch page it mounts the
+  host into `panelAnchor()`; the mobile site mounts nothing; a page that is not a watch page unmounts and clears the
+  fallback box. On a video or path change it clears the old view, unmounts, looks up the anchor again, mounts the host
+  for the new video and shows its collapsed bar. The test-only hook publishes the site answers in `data-utubot-site`
+  (and answers a query in `data-utubot-site-query` through `data-utubot-site-done`); the existing view hook stays.
+- `src/content/ui/host.js`: mount takes a resolver for the anchor to look up again when the page removes the host,
+  exports `collapse()` for a new video, and its observers and restore timer check the runtime id first and tear down
+  through its onOrphaned listener.
+- `tests/fixtures/site/www/watch-live.html`: a MediaSource gives the stand-in videos native durations the content
+  script can see — the live main video `Infinity` and the hover preview 90 s — and the preview sits outside
+  `#movie_player`; `window.fixtureNavigate()` pushes `/watch?v=secondvideo`, changes the title, h1 and channel, and
+  dispatches `yt-navigate-start` and `yt-navigate-finish`, skipped with `?events=0`. `fixture_server.py` serves `/watch`
+  from the watch-live fixture so the page URL has the watch shape; `test_host.py`, `test_view.py`, `view_scenes.py`
+  and `test_shots.py` use the watch URL and the new anchor's Tab order.
+- `tests/unit/site.test.js` (new): 29 cases on a fake DOM and clock — id parsing, site kind and the test override, the
+  title/channel/duration/live fields and omitted ones, the main-video rule over visibility, duration and a preview, the
+  four navigation signals and dedupe, the poll net and diagnostics signal, the anchor order, the five-second wait,
+  fallback reuse and drop, diagnostics privacy, orphan teardown from a timer, an event and the anchor wait, and the
+  once-only error log/panel-off without page change.
+- `tests/e2e/test_site.py` (new): 10 cases on the watch fixture — mount as first child of `#secondary-inner` with the
+  metadata and diagnostics; nothing mounted on `m`; anchor relookup when the host is removed and after navigation;
+  the fixed fallback box after 5 s on `?bare=1`; an in-page event navigation noticed within 100 ms with the collapsed
+  bar for the new video; `?events=0` noticed by the poll within 1 s; the 90 s hover preview never taken for the live
+  main video, and a finite 240 s main duration known; unmount on `/results` and remount back on `/watch`; the stored
+  report with no title, address or token.
+- Evidence: `sh extension/scripts/check.sh` passes (215 unit tests, `web-ext lint` 0 errors, `check: ok`);
+  `sh extension/scripts/e2e.sh test_site.py test_host.py test_view.py` passes (24 tests, `e2e: ok`);
+  `sh extension/scripts/e2e.sh --shots test_shots.py` passes (21 tests) and regenerates the four tracked screenshots
+  (`before-1440-light.png`, `collapsed-1440-light.png`, `ready-both-1440-light.png`, `ready-both-1440-dark.png`);
+  `sh scripts/check.sh --base origin/main` ends `check: pass`. No test contacted YouTube or any other service.
+- Assumptions: `panelAnchor()` returns a promise because the five-second wait cannot be synchronous; `durationKnown`
+  means the main video's finite duration is known (a live `Infinity` reports `videoFound` true and `durationKnown`
+  false); the diagnostics fields are camelCase plain data; the fixture uses MediaSource to give the content script
+  native durations without loading a media file, and `/watch` is served from the watch-live fixture; `host.js` gained
+  the collapse helper and the anchor resolver because the new checkpoint needs them; the test-only site hook carries
+  `videoMeta` in a DOM attribute only in the test build.
+
 ## 2026-12-24 (review fixes for e05: the working block's state line, `bad_request`, the kept label, the clipboard catch)
 
 - `src/content/ui/view.js`: the state line and the action row now speak for the block that has something to say —

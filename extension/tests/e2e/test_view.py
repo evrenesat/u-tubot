@@ -9,7 +9,7 @@ from selenium.webdriver.common.keys import Keys
 
 from view_scenes import HOST, SCENES, calls, draw, open_page, open_view
 
-BAR_BUTTONS = 3  # the owner link precedes the host's bar (Summarize and the chevron) before the body's buttons
+BAR_BUTTONS = 4  # the video and the owner link precede the host's bar (Summarize and the chevron) before the body's buttons
 
 
 def kinds(drawn):
