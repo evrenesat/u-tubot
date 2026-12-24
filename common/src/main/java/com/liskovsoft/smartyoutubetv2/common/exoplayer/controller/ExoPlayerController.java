@@ -29,6 +29,7 @@ import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitlePrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
 import java.io.File;
@@ -514,11 +515,16 @@ public class ExoPlayerController implements Player.EventListener {
     /**
      * The subtitle a film carries from its first source: its own pick when that is a subtitle from the internet whose file is on the
      * TV already (the rest of the choice is applied by UtubotFilmSubtitlesController once the tracks are there). Null for any other
-     * video, and for a pick whose file is not there: it is fetched while the film plays and then merged in (UTB-1247).
+     * video, and for a pick whose file is not there: it is fetched while the film plays and then merged in (UTB-1247). Null too while
+     * the account default is off: no title's pick is carried then (UTB-1319).
      */
     @Nullable
     private FilmSubtitle rememberedFilmSubtitle(@Nullable Video video) {
         if (video == null || !video.isFilm()) {
+            return null;
+        }
+
+        if (mContext == null || !new UtubotFilmSubtitlePrefs(mContext).defaultEntry().on) {
             return null;
         }
 

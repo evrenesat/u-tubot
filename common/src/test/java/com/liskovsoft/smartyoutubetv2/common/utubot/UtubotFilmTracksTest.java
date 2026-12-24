@@ -120,7 +120,7 @@ public class UtubotFilmTracksTest {
         assertEquals(UtubotFilmTracks.SOURCE_ADDON, back.last.kind);
         assertEquals("GROUP", back.last.release);
         assertEquals("en", new UtubotFilmSubtitlePrefs(mContext).defaultEntry().lang);
-        assertTrue(new UtubotFilmSubtitlePrefs(mContext).effective("tt0111161:0:0").on);
+        assertEquals("en", new UtubotFilmSubtitlePrefs(mContext).openPlan("tt0111161:0:0", "tt0111161", "").language); // no entry of its own: the default
     }
 
     @Test
@@ -129,7 +129,7 @@ public class UtubotFilmTracksTest {
         prefs.setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "de", null));
         prefs.setTitle("tt1:1:1", new UtubotFilmSubtitlePrefs.Entry(false, "", null));
 
-        assertFalse(prefs.effective("tt1:1:1").on);
+        assertFalse(prefs.titleEntry("tt1:1:1").on);
         assertTrue(prefs.defaultEntry().on);
 
         String json = prefs.toJson();
@@ -166,8 +166,20 @@ public class UtubotFilmTracksTest {
         assertEquals("de", UtubotFilmSubtitlePrefs.plan(prefs.defaultEntry(), "tur").language);
 
         prefs.setTitle("tt1", new UtubotFilmSubtitlePrefs.Entry(true, "tr", null));
-        assertEquals("tr", prefs.effective("tt1:1:4", "tt1").lang);
-        assertEquals("de", prefs.effective("tt2:1:1", "tt2").lang);
+        assertEquals("tr", prefs.openPlan("tt1:1:4", "tt1", "").language); // the episode takes its series' language
+        assertEquals("de", prefs.openPlan("tt2:1:1", "tt2", "").language);
+    }
+
+    /** While the account is on, a title's entry picks the language only: its own off does not turn them off (UTB-1319) */
+    @Test
+    public void theOpenPlanReadsTheLanguageOfTheTitleAndTakesTheOnFromTheAccount() {
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(mContext);
+        prefs.setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "de", null));
+        prefs.setTitle("tt1:1:1", new UtubotFilmSubtitlePrefs.Entry(false, "tr", null));
+
+        assertTrue(prefs.openPlan("tt1:1:1", "tt1", "tur").on);
+        assertEquals("tr", prefs.openPlan("tt1:1:1", "tt1", "tur").language); // the title's language, its off read as a language only
+        assertEquals("de", prefs.openPlan("tt2:1:1", "tt2", "tur").language); // no entry of its own: the account default's language
     }
 
     @Test

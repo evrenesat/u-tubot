@@ -14,6 +14,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerController.FilmSubtitle;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitlePrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles.Choice;
 
@@ -184,6 +185,22 @@ public class FilmSubtitleSwitchTest {
     public void aFilmWithSubtitlesOff_carriesNothing() {
         UtubotFilmPlay film = film("tt0111161");
         new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.OFF, "", "", 0));
+
+        mController.setVideo(Video.fromFilm(film));
+
+        assertNull(carried());
+    }
+
+    /**
+     * While the account default is off nothing is carried, whatever the title remembers: the carried track would come back at the
+     * next track change after the controller had turned subtitles off (UTB-1319).
+     */
+    @Test
+    public void aFilmWithTheAccountOff_carriesNothingThoughItsPickIsOnTheTv() throws Exception {
+        UtubotFilmPlay film = film("tt0111161");
+        onTv(film, "en", "en", 0);
+        new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(false, "en", null));
 
         mController.setVideo(Video.fromFilm(film));
 

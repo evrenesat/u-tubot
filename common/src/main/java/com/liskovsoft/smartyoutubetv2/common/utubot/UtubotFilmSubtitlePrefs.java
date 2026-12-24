@@ -14,8 +14,9 @@ import java.util.Map;
 
 /**
  * The remembered subtitle choice of the films: whether subtitles come on, the language, and the last track the viewer chose (its
- * language and source). One account default and one entry per series or film. Kept on this TV and sent to the server
- * ({@code /v1/films/prefs/subtitles}); the newest copy wins, the server keeps the document as sent.
+ * language and source). One account default and one entry per series or film. The default is the only on or off — the last one the
+ * viewer chose anywhere wins everywhere — and a title's entry only picks the language and the track while it is on. Kept on this TV
+ * and sent to the server ({@code /v1/films/prefs/subtitles}); the newest copy wins, the server keeps the document as sent.
  */
 public final class UtubotFilmSubtitlePrefs {
     private static final String PREFS = "utubot_film_subtitle_prefs";
@@ -82,7 +83,10 @@ public final class UtubotFilmSubtitlePrefs {
         }
     }
 
-    /** The account default: on until the viewer turns it off, in the language they chose (the settings' subtitle language until then) */
+    /**
+     * The account default: the one on or off of the whole account, the last one the viewer chose anywhere, in the language they chose
+     * (the settings' subtitle language until then). It is the only thing that says whether subtitles come on (UTB-1319).
+     */
     public Entry defaultEntry() {
         Entry stored = read().defaultEntry;
 
@@ -138,16 +142,19 @@ public final class UtubotFilmSubtitlePrefs {
         return read().titles.get(titleKey);
     }
 
-    /** The choice to use for a title: its own when there is one, else the account default */
-    public Entry effective(String titleKey) {
-        return effective(titleKey, null);
+    /**
+     * What to turn on for a title while the account default is on: the language and the source of the title's own entry, else its
+     * series', else the default's, and the viewer's subtitle language when none of them names one. The title's own {@code on} is read
+     * for its language only — turning subtitles off anywhere is the account default's decision, not this title's (UTB-1319).
+     */
+    public Plan openPlan(String titleKey, @Nullable String seriesKey, @Nullable String viewerLanguage) {
+        Entry entry = entryFor(titleKey, seriesKey);
+
+        return plan(new Entry(true, entry.lang, entry.last), viewerLanguage);
     }
 
-    /**
-     * The choice to use for a title: its own when there is one, else the choice of its series or film (an episode of a series the
-     * viewer chose for keeps that choice), else the account default.
-     */
-    public Entry effective(String titleKey, @Nullable String seriesKey) {
+    /** The entry of a title: its own, else its series', else the account default, else the unchosen one */
+    private Entry entryFor(String titleKey, @Nullable String seriesKey) {
         Document document = read();
         Entry own = document.titles.get(titleKey);
 
