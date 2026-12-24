@@ -48,7 +48,7 @@ const nodes = {};
 const element = (id) => (nodes[id] = nodes[id] || new Node("div"));
 globalThis.document = {
   ...globalThis.document,
-  getElementById: (id) => (["strip", "stage", "askbar", "phone"].includes(id) ? element(id) : null),
+  getElementById: (id) => (["strip", "stage", "askbar", "grace", "phone"].includes(id) ? element(id) : null),
   querySelector: () => null,
   querySelectorAll: () => [],
   documentElement: new Node("html"),
@@ -134,6 +134,7 @@ const heldTexts = () => allIn(stage()).filter((n) => n.tagName === "P" && n.clas
 await import("../../src/utubot/web/ui/js/phone/main.js");
 await flush();
 const phone = globalThis.window.utubotPhone;
+phone.setSendAfter(0);
 
 function hashTo(hash) {
   globalThis.location.hash = hash;

@@ -13,7 +13,7 @@ import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDev
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, CANCELLED_NOTICE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -21,10 +21,12 @@ const RETRY_MS = 3_000;
 const FRAME_STEP_S = 5;
 const HISTORY_LIMIT = 20;
 const HOLD_POLL_MS = 300;
+const GRACE_TICK_MS = 500;
 
 const strip = document.getElementById("strip");
 const stage = document.getElementById("stage");
 const askbar = document.getElementById("askbar");
+const graceSlot = document.getElementById("grace");
 const shell = document.getElementById("phone");
 
 function browserStorage() {
@@ -66,6 +68,7 @@ const app = {
   loop: 0,
   held: [],
   spoken: null,
+  sendAfter: SEND_AFTER_DEFAULT_S,
 };
 
 const SPEECH_POLL_MS = 1_000;
@@ -84,6 +87,9 @@ const along = createWatchAlong({ spoken: recordSpoken, voiceControls: () => watc
 const picker = createTvPicker({ host: strip, onChoose: (device) => chooseTv(device), onOpen: () => loadTvs(true) });
 const asked = (question) => (String(question || "").trim() ? String(question).trim() : DEFAULT_QUESTION);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const grace = createGrace({ send: (item) => sendGraced(item) });
+let graceBar = null;
+let graceTick = null;
 
 // localStorage can be missing or throw (a private window, blocked site data): the choice then lasts for this visit only.
 function pageStorage() {
@@ -297,14 +303,66 @@ function dismissHeldCard(card) {
   renderStage();
 }
 
-async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false } = {}) {
+// A spoken or typed question waits its "Send after" time in the dock's grace slot, so the owner can still cancel it.
+// Everything else goes straight out: chips, "Ask anyway", "Try again", the default question and a question the intent gate holds.
+function queueAsk(text, mode, fromVoice, parentId, meta, opts = {}) {
+  const value = String(text || "").trim();
+  const check = turnCheck(value, { fromVoice, defaultQuestion: opts.defaultQuestion, force: opts.force, spoken: app.spoken, now: Date.now() });
+  const waits = check.action === "send" && (fromVoice || opts.fromField) && !opts.defaultQuestion && !opts.force && !opts.snapshotOf && sendAfterOf(app.sendAfter) > 0;
+  if (!waits) {
+    ask(value, mode, fromVoice, parentId, meta, { ...opts, checked: check });
+    return;
+  }
+  const replacing = grace.current();
+  grace.cancel();
+  const presetOnset = onsets.take({ fromVoice, meta }) || opts.typedOnset || {};
+  grace.begin({ text: value, mode, parentId, fromVoice, meta, opts: { ...opts, presetOnset, checked: check } }, sendAfterOf(app.sendAfter));
+  renderGrace();
+  if (replacing && replacing.text !== value) showNotice(REPLACE_NOTICE);
+}
+
+function sendGraced(item) {
+  renderGrace();
+  ask(item.text, item.mode, item.fromVoice, item.parentId, item.meta, item.opts);
+}
+
+// The held question's bar: what was heard, how long until it goes, and a Cancel. It lives in the dock, never in the ask bar.
+function renderGrace() {
+  if (!graceSlot) return;
+  const item = grace.current();
+  if (!item) {
+    mount(graceSlot);
+    delete shell.dataset.grace;
+    graceBar = null;
+    clearInterval(graceTick);
+    graceTick = null;
+    return;
+  }
+  if (!graceBar) {
+    graceBar = { text: h("span", { class: "grace-text" }), left: h("span", { class: "muted small" }) };
+    mount(graceSlot, h("div", { class: "grace-bar rise", role: "status" }, graceBar.text, graceBar.left, h("button", { class: "linklike", type: "button", onclick: cancelAnswer }, "Cancel")));
+  }
+  shell.dataset.grace = "1";
+  graceBar.text.textContent = heardNotice(item.text);
+  graceBar.left.textContent = "Sending in " + grace.left() + " s";
+  if (graceTick === null) graceTick = setInterval(renderGrace, GRACE_TICK_MS);
+}
+
+function cancelAnswer() {
+  const held = grace.cancel();
+  renderGrace();
+  if (held) showNotice(CANCELLED_NOTICE);
+}
+
+// `presetOnset` is the onset taken while the question waited its "Send after" time; `checked` the turn check it already passed.
+async function ask(question, mode = "auto", fromVoice = false, parentId = null, meta = null, { typedOnset = null, snapshotOf = null, force = false, defaultQuestion = false, presetOnset = null, checked = null } = {}) {
   const text = String(question || "").trim();
   if (app.signedOut) return;
   textFocus.release();
   // a spoken question carries the language the recogniser heard, so the answer comes in that language, also when
   // the question is held first and sent again by "Ask anyway"
   const language = fromVoice ? spokenLanguage(meta) : null;
-  const check = turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
+  const check = checked || turnCheck(text, { fromVoice, defaultQuestion, force, spoken: app.spoken, now: Date.now() });
   if (check.action !== "send") {
     onsets.take({ fromVoice, meta });
     if (check.action === "blank") showNotice(NO_WORDS_NOTICE);
@@ -312,8 +370,8 @@ async function ask(question, mode = "auto", fromVoice = false, parentId = null, 
     else holdQuestion(text, check.reason, parentId, language);
     return;
   }
-  if (fromVoice) showNotice(heardNotice(text));
-  const onset = snapshotOf ? {} : fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {};
+  if (fromVoice && !presetOnset) showNotice(heardNotice(text));
+  const onset = snapshotOf ? {} : presetOnset || (fromVoice ? onsets.take({ fromVoice, meta }) || {} : typedOnset || {});
   const device = fromVoice ? turnDevice.take() : askDevice();
   if (app.route.view === "watch" && along.active()) {
     along.ask(text, onset);
@@ -895,7 +953,7 @@ function renderFollowUp(cur) {
   const field = h("textarea", { class: "field", rows: 1, placeholder: "Ask about this", "aria-label": "Ask a follow-up" });
   const send = () => {
     const value = field.value.trim();
-    if (value) ask(value, modeToSend(app.toggle, value), false, cur.id);
+    if (value) queueAsk(value, modeToSend(app.toggle, value), false, cur.id, null, { fromField: true });
   };
   field.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -951,7 +1009,7 @@ function submit(text, fromVoice = false, fromField = false, defaultQuestion = fa
     input.value = "";
     autosize();
   }
-  ask(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion });
+  queueAsk(value, modeToSend(app.toggle, value), fromVoice, null, null, { typedOnset, defaultQuestion, fromField });
 }
 
 function autosize() {
@@ -1095,7 +1153,7 @@ async function start() {
   textFocus = trackTextFocus(document);
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => ask(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; } });
+  const bridge = install({ ask: (text, mode, meta) => queueAsk(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; }, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

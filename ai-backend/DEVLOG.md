@@ -18,6 +18,28 @@
   space, never empty) and `tests/test_research.py` (a long writer line cut at a sentence end through
   `validate_answer`, a missing writer line cut at a sentence end, the writer prompt asks for the answer first).
   The suite, `ruff check` and `ruff format --check` pass.
+## 2026-12-24 (UTB-1078-5: a question waits Send after, with a Cancel)
+
+- `web/phone.html` wraps the ask bar in `<div class="dock">` with a `#grace` slot above it, so a held question's bar shows
+  in the document and watch-along views too (they hide the ask bar, not the dock).
+- `web/ui/phone.css`: `.dock` is the one sticky bottom strip and carries the blur and border; `.askbar` keeps its padding;
+  `.grace`, `.grace:empty`, `.grace-bar` and `.grace-text` draw the held question, and in the two views that hide the ask bar
+  the slot takes the bottom padding and the view's own ask box (`.followup`, `.wa-ask`) yields while a question is held.
+- `web/ui/js/phone/bridge.js`: `setSendAfter(seconds)` and `cancel()`, both kept for a page that is not ready yet and replayed
+  by `ready()` (`sendAfter` first, then the asks, then the cancel once); the header names the two new shell calls.
+- `web/ui/js/phone/main.js`: `queueAsk` holds a spoken or typed question in `createGrace` from `logic.js` and draws the bar with
+  `renderGrace` ("Heard: …", "Sending in N s", Cancel); `sendGraced` sends it when the timer fires; `cancelAnswer` drops the held
+  question and says `CANCELLED_NOTICE`; a second question inside the wait replaces the first and says `REPLACE_NOTICE`. Chips,
+  "Ask anyway", "Try again", the default question and a question the intent gate holds are never delayed. `ask` takes `presetOnset`
+  and `checked`, so the onset taken while the question waited is not lost and the turn check runs once.
+- The owner-visible default is 3 seconds; UTB-1078-8 adds the Settings slider that turns it off ("At once"). Cancelling an answer
+  that already runs is UTB-1078-6.
+- Tests: `tests/js/grace-page.test.mjs` (new: the wait, the countdown, Cancel, the follow-up's parent id, the bar in the document
+  and watch-along views, the replace notice), `tests/js/grace-view.test.mjs` (new: the slot is outside the ask bar and no rule
+  hides it, the dock, or the bar), `tests/js/bridge-ready.test.mjs` (new: the two calls replay on `ready()`);
+  `tests/js/askanyway.test.mjs` gains the `grace` element and `setSendAfter(0)`, so its voice questions still send at once.
+  The page harness leaves a research it never names pending: an answer that keeps answering "working" spins the page's watch loop
+  for ever and holds the `node --test` process open.
 
 ## 2026-12-24 (UTB-423-1: only a browser session can set or clear a user's own upstream)
 
