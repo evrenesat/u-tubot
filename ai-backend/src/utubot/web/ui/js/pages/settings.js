@@ -8,6 +8,8 @@ import { button, card, chipEditor, empty, errorText, every, fmtAgo, fmtTime, not
 
 const POLL_MS = 5000;
 const MAX_PHASE = 2;
+const FORBIDDEN_STATUS = 403;
+export const SIGN_IN_LINK_REFUSED_TEXT = "This page is closed for a browser that was signed in from a TV or phone link. Sign in with your user name and password to open it.";
 const HISTORY_LIMIT = 100;
 const SEARCHABLE = ["title", "description", "key"];
 const LINKED_PAGES = { model: ["#/models", "Models"], prompt: ["#/prompts", "Prompts"] };
@@ -991,7 +993,17 @@ export async function render(view, { rest = [] } = {}) {
     return drawBody();
   }
 
-  await loadAll();
+  try {
+    await loadAll();
+  } catch (err) {
+    // A session made from a TV or phone link is refused the browser-only routes (UTB-424-1): show one
+    // sentence the person can act on, not the bare "forbidden" with a Try again that can never pass.
+    if (err instanceof ApiError && err.status === FORBIDDEN_STATUS) {
+      mount(view, card("Settings", note(SIGN_IN_LINK_REFUSED_TEXT)));
+      return undefined;
+    }
+    throw err;
+  }
   mount(view, host, bar);
   await draw();
 

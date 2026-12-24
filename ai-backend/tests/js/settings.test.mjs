@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { PAGES, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, SIGN_IN_LINK_REFUSED_TEXT, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -563,4 +563,51 @@ test("backendOptions names the engines behind each speech alias and keeps an unl
 
 test("the Voice backend setting lives on the Advanced page", () => {
   assert.equal(pageOf({ key: "voice.speech_alias", group: "voice", advanced: true }), "advanced");
+});
+
+// ---- a session made from a TV or phone link is refused (UTB-424-1, issue 282) -------------------
+
+function installStatusReply(status) {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const method = init.method || "GET";
+    calls.push({ url, method });
+    const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
+    if (url === "/v1/settings/schema") return reply(200, SCHEMA);
+    if (url.startsWith("/v1/me/settings/status")) return reply(status, { error: "forbidden" });
+    if (url === "/v1/me/settings") return reply(200, { version: 7, values: {} });
+    return reply(404, { error: "unexpected " + url });
+  };
+  return calls;
+}
+
+test("the settings page explains a refused sign-in link session", async () => {
+  clearStaged("my");
+  installStatusReply(403);
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  assert.equal(stop, undefined, "no poll is started for a refused page");
+  await settle();
+  const text = view.textContent;
+  assert.ok(text.includes(SIGN_IN_LINK_REFUSED_TEXT));
+  assert.ok(!text.includes("forbidden"));
+  assert.equal(buttons(view, "Try again").length, 0);
+});
+
+test("the settings page still shows a server error normally", async () => {
+  clearStaged("my");
+  installStatusReply(500);
+  const view = document.createElement("div");
+  await assert.rejects(render(view, { rest: [] }), (err) => err.status === 500);
+});
+
+test("the settings page still draws for a normal session", async () => {
+  clearStaged("my");
+  install();
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  assert.ok(rows(view).length > 0);
+  assert.ok(!view.textContent.includes(SIGN_IN_LINK_REFUSED_TEXT));
+  stop();
 });
