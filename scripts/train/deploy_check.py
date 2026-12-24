@@ -25,7 +25,7 @@ OK, WAIT, RED = "ok", "wait", "red"
 BACKEND_PREFIX = "ai-backend/"
 RELEASE_WAIT_MAX_S = 4 * 3600
 BACKEND_WAIT_MAX_S = 3 * 3600
-UNKNOWN_COMMIT_WAIT_MAX_S = 2 * 3600
+UNKNOWN_COMMIT_WAIT_MAX_S = 2 * 3600  # the asked commit itself never reaching the mirror, counted from the first await
 GIT_TIMEOUT_S = 30
 HEALTH_TIMEOUT_S = 10
 
@@ -92,7 +92,12 @@ def release_check(repo: Path, sha: str, newest_commit: str, age_s: float, run=su
     return WAIT, "no release contains it yet"
 
 
-def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
+def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subprocess.run, opener=urllib.request.urlopen,
+                  unknown_since: float | None = None, now: float = 0.0, refresh=None) -> tuple[str, str]:
+    """The backend's answer for one commit. `age_s` (the commit's age) only judges a backend that runs a known older commit: after 3 h it did not deploy.
+    A health answer with a commit this checkout does not know is not that: the checkout may simply be behind. The mirror is refreshed once (`refresh`)
+    and looked at again; if it is still unknown that is a wait, and red only when the backend has reported no known commit for 3 h since the first time
+    that was seen (`unknown_since`, which the tick records), never because the asked commit is old."""
     body = read_health(health_url, opener)
     missing = used_missing_parts(body)
     if missing:
@@ -102,10 +107,15 @@ def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subpr
         return RED, f"the backend runs without optional parts its config uses — {named}"
     short = str(body.get("commit") or "")
     served = resolve(repo, short, run) if short else ""
+    if short and not served and refresh is not None:
+        refresh()
+        served = resolve(repo, short, run)
     if not served:
-        if age_s > BACKEND_WAIT_MAX_S:
-            return RED, "the backend did not report a known commit for 3 h"
-        return WAIT, "the backend's /v1/health does not report a commit this checkout knows"
+        if unknown_since and now - unknown_since > BACKEND_WAIT_MAX_S:
+            return RED, "the backend has reported no commit this checkout knows for 3 h"
+        if not short:
+            return WAIT, "the backend's /v1/health does not answer with a commit"
+        return WAIT, f"the backend runs {short}, which this checkout does not know yet"
     if is_ancestor(repo, sha, served, run):
         return OK, f"the backend runs {short}, which contains it"
     files = changed_files(repo, served, sha, run)
@@ -119,7 +129,7 @@ def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subpr
 
 
 def check(repo: Path, ref: str, newest_commit: str, health_url: str, now: float, first_seen: float | None = None,
-          run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
+          run=subprocess.run, opener=urllib.request.urlopen, unknown_since: float | None = None, refresh=None) -> tuple[str, str]:
     """(ok | wait | red, why) for the app and the backend together; the first answer that is not ok wins."""
     sha = resolve(repo, ref, run)
     if not sha:
@@ -129,7 +139,7 @@ def check(repo: Path, ref: str, newest_commit: str, health_url: str, now: float,
         return WAIT, f"{ref} is not in the train's mirror yet"
     age = commit_age_s(repo, sha, now, run)
     notes = []
-    for verdict, why in (release_check(repo, sha, newest_commit, age, run), backend_check(repo, sha, health_url, age, run, opener)):
+    for verdict, why in (release_check(repo, sha, newest_commit, age, run), backend_check(repo, sha, health_url, age, run, opener, unknown_since, now, refresh)):
         if verdict != OK:
             return verdict, why
         notes.append(why)

@@ -100,9 +100,60 @@ class BackendTests(RepoCase):
         self.assertEqual(self.backend("C", "B")[0], dc.OK)
         self.assertEqual(self.backend("D", "A")[0], dc.OK)
 
-    def test_a_silent_backend_waits_then_is_red(self):
-        self.assertEqual(self.backend("B", None)[0], dc.WAIT)
-        self.assertEqual(self.backend("B", None, dc.BACKEND_WAIT_MAX_S + 1)[0], dc.RED)
+    def test_a_silent_backend_waits_and_is_red_only_after_three_hours_of_silence_not_by_the_age_of_the_commit(self):
+        self.assertEqual(self.backend("B", None, dc.BACKEND_WAIT_MAX_S + 1)[0], dc.WAIT)
+        ago = lambda hours: 1e6 - hours * 3600  # noqa: E731
+        silent = lambda since: dc.backend_check(self.repo, self.shas["B"], "http://h", 0, opener=health(None), unknown_since=since, now=1e6)[0]  # noqa: E731
+        self.assertEqual(silent(ago(2)), dc.WAIT)
+        self.assertEqual(silent(ago(4)), dc.RED)
+
+    def test_a_commit_the_mirror_does_not_know_is_refreshed_once_and_looked_at_again(self):
+        """The flow-378 sequence: the backend runs the newest main, which the mirror has not fetched yet; the asked commit is five hours old."""
+        unknown = "9" * 7
+        calls = []
+
+        def refresh():
+            calls.append(1)
+
+        old = dc.BACKEND_WAIT_MAX_S + 7200
+        verdict, why = dc.backend_check(self.repo, self.shas["B"], "http://h", old, opener=health(unknown), refresh=refresh)
+        self.assertEqual((verdict, len(calls)), (dc.WAIT, 1))
+        self.assertIn("does not know yet", why)
+        # the refresh brings the commit in: the next look finds it and judges by it
+        served = self.shas["C"][:7]
+
+        def opener(url, timeout):
+            return FakeReply(json.dumps({"commit": served}).encode())
+
+        self.assertEqual(dc.backend_check(self.repo, self.shas["B"], "http://h", old, opener=opener, refresh=refresh)[0], dc.OK)
+        self.assertEqual(len(calls), 1, "a known commit needs no refresh")
+
+    def test_a_refresh_that_makes_the_commit_known_is_used_in_the_same_look(self):
+        repo = self.repo
+        later = {}
+
+        def refresh():
+            later["done"] = True
+
+        short = self.shas["C"][:7]
+        real_resolve = dc.resolve
+        seen = []
+
+        def resolve_after_refresh(r, ref, run=subprocess.run):
+            seen.append(ref)
+            return "" if ref == short and "done" not in later else real_resolve(r, ref, run)
+
+        dc.resolve = resolve_after_refresh
+        try:
+            verdict, _ = dc.backend_check(repo, self.shas["B"], "http://h", 0, opener=health(short), refresh=refresh)
+        finally:
+            dc.resolve = real_resolve
+        self.assertEqual(verdict, dc.OK)
+
+    def test_an_unknown_commit_for_three_hours_since_it_was_first_seen_is_red(self):
+        verdict, why = dc.backend_check(self.repo, self.shas["B"], "http://h", 0, opener=health("9" * 7), unknown_since=1e6 - dc.BACKEND_WAIT_MAX_S - 5, now=1e6)
+        self.assertEqual(verdict, dc.RED)
+        self.assertEqual(dc.backend_check(self.repo, self.shas["B"], "http://h", 0, opener=health("9" * 7), unknown_since=1e6 - 600, now=1e6)[0], dc.WAIT)
 
 
 class OptionalPartTests(RepoCase):

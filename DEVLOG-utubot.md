@@ -1,3 +1,12 @@
+## 2026-12-24 (ci: a backend commit the mirror does not know yet is a wait, not a red)
+
+- Why: flow-378 was reported "failed and rolled back" at 09:32 UTC. The backend reported 990524b (newest main, live), the train's mirror did not have that commit yet (only the tick fetches it),
+  and because the asked commit was older than 3 h `deploy_check.backend_check` answered RED "did not report a known commit for 3 h". That hit every change older than three hours in the minutes after each deploy.
+- The age of the asked commit no longer judges an unknown backend commit. The tick records since when the backend reported no commit the mirror knows (`status.json` `backend.unknown_since`, kept in state.json) and
+  refreshes the mirror once when the commit is unknown. `await` refreshes once more when it runs as root and looks again; still unknown is a wait; red only after 3 h of that since the first time it was seen.
+- The other use of the commit's age is kept on purpose: a backend that runs a known older commit 3 h after the merge, and an app change with no release after 4 h, are wrong for as long as the commit is old.
+- Tests: `scripts/train/tests` (118), with the flow-378 sequence.
+
 ## 2026-12-24 (ci: the train installs whatever passed at once and the suite is not held back for hours by a busy host)
 
 - Why: 0.3.189 passed the suite at 09:00 UTC but the TCL got it from the watchdog, not the train, and 0.3.190 then waited behind a worker's Gradle run ("host busy").

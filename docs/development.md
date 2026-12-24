@@ -416,7 +416,7 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
   the status is `wait` and ends with the same exit codes. With a commit it also needs (`deploy_check.py`): the app, when the merge changed an app file
   since the newest release, a release that contains the commit (red after 4 h: the build did not run); the backend, when `ai-backend/` changed since the
   commit `/v1/health` reports, that `/v1/health` reports a commit that contains it (`utubot-cd` on the ops VM deploys main to `svc`, whose `/v1/health` the train reads; red after 3 h: CI red or a
-  rollback). A commit with neither kind of change is live at once. The commits are read from a world-readable mirror of main and the release tags that
+  rollback; a health commit the mirror does not know yet is a wait: the tick refreshes the mirror, and red needs 3 h of no known commit since it was first seen). A commit with neither kind of change is live at once. The commits are read from a world-readable mirror of main and the release tags that
   each tick refreshes (`/var/lib/utubot-train/repo.git`, fetched from the public copy, so a commit may need a few minutes to appear).
 - The release workflow publishes a release as a prerelease and the train promotes it after the pass: the in-app updater and `utubot app sync-release`
   skip prereleases, so a build the suite has not signed off never reaches a phone through the updater. The train must be running (`systemctl status

@@ -519,6 +519,21 @@ def status_line(state: str, line: str, reasons: list[train.Reason]) -> str:
     return f"train: {state}: {line}{train.reason_suffix(reasons)}"
 
 
+def watch_backend(state: dict, run=subprocess.run, opener=urllib.request.urlopen) -> dict:
+    """What the backend reports, for `await`: its commit, whether the mirror knows it (the mirror is refreshed once when not), and since when it has
+    reported no known commit (the start is kept in state.json; empty while it does)."""
+    short = str(deploy_check.read_health(HEALTH_URL, opener).get("commit") or "")
+    known = bool(short) and bool(deploy_check.resolve(MIRROR, short, run))
+    if short and not known:
+        refresh_mirror(run)
+        known = bool(deploy_check.resolve(MIRROR, short, run))
+    if known:
+        state.pop("backend_unknown_since", None)
+    else:
+        state.setdefault("backend_unknown_since", time.time())
+    return {"commit": short, "known": known, "unknown_since": state.get("backend_unknown_since", 0)}
+
+
 def migrate_gates(state: dict) -> None:
     """The first tick of this version moves the gate runs from state.json to gates.json, where the worker writes them."""
     path = STATE_DIR / GATES_FILE
@@ -552,6 +567,7 @@ def tick(dry_run: bool = False, run=subprocess.run) -> dict:
             facts = collect(state, run)
         record = status_record(facts, state, did, run)
         if not dry_run:
+            record["backend"] = watch_backend(state, run)
             write_json(STATE_DIR / "state.json", state)
             write_json(STATE_DIR / "status.json", record)
             append_run(record)
@@ -574,12 +590,20 @@ def refresh_mirror(run=subprocess.run) -> None:
     sh(["chmod", "-R", "a+rX", str(MIRROR)], run)
 
 
+def refresh_if_root() -> None:
+    """The mirror belongs to the root tick; an await that runs as root may refresh it too, any other user cannot and the tick does it within 5 minutes."""
+    if os.geteuid() == 0:
+        refresh_mirror()
+
+
 def await_state(status: dict, ref: str, first_seen: float | None = None, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
     """(state, line) as the install step reports it: the train's own verdict, and with a commit also that this commit is live."""
     state, line = status["state"], status["line"]
     if not ref or state == train.RED:
         return state, line
-    verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), HEALTH_URL, time.time(), first_seen, run, opener)
+    backend = status.get("backend") if isinstance(status.get("backend"), dict) else {}
+    verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), HEALTH_URL, time.time(), first_seen, run, opener,
+                                      backend.get("unknown_since") or None, refresh_if_root)
     if verdict == deploy_check.RED:
         return train.RED, why
     if verdict == deploy_check.WAIT:
