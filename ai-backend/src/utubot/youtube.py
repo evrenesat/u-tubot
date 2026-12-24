@@ -19,7 +19,7 @@ import logging
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -125,7 +125,7 @@ VIDEO_FAILURE_PATTERNS = (
     (
         REASON_UNAVAILABLE,
         re.compile(
-            r"video unavailable|not available|has been removed|no longer available"
+            r"video (?:is )?unavailable|not available|has been removed|no longer available"
             r"|been terminated|who has blocked it|not made this video available",
             re.I,
         ),
@@ -342,6 +342,35 @@ def retry_forbidden(
             time.sleep(backoff_s)
     assert last_exc is not None
     raise last_exc
+
+
+def each_player(
+    func: Callable[[str], Any],
+    players: Iterable[str],
+    backoff_s: float,
+) -> Iterator[Any]:
+    """Yield `func(player)` for the player clients in order, one request per step, as the caller asks.
+
+    The caller stops asking when it has what it needs. A client-specific refusal (403, no such
+    format) goes on to the next client after `backoff_s`; any other failure, or a refusal of the
+    last client, is raised when nothing was yielded yet and ends the run quietly after that, so what
+    an earlier client gave is never lost to a later one."""
+    clients = list(players)
+    yielded = False
+    for index, player in enumerate(clients):
+        try:
+            result = func(player)
+        except yt_dlp.utils.YoutubeDLError as exc:
+            if is_forbidden_error(exc) and index < len(clients) - 1:
+                time.sleep(backoff_s)
+                continue
+            if yielded:
+                return
+            raise
+        yielded = True
+        yield result
+        if index < len(clients) - 1:
+            time.sleep(backoff_s)
 
 
 class RedactUrls(logging.Filter):

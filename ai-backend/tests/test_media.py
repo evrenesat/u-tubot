@@ -238,7 +238,7 @@ def test_the_default_downloader_and_the_metadata_fetch_use_the_configured_runtim
             seen.append(opts)
             super().__init__(opts)
 
-        def extract_info(self, url, download=True):
+        def extract_info(self, url, download=True, **_options):
             return {"id": "x", "title": "t", "formats": [{}]}
 
     monkeypatch.setattr(pipeline_mod.yt_dlp, "YoutubeDL", Capture)

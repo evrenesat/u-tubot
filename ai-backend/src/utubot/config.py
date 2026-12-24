@@ -210,6 +210,10 @@ class YoutubeConfig(BaseModel):
     player_clients: list[str] = Field(default_factory=lambda: ["web", "android"])
     # How long to wait between player-client retries of a refused (HTTP 403) download.
     forbidden_backoff_s: float = 1.0
+    # The player clients the metadata and caption request asks, in order, until one gives caption
+    # text. Not `player_clients`: `web` often lists a caption track whose download is an empty answer
+    # (or none), where the `android` clients give the full text.
+    caption_clients: list[str] = Field(default_factory=lambda: ["android", "android_vr", "web"])
 
 
 class ArchiveConfig(BaseModel):
