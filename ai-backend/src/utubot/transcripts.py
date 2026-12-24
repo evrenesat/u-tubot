@@ -294,9 +294,21 @@ def pick_format(formats: list[dict]) -> dict | None:
     return None
 
 
+def has_track_formats(info: dict[str, Any]) -> bool:
+    for table in (info.get("subtitles") or {}, info.get("automatic_captions") or {}):
+        if any(formats for name, formats in table.items() if name != "live_chat"):
+            return True
+    return False
+
+
 def info_complete(info: dict[str, Any]) -> bool:
-    """A full yt-dlp answer: a throttled or partial one lacks the formats list."""
-    return bool(info.get("id")) and bool(info.get("title")) and bool(info.get("formats"))
+    """A full yt-dlp answer: a throttled or partial one lacks the formats list. A video whose
+    download formats are missing but whose caption tracks are listed is complete for this use."""
+    return (
+        bool(info.get("id"))
+        and bool(info.get("title"))
+        and (bool(info.get("formats")) or has_track_formats(info))
+    )
 
 
 def degraded_tracks(info: dict[str, Any]) -> bool:
@@ -374,6 +386,9 @@ class YoutubeFetcher:
             "no_warnings": True,
             "skip_download": True,
             "noplaylist": True,
+            # This call reads metadata and caption tracks, never a stream: a missing download format
+            # is not an error here (yt-dlp would raise it although it has the tracks).
+            "ignore_no_formats_error": True,
             "socket_timeout": self.cfg.transcripts.fetch_timeout_s,
             **ytdlp_runtime_options(self.cfg.youtube),
         }
@@ -388,12 +403,14 @@ class YoutubeFetcher:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 return ydl.extract_info(VIDEO_URL.format(video_id), download=False)
 
-        # A 403 here is a block of the metadata request; try the next player client before letting
-        # the gate classify it once.
+        # A 403 here is a block of the metadata request, and one client may list no caption track
+        # where another does; try the next player client before the gate classifies the answer once.
+        language = self.cfg.transcripts.default_language
         return retry_forbidden(
             run,
             self.cfg.youtube.player_clients,
             self.cfg.youtube.forbidden_backoff_s,
+            accept=lambda info: pick_track(info, language) is not None,
         )
 
     def _extract_classified(self, video_id: str) -> dict[str, Any]:

@@ -320,28 +320,53 @@ def is_forbidden_error(exc: Exception) -> bool:
     ) and not GONE_PATTERN_RE.search(text)
 
 
+def _more_complete(candidate: Any, best: Any) -> bool:
+    """True when `candidate` carries more of a video's identity than `best` (id, title)."""
+    if best is None:
+        return True
+
+    def score(answer: Any) -> int:
+        return sum(1 for key in ("id", "title") if isinstance(answer, dict) and answer.get(key))
+
+    return score(candidate) > score(best)
+
+
 def retry_forbidden(
     func: Callable[[str], Any],
     players: Iterable[str],
     backoff_s: float,
+    accept: Callable[[Any], bool] | None = None,
 ) -> Any:
-    """Run `func(player)` for each configured player client in turn, on an HTTP 403.
+    """Run `func(player)` for each configured player client in turn, until one gives a usable answer.
 
     `func` is the yt-dlp call for one player client. On a 403 with more players left, wait
     `backoff_s` and try the next; on the last player or a non-403 failure, re-raise the raw yt-dlp
-    error so the caller classifies it once (opening the breaker a single time)."""
+    error so the caller classifies it once (opening the breaker a single time).
+
+    With `accept`, an answer it rejects (a client that lists no caption track) also goes on to the
+    next client. The most complete rejected answer is kept: it is returned when no client does
+    better, or when a later client fails. All of it is one call for the gate, whatever the number
+    of clients asked."""
     clients = list(players)
-    last_exc: yt_dlp.utils.YoutubeDLError | None = None
+    best: Any = None
     for index, player in enumerate(clients):
+        last = index == len(clients) - 1
         try:
-            return func(player)
+            result = func(player)
         except yt_dlp.utils.YoutubeDLError as exc:
-            last_exc = exc
-            if not is_forbidden_error(exc) or index == len(clients) - 1:
-                raise
+            if is_forbidden_error(exc) and not last:
+                time.sleep(backoff_s)
+                continue
+            if best is not None:
+                return best
+            raise
+        if accept is None or accept(result):
+            return result
+        if _more_complete(result, best):
+            best = result
+        if not last:
             time.sleep(backoff_s)
-    assert last_exc is not None
-    raise last_exc
+    return best
 
 
 class RedactUrls(logging.Filter):

@@ -542,6 +542,9 @@ class Database:
             "UPDATE video_meta SET json=json_remove(json,'$.is_subscribed')"
             " WHERE json_type(json,'$.is_subscribed') IS NOT NULL"
         )
+        # Holds written while yt-dlp's missing download format was read as "unavailable": the video
+        # is asked again at its next request.
+        self._conn.execute("DELETE FROM video_holds WHERE kind='failed' AND reason='unavailable'")
         # Rows written when a transcript could not be fetched: nothing may be built on a title alone.
         self._migrate_asr_cache_v4()
         self._conn.execute("DELETE FROM transcripts WHERE source=?", [METADATA_ONLY])
