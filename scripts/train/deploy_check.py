@@ -4,7 +4,8 @@
 - App: a merge that changes an app file starts a release, and the commit is live for the app when the newest release contains it (and the train
   says live). A merge with no app file starts none.
 - Backend: `utubot-cd` deploys main to the server; a merge that changes `ai-backend/` is live for the backend when /v1/health reports a commit that
-  contains it. A change with no backend file needs no deploy.
+  contains it. A change with no backend file needs no deploy. A health answer that lists an optional part the server's config uses but that is not
+  installed answers red, naming the part; a part the config does not use, or an answer without the field, stays as the commit says.
 
 A check answers `ok`, `wait` or `red` with a plain reason. It runs as any user: the repository is the train's readable mirror.
 """
@@ -57,13 +58,23 @@ def commit_age_s(repo: Path, commit: str, now: float, run=subprocess.run) -> flo
     return now - float(out.strip()) if code == 0 and out.strip().isdigit() else 0.0
 
 
-def read_health(url: str, opener=urllib.request.urlopen) -> str:
-    """The commit the backend reports, or '' when it does not answer."""
+def read_health(url: str, opener=urllib.request.urlopen) -> dict:
+    """The health body the backend answers, or {} when it does not answer or answers garbage."""
     try:
         with opener(url, timeout=HEALTH_TIMEOUT_S) as reply:
-            return str(json.load(reply).get("commit") or "")
+            body = json.load(reply)
+        return body if isinstance(body, dict) else {}
     except (OSError, ValueError):
-        return ""
+        return {}
+
+
+def used_missing_parts(body: dict) -> list[dict]:
+    """The rows of `optional_missing` whose part the server's config uses; [] when the field is
+    absent (an older server) or nothing used is missing."""
+    rows = body.get("optional_missing")
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict) and row.get("used")]
 
 
 def release_check(repo: Path, sha: str, newest_commit: str, age_s: float, run=subprocess.run) -> tuple[str, str]:
@@ -82,7 +93,14 @@ def release_check(repo: Path, sha: str, newest_commit: str, age_s: float, run=su
 
 
 def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
-    short = read_health(health_url, opener)
+    body = read_health(health_url, opener)
+    missing = used_missing_parts(body)
+    if missing:
+        named = "; ".join(
+            f"{row.get('part') or '?'}: {row.get('effect') or 'not installed'}" for row in missing
+        )
+        return RED, f"the backend runs without optional parts its config uses — {named}"
+    short = str(body.get("commit") or "")
     served = resolve(repo, short, run) if short else ""
     if not served:
         if age_s > BACKEND_WAIT_MAX_S:

@@ -30,6 +30,13 @@ def health(commit):
     return opener
 
 
+def health_with_missing(commit, rows):
+    def opener(url, timeout):
+        return FakeReply(json.dumps({"ok": True, "commit": commit, "optional_missing": rows}).encode())
+
+    return opener
+
+
 class RepoCase(unittest.TestCase):
     """A real repository: app commit A (released), docs D, backend B, app C."""
 
@@ -96,6 +103,47 @@ class BackendTests(RepoCase):
     def test_a_silent_backend_waits_then_is_red(self):
         self.assertEqual(self.backend("B", None)[0], dc.WAIT)
         self.assertEqual(self.backend("B", None, dc.BACKEND_WAIT_MAX_S + 1)[0], dc.RED)
+
+
+class OptionalPartTests(RepoCase):
+    """UTB-1567: a server missing an optional part its config uses is not a healthy deploy."""
+
+    def backend_with(self, ref, served, rows, age=0):
+        return dc.backend_check(
+            self.repo,
+            self.shas[ref],
+            "http://h",
+            age,
+            opener=health_with_missing(self.shas[served][:7], rows),
+        )
+
+    def test_a_missing_part_in_use_is_red_naming_it(self):
+        verdict, why = self.backend_with(
+            "B",
+            "B",
+            [{"part": "research", "used": True, "effect": "no web page is read for research mode"}],
+        )
+        self.assertEqual(verdict, dc.RED)
+        self.assertIn("research", why)
+
+    def test_a_missing_part_not_in_use_stays_ok(self):
+        verdict, _ = self.backend_with(
+            "B", "B", [{"part": "asr", "used": False, "effect": "no local transcript"}]
+        )
+        self.assertEqual(verdict, dc.OK)
+
+    def test_a_health_answer_without_the_field_stays_ok(self):
+        verdict, _ = dc.backend_check(
+            self.repo, self.shas["B"], "http://h", 0, opener=health(self.shas["B"][:7])
+        )
+        self.assertEqual(verdict, dc.OK)
+
+    def test_a_used_missing_part_is_red_even_while_the_commit_waits(self):
+        verdict, why = self.backend_with(
+            "B", "A", [{"part": "watched", "used": True, "effect": "watched cuts cannot run"}]
+        )
+        self.assertEqual(verdict, dc.RED)
+        self.assertIn("watched", why)
 
 
 class CheckTests(RepoCase):

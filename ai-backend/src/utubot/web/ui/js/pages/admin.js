@@ -114,13 +114,41 @@ function newUserCard(reload) {
   );
 }
 
+// The optional parts the server was installed without, from /v1/health's `optional_missing`:
+// each line says in plain words what does not work and the install line that fixes it.
+// Nothing is shown when no part is missing.
+export function missingPartsCard(health) {
+  const rows = health && Array.isArray(health.optional_missing) ? health.optional_missing : [];
+  if (!rows.length) return null;
+  return card(
+    "Missing parts",
+    rows.map((row) =>
+      h(
+        "div",
+        { class: "job" },
+        h(
+          "div",
+          { class: "row between nowrap" },
+          h("strong", { class: "job-title", text: String(row.part || "?") }),
+          row.used ? pill("in use", "bad") : pill("not in use", "muted"),
+        ),
+        note(String(row.effect || "")),
+        note("Install it with: uv sync --extra " + String(row.part || "")),
+      ),
+    ),
+    note("These optional parts are not installed on the server. Each line says what does not work without it and which install line fixes it."),
+  );
+}
+
 async function usersPage(view) {
   const host = h("div", { class: "stack" });
   async function load() {
     const { users } = await api("/v1/users");
+    const health = await api("/v1/health").catch(() => null);
     mount(
       host,
       h("h1", { class: "page-title", text: "Admin" }),
+      missingPartsCard(health),
       card("Users", users.length ? users.map((u) => userRow(u, load)) : empty("No users.")),
       newUserCard(load),
       card(
