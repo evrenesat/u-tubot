@@ -617,6 +617,7 @@ The sibling commits are pinned in `.github/actions/android-env/action.yml`, shar
 The phone voice end-to-end test (`phone/scripts/voice-e2e.sh`) is not in CI: it needs a real phone or an emulator with a debug build
 paired to a server. Run it by hand: `phone/scripts/voice-e2e.sh <serial> --all` (or one case with `<wav> <expected-substring>`); the
 contract is in `ai/CONTRACT.md` ("Phone voice end-to-end test"). The debug build's `Injected file` source reads the WAV in place of the microphone; the script restores the phone's previous microphone source on every exit. `phone/scripts/voice-e2e.sh --self-test` checks that restore with a fake adb (no device).
+A `--all` run where every case passed and none was skipped writes a pass file, `$PASS_DIR/e2e-pass-<versionCode>.txt` (`PASS_DIR` defaults to `$HOME/.cache/utubot-phone-e2e`), and a failed `--all` run removes the one of the build on the phone. The phone installer installs a build only when that file exists for its version code, so a build reaches the owner only after the real-phone test passed.
 
 ### Releasing
 

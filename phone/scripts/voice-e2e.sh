@@ -9,6 +9,11 @@
 # SET_MIC_SOURCE and PLAY_INJECTED receivers exist only there), adb, python3, and the app paired to a server. The token is read
 # from the app's own store with run-as and is never printed. The microphone source is restored on every exit (success, failure,
 # Ctrl-C). ADB overrides the adb binary (the self-test uses a fake one).
+#
+# A `--all` run where every case passed and none was skipped writes the pass file $PASS_DIR/e2e-pass-<versionCode>.txt (three lines:
+# date, serial, cases), the file the phone installer checks before it installs that build. A failed `--all` run removes the pass file
+# of the build on the phone, so a regression on the same version code is visible. PASS_DIR overrides the directory and defaults to
+# $HOME/.cache/utubot-phone-e2e.
 set -u
 
 ADB="${ADB:-adb}"
@@ -19,6 +24,7 @@ PLAY_RECEIVER="$PKG/dev.utubot.phone.debug.PlayInjectedReceiver"
 INJECT_DIR="/sdcard/Android/data/$PKG/files/inject"
 INJECT_FILE="$INJECT_DIR/current.wav"
 FIXTURES="${FIXTURES:-/var/tmp/utubot-voice-fixtures}"
+PASS_DIR="${PASS_DIR:-$HOME/.cache/utubot-phone-e2e}"
 WORK="$(mktemp -d)"
 
 SERIAL=""
@@ -447,6 +453,38 @@ case_wake_phrase() {
   if heard="$(wait_node "Heard: .*$(python3 -c 'import re,sys; print(re.escape(sys.argv[1]))' "$expected")" 40)"; then ok "page: ${heard#*	}"; else fail "the page never showed Heard: $expected"; fi
 }
 
+# The versionCode of the build on the phone (the same read phone-install does); empty when the phone does not answer.
+app_version_code() {
+  adb_s shell dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1
+}
+
+# Writes the pass file $PASS_DIR/e2e-pass-<versionCode>.txt (date, serial, cases): the installer installs a build only when this
+# file exists for its version code. Fails when the version code cannot be read or the file cannot be written.
+write_pass_file() {
+  local code path
+  code="$(app_version_code)"
+  if [ -z "$code" ]; then log "no versionCode on the phone: cannot write the pass file"; return 1; fi
+  mkdir -p "$PASS_DIR" || { log "cannot create $PASS_DIR"; return 1; }
+  path="$PASS_DIR/e2e-pass-$code.txt"
+  if ! printf 'date=%s\nserial=%s\ncases=%s\n' "$(date -Is)" "$SERIAL" "$CASE_COUNT" >"$path"; then
+    log "cannot write the pass file $path"; return 1
+  fi
+  log "pass file: $path"
+}
+
+# Removes the pass file of the build on the phone, so a failed run leaves no pass behind for that version code.
+remove_pass_file() {
+  local code path
+  code="$(app_version_code)"
+  if [ -z "$code" ]; then log "no versionCode on the phone: no pass file removed"; return 0; fi
+  path="$PASS_DIR/e2e-pass-$code.txt"
+  rm -f "$path"
+  log "pass file removed: $path"
+}
+
+# The number of cases run_all runs; the pass file records it.
+CASE_COUNT=4
+
 run_all() {
   local rc=0 wake="$FIXTURES/wake-capital.wav"
   case_tap_speech "$FIXTURES/speech-capital-quiet.wav" "capital of France" || rc=1
@@ -458,9 +496,10 @@ run_all() {
 
 # Proves the restore on every path with a fake adb (ADB): a fake phone whose microphone source lives in a file. Checks: --all with
 # failing cases exits non-zero, runs the later cases and restores the source once (to the one read before the first Injected);
-# a success restores it; a restore the phone does not confirm warns loudly and exits non-zero. No device is touched.
+# a success restores it; a restore the phone does not confirm warns loudly and exits non-zero; write_pass_file writes the pass file
+# of the version code the fake adb reports; a failing --all leaves no pass file and removes an older one. No device is touched.
 self_test() {
-  local dir fixtures fake state rc out pass=0 total=0
+  local dir fixtures fake state rc out pass_dir pass=0 total=0
   dir="$WORK/selftest"
   fixtures="$dir/fixtures"
   mkdir -p "$fixtures" || return 1
@@ -526,6 +565,7 @@ sys.stdout.buffer.write(ld(1, entry))
         rest="${line#run-as * }"
         (cd "$state/app" && eval "$(rebase "$rest")") 2>/dev/null
         ;;
+      dumpsys\ package*) echo "    versionCode=12 minSdk=26" ;;
       rm\ *|mkdir\ *|wc\ *) eval "$(rebase "$line")" 2>/dev/null ;;
       *) ;;
     esac
@@ -542,13 +582,31 @@ FAKE
 
   state="$dir/all"
   mkdir -p "$state" && printf 'Camcorder' >"$state/mic"
-  out="$(ADB="$fake" FAKE_STATE="$state" FIXTURES="$fixtures" bash "$0" selftest-serial --all 2>&1)"
+  pass_dir="$dir/pass-dir"
+  mkdir -p "$pass_dir" && printf 'date=2026-12-01T00:00:00+00:00\nserial=selftest-serial\ncases=4\n' >"$pass_dir/e2e-pass-12.txt"
+  out="$(ADB="$fake" FAKE_STATE="$state" FIXTURES="$fixtures" PASS_DIR="$pass_dir" bash "$0" selftest-serial --all 2>&1)"
   rc=$?
   [ "$rc" -ne 0 ]; check "--all with failing cases exits non-zero (rc $rc)" $?
   printf '%s' "$out" | grep -q "case room-noise"; check "--all still ran the cases after the first failed" $?
   [ "$(grep -c "^SET Camcorder$" "$state/calls")" -eq 1 ]; check "the source was restored once, to the one read before Injected" $?
   [ "$(tail -1 "$state/calls")" = "SET Camcorder" ]; check "the restore is the last change of the source" $?
   [ "$(cat "$state/mic")" = Camcorder ]; check "the phone reads the previous source after --all" $?
+  [ ! -e "$pass_dir/e2e-pass-12.txt" ]; check "a failing --all removed the pass file left for version 12" $?
+  [ -z "$(ls -A "$pass_dir")" ]; check "a failing --all leaves the pass directory empty" $?
+
+  state="$dir/pass"
+  mkdir -p "$state" && printf 'Camcorder' >"$state/mic"
+  pass_dir="$dir/pass-file"
+  rm -rf "$pass_dir"
+  out="$(ADB="$fake" FAKE_STATE="$state" PASS_DIR="$pass_dir" bash -c 'source "$1"; SERIAL=selftest-serial; write_pass_file' _ "$0" 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ]; check "write_pass_file exits zero (rc $rc)" $?
+  [ -f "$pass_dir/e2e-pass-12.txt" ]; check "write_pass_file wrote the pass file of version 12 ($pass_dir)" $?
+  grep -Eq '^date=[0-9]{4}-[0-9]{2}-[0-9]{2}T' "$pass_dir/e2e-pass-12.txt" 2>/dev/null; check "the pass file holds an ISO date line" $?
+  grep -qx 'serial=selftest-serial' "$pass_dir/e2e-pass-12.txt" 2>/dev/null; check "the pass file holds the serial line" $?
+  grep -qx 'cases=4' "$pass_dir/e2e-pass-12.txt" 2>/dev/null; check "the pass file holds cases=4" $?
+  [ -f "$pass_dir/e2e-pass-12.txt" ] && [ "$(wc -l <"$pass_dir/e2e-pass-12.txt")" -eq 3 ]; check "the pass file holds three lines" $?
+  printf '%s' "$out" | grep -q "pass file: $pass_dir/e2e-pass-12.txt"; check "write_pass_file logged the pass file" $?
 
   state="$dir/success"
   mkdir -p "$state" && printf 'Camcorder' >"$state/mic"
@@ -575,15 +633,18 @@ main() {
   fi
   [ $# -ge 2 ] || usage
   SERIAL="$1"
+  local all=0 item
   if [ "$2" = "--all" ]; then
+    all=1
     run_all || FAILED=1
+    [ "$FAILED" -eq 0 ] || remove_pass_file
   else
     [ $# -eq 3 ] || usage
     [ -f "$2" ] || { log "no such WAV: $2"; exit 2; }
     case_tap_speech "$2" "$3" || FAILED=1
   fi
-  local item
   for item in "${SKIPPED[@]+"${SKIPPED[@]}"}"; do log "SKIPPED: $item"; done
+  if [ "$FAILED" -eq 0 ] && [ "$all" -eq 1 ] && [ "${#SKIPPED[@]}" -eq 0 ] && ! write_pass_file; then FAILED=1; fi
   if [ "$FAILED" -eq 0 ]; then log "PASS"; exit 0; fi
   log "FAIL"
   exit 1

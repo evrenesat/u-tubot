@@ -1,3 +1,11 @@
+## 2026-12-24 (UTB-875: a phone build is tested only when the real-phone test wrote a pass file)
+
+- Why: phone builds reach the owner only after the real-phone test list passes, and nothing tied an install to a pass: `voice-e2e.sh` printed `PASS` and wrote nothing a later step could read, while `phone-install` installs any APK with a higher `versionCode`.
+- `phone/scripts/voice-e2e.sh`: a `--all` run where every case passed and none was skipped writes `$PASS_DIR/e2e-pass-<versionCode>.txt` (three lines: `date=<ISO time>`, `serial=<SERIAL>`, `cases=4` from the new `CASE_COUNT`) and logs `pass file: <path>`. The version code is read from the phone with `dumpsys package` (`app_version_code`, the same `sed` and `head -1` as `phone-install`); an empty one fails the write. A failed `--all` run removes the pass file of the build on the phone (`remove_pass_file`), so a regression on the same version code is visible. `PASS_DIR` defaults to `$HOME/.cache/utubot-phone-e2e` and is documented in the header. A single-fixture run, a failed run and a run with a skipped case write no pass file; a failed write makes the run fail.
+- `--self-test` (no device): the fake `adb` answers `shell dumpsys package` with `versionCode=12`; new checks cover `write_pass_file` (the file it writes, its three lines, the log line) and that a failing `--all` leaves the pass directory empty and removes a pass file left for version 12. 18 of 18 checks pass, `shellcheck` clean.
+- The gate itself (`/root/.local/bin/phone-install` refusing a build without a pass file, `FORCE=1` overriding) is the coordinator's change outside the repo, not this one.
+- Parity: n/a, a phone test script (the extension has no microphone).
+
 ## 2026-12-23 (UTB-1435: app settings get their own class over the same stored file)
 
 - Why: `voice/VoiceSettings.kt` also held the theme and the two update toggles, and the stand will add more app settings, so they needed their own home first.
