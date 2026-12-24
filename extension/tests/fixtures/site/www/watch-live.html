@@ -216,6 +216,14 @@
       content: "\25B6";
     }
 
+    .hover-preview {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+    }
+
     #related .card-title {
       font-size: 14px;
       font-weight: 600;
@@ -274,7 +282,7 @@
       <div id="secondary-inner">
         <div id="related">
           <div class="card">
-            <div class="thumb"></div>
+            <div class="thumb"><video id="hover-preview-video" class="hover-preview" muted playsinline></video></div>
             <div>
               <div class="card-title">Building a Home Lab From Scratch - Full Setup Guide</div>
               <div class="card-meta">Stand-In Studio &middot; 84K views &middot; 3 days ago</div>
@@ -353,6 +361,51 @@
       document.getElementById("secondary")?.remove();
       document.getElementById("below")?.remove();
     }
+
+    /* A MediaSource gives the stand-in videos the native durations the page's player reports: the live main video
+       has an infinite duration, and the hover preview has a finite one. No media file or asset is loaded. */
+    function fixtureDuration(video, duration) {
+      if (!video) {
+        return;
+      }
+
+      const source = new MediaSource();
+      video.src = URL.createObjectURL(source);
+      source.addEventListener("sourceopen", () => {
+        try {
+          source.duration = duration;
+        } catch (error) {
+          // The stand-in only needs the duration property; a browser refusing the setter leaves it unloaded.
+        }
+      });
+    }
+
+    fixtureDuration(document.getElementById("fixture-video"), Infinity);
+    fixtureDuration(document.getElementById("hover-preview-video"), 90);
+
+    /* In-page navigation to a second video: pushState, the new title and the two YouTube event names. With
+       ?events=0 the events are not dispatched, so the 500 ms URL poll is the only signal left. */
+    window.fixtureNavigate = function () {
+      history.pushState({ video: "second" }, "", "/watch?v=secondvideo");
+      document.title = "Second fixture video - YouTube";
+
+      const heading = document.getElementById("video-title");
+
+      if (heading) {
+        heading.textContent = "Second fixture video: a stand-in page after an in-page navigation";
+      }
+
+      const channel = document.querySelector("#owner .channel");
+
+      if (channel) {
+        channel.textContent = "Second Fixture Channel";
+      }
+
+      if (fixtureParams.get("events") !== "0") {
+        document.dispatchEvent(new Event("yt-navigate-start"));
+        document.dispatchEvent(new Event("yt-navigate-finish"));
+      }
+    };
   </script>
 </body>
 </html>
