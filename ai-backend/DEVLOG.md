@@ -1261,3 +1261,10 @@
 - `src/utubot/stopphrase.py`: `strip_stop_phrase(text, phrases)` removes a stop phrase from the last words of a transcript and says whether one was found. Words are matched like `intentgate.words_of` (lower case, `[^\W_]+(?:'[^\W_]+)*`, `İ` folded); the name word (the phrase's last word, 5 letters or more) tolerates a Levenshtein distance of 2, so `jarvus` and `jervis` end a capture and `jar` does not. The longest phrase wins, a phrase anywhere else is left alone, the rest of the text keeps its spelling and punctuation, trailing spaces and commas are trimmed. No dependency, no new acoustic model.
 - `[speech] stop_phrases` (config + `config.example.toml`), default `["send it jarvis", "goodbye jarvis"]`; `thanks jarvis` is opt-in (Whisper invents `thank you` on silence). Nothing calls the function yet: the `/v1/me/listen` streaming slice does. `/v1/speech` is unchanged.
 - Tests: `tests/test_stopphrase.py` (tail match, punctuation and capitals, close and far name words, mid-text phrase kept, longer phrase wins, empty inputs, only-the-phrase, Turkish `İ`). Docs: `docs/server.md` ("Voice prompts").
+
+## 2026-12-24 (UTB-869-1: the persona knows its name, trait words in five steps)
+
+- `src/utubot/watchalong/prompts.py`: `TRAIT_WORDS` has five words per trait (lowest to highest) and `_level` picks the word with `TRAIT_STEP = 20` (`value // TRAIT_STEP`, last word from 80 up), so the slider has five results instead of three. `render_traits` keeps its shape.
+- `src/utubot/watchalong/session.py`: `system_text` starts with `Your name is <name>.`, so a persona made in the form knows what it is called; a name edit reaches the prompt at the next tick, like every other field.
+- Tests: `tests/test_wa_personas.py` (`test_traits_become_words_in_the_prompt_by_code` on the new words, `test_trait_words_have_five_steps`, `test_the_system_text_names_the_persona`). Contract: `ai/CONTRACT.md` ("Watch along", persona lines).
+- Assumption: the name line goes before `system_prompt` and is not repeated when the prompt already names the persona.

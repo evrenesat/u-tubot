@@ -5,7 +5,7 @@ from __future__ import annotations
 from tests.conftest import OTHER_TOKEN, anon_client
 from tests.wa_helpers import cfg, stage  # noqa: F401
 from utubot.config import Config
-from utubot.watchalong.prompts import render_traits
+from utubot.watchalong.prompts import TRAIT_WORDS, render_traits
 
 FORM = {
     "name": "Rex",
@@ -150,11 +150,34 @@ def test_traits_become_words_in_the_prompt_by_code():
     )
     assert (
         "humor: very funny" in text
-        and "skepticism: trusting" in text
-        and "warmth: friendly" in text
+        and "skepticism: very trusting" in text
+        and "warmth: neutral" in text
     )
-    assert "formality: casual" in text and "you know about film" in text and "well" in text
+    assert "formality: very casual" in text and "you know about film" in text and "well" in text
     assert render_traits({}) == ""
+    assert render_traits({"humor": 100}) == "Your manner: humor: very funny."
+
+
+def test_trait_words_have_five_steps():
+    for trait, words in TRAIT_WORDS.items():
+        assert len(words) == 5
+        for value in (0, 19):
+            assert f"{trait}: {words[0]}" in render_traits({trait: value}), (trait, value)
+        assert f"{trait}: {words[1]}" in render_traits({trait: 20}), trait
+        for value in (99, 100):
+            assert f"{trait}: {words[-1]}" in render_traits({trait: value}), (trait, value)
+
+
+async def test_the_system_text_names_the_persona(env, stage):
+    from tests.wa_helpers import VIDEO, captions, talk
+
+    captions(env, VIDEO, talk(0, 40, step=6, length=2))
+    await stage.tv(position=0)
+    await stage.start(depth="listen", strategy="live")
+    assert "Your name is Mira." in stage.session().system_text()
+    await env.client.put("/v1/me/personas/mira", json={"name": "Mira Two"})
+    await stage.play(10)
+    assert "Your name is Mira Two." in stage.session().system_text()
 
 
 async def test_a_persona_edit_during_a_session_starts_a_new_epoch_with_the_new_prompt(env, stage):

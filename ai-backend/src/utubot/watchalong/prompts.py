@@ -108,16 +108,17 @@ SEEDS: tuple[dict[str, Any], ...] = (
 )
 
 TRAIT_WORDS = {
-    "humor": ("serious", "playful", "very funny"),
-    "skepticism": ("trusting", "questioning", "very sceptical"),
-    "warmth": ("cool", "friendly", "very warm"),
-    "formality": ("casual", "polite", "formal"),
+    "humor": ("serious", "dry", "balanced", "playful", "very funny"),
+    "skepticism": ("very trusting", "trusting", "balanced", "questioning", "very sceptical"),
+    "warmth": ("cold", "cool", "neutral", "friendly", "very warm"),
+    "formality": ("very casual", "casual", "balanced", "polite", "formal"),
 }
 
+TRAIT_STEP = 20
 
-def _level(value: int, words: tuple[str, str, str]) -> str:
-    third = 33
-    return words[0] if value <= third else words[1] if value <= 2 * third else words[2]
+
+def _level(value: int, words: tuple[str, ...]) -> str:
+    return words[min(len(words) - 1, value // TRAIT_STEP)]
 
 
 def render_traits(traits: dict[str, Any]) -> str:

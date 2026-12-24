@@ -2410,6 +2410,8 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
   `talker` aliases), `no_gap_mode` (`speak` default, `text`: used only when a transcript exists and no quiet gap is found within
   `gap_wait_s`; never speaks without a transcript). Every change is a new version; restore appends the earlier body. Three ready personas (mira, gus, pip) exist per user.
   `GET /v1/me/voices` lists the built-in voices (`[watchalong] voices`) and whether the server speaks.
+  The system text of a session starts with `Your name is <name>.` and renders the four trait sliders into words by code
+  (`watchalong/prompts.py`): five words per trait, one per `TRAIT_STEP = 20` of the slider (0-19, 20-39, 40-59, 60-79, 80-100).
 - **Session**: `POST /v1/me/watch {"persona","device"?,"depth"?,"strategy"?,"frame_s"?}` starts (one per user; a second ends the first),
   `PUT` `{"state":"watching"|"quiet","quiet_s"?,"talk":"more"|"less","depth","strategy","frame_s"}`, `DELETE` stops, `GET` returns the session
   (state, video and position, `seen_until_s`, `skipped`, `depth` {setting, effective, note, frame_s}, `strategy` {setting, used, why},

@@ -282,7 +282,12 @@ class WatchSession:
 
     def system_text(self) -> str:
         p = self.persona
-        parts = [p["system_prompt"], render_traits(p["traits"]), RULES]
+        parts = [
+            f"Your name is {p['name']}.",
+            p["system_prompt"],
+            render_traits(p["traits"]),
+            RULES,
+        ]
         if p["language"] != "en":
             parts.append(f"Speak in the language with code {p['language']}.")
         title = self.title or "(unknown)"
