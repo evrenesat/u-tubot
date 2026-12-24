@@ -149,8 +149,24 @@ QUALITY_FALLBACK = "fallback"
 SCREEN_FALLBACK_TEXT = "On screen: {screen}."
 GIVEUP_KEY = "giveup"
 GIVEUP_STEP = "The answer says the sources do not tell; searching again with wider queries"
-# what the answer says about a site the research browser could not read: the viewer has to sign in there
+# what the answer says about a site the research browser met a sign-in wall on: the viewer has to sign in there
+# (one line per answer language, English when the language has none — the same shape as CHATTER_ANSWERS)
 SIGN_IN_NOTICE = "You need to sign in to {site} to read that page."
+SIGN_IN_NOTICES = {
+    "en": SIGN_IN_NOTICE,
+    "tr": "Bu sayfayı okumak için {site} adresinde oturum açmanız gerekiyor.",
+    "de": "Sie müssen sich bei {site} anmelden, um diese Seite zu lesen.",
+    "fr": "Vous devez vous connecter à {site} pour lire cette page.",
+    "es": "Necesitas iniciar sesión en {site} para leer esa página.",
+    "it": "Devi accedere a {site} per leggere quella pagina.",
+    "pt": "Você precisa iniciar sessão em {site} para ler essa página.",
+    "nl": "Je moet inloggen bij {site} om die pagina te lezen.",
+}
+# the three ends of a page read through the research browser: the text is on the source, the page is behind a
+# sign-in wall, or the read failed for another reason (a busy or down browser, a refused URL, a captcha page)
+BROWSER_READ = "read"
+BROWSER_SIGN_IN = "sign_in"
+BROWSER_FAILED = "failed"
 WIDE_QUERY_FORMS = ("wiki", "episode guide")
 WIDE_RELATED_MAX = 2
 # the canonical plot query shapes (UTB-1238): a short plain keyword query, never a stuffed or quoted one
@@ -1736,9 +1752,13 @@ def client_answer(
     return out
 
 
-def sign_in_blocks(sites: list[str]) -> list[dict[str, Any]]:
-    """One text block per site the research browser could not read: the answer says a sign-in is needed there."""
-    return [{"type": "text", "markdown": SIGN_IN_NOTICE.format(site=site)} for site in sites]
+def sign_in_blocks(sites: list[str], lang: str = "en") -> list[dict[str, Any]]:
+    """One text block per site the research browser met a sign-in wall on, in the answer's language: a site two
+    pages of are named once, in the order the pages were read."""
+    notice = SIGN_IN_NOTICES.get(lang, SIGN_IN_NOTICE)
+    return [
+        {"type": "text", "markdown": notice.format(site=site)} for site in dict.fromkeys(sites)
+    ]
 
 
 # ---- the service ---------------------------------------------------------------------------------------
@@ -2581,8 +2601,10 @@ class ResearchService:
                     known,
                 )
         if sign_in:
-            # a site the research browser could not read is never silent: the answer says a sign-in is needed
-            answer["blocks"].extend(sign_in_blocks(sign_in))
+            # a site the research browser met a sign-in wall on is never silent: the answer says so, in its language
+            answer["blocks"].extend(
+                sign_in_blocks(sign_in, row["answer_lang"] or rc.answer_default_lang)
+            )
         if is_giveup(answer):
             answer[GIVEUP_KEY] = True
         fill_card_images(answer, found)
@@ -3164,8 +3186,9 @@ class ResearchService:
 
     async def _read(self, task_id: int, found: Found, user: UserConfig) -> list[str]:
         """The top pages, read with plain HTTP; a page of a host in `[research] browser_read_hosts` is read through
-        the research browser instead (the sites that need the owner's session). Returns the sites whose page the
-        browser could not read, so the answer can say a sign-in is needed."""
+        the research browser instead (the sites that need the owner's session). Returns the sites the browser met a
+        sign-in wall on, so the answer can say a sign-in is needed there; every other read failure only leaves the
+        step."""
         rc = self.cfg.research
         gate = asyncio.Semaphore(rc.read_concurrency)
         found.sources = rank_sources(found.sources, rc)
@@ -3176,9 +3199,11 @@ class ResearchService:
         async def one(source: Source) -> None:
             async with gate:
                 if self._browser_reads(source.url, user):
-                    if not await self._browser_page(task_id, source, user):
-                        signed.append(source.site)
+                    read = await self._browser_page(task_id, source, user)
+                    if read != BROWSER_READ:
                         self.step(task_id, STEP_READ, f"Could not read {source.site}")
+                        if read == BROWSER_SIGN_IN:
+                            signed.append(source.site)
                     return
                 got = await self._get(
                     source.url,
@@ -3218,22 +3243,28 @@ class ResearchService:
             and host_matches(site_of(url), self.cfg.research.browser_read_hosts)
         )
 
-    async def _browser_page(self, task_id: int, source: Source, user: UserConfig) -> bool:
-        """One page through the research browser. True when its text is on the source; False when the read gave no
-        page (a failure, a login wall, a blocked page): the caller then says the site needs a sign-in."""
+    async def _browser_page(self, task_id: int, source: Source, user: UserConfig) -> str:
+        """One page through the research browser: `BROWSER_READ` when its text is on the source, `BROWSER_SIGN_IN`
+        when the page is behind a sign-in wall (the browser stayed on another site, or the snapshot is a login
+        form), `BROWSER_FAILED` for every other end (a busy or down browser, a refused URL, a captcha page). Only
+        the sign-in wall is worth telling the viewer about."""
         from .web_reader import read_page as browser_read
 
         result = await browser_read(
             source.url, user=user, driver=self.browser, resolver=self.resolver
         )
+        if result.outcome == "login_required":
+            return BROWSER_SIGN_IN
         if result.outcome != "ok":
-            return False
+            return BROWSER_FAILED
         outcome = page_outcome.classify(source.url, result.page_url, None, result.text)
+        if outcome.kind == page_outcome.LOGIN_REQUIRED:
+            return BROWSER_SIGN_IN
         if outcome.kind != page_outcome.OK:
-            return False
+            return BROWSER_FAILED
         source.text = " ".join(result.text.split())[: self.cfg.research.page_max_chars]
         self.step(task_id, STEP_READ, f"Read {source.site} through the browser")
-        return True
+        return BROWSER_READ
 
     async def _wikipedia_lead(self, url: str) -> str | None:
         """The lead picture of a Wikipedia article from its REST summary, or None."""

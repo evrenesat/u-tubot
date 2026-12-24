@@ -2714,17 +2714,23 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A page of a listed host goes to the browser only for a viewer with `research_browser = true` in `users.toml` and when the server
   has a browser (`browser_mcp_url` + its token, or `browser_gateway_url`); otherwise it is read with plain HTTP.
 - The snapshot is read by `page_outcome.classify`: a page it calls `ok` becomes the source text (folded, cut at `page_max_chars`)
-  and the step says `Read <site> through the browser`. A read that fails, or a page that is not `ok` (a login wall, a blocked
-  page), leaves the source without text and the step says `Could not read <site>`.
-- Every such site is named in the answer: one `{"type":"text"}` block per site with `SIGN_IN_NOTICE` ("You need to sign in to
-  `<site>` to read that page."). It is part of the answer the phone is served (`answer.blocks` of
-  `GET /v1/me/research/{id}`), not only a step.
+  and the step says `Read <site> through the browser`. Every other end leaves the source without text and the step says
+  `Could not read <site>`; `_browser_page` names the three ends `BROWSER_READ`, `BROWSER_SIGN_IN` and `BROWSER_FAILED`.
+- Only a real sign-in wall is named in the answer: `read_page`'s `login_required` (the browser ended on another site) or a
+  snapshot `classify` calls `login_required`. One `{"type":"text"}` block per site with `SIGN_IN_NOTICES[lang]` ("You need to sign
+  in to `<site>` to read that page." in English, one line per answer language, English when the language has none), a site two
+  pages of named once. It is part of the answer the phone is served (`answer.blocks` of `GET /v1/me/research/{id}`), not only a
+  step.
+- A read that ended for another reason never says a sign-in is needed: `busy` (the browser takes one task at a time and the wait
+  ran out), `timeout`, `unavailable`, `not_allowed`, `unsafe`, `failed`, and a `blocked` (captcha) page.
 - Setting: `research.browser_read_hosts` (server settings, `live`, group "Research: pages and images"); `config.example.toml`
   carries it with an empty default and the note that the list holds the sites the owner is signed in to.
 - Clients: the phone page shows the block as ordinary text; no wire change. The TV has no research UI. Browser extension: n/a
   (the `phone-research` row of the parity matrix).
 - Tests: `tests/test_research.py` (a listed site is read through the browser and not with plain HTTP; an unlisted site and the
-  empty default are plain; a failed read and a login wall each put the sign-in notice in the served answer).
+  empty default are plain; a login form and a redirect to a login site each put the notice in the served answer; six other ends
+  leave the step and never ask for a sign-in; a site two pages could not read is named once; the notice is in the answer's
+  language).
 
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
