@@ -142,6 +142,9 @@
   "utubot_reason_forbidden": {
     "message": "YouTube refused to hand over this video for now. Press Retry in a few minutes."
   },
+  "utubot_reason_no_audio_format": {
+    "message": "No audio could be read from this video just now. Press Retry in a few minutes."
+  },
   "utubot_reason_private": {
     "message": "This video is private, so u·tubot cannot read it."
   },

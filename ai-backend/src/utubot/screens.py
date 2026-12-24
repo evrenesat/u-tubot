@@ -40,7 +40,15 @@ from .urlguard import UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
 from .watch import ffmpeg
-from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate, classify_failure
+from .youtube import (
+    CLASS_MEDIA,
+    YoutubeError,
+    YoutubeGate,
+    classify_failure,
+    media_clients,
+    retry_forbidden,
+    with_client,
+)
 
 log = logging.getLogger("utubot.screens")
 
@@ -774,9 +782,15 @@ def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> Str
         "format": fmt,
         "socket_timeout": cfg.screens.frame_timeout_s,
     }
+
+    def ask(player: str | None) -> Any:
+        with yt_dlp.YoutubeDL(with_client(opts, player)) as ydl:
+            return ydl.extract_info(WATCH_URL.format(video_id), download=False)
+
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(WATCH_URL.format(video_id), download=False)
+        info = retry_forbidden(
+            ask, media_clients(cfg.youtube.player_clients), cfg.youtube.forbidden_backoff_s
+        )
     except yt_dlp.utils.YoutubeDLError as exc:
         raise classify_failure(
             exc, cfg.youtube.network_retry_s, media=True, klass=CLASS_MEDIA

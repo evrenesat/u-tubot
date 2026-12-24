@@ -1,3 +1,18 @@
+## 2026-12-24 (fix: a media download asks yt-dlp's default clients first)
+
+- The audio download (`captions/pipeline.py download_audio`), the watched-video download (`watch/video.py download_video`) and the frame
+  stream lookup (`screens.py youtube_stream`) asked `[youtube] player_clients` (`web`, `android`) only. Today those two give 4 to 5 formats
+  without a usable audio one, where yt-dlp's own default clients give 48. A viewer's "Transcribe in background" failed with
+  "Requested format is not available" and read "YouTube refused".
+- `youtube.media_clients` is the order for all three: the yt-dlp default set (no `player_client` argument), `android_vr`, then the
+  configured clients (no repeats); `with_client` builds the options of one step. `retry_forbidden` walks them: a 403 or a client's "no such
+  format" goes on to the next; a 429 or the bot check stops at the first client and opens the gate; the failure is classified once.
+- "Requested format is not available" after every client is `REASON_NO_AUDIO_FORMAT` (`no_audio_format`, "No audio or picture format of
+  this video could be read just now. Try again later."), not `forbidden`; it is not a hold-the-audio-can-stand-in case (`can_transcribe`
+  false). The web page job text and the extension panel have plain words for it (Retry offered). Other refusals (`try again later`, a
+  real 403 on the media) stay `forbidden`.
+- Tests: `tests/test_media_client_order.py` (fake clients for audio, watched video and frame stream).
+
 ## 2026-12-24 (UTB-1638: the audio window test no longer fails under load)
 
 - `test_every_planned_window_of_a_4_minute_film_finds_every_beep` cut four 90 s windows with the production

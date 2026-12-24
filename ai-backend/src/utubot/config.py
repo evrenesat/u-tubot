@@ -204,9 +204,10 @@ class YoutubeConfig(BaseModel):
     js_runtime: Literal["deno", "node", "bun", "quickjs"] = "deno"
     js_runtime_path: str = ""
     remote_components: list[str] = Field(default_factory=list)
-    # Player clients a refused download is retried with, in order, before giving up. Each is an
-    # yt-dlp innertube client (`web`, `android`, `tv`, `ios`, `mweb`); the first answers the common
-    # case, the rest resolve a 403 that is specific to one player. See `forbidden_backoff_s`.
+    # Player clients a refused media download (audio, watched video, frame stream) is retried with
+    # after yt-dlp's own default clients and `android_vr`, which are always asked first. Each is an
+    # yt-dlp innertube client (`web`, `android`, `tv`, `ios`, `mweb`); a 403 or a "no such format"
+    # of one player goes on to the next. See `forbidden_backoff_s`.
     player_clients: list[str] = Field(default_factory=lambda: ["web", "android"])
     # How long to wait between player-client retries of a refused (HTTP 403) download.
     forbidden_backoff_s: float = 1.0

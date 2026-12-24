@@ -33,7 +33,9 @@ from ..youtube import (
     YoutubeGate,
     YoutubeVideoError,
     classify_failure,
+    media_clients,
     retry_forbidden,
+    with_client,
     ytdlp_runtime_options,
 )
 from . import events, gate, reference
@@ -334,9 +336,8 @@ async def download_audio(
             **(extra_opts or {}),
         }
 
-        def run(player: str) -> Path:
-            player_opts = {**opts, "extractor_args": {"youtube": {"player_client": [player]}}}
-            with yt_dlp.YoutubeDL(player_opts) as ydl:
+        def run(player: str | None) -> Path:
+            with yt_dlp.YoutubeDL(with_client(opts, player)) as ydl:
                 build = getattr(ydl, "build_format_selector", None)
                 if build is not None:
                     fallback.append(build(fmt))
@@ -349,12 +350,12 @@ async def download_audio(
                 events.note(**chosen_format(info))
                 return path
 
-        # A 403 on the media download is retried with the next player client before the failure is
-        # classified once (a download refused for this video).
+        # A 403 or a "no such format" of one player client is retried with the next client before the failure is
+        # classified once: yt-dlp's default clients first, then android_vr, then the configured ones.
         try:
             return retry_forbidden(
                 run,
-                player_clients or ["web", "android"],
+                media_clients(["web", "android"] if player_clients is None else player_clients),
                 forbidden_backoff_s,
             )
         except yt_dlp.utils.YoutubeDLError as exc:
