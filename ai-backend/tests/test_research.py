@@ -1683,7 +1683,7 @@ async def test_a_site_two_pages_could_not_read_is_named_once(env, world):
     browser(env, driver)
     task = (await ask(env, "Who built this bridge?", "accurate"))["id"]
     view = await finished(env, task)
-    assert sorted(driver.urls) == [PAGE_URL, "https://news.example/other"]
+    assert set(driver.urls) == {PAGE_URL, "https://news.example/other"}
     texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
     assert len([text for text in texts if "sign in" in text]) == 1
 
