@@ -15,6 +15,25 @@
 - Kept as is (the review's INFO findings): a load error keeps retrying at the 30 s cap as the plan asks (only renderer kills cap at five and give up), and no Compose UI test harness was
   added — the release guard removes the ordering dependency a harness would have had to pin.
 - Parity: n/a, phone app only.
+## 2026-12-24 (UTB-1120-2: the link estimate as pure logic)
+
+- Owner (8 Dec, UTB-1120): the film keeps pausing; his TCL TV is on 2.4 GHz Wi-Fi and the 4K rule assumes 200 Mbit/s (`UtubotStreamChoice`'s `ASSUMED_BITS_PER_S`). This slice (2 of 7 of UTB-1120, ported from
+  `conduktor/UTB-1334`/PR 673) adds the arithmetic that says what speed the link can really carry: a window of recent measurements, a high percentile of it, and the rule combining the measurement with the Wi-Fi link speed.
+  Nothing uses it yet (UTB-1120-4 measures, UTB-1120-6 uses it for the stream choice), so the owner sees no change from this slice alone.
+- `UtubotLinkEstimate` (new, `common/.../utubot/`): all named constants — `WINDOW_MS` (20 minutes), `MIN_SAMPLES` (6), `PERCENTILE` (90), `MAX_SAMPLES` (200), `WIFI_SHARE` (0.7).
+  - `add(atMs, bitsPerS)`: non-positive speeds ignored; samples older than the window dropped; at most `MAX_SAMPLES` kept.
+  - `p90(nowMs)`: the 90th percentile of the window, or 0 (unknown) when fewer than `MIN_SAMPLES` loads are in it — a high percentile so one slow load never lowers the answer and the estimate is not biased low.
+  - `effective(measuredBitsPerS, wifiLinkMbps, fallbackBitsPerS, stalled)`: base is `WIFI_SHARE` of the Wi-Fi link speed, else the fallback (the 200 Mbit/s assumption); a measurement raises it; only when `stalled`
+    (a real film stall in the window) may a measurement lower it; unknown measurement (0) gives the base.
+  - `encode()` / `decode(text)`: the window as `time,speed` pairs for the preferences; a damaged pair or non-positive speed is dropped, the rest kept oldest first whatever the stored order was (so pruning is right).
+- Failure paths, each pinned by a test: too few samples gives unknown (0), not a guess; a damaged stored pair is skipped and the others survive; an out-of-order stored sample is sorted and pruned with the window;
+  a non-positive speed is ignored. None silent: an unknown estimate makes `effective` return the plain base, which UTB-1120-6 shows in the device description.
+- The 20 minute window (long enough to cover a film's start, short enough to forget a bad patch), the 90th percentile (one slow load never lowers it) and `WIFI_SHARE` 0.7 / `MIN_SAMPLES` 6 are assumptions taken from
+  the branch (PR 673); the plan keeps them for now, tuning is a later slice.
+- Tests: `UtubotLinkEstimateTest` (10: unknown until enough loads, one slow sample does not lower it, five fast + one slow, decode keeps oldest first whatever the stored order, out-of-order sample pruned with the
+  window, the high percentile of the window, samples older than 20 minutes forgotten, preference round trip, non-positive speeds ignored, and `aMeasurementOnlyLowersTheLinkAfterARealStall` moved from the branch's
+  `UtubotStreamChoiceTest` — its nine `effective(...)` assertions); green on this branch.
+- Parity: TV only, device-local; the `film-link` matrix row and the contract addendum come with UTB-1120-7.
 
 ## 2026-12-24 (ci: a backend commit the mirror does not know yet is a wait, not a red)
 
