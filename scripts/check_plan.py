@@ -156,6 +156,11 @@ def android_static_step(files: list[str] | None) -> Step:
     return Step("android-static", "android", ".", argv)
 
 
+def no_secrets_step(files: list[str]) -> Step:
+    """The PR template box about YouTube hosts, hosts, tokens and keys, proven over the changed files only."""
+    return Step("no-secrets", "scripts", ".", ("python3", "scripts/check_no_secrets.py", *files), gate=True)
+
+
 def steps_for(root: Path, files: list[str] | None, budget: int | None = None) -> list[Step]:
     """The steps a change needs; `files` None means everything.
 
@@ -190,6 +195,8 @@ def steps_for(root: Path, files: list[str] | None, budget: int | None = None) ->
         steps += app_steps(heavy or None)
     if result.phone:
         steps += phone_steps(heavy or None)
+    if files:
+        steps.append(no_secrets_step(files))
     return steps
 
 
