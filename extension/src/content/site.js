@@ -610,6 +610,8 @@ export function createSite(environment = {}) {
         return null;
       }
 
+      cancelPendingAnchor();
+
       const real = findRealAnchor();
 
       if (real) {
@@ -623,7 +625,6 @@ export function createSite(environment = {}) {
         return fallbackAnchor;
       }
 
-      cancelPendingAnchor();
       const deadline = env.now() + ANCHOR_WAIT_MS;
 
       return new Promise((resolve) => {
@@ -757,6 +758,7 @@ export function createSite(environment = {}) {
   }
 
   function clearFallback() {
+    cancelPendingAnchor();
     dropFallback();
     lastAnchorKind = null;
   }

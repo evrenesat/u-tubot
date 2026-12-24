@@ -619,6 +619,32 @@ test("panelAnchor creates a fixed box at the bottom right after five seconds wit
   assert.equal(ctx.site.diagnostics().anchor, "fallback");
 });
 
+test("clearFallback cancels a pending anchor wait so no fallback box appears later", async () => {
+  const ctx = setup();
+  const pending = ctx.site.panelAnchor();
+
+  ctx.clock.advance(1000);
+  ctx.site.clearFallback();
+
+  assert.equal(await pending, null);
+  ctx.clock.advance(6000);
+  assert.equal(ctx.document.body.childNodes.length, 0, "no fallback box is created after the wait was cancelled");
+});
+
+test("a newer panelAnchor that finds a real anchor cancels the older pending wait", async () => {
+  const ctx = setup();
+  const older = ctx.site.panelAnchor();
+
+  ctx.clock.advance(300);
+
+  const below = new FakeElement("div");
+  below.setAttribute("id", "below");
+  ctx.document.below = below;
+
+  assert.equal(await ctx.site.panelAnchor(), below);
+  assert.equal(await older, null, "the older wait ends instead of living on");
+});
+
 test("panelAnchor reuses the fallback and drops it when a real anchor appears", async () => {
   const ctx = setup();
   const pending = ctx.site.panelAnchor();
