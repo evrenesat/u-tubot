@@ -2410,7 +2410,8 @@ TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 
    to every other token (a paired device's token, a config-file token, or a session a one-time web-login link made). A base url without a scheme, an
    empty key, or one that points a non-admin at a private/internal address is `400`; admins are exempt from the SSRF guard. `DELETE /v1/me/provider`
    clears it (`404` when none) and also requires a browser session; the server default is used for the caller's next calls. The key is stored on
-   the server, encrypted at rest in the secret store when `[security] secrets_key_env` is set, never returned.
+    the server, encrypted at rest in the secret store when `[security] secrets_key_env` is set, never returned.
+- Answers made on a user's own upstream are not stored in or read from the shared caches (summaries, insights, condensed notes); every in-memory key (running tasks, remembered answers) carries the caller's scope. The server's keys do not change.
 - `POST /v1/prompts/validate` with a prompt set -> `{"ok":true,"id","name","prompts":2}` or `400` with the validator's messages.
 - `POST /v1/videos/resolve` `{"text":"https://youtu.be/..."}` -> `{"video_id":"..."}` (an id, or a watch, shorts, live, embed or
    youtu.be link; `400` otherwise; nothing is fetched).

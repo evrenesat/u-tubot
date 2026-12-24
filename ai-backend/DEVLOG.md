@@ -40,6 +40,12 @@
   `tests/js/askanyway.test.mjs` gains the `grace` element and `setSendAfter(0)`, so its voice questions still send at once.
   The page harness leaves a research it never names pending: an answer that keeps answering "working" spins the page's watch loop
   for ever and holds the `node --test` process open.
+## 2026-12-24 (UTB-423-2: own-upstream calls skip the shared caches)
+
+- Added `CACHE_SCOPE_MARK`, `own_upstream_active()` and `cache_scope()` to `userproviders.py`.
+- `content.py`: `summary_task_key` appends `cache_scope()` when non-empty (server key unchanged); `_find_summary` returns `None` early on own-upstream; `_start_summary` job skips the `INSERT INTO summaries`; `schedule_long` returns `False` for own-upstream callers; `condensed` disables store/read/write on own-upstream; `insight` skips cache read, scopes the task key, skips the `INSERT INTO insights`, and answers from `task.result()` instead of re-reading the table; `_ask_task_key` appends `cache_scope()`.
+- Known effect: a video summarised only on an own upstream is not listed by `processed.py:99` (it reads `summaries`), because nothing is stored.
+- New tests in `tests/test_own_upstream_cache_content.py`: summary/insight/ask/condensed/schedule_long/cache_scope/summary_task_key coverage. All pass; `test_glance.py`, `test_backpressure.py`, `test_userproviders.py` still pass.
 
 ## 2026-12-24 (UTB-423-1: only a browser session can set or clear a user's own upstream)
 

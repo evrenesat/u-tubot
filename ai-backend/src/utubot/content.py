@@ -22,7 +22,7 @@ from .prompts import (
 )
 from .transcribe import OK, Transcription
 from .transcripts import Transcript, TranscriptService, fmt_ts
-from .userproviders import UserBudgetError
+from .userproviders import UserBudgetError, cache_scope, own_upstream_active
 
 MAP_SYSTEM = (
     "You condense one part of a long video transcript into terse factual notes. Keep concrete "
@@ -52,10 +52,14 @@ SUMMARY_BG_TASK = "summary-bg"
 
 def summary_task_key(
     video_id: str, store_key: str, chash: str, language: str, priority: int
-) -> tuple[str, str, str, str, str]:
+) -> tuple[str, ...]:
     """Interactive and background runs of one summary are separate tasks with separate failures."""
     kind = SUMMARY_TASK if priority == INTERACTIVE else SUMMARY_BG_TASK
-    return (kind, video_id, store_key, chash, language)
+    key: list[str | tuple] = [kind, video_id, store_key, chash, language]
+    scope = cache_scope()
+    if scope:
+        key.append(scope)
+    return tuple(key)
 
 
 def tokens_of(text: str, chars_per_token: int) -> int:
@@ -158,6 +162,7 @@ class ContentService:
         """The transcript's text, condensed to notes when it is over the budget. A `budget_chars` (with the `span`
         of the text it condenses) keeps its own cache rows, in characters (`unit` `chars`), apart from the whole
         video's rows, which are in tokens (`unit` `tokens`). `store=False` neither reads nor writes the cache."""
+        store = store and not own_upstream_active()
         s = self.cfg.summary
         budget = budget_chars or s.token_budget * s.chars_per_token
         text = transcript.text
@@ -273,6 +278,8 @@ class ContentService:
     def _find_summary(
         self, policy: UserPolicy, video_id: str, store_key: str, chash: str, adhoc: bool
     ):
+        if own_upstream_active():
+            return None
         ttl = self.cfg.summary.adhoc_ttl_s if adhoc else None
         hit = self._cached_summary(video_id, store_key, chash, policy.language, ttl)
         if hit is None and not adhoc:
@@ -298,11 +305,20 @@ class ContentService:
             generated = await self._generate(prompt, transcript, policy, priority=priority)
             text = generated.text + CUT_MARK if generated.truncated else generated.text
             used_key = ADHOC_KEY if generated.truncated else store_key
-            self.db.execute(
-                "INSERT OR REPLACE INTO summaries(video_id,prompt_key,content_hash,language,text,"
-                "source,created_at) VALUES(?,?,?,?,?,?,?)",
-                [video_id, used_key, chash, policy.language, text, transcript.source, time.time()],
-            )
+            if not own_upstream_active():
+                self.db.execute(
+                    "INSERT OR REPLACE INTO summaries(video_id,prompt_key,content_hash,language,text,"
+                    "source,created_at) VALUES(?,?,?,?,?,?,?)",
+                    [
+                        video_id,
+                        used_key,
+                        chash,
+                        policy.language,
+                        text,
+                        transcript.source,
+                        time.time(),
+                    ],
+                )
             return text, transcript.source
 
         task = self.registry.start(task_key, job)
@@ -402,6 +418,8 @@ class ContentService:
         """Queue the user's default (long) summary at background priority after a panel summary."""
         if not self.auto_long_enabled(policy):
             return False
+        if own_upstream_active():
+            return False
         key = self.prompts.default_key(user)
         prompt = self.prompts.resolve(user, key)
         if prompt is None or key == panel_key:
@@ -445,12 +463,14 @@ class ContentService:
             "source": None,
             "transcript_status": None,
         }
-        cached = self.db.get_json(
-            "insights", "video_id=? AND language=?", [video_id, policy.language]
-        )
-        if cached:
-            return {**base, **cached, "status": "ready", "transcript_status": OK}
-        task_key = ("insight", video_id, policy.language)
+        own = own_upstream_active()
+        if not own:
+            cached = self.db.get_json(
+                "insights", "video_id=? AND language=?", [video_id, policy.language]
+            )
+            if cached:
+                return {**base, **cached, "status": "ready", "transcript_status": OK}
+        task_key = ("insight", video_id, policy.language, cache_scope())
         failure = self.registry.recent_failure(task_key)
         if failure:
             return {**base, "status": "failed", "error": failure}
@@ -461,7 +481,7 @@ class ContentService:
                 **await self._auto(blocked, user, policy, video_id, qmeta, wait_ms=wait_ms),
             }
 
-        async def job() -> None:
+        async def job() -> dict[str, Any]:
             transcript = await self.source(video_id, qmeta)
             body = await self.condensed(transcript)
             values = self._values(transcript, body, policy)
@@ -496,7 +516,7 @@ class ContentService:
             except (TypeError, ValueError):
                 pass
             points = [str(p) for p in (data.get("key_points") or []) if str(p).strip()]
-            result = {
+            result: dict[str, Any] = {
                 "title_question": data.get("title_question") or None,
                 "answer": data.get("answer") or None,
                 "answer_confidence": data.get("answer_confidence"),
@@ -505,10 +525,12 @@ class ContentService:
                 "inflation": inflation,
                 "source": transcript.source,
             }
-            self.db.execute(
-                "INSERT OR REPLACE INTO insights(video_id,language,json,created_at) VALUES(?,?,?,?)",
-                [video_id, policy.language, json.dumps(result), time.time()],
-            )
+            if not own:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO insights(video_id,language,json,created_at) VALUES(?,?,?,?)",
+                    [video_id, policy.language, json.dumps(result), time.time()],
+                )
+            return result
 
         task = self.registry.start(task_key, job)
         if not await wait_task(task, self.wait_cap(wait_ms)):
@@ -524,16 +546,26 @@ class ContentService:
                     **await self._auto(problem, user, policy, video_id, qmeta, wait_ms=wait_ms),
                 }
             return {**base, "status": "failed", "error": public_error(exc, "content task")}
+        if own:
+            return {**base, **task.result(), "status": "ready", "transcript_status": OK}
         cached = self.db.get_json(
             "insights", "video_id=? AND language=?", [video_id, policy.language]
         )
         return {**base, **(cached or {}), "status": "ready", "transcript_status": OK}
 
-    def _ask_task_key(
-        self, video_id: str, question: str, policy: UserPolicy
-    ) -> tuple[str, str, str, str, str | None]:
+    def _ask_task_key(self, video_id: str, question: str, policy: UserPolicy) -> tuple[str, ...]:
         qhash = hashlib.sha256(question.encode()).hexdigest()[:16]
-        return ("ask", video_id, qhash, policy.language, policy.models.get(TASK_ANSWER))
+        key: list[str | None] = [
+            "ask",
+            video_id,
+            qhash,
+            policy.language,
+            policy.models.get(TASK_ANSWER),
+        ]
+        scope = cache_scope()
+        if scope:
+            key.append(scope)
+        return tuple(key)
 
     def _start_ask(
         self,
