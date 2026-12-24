@@ -1,3 +1,19 @@
+## 2026-12-24 (UTB-1726: the settings history names the credential that wrote a change)
+
+- `PUT /v1/me/settings` recorded every change as `via="web"` in the settings audit, even when a
+  paired TV's token, a web-login session or a pasted device token made it (issue 282, 28 Nov
+  2026). `webroutes.settings_via(request)` now returns `devicesettings.VIA_EXTENSION`
+  (`"extension"`) when `svc.auth.is_device_originated` sees the caller, else `VIA_WEB`; only
+  `put_my_settings` changed, `put_user_settings` stays `"admin"` and the TV's own device-channel
+  writes stay `"tv"`. `from_browser` is untouched, so every browser session, including a
+  web-login one, still sends the settings `version` and the 428 lost-update guard is unchanged.
+- `web/ui/js/pages/settings.js` `whoWhere` names the new source: "Extension or sign-in link";
+  the History tab is web only, the TV and the phone do not write through this route, and the
+  Firefox extension is a paired device, so its document writes are the ones named `extension`.
+- Tests: `tests/test_device_settings.py` (a TV-token write and a web-login session write are
+  `extension`, a config-token and a password-session write are `web`, a missing `version` still
+  answers 428 with no audit row) and `tests/js/settings.test.mjs` (`whoWhere`).
+
 ## 2026-12-24 (UTB-1078-4: the page logic for Send after)
 
 - `src/utubot/web/ui/js/phone/logic.js` gains the pure helpers of the "Send after" hold, ported from `conduktor/UTB-1327`:

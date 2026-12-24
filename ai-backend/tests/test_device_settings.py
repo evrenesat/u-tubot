@@ -312,6 +312,73 @@ async def test_history_lists_who_where_and_when(env):
     assert len(only["entries"]) == 1
 
 
+async def test_a_tv_token_write_to_the_document_is_named_extension(env):
+    _, tv = await setup_tv(env)
+    v = await version(env)
+    r = await tv.put("/v1/me/settings", json={"version": v, "settings": {"ai.auto_cuts": True}})
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "extension"
+
+
+async def test_a_config_token_write_is_named_web(env):
+    await web_put(env, {"ai.auto_cuts": True})
+    assert audit_rows(env)[-1]["via"] == "web"
+
+
+async def web_login_session(env, name="Login TV"):
+    """A browser that opened a one-time web-login link minted by a paired device's token."""
+    _, device_token = await pair_device(env, name)
+    link = (await as_device(env, device_token).post("/v1/web-login")).json()["token"]
+    browser = anon_client(env)
+    assert (await browser.get("/web-login/" + link)).status_code == 302
+    csrf = (await browser.get("/v1/auth/session")).json()["csrf"]
+    return browser, {"X-CSRF-Token": csrf}
+
+
+async def test_a_web_login_session_write_is_named_extension(env):
+    browser, headers = await web_login_session(env)
+    v = await version(env)
+    r = await browser.put(
+        "/v1/me/settings",
+        json={"version": v, "settings": {"ai.auto_cuts": True}},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "extension"
+
+
+async def password_session(env, name="Password TV"):
+    env.svc.webauth.set_password("owner", PASSWORD)
+    client = anon_client(env)
+    resp = await client.post("/v1/auth/login", json={"username": "owner", "password": PASSWORD})
+    assert resp.status_code == 200
+    return client, {"X-CSRF-Token": resp.json()["csrf"]}
+
+
+async def test_a_password_session_write_is_named_web(env):
+    client, headers = await password_session(env)
+    v = await version(env)
+    r = await client.put(
+        "/v1/me/settings",
+        json={"version": v, "settings": {"ai.auto_cuts": True}},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "web"
+
+
+async def test_a_write_without_the_version_is_refused_and_audits_nothing(env):
+    """The lost-update guard is not loosened for device-originated sessions: a browser session
+    (here a password one) that sends no `version` still gets 428 and writes no audit row."""
+    client, headers = await password_session(env)
+    rows_before = len(audit_rows(env))
+    r = await client.put(
+        "/v1/me/settings", json={"settings": {"ai.auto_cuts": True}}, headers=headers
+    )
+    assert r.status_code == 428
+    assert len(audit_rows(env)) == rows_before
+
+
 async def test_audit_pruning(env):
     env.cfg.settings_sync.audit_max_rows_per_user = 5
     for i in range(8):

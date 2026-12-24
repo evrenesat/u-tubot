@@ -202,6 +202,7 @@ test("history wording and routes", () => {
   assert.equal(whoWhere({ via: "tv", device: "Den TV" }), "Den TV");
   assert.equal(whoWhere({ via: "admin", by: "root" }), "Admin: root");
   assert.equal(whoWhere({ via: "migration", device: "Den TV" }), "First sync of Den TV");
+  assert.equal(whoWhere({ via: "extension" }), "Extension or sign-in link");
   assert.deepEqual(parseRest(["ai.summary_panel"]), { tab: "my", focus: "ai.summary_panel" });
   assert.deepEqual(parseRest(["tv", "d1"]), { tab: "tv", id: "d1" });
   assert.deepEqual(parseRest(["history"]), { tab: "history" });

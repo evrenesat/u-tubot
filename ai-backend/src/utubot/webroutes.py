@@ -14,6 +14,7 @@ from . import changelog
 from .auth import SESSION_TOKEN_ID, VIA_PASSWORD, Forbidden, PairError
 from .captions.jobs import JobRefused
 from .config import UserConfig
+from .devicesettings import VIA_EXTENSION, VIA_WEB
 from .models import (
     BootstrapRequest,
     EnrollRequest,
@@ -215,6 +216,15 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         principal = getattr(request.state, "principal", None)
         return principal is not None and principal.token_id == SESSION_TOKEN_ID
 
+    def settings_via(request: Request) -> str:
+        """The audit source of a settings write: a device-originated caller (a paired TV's token,
+        a web-login session, a device token pasted into the sign-in form) is `extension`, a
+        browser session or a config token stays `web`."""
+        principal = getattr(request.state, "principal", None)
+        if svc.auth.is_device_originated(principal):
+            return VIA_EXTENSION
+        return VIA_WEB
+
     @app.put("/v1/me/settings")
     async def put_my_settings(
         body: dict[str, Any], request: Request, user: UserConfig = Depends(current_user)
@@ -224,6 +234,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
             body,
             is_admin=user.admin,
             require_version=from_browser(request),
+            via=settings_via(request),
             by=user.name,
         )
 

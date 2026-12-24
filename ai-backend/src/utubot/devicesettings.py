@@ -28,6 +28,7 @@ from .settingsschema import SYNCED_PHASE, InvalidValue, Schema, check_value
 USER_DEVICE = ""
 APPLIED, SUPERSEDED, INVALID, NOT_REMOTE = "applied", "superseded", "invalid", "not_remote"
 VIA_WEB, VIA_TV, VIA_ADMIN, VIA_MIGRATION = "web", "tv", "admin", "migration"
+VIA_EXTENSION = "extension"
 SECONDS_PER_DAY = 86400
 LONG_POLL_STEP_S = 0.2
 MAX_REPORT_ENTRIES = 20

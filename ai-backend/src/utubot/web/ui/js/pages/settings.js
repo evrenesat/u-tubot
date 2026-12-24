@@ -182,10 +182,13 @@ export function secretSettings(schema) {
   return schema.settings.filter((s) => s.type === "secret" && s.remote === "rw");
 }
 
+const EXTENSION_LABEL = "Extension or sign-in link";
+
 export function whoWhere(entry) {
   if (entry.via === "tv") return entry.device || "a TV";
   if (entry.via === "migration") return "First sync of " + (entry.device || "a TV");
   if (entry.via === "admin") return "Admin: " + (entry.by || "?");
+  if (entry.via === "extension") return EXTENSION_LABEL;
   return "Web";
 }
 

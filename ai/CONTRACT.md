@@ -35,7 +35,9 @@ refuses a device-originated caller, and the
 user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
 `PUT /v1/users/{name}/password`) refuse one too, so a TV's key can neither sign in as a full browser nor
 choose the password that opens those routes, through its own account or the admin surface. A
-config or user token is treated as a browser.
+config or user token is treated as a browser. A write through `PUT /v1/me/settings` is recorded
+in the settings audit with `via` `web` for a browser session or a config token and `extension`
+for a device-originated caller.
 
 ## Common objects
 
@@ -1583,7 +1585,7 @@ are additive and need a signed-in caller.
   `{"version","settings":{key:value|null}}` sets or (`null`) removes a TV's own values; `version` is required (`428`, `409` as for the
   document).
 - `GET /v1/me/settings/history?limit=50&key=&device=` -> `{"entries":[{"id","at","key","title","device_id","device","old","new","by","via",
-  "actor","outcome"}]}`, newest first; `via` is `web`, `tv`, `admin` or `migration`; `outcome` is `applied` or `superseded`. Kept 180 days
+  "actor","outcome"}]}`, newest first; `via` is `web`, `tv`, `admin`, `migration` or `extension`; `outcome` is `applied` or `superseded`. Kept 180 days
   and 5,000 entries per user.
 - `PUT /v1/me/settings` also takes the schema's dotted keys (`{"settings":{"ai.assess":false}}`, `null` resets) beside the old
   sections, and `GET` adds `values` (`{key:{"v","rev","from"}}` for every user-level key). `rev` is the settings `version` at which the
