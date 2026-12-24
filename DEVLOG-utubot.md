@@ -1,3 +1,18 @@
+## 2026-12-24 (ci: the train installs whatever passed at once and the suite is not held back for hours by a busy host)
+
+- Why: 0.3.189 passed the suite at 09:00 UTC but the TCL got it from the watchdog, not the train, and 0.3.190 then waited behind a worker's Gradle run ("host busy").
+  Since 23 Dec 21:10 UTC the train waited on a busy host in 23 of 78 ticks (about 230 minutes; 24 Dec alone 21 of 54), and the releases 0.3.178, 183, 186, 187 and 188 waited that way.
+  A device that was off also showed as Stuck in Conduktor.
+- Two tracks per tick (`train.next_actions`): (a) promote and install the newest signed-off release on every device that is on and behind, all at once, never waiting for the suite;
+  (b) the suite for the newest release only, as a detached worker (`driver.py gate-worker`, a transient `systemd-run` unit) that waits for the `android-build` lease and runs the suite
+  inside it. Gate runs moved to `gates.json`, written by the worker; the tick no longer blocks for an hour.
+- Bound on the waiting: the tick records since when the host has held the suite back; after 30 minutes the worker asks for priority (`conduktor-lease --priority`, nice -5): the holder
+  finishes, nobody new starts, the suite goes next. The status shows the waiting (`gate_waiting_host`, minutes, holder).
+- Reasons: the last line of `tick`/`status`/`await` is `train: <state>: <line> | device_off: tv-tcl, ...`; a device that is off or in use no longer keeps the status from being live; `--json` prints the record.
+- No more 20-minute parking of a device that was off; a device that comes on is installed at the next tick (timer now every 5 minutes); a device that went off starts its failure count from zero.
+- One install per device at a time: `scripts/train/device-tools/tv-install` and `phone-install` (versioned here now, installed by `install.sh`) take a per-device `flock`, a second install exits 6; the old watchdog's `tv_behind` uses the same script, so it and the train can no longer install at the same moment.
+- Tests: `scripts/train/tests` (113), with this morning's sequence replayed.
+
 ## 2026-12-24 (UTB-1120-1: the film buffer plan as pure logic)
 
 - Owner (8 Dec, UTB-1120): the film keeps pausing and there is no sign that anything is cached; his TCL TV is on 2.4 GHz Wi-Fi and the 4K rule assumes 200 Mbit/s. The read-ahead (`TimedLoadControl`) targets a fixed "medium" 30 s whatever the film's bitrate, so a high-bitrate film over a slow link never gets enough buffer. This slice (1 of 7 of UTB-1120, ported from `conduktor/UTB-1334`/PR 673) adds the rule as pure logic only; the wiring into the player is UTB-1120-3 and the owner sees no change from this slice.

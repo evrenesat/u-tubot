@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Install the newest u-tubot release (or the version given) on the owner's TV.
+# Waits while the TV is playing in u-tubot, so playback is never cut off.
+#
+# --require-pass: install only a version the happy-path suite signed off. The suite (scripts/happy_path.sh in the u-tubot repo, run for
+# a build of the release's commit with that version name) writes $PASS_DIR/pass-<version>.json with "result": "pass" and the same
+# "version". Without such a file the install is refused (exit 5) and the reason is appended to $DIR/log.txt.
+#   tv-install --require-pass [VERSION]
+set -euo pipefail
+# One install per device at a time, whoever asks (the release train, the watchdog, or a person): a second one exits 6 at once.
+# The lock is held by flock(1) around this script, and closed in the script itself so that a daemon it starts (adb) cannot keep it.
+LOCK_DIR=${INSTALL_LOCK_DIR:-/run/lock/utubot-install}
+if [ -z "${UTUBOT_INSTALL_LOCKED:-}" ]; then
+  mkdir -p "$LOCK_DIR"; chmod 0777 "$LOCK_DIR" 2>/dev/null || true
+  rc=0
+  UTUBOT_INSTALL_LOCKED=1 flock -n -o -E 6 "$LOCK_DIR/tv-$(printf '%s' "${TV:-192.168.1.195:5555}" | tr -c 'A-Za-z0-9\n' _).lock" "$0" "$@" || rc=$?
+  [ "$rc" = 6 ] && echo "tv-install: another install of this TV is running; not starting a second one"
+  exit "$rc"
+fi
+REQUIRE_PASS=0
+if [ "${1:-}" = "--require-pass" ]; then REQUIRE_PASS=1; shift; fi
+PASS_DIR=${PASS_DIR:-/root/code/temp/happy-path}
+TV=${TV:-192.168.1.195:5555}
+PKG=dev.utubot.tv
+REPO=evrenesat/u-tubot
+ABI=armeabi-v7a
+WAIT_MAX_S=${WAIT_MAX_S:-10800}
+POLL_S=60
+DIR=/root/code/temp/tv-install
+mkdir -p "$DIR"
+adb connect "$TV" >/dev/null 2>&1 || true
+adb -s "$TV" get-state >/dev/null 2>&1 || { echo "tv-install: TV $TV not reachable or not authorised"; exit 3; }
+tag=${1:+utubot-v$1}
+tag=${tag:-$(gh api "repos/$REPO/releases?per_page=100" -q '.[].tag_name' | grep '^utubot-v' | sort -V | tail -1)}
+ver=${tag#utubot-v}
+if [ "$REQUIRE_PASS" = 1 ]; then
+  pass="$PASS_DIR/pass-$ver.json"
+  if [ ! -f "$pass" ]; then
+    echo "tv-install: REFUSED $ver: no happy-path pass file $pass (the suite has not signed off this version)" | tee -a "$DIR/log.txt"; exit 5
+  fi
+  if ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("result")=="pass" and d.get("version")==sys.argv[2] else 1)' "$pass" "$ver"; then
+    echo "tv-install: REFUSED $ver: $pass does not say result=pass for version $ver" | tee -a "$DIR/log.txt"; exit 5
+  fi
+  echo "tv-install: happy-path pass found for $ver ($pass)"
+fi
+have=$(adb -s "$TV" shell dumpsys package $PKG 2>/dev/null | grep -m1 versionName | tr -d ' \r' | cut -d= -f2 || true)
+if [ "$have" = "$ver" ]; then echo "tv-install: TV already on $ver"; exit 0; fi
+if [ "$(printf '%s\n%s\n' "$have" "$ver" | sort -V | tail -1)" = "$have" ] && [ -z "${1:-}" ]; then
+  echo "tv-install: TV has $have, newer than $ver; nothing to do"; exit 0; fi
+apk="u-tubot_${ver}_${ABI}.apk"
+rm -f "${DIR:?}/$apk" "$DIR/SHA256SUMS"
+gh release download "$tag" -R "$REPO" -D "$DIR" -p "$apk" -p SHA256SUMS
+(cd "$DIR" && grep " $apk\$" SHA256SUMS | sha256sum -c --quiet -)
+playing() {
+  adb -s "$TV" shell dumpsys media_session 2>/dev/null | grep -A12 "package=$PKG" | grep -q "state=3" && return 0
+  adb -s "$TV" shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" | grep -q "$PKG/.*Playback"
+}
+waited=0
+while playing; do
+  [ "$waited" -ge "$WAIT_MAX_S" ] && { echo "tv-install: still playing after ${WAIT_MAX_S}s; not installing"; exit 4; }
+  [ "$waited" -eq 0 ] && echo "tv-install: u-tubot is playing; waiting"
+  sleep "$POLL_S"; waited=$((waited + POLL_S))
+done
+front=$(adb -s "$TV" shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" || true)
+adb -s "$TV" install -r "$DIR/$apk" | tail -1
+now=$(adb -s "$TV" shell dumpsys package $PKG | grep -m1 versionName | tr -d ' \r' | cut -d= -f2)
+echo "tv-install: TV $have -> $now"
+# Owner 2 Dec 2026: the TCL TV (192.168.1.195) is in use for something else: update it, never open the app on it.
+NO_LAUNCH_TVS="192.168.1.195:5555"
+case " $NO_LAUNCH_TVS " in
+  *" $TV "*) echo "tv-install: not launching the app on $TV (owner rule)" ;;
+  *) case "$front" in *"$PKG"*) adb -s "$TV" shell monkey -p $PKG -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1 || true;; esac ;;
+esac
+[ "$now" = "$ver" ]

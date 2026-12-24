@@ -373,31 +373,46 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
 ### Release train (a release reaches the owner's devices without a model)
 
 `scripts/train/` is a timer-driven pipeline with no model in it. `train.py` is pure: the facts (the published releases, which versions have a
-pass file, the recorded gate runs, whether the `android-build` lease is free, whether a suite is running, and every device with what it runs) go in,
-the next action comes out. `driver.py` collects the facts, does that one action and writes the status. Install it from a main checkout on p100 with
-`scripts/train/install.sh` (as root; `--enable` also starts the 10-minute timer `utubot-train.timer`).
+pass file, the recorded gate runs, whether the `android-build` lease is free and for how long it has been held back, whether a suite worker is waiting
+or running, and every device with what it runs) go in, the next actions and the reasons come out. `driver.py` collects the facts, does the actions and
+writes the status. Install it from a main checkout on p100 with `scripts/train/install.sh` (as root; `--enable` also starts the 5-minute timer
+`utubot-train.timer`). It also installs `tv-install` and `phone-install` from `scripts/train/device-tools/` (the old copies stay as `.before-sync`).
 
-- One tick does one thing, in this order: run the happy-path gate for the newest published release that has no pass (drafts are ignored, a prerelease
-  counts); promote a signed-off prerelease (`gh release edit --prerelease=false --latest`); install the signed-off release on the first device that is
-  behind. The gate is `scripts/happy_path_release.sh` of the release's own tag, run under `conduktor-lease android-build` (so it never shares the host with
-  a worker's Gradle gate) and only when no other suite holds the Android lock. The tick runs in a oneshot unit, so a second tick cannot start while a
-  suite is running.
+- One tick runs two tracks that never wait for each other (a second tick cannot start while one runs: `tick.lock`).
+  - Installs: promote a signed-off prerelease (`gh release edit --prerelease=false --latest`), then install the newest signed-off release on every device
+    that is on and behind, all at the same moment. This never waits for the suite: when 0.3.190 waits for the host, 0.3.189 still reaches every device.
+  - The suite: for the newest published release that has no pass (drafts are ignored, a prerelease counts; the releases in between are skipped), the tick starts
+    a detached worker (`systemd-run`, unit `utubot-train-gate-<version>-<time>`, so the suite outlives the tick) that holds `gate.lock`, waits for the
+    `android-build` lease and runs `scripts/happy_path_release.sh` of the release's own tag inside it. The release the worker tests is the newest one at the
+    moment the lease comes (`gate-target.json`, written by every tick). When the lease is free, the worker waits at most 2 minutes for it. When the lease is
+    busy (a worker's Gradle run holds it) the tick starts nothing and records since when; after 30 minutes (`train.PRIORITY_AFTER_MIN`) the suite is started
+    with priority: the worker runs `conduktor-lease --priority` (waiters without `--priority` do not start while its `.want` file is fresh; the holder is
+    never stopped) at nice -5 and waits up to an hour. The waiting is in the status: reason `gate_waiting_host` with the minutes and what holds the lease.
+    No run is recorded while it only waits.
 - A gate run ends `pass`, `fail` or `inconclusive`. Exit 0 plus a pass file is a pass. A fail file written by this run names the failed step; a build that
   failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held), or an exit without a result file (the emulator never
   booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A release is red when the same step failed twice, or
   three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
 - Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
   tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the newest phone
-  APK. A device that is off or in use is not a failure: it is parked for 20 minutes and the next device is tried. Three real install failures in a row
-  turn that device red. `/var/lib/utubot-train/state.json` holds one record per device (wanted, installed, last error) next to the gate runs.
-- The status is one of `live`, `wait` or `red`. Live: the newest release is signed off, promoted and installed on at least one device of every kind
-  (TV, phone) that has a reachable device; the other devices are listed as `waiting for: ...` without blocking, and a device that has been off for more than
-  a day is not mentioned at all. Wait: the suite has not run, a kind with a reachable device lacks the build, or everything is off. Red: the suite failed,
-  or every reachable device of a kind keeps failing. `utubot-train status` prints it and exits 0, 75 or 1.
+  APK. A device that is off or in use is not a failure and is not parked: it is simply tried again every tick, so a device that comes on is installed within
+  5 minutes. Three real install failures in a row turn that device red; a device that goes off starts from zero again. One install per device at a time:
+  `tv-install` and `phone-install` hold a lock per device (`/run/lock/utubot-install/`) and a second one (the train, the old watchdog's `tv_behind`, or a
+  person) exits 6 at once; the train counts exit 6 as busy and tries again at the next tick. `/var/lib/utubot-train/state.json` holds one record per
+  device (installed, last error, last seen) and the busy-since time; the gate runs are in `gates.json`, which only the worker writes.
+- The status is one of `live`, `wait` or `red`. Live: the newest release is signed off, promoted, and no device that is on is still waiting for an
+  install. A device that is off or in use never keeps it from being live; it is a reason (below), and a device that has been off for more than a day is not
+  named at all. Wait: the suite has not passed yet, the release is not promoted, or an install is pending on a device that is on and no device of its kind
+  has the build. Red: the suite failed, or every reachable device of a kind keeps failing. `utubot-train status` prints it and exits 0, 75 or 1.
+- The last stdout line of `tick`, `status` and `await` is `train: <state>: <plain line> | <code>: <subject>, <code>: <subject>`; the part after ` | ` is
+  absent when there is no reason. Codes: `device_off` and `device_in_use` (subject: the device), `install_pending`, `install_failing` (device),
+  `gate_waiting_host` (version; `status.json` also has `minutes` and `holder`), `gate_running` (version), `not_promoted` (version). Conduktor reads these
+  to show a device that is off as a note, not as Stuck. A live line with no device on starts `train: live: 0.3.189 passed; no device has it yet`, so it
+  never reads as installed. `--json` prints the whole record (`reasons`, `gate`, `devices`) on one line.
 - Whether a TV is playing comes from the TV waker (`GET /state?tv=tcl|onn` on LXC 314, token in the vault item `tv-waker-token`, which the service gets
   through `vault-run`; paused counts as idle). If the waker does not answer, the train uses `tv-install`'s own adb check. A phone counts as reachable
   when `adb mdns services` lists it.
-- `utubot-train await [SHA] [--timeout S] [--first-seen EPOCH]` is the live check for one merged commit, for Conduktor's install step. It waits while
+- `utubot-train await [SHA] [--timeout S] [--first-seen EPOCH] [--json]` is the live check for one merged commit, for Conduktor's install step. It waits while
   the status is `wait` and ends with the same exit codes. With a commit it also needs (`deploy_check.py`): the app, when the merge changed an app file
   since the newest release, a release that contains the commit (red after 4 h: the build did not run); the backend, when `ai-backend/` changed since the
   commit `/v1/health` reports, that `/v1/health` reports a commit that contains it (`utubot-cd` on the ops VM deploys main to `svc`, whose `/v1/health` the train reads; red after 3 h: CI red or a

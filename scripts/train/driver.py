@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
 """The u-tubot release train, the part that touches the host. Timer-driven, no model. Standard library only.
 
-    driver.py tick [--dry-run]     collect the facts, do the one next action (train.next_action), write the status
-    driver.py status               print the status line; exit 0 live, 75 wait, 1 red
-    driver.py await [DEPLOY_TAG] [--timeout S]   wait until the status is no longer `wait`; same exit codes (Conduktor's install step)
+    driver.py tick [--dry-run]     collect the facts, do what train.next_actions says, write the status. Two tracks that never wait for
+                                   each other: the suite (a detached worker, see gate-worker) and the installs (all devices at once).
+    driver.py status [--json]      print the status line; exit 0 live, 75 wait, 1 red
+    driver.py await [DEPLOY_TAG] [--timeout S] [--json]   wait until the status is no longer `wait`; same exit codes (Conduktor's install step)
+    driver.py gate-worker VERSION [--priority]   (started by a tick as a transient unit) hold gate.lock, wait for the host lease, run gate-exec in it
+    driver.py gate-exec            (inside the lease) run the suite for the newest release and record the result
 
-State lives in $UTUBOT_TRAIN_DIR (default /var/lib/utubot-train, world readable): state.json (gate runs, one record per device),
-status.json (what `status` and `await` read), runs.jsonl (one line per tick), gate-<version>-<n>.log. Docs: docs/development.md, "Release train".
+The last stdout line of tick, status and await is `train: <state>: <plain line> | <code>: <subject>, ...`; the codes after ` | ` are the
+reasons (train.Reason): device_off, device_in_use, install_pending, install_failing, gate_waiting_host, gate_running, not_promoted.
+
+State lives in $UTUBOT_TRAIN_DIR (default /var/lib/utubot-train, world readable): state.json (one record per device, busy-since),
+gates.json (gate runs, written by the worker), gate-target.json (the newest release, written by every tick), gate-worker.json (what the
+worker is doing), status.json (what `status` and `await` read), runs.jsonl (one line per tick), gate-<version>-<n>.log.
+Docs: docs/development.md, "Release train".
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import dataclasses
 import datetime as dt
 import fcntl
 import json
@@ -48,9 +58,17 @@ PHONE_APK_DIRS = (Path("/root/code/temp/phone-preview"), Path("/root/code/temp/p
 PHONE_APK_GLOB = "utubot-phone-*.apk"
 LEASE = "conduktor-lease"
 LEASE_NAME = "android-build"
+LEASE_DIR = Path(os.environ.get("CONDUKTOR_HOST_LEASE_DIR") or "/run/lock/conduktor-lease")
 GATE_LEASE_WAIT_S = 120
+GATE_PRIORITY_WAIT_S = 3600
 GATE_TIMEOUT_S = 3600
+GATE_UNIT_MAX_S = 3 * 3600
+GATE_PRIORITY_NICE = -5
+SYSTEMD_RUN = "systemd-run"
+HOLDER_CHARS = 80
+INSTALL_WORKERS = 4
 ANDROID_LOCK = "/tmp/utubot-android.lock"
+GATE_LOCK_FILE, GATES_FILE, GATE_TARGET_FILE, GATE_WORKER_FILE, TICK_LOCK_FILE = "gate.lock", "gates.json", "gate-target.json", "gate-worker.json", "tick.lock"
 TV_INSTALL = "tv-install"
 PHONE_INSTALL = "phone-install"
 TV_PACKAGE = "dev.utubot.tv"
@@ -58,8 +76,7 @@ ADB_TIMEOUT_S = 20
 SESSION_LINES_READ = 13
 FILE_TIME_SLACK_S = 2
 INSTALL_TIMEOUT_S = 900
-OFF_COOLDOWN_S = 1200
-TV_UNREACHABLE, TV_PLAYING, TV_REFUSED = 3, 4, 5
+TV_UNREACHABLE, TV_PLAYING, TV_REFUSED, INSTALL_BUSY = 3, 4, 5, 6
 OFF_EXITS = (TV_UNREACHABLE, TV_PLAYING, TV_REFUSED)
 EXIT_LIVE, EXIT_RED, EXIT_WAIT = 0, 1, 75
 STATUS_EXIT = {train.LIVE: EXIT_LIVE, train.RED: EXIT_RED, train.WAIT: EXIT_WAIT}
@@ -171,6 +188,42 @@ def gate_running() -> bool:
     return lock_held(ANDROID_LOCK)
 
 
+def lease_holder() -> str:
+    """What holds the host lease now, in a few words (the lock file names its holder), or empty."""
+    try:
+        text = (LEASE_DIR / f"{LEASE_NAME}.lock").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    command = next((line[len("command "):] for line in text.splitlines() if line.startswith("command ")), "")
+    return command[:HOLDER_CHARS]
+
+
+def gate_lock_path() -> str:
+    return str(STATE_DIR / GATE_LOCK_FILE)
+
+
+def load_gates(state: dict) -> dict:
+    """Gate runs per version, `{version: [{outcome, step}]}`. Only the gate worker writes them (gates.json); the runs a former
+    version kept in state.json count until the first tick has moved them."""
+    data = read_json(STATE_DIR / GATES_FILE)
+    return data["runs"] if isinstance(data.get("runs"), dict) else dict(state.get("gate_runs", {}))
+
+
+def minutes_since(stamp_text: str) -> int:
+    try:
+        return max(0, int((now() - dt.datetime.fromisoformat(stamp_text)).total_seconds() // 60))
+    except ValueError:
+        return 0
+
+
+def track_busy(state: dict, blocked: bool) -> int:
+    """Minutes the suite has been held back by a busy host; the start is remembered in state.json and forgotten when it is not held back."""
+    if not blocked:
+        state.pop("gate_busy_since", None)
+        return 0
+    return minutes_since(state.setdefault("gate_busy_since", stamp()))
+
+
 def newest_phone_apk() -> str:
     apks = [path for directory in PHONE_APK_DIRS for path in directory.glob(PHONE_APK_GLOB)]
     return max(apks, key=lambda path: path.stat().st_mtime).name if apks else ""
@@ -243,23 +296,31 @@ def collect(state: dict, run=subprocess.run, waker=waker_busy) -> train.Facts:
             if not reachable:
                 error = error or "not reachable over adb"
             stale = seen_state(record, reachable)
-            devices.append(train.Device(name, kind, reachable, busy, installed, failures, error, stale=stale))
+            device = train.Device(name, kind, reachable, busy, installed, failures, error, stale=stale)
         else:
-            on_network = address in mdns
-            parked = (record.get("off_until") or "") > stamp()
-            reachable = on_network and not parked
-            stale = seen_state(record, on_network)
+            reachable = address in mdns
+            stale = seen_state(record, reachable)
             record["wanted"] = phone_wanted
-            devices.append(train.Device(name, kind, reachable, False, str(record.get("installed", "")), failures, error, phone_wanted, stale))
-    runs = {version: tuple(train.GateRun(**item) for item in items) for version, items in state.get("gate_runs", {}).items()}
-    return train.Facts(read_releases(run), pass_versions(), runs, lease_free(run), gate_running(), tuple(devices))
+            device = train.Device(name, kind, reachable, False, str(record.get("installed", "")), failures, error, phone_wanted, stale)
+        if not reachable and failures:
+            # a device that went off is a new start: when it comes back it gets its install again, whatever failed before
+            record.update(failures=0)
+            device = dataclasses.replace(device, failures=0)
+        devices.append(device)
+    runs = {version: tuple(train.GateRun(**item) for item in items) for version, items in load_gates(state).items()}
+    releases = read_releases(run)
+    passes = pass_versions()
+    worker_up = lock_held(gate_lock_path())
+    info = read_json(STATE_DIR / GATE_WORKER_FILE) if worker_up else {}
+    free = lease_free(run)
+    facts = train.Facts(releases, passes, runs, free, worker_up or gate_running(), tuple(devices), 0, "", str(info.get("version", "")), str(info.get("phase", "")))
+    newest = train.candidate(facts)
+    wants_gate = newest is not None and newest.version not in passes and train.gate_verdict(runs.get(newest.version, ()))[0] == "open"
+    blocked = wants_gate and ((not worker_up and not free) or info.get("phase") == "waiting")
+    return dataclasses.replace(facts, busy_minutes=track_busy(state, blocked), holder=lease_holder() if blocked else "")
 
 
 # ---------- actions ----------
-
-def gate_command(version: str, script: Path) -> list[str]:
-    return [LEASE, "--wait", str(GATE_LEASE_WAIT_S), LEASE_NAME, "--", "bash", str(script), version]
-
 
 def fetch_gate_script(version: str, target: Path, run=subprocess.run) -> bool:
     """Write the gate script of the release's own tag to `target`; the checkout may be on an old commit without it."""
@@ -276,20 +337,78 @@ def fetch_gate_script(version: str, target: Path, run=subprocess.run) -> bool:
     return True
 
 
-def run_gate(version: str, state: dict, run=subprocess.run) -> train.GateRun:
-    runs = state.setdefault("gate_runs", {}).setdefault(version, [])
-    log = STATE_DIR / f"gate-{version}-{len(runs) + 1}.log"
+def run_gate(version: str, run=subprocess.run) -> train.GateRun:
+    """Run the suite of one release now (the caller holds the host lease) and record the result in gates.json."""
+    runs = read_json(STATE_DIR / GATES_FILE).get("runs", {})
+    log = STATE_DIR / f"gate-{version}-{len(runs.get(version, [])) + 1}.log"
     started = time.time()
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "happy_path_release.sh"
         if fetch_gate_script(version, script, run):
-            code, output = sh(gate_command(version, script), run, timeout=GATE_TIMEOUT_S, env=dict(os.environ, HOME="/root"), cwd=str(CLONE))
+            code, output = sh(["bash", str(script), version], run, timeout=GATE_TIMEOUT_S, env=dict(os.environ, HOME="/root"), cwd=str(CLONE))
         else:
             code, output = 2, f"no scripts/happy_path_release.sh in {TAG_PREFIX}{version}"
     log.write_text(output, encoding="utf-8")
     outcome = train.classify_gate(code, version in pass_versions(), failed_step(version, started))
-    runs.append({"outcome": outcome.outcome, "step": outcome.step})
+    data = read_json(STATE_DIR / GATES_FILE)
+    data.setdefault("runs", {}).setdefault(version, []).append({"outcome": outcome.outcome, "step": outcome.step})
+    write_json(STATE_DIR / GATES_FILE, data)
     return outcome
+
+
+def own_command(*args: str) -> list[str]:
+    return [sys.executable, "-I", str(Path(__file__).resolve()), *args]
+
+
+def start_gate(action: train.Action, run=subprocess.run) -> str:
+    """Start the gate worker as its own transient unit, so the tick does not wait for the suite and the suite outlives the tick."""
+    version = action.version
+    unit = f"utubot-train-gate-{version.replace('.', '-')}-{int(time.time())}"
+    command = [
+        SYSTEMD_RUN, "--no-block", "--collect", f"--unit={unit}", f"--property=RuntimeMaxSec={GATE_UNIT_MAX_S}",
+        "--setenv=HOME=/root", f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=UTUBOT_TRAIN_DIR={STATE_DIR}",
+        f"--setenv=UTUBOT_CLONE={CLONE}", f"--setenv=PASS_DIR={PASS_DIR}",
+    ]
+    if action.priority:
+        command.append(f"--nice={GATE_PRIORITY_NICE}")
+    code, out = sh([*command, *own_command("gate-worker", version, *(["--priority"] if action.priority else []))], run, timeout=60)
+    if code != 0:
+        return f"gate {version}: could not start the worker: {out.strip()[-200:]}"
+    return f"gate {version}: started" + (f" with priority ({action.why})" if action.priority else "")
+
+
+def gate_worker(version: str, priority: bool, run=subprocess.run) -> int:
+    """Hold gate.lock, wait for the host lease (with priority when asked, so the holders in line give way) and run gate-exec inside it.
+    Nothing is recorded when the lease never came: waiting is not a result."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(gate_lock_path(), "a+", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("gate worker: another one is running")
+            return 0
+        worker_file = STATE_DIR / GATE_WORKER_FILE
+        write_json(worker_file, {"version": version, "since": stamp(), "phase": "waiting", "priority": priority})
+        wait = GATE_PRIORITY_WAIT_S if priority else GATE_LEASE_WAIT_S
+        command = [LEASE, *(["--priority"] if priority else []), "--wait", str(wait), LEASE_NAME, "--", *own_command("gate-exec")]
+        code, out = sh(command, run, timeout=wait + GATE_TIMEOUT_S + GATE_TIMEOUT_S // 10, env=dict(os.environ, HOME="/root"), cwd=str(CLONE))
+        worker_file.unlink(missing_ok=True)
+    print(f"gate worker {version}{' (priority)' if priority else ''}: lease command exit {code}\n{out.strip()[-500:]}")
+    return 0
+
+
+def gate_exec(run=subprocess.run) -> int:
+    """Inside the host lease: run the suite for the newest release as of now, so releases published while the worker waited are skipped."""
+    version = str(read_json(STATE_DIR / GATE_TARGET_FILE).get("version", ""))
+    runs = {v: tuple(train.GateRun(**item) for item in items) for v, items in load_gates({}).items()}
+    if not version or version in pass_versions() or train.gate_verdict(runs.get(version, ()))[0] != "open":
+        print(f"gate: nothing to run for {version or 'no release'}")
+        return 0
+    worker_file = STATE_DIR / GATE_WORKER_FILE
+    write_json(worker_file, {**read_json(worker_file), "version": version, "phase": "running", "started": stamp()})
+    outcome = run_gate(version, run)
+    print(f"gate {version}: {outcome.outcome}" + (f" at {outcome.step}" if outcome.step else ""))
+    return 0
 
 
 def promote(version: str, run=subprocess.run) -> tuple[bool, str]:
@@ -298,7 +417,7 @@ def promote(version: str, run=subprocess.run) -> tuple[bool, str]:
 
 
 def install_device(device: train.Device, address: str, version: str, state: dict, run=subprocess.run) -> tuple[str, str]:
-    """('done' | 'off' | 'failed', detail). An off or busy device is not a failure."""
+    """('done' | 'off' | 'busy' | 'failed', detail). An off device, or one another installer is working on, is not a failure."""
     record = state["devices"][device.name]
     if device.kind == train.TV:
         env = dict(os.environ, TV=address, WAIT_MAX_S="0", HOME="/root")
@@ -314,33 +433,44 @@ def install_device(device: train.Device, address: str, version: str, state: dict
     detail = out.strip().splitlines()[-1] if out.strip() else f"exit {code}"
     if code == 0:
         return "done", detail
+    if code == INSTALL_BUSY:
+        return "busy", detail
     return ("off" if code in OFF_EXITS else "failed"), detail
 
 
-def apply(action: train.Action, facts: train.Facts, state: dict, run=subprocess.run) -> str:
-    if action.kind == train.GATE:
-        outcome = run_gate(action.version, state, run)
-        return f"gate {action.version}: {outcome.outcome}" + (f" at {outcome.step}" if outcome.step else "")
-    if action.kind == train.PROMOTE:
-        ok, detail = promote(action.version, run)
-        return f"promote {action.version}: " + ("done" if ok else f"failed: {detail}")
-    if action.kind == train.INSTALL:
-        device = next(d for d in facts.devices if d.name == action.device)
-        address = next(address for name, _, address in DEVICES if name == device.name)
-        result, detail = install_device(device, address, action.version, state, run)
-        record = state["devices"][device.name]
-        if result == "done":
-            record.update(failures=0, last_error="", off_until="")
-        elif result == "off":
-            record.update(last_error=detail, off_until=(now() + dt.timedelta(seconds=OFF_COOLDOWN_S)).isoformat(timespec="seconds"))
-        else:
-            record.update(failures=int(record.get("failures", 0)) + 1, last_error=detail)
-        return f"install {action.version} on {device.name}: {result}: {detail}"
-    return "nothing to do"
+def install_one(action: train.Action, facts: train.Facts, state: dict, run=subprocess.run) -> str:
+    device = next(d for d in facts.devices if d.name == action.device)
+    address = next(address for name, _, address in DEVICES if name == device.name)
+    result, detail = install_device(device, address, action.version, state, run)
+    record = state["devices"][device.name]
+    if result == "done":
+        record.update(failures=0, last_error="")
+    elif result == "failed":
+        record.update(failures=int(record.get("failures", 0)) + 1, last_error=detail)
+    elif result == "off":
+        record.update(last_error=detail)
+    return f"install {action.version} on {device.name}: {result}: {detail}"
+
+
+def apply_all(actions: list[train.Action], facts: train.Facts, state: dict, run=subprocess.run) -> str:
+    """The suite worker is started first (it does not wait), then the promotion, then every install at once."""
+    done = []
+    for action in actions:
+        if action.kind == train.GATE:
+            done.append(start_gate(action, run))
+    for action in actions:
+        if action.kind == train.PROMOTE:
+            ok, detail = promote(action.version, run)
+            done.append(f"promote {action.version}: " + ("done" if ok else f"failed: {detail}"))
+    installs = [action for action in actions if action.kind == train.INSTALL]
+    if installs:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=INSTALL_WORKERS) as pool:
+            done.extend(pool.map(lambda action: install_one(action, facts, state, run), installs))
+    return "; ".join(done) or "nothing to do"
 
 
 def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run) -> dict:
-    verdict, line = train.summarize(facts)
+    verdict, line, reasons = train.assess(facts)
     target = train.wanted(facts)
     devices = {
         device.name: {
@@ -354,7 +484,11 @@ def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run)
     newest = train.candidate(facts)
     version = newest.version if newest else ""
     commit = deploy_check.resolve(MIRROR, f"{TAG_PREFIX}{version}", run) if version else ""
-    return {"at": stamp(), "state": verdict, "line": line, "did": did, "newest": version, "newest_commit": commit, "devices": devices}
+    gate = {"version": facts.gate_version, "phase": facts.gate_phase, "busy_minutes": facts.busy_minutes, "holder": facts.holder}
+    return {
+        "at": stamp(), "state": verdict, "line": line, "reasons": [reason.as_dict() for reason in reasons], "did": did,
+        "newest": version, "newest_commit": commit, "gate": gate, "devices": devices,
+    }
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -373,23 +507,55 @@ def append_run(record: dict) -> None:
         path.write_text("\n".join(lines[-RUN_LOG_KEEP:]) + "\n", encoding="utf-8")
 
 
+def reasons_of(status: dict) -> list[train.Reason]:
+    return [
+        train.Reason(str(item.get("code", "")), str(item.get("subject", "")), int(item.get("minutes", 0)), str(item.get("holder", "")))
+        for item in status.get("reasons", [])
+        if isinstance(item, dict) and item.get("code")
+    ]
+
+
+def status_line(state: str, line: str, reasons: list[train.Reason]) -> str:
+    return f"train: {state}: {line}{train.reason_suffix(reasons)}"
+
+
+def migrate_gates(state: dict) -> None:
+    """The first tick of this version moves the gate runs from state.json to gates.json, where the worker writes them."""
+    path = STATE_DIR / GATES_FILE
+    if not path.exists():
+        write_json(path, {"runs": state.pop("gate_runs", {})})
+
+
 def tick(dry_run: bool = False, run=subprocess.run) -> dict:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.chmod(0o755)
-    state = read_json(STATE_DIR / "state.json")
-    if not dry_run:
-        refresh_mirror(run)
-    facts = collect(state, run)
-    action = train.next_action(facts)
-    did = f"would {action.kind} {action.version} {action.device}".strip() if dry_run else apply(action, facts, state, run)
-    if not dry_run and action.kind != train.IDLE:
+    with open(STATE_DIR / TICK_LOCK_FILE, "a+", encoding="utf-8") as lock:
+        if not dry_run:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return {**read_status(), "did": "another tick is running"}
+        state = read_json(STATE_DIR / "state.json")
+        if not dry_run:
+            migrate_gates(state)
+            refresh_mirror(run)
         facts = collect(state, run)
-    record = status_record(facts, state, did if action.kind != train.IDLE else "idle", run)
-    if not dry_run:
-        write_json(STATE_DIR / "state.json", state)
-        write_json(STATE_DIR / "status.json", record)
-        append_run(record)
-    return record
+        newest = train.candidate(facts)
+        if newest is not None and not dry_run:
+            write_json(STATE_DIR / GATE_TARGET_FILE, {"version": newest.version, "at": stamp()})
+        actions = train.next_actions(facts)
+        if dry_run:
+            did = "; ".join(f"would {a.kind} {a.version} {a.device}".strip() for a in actions) or "idle"
+        else:
+            did = apply_all(actions, facts, state, run) if actions else "idle"
+        if actions and not dry_run:
+            facts = collect(state, run)
+        record = status_record(facts, state, did, run)
+        if not dry_run:
+            write_json(STATE_DIR / "state.json", state)
+            write_json(STATE_DIR / "status.json", record)
+            append_run(record)
+        return record
 
 
 # ---------- reading the status ----------
@@ -426,25 +592,41 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     tick_parser = sub.add_parser("tick")
     tick_parser.add_argument("--dry-run", action="store_true")
-    sub.add_parser("status")
+    status_parser = sub.add_parser("status")
+    status_parser.add_argument("--json", action="store_true")
     wait_parser = sub.add_parser("await")
     wait_parser.add_argument("ref", nargs="?", default="")
     wait_parser.add_argument("--first-seen", type=float, default=None)
     wait_parser.add_argument("--timeout", type=int, default=AWAIT_TIMEOUT_S)
+    wait_parser.add_argument("--json", action="store_true")
+    worker_parser = sub.add_parser("gate-worker")
+    worker_parser.add_argument("version")
+    worker_parser.add_argument("--priority", action="store_true")
+    sub.add_parser("gate-exec")
     args = parser.parse_args(argv)
     if args.command == "tick":
         record = tick(args.dry_run)
-        print(f"train: {record['state']}: {record['line']} ({record['did']})")
+        print(f"did: {record['did']}")
+        print(status_line(record["state"], record["line"], reasons_of(record)))
         return EXIT_LIVE
+    if args.command == "gate-worker":
+        return gate_worker(args.version, args.priority)
+    if args.command == "gate-exec":
+        return gate_exec()
     if args.command == "status":
         status = read_status()
-        print(f"train: {status['state']}: {status['line']}")
+        print(json.dumps(status) if args.json else status_line(status["state"], status["line"], reasons_of(status)))
         return STATUS_EXIT.get(status["state"], EXIT_WAIT)
     deadline = time.monotonic() + args.timeout
     while True:
-        state, line = await_state(read_status(), args.ref, args.first_seen)
+        status = read_status()
+        state, line = await_state(status, args.ref, args.first_seen)
         if state != train.WAIT or time.monotonic() >= deadline:
-            print(f"train: {state}: {line}")
+            reasons = reasons_of(status)
+            if args.json:
+                print(json.dumps({**status, "state": state, "line": line}))
+            else:
+                print(status_line(state, line, reasons))
             return STATUS_EXIT.get(state, EXIT_WAIT)
         time.sleep(AWAIT_POLL_S)
 
