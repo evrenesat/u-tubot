@@ -182,6 +182,8 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
     if (changed) {
       await clearSessionCaches(storage);
+      // A prompt key belongs to the backend that listed it: a connection that changed asks for the default again.
+      await storage.session.remove(KEYS.sessionPrompt);
     }
   }
 
@@ -369,6 +371,17 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
       case "prompts.list":
         return (await clientFor(await connection())).prompts();
+
+      case "prompt.kept.read": {
+        const stored = await storage.session.get([KEYS.sessionPrompt]);
+        return { prompt: stored?.[KEYS.sessionPrompt] ?? null };
+      }
+
+      case "prompt.kept.write": {
+        const prompt = typeof payload.prompt === "string" && payload.prompt ? payload.prompt : null;
+        await storage.session.set({ [KEYS.sessionPrompt]: prompt });
+        return { prompt };
+      }
 
       case "captions.status": {
         const client = await clientFor(await connection());

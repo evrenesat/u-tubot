@@ -2,7 +2,8 @@
  * The u·tubot host: one element with a closed shadow root, mounted as the first child of the anchor it is given.
  * The page cannot reach inside it. When the page removes the host, a MutationObserver puts it back, at most once
  * per 250 ms, resolving the anchor again through the site layer's resolver. The collapsed or expanded choice is
- * kept in the page's sessionStorage under one key that holds only a boolean. The DOM is built with textContent only.
+ * kept in the page's sessionStorage under one key that holds only a boolean. The `Summarize` button opens the bar and
+ * spends the caller's `onSummarize` listener. The DOM is built with textContent only.
  * Every timer and observer checks that the extension context is alive first, tears everything down when it is not,
  * then calls the onOrphaned listener.
  */
@@ -22,6 +23,7 @@ let darkObserver = null;
 let restoreTimer = null;
 let anchorResolver = null;
 let orphanListener = null;
+let summarizeListener = null;
 let orphaned = false;
 
 function alive() {
@@ -95,6 +97,24 @@ function build() {
   const name = element("span", "name", "u·tubot");
   const summarize = element("button", "summarize", "Summarize");
   summarize.type = "button";
+  summarize.addEventListener("click", () => {
+    if (!alive()) {
+      handleOrphan();
+      return;
+    }
+
+    // Asking for a summary shows it: the bar opens with the click that asked.
+    writeCollapsed(false);
+    applyCollapsed(false);
+
+    if (summarizeListener) {
+      try {
+        summarizeListener();
+      } catch (error) {
+        // The caller's listener failure stays inside the content script.
+      }
+    }
+  });
 
   chevron = element("button", "chevron");
   chevron.type = "button";
@@ -238,6 +258,7 @@ export function mount(anchorElement, options = {}) {
   anchor = anchorElement;
   anchorResolver = options.resolveAnchor ?? null;
   orphanListener = options.onOrphaned ?? null;
+  summarizeListener = options.onSummarize ?? null;
   orphaned = false;
   build();
 
@@ -300,5 +321,6 @@ export function unmount() {
   chevron = null;
   anchorResolver = null;
   orphanListener = null;
+  summarizeListener = null;
   orphaned = false;
 }

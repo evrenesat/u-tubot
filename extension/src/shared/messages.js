@@ -31,6 +31,8 @@ export const CONTENT = new Set([
   "transcribe",
   "transcript",
   "prompts.list",
+  "prompt.kept.read",
+  "prompt.kept.write",
   "captions.status",
   "captions.prepare",
   "captions.file",

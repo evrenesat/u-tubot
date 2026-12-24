@@ -1,14 +1,17 @@
 /**
  * The content script entry: marks the page and drives the u·tubot host through the site layer. On a watch page it
- * mounts the host into the site's panel anchor; on a video change it disposes the old view and shows the collapsed
- * bar for the new video; on a page that is not a watch page it unmounts. The mobile site mounts nothing in R1.
+ * mounts the host into the site's panel anchor and opens the summary controller for the video; on a video change it
+ * disposes the old view and shows the collapsed bar for the new video; on a page that is not a watch page it unmounts.
+ * The mobile site mounts nothing in R1.
  * In the test variant, ?utubot-host=off keeps the host off the page (the screenshot tool's "before" scene), the
- * view hook draws a view state into the host's body, and the site hook publishes the site layer's answers in a DOM
- * attribute. All test-only hooks are behind `__UTUBOT_TEST__`, false in a release build.
+ * view hook draws a view state into the host's body, the panel hook answers with what the controller drew, and the
+ * site hook publishes the site layer's answers in a DOM attribute. All test-only hooks are behind
+ * `__UTUBOT_TEST__`, false in a release build.
  */
 import { sendMessage } from "../shared/api.js";
 import { mount, unmount, viewRoot, collapse } from "./ui/host.js";
 import { render } from "./ui/view.js";
+import { createController } from "./controller.js";
 import {
   siteKind,
   videoId,
@@ -30,6 +33,28 @@ let off = false;
 let initialDone = false;
 let syncGeneration = 0;
 let publishSiteHook = null;
+let publishPanelHook = null;
+
+/**
+ * The panel of the page: the two summary models of `controller.js`, drawn into the host's body as they publish. The
+ * Reload button of a view state is the page's own reload; everything else is spent by the controller.
+ */
+const controller = createController({
+  meta: videoMeta,
+  onState: drawPanel,
+});
+
+function drawPanel(state) {
+  const root = viewRoot();
+
+  if (root) {
+    render(root, state, { ...controller.handlers, onReload: () => window.location.reload() });
+  }
+
+  if (publishPanelHook) {
+    publishPanelHook(state);
+  }
+}
 
 function mark() {
   if (typeof document !== "undefined" && document.documentElement) {
@@ -56,6 +81,7 @@ function turnOff() {
   off = true;
   syncGeneration++;
   unmount();
+  controller.dispose();
   clearFallback();
 }
 
@@ -94,6 +120,7 @@ async function syncPage({ resetCollapsed = false } = {}) {
 
   if (!watchPage) {
     unmount();
+    controller.close();
     clearFallback();
     reportDiagnostics();
     return;
@@ -106,6 +133,7 @@ async function syncPage({ resetCollapsed = false } = {}) {
   }
 
   unmount();
+  controller.close();
 
   const anchor = await panelAnchor();
 
@@ -134,12 +162,14 @@ async function syncPage({ resetCollapsed = false } = {}) {
       return next;
     },
     onOrphaned: turnOff,
+    onSummarize: () => controller.summarize(),
   });
 
   if (resetCollapsed) {
     collapse();
   }
 
+  controller.open(id);
   reportDiagnostics();
 }
 
@@ -244,6 +274,7 @@ if (__UTUBOT_TEST__) {
    */
   const VIEW_ATTR = "data-utubot-view";
   const DRAWN_ATTR = "data-utubot-drawn";
+  const PANEL_ATTR = "data-utubot-panel";
   const CALLS_ATTR = "data-utubot-calls";
   const SITE_ATTR = "data-utubot-site";
   const SITE_QUERY_ATTR = "data-utubot-site-query";
@@ -299,6 +330,17 @@ if (__UTUBOT_TEST__) {
   }
 
   publishSiteHook = publishSite;
+
+  /**
+   * What the controller drew, as plain data: the answer of every state it published, so a test reads the panel of a
+   * real click without spending a handler of its own.
+   */
+  function publishPanel() {
+    const root = viewRoot();
+    publish(PANEL_ATTR, root ? describeView(root) : null);
+  }
+
+  publishPanelHook = publishPanel;
 
   const viewObserver = new MutationObserver(() => {
     if (!isAlive()) {

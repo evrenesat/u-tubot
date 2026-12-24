@@ -434,11 +434,13 @@ test("a backend change drops the token when the origin changes and clears the se
   const storage = memory();
   prepared(storage);
   storage.areas.session["utubot.cache.summaries"] = [{ key: "abcdefghijk|panel", value: { status: "ready" }, at: 1 }];
+  storage.areas.session["utubot.sessionPrompt"] = "builtin/short";
   const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
   await router.handleMessage({ type: "backend.set", payload: { url: "http://127.0.0.3:8790" } }, PAGE);
   assert.equal(storage.areas.local["utubot.backend"], "http://127.0.0.3:8790");
   assert.equal(storage.areas.local["utubot.token"], "");
   assert.equal(storage.areas.session["utubot.cache.summaries"], undefined);
+  assert.equal(storage.areas.session["utubot.sessionPrompt"], undefined);
 });
 
 test("open.set writes a one-shot request and open.take removes it", async () => {
@@ -503,6 +505,31 @@ test("summary.cached answers the cached ready summary and makes no network call"
   const missing = await router.handleMessage({ type: "summary.cached", payload: { video_id: "bbbbbbbbbbb", prompt: "panel" } }, CONTENT);
   assert.equal(missing, null);
   assert.equal(fake.calls.length, warm);
+});
+
+test("the prompt kept for the session lives in the session storage and makes no network call", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ status: "ready", text: "T" });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  assert.deepEqual(await router.handleMessage({ type: "prompt.kept.read", payload: {} }, CONTENT), { prompt: null });
+
+  const written = await router.handleMessage({ type: "prompt.kept.write", payload: { prompt: "builtin/short" } }, CONTENT);
+  assert.deepEqual(written, { prompt: "builtin/short" });
+  assert.equal(storage.areas.session["utubot.sessionPrompt"], "builtin/short");
+  assert.deepEqual(await router.handleMessage({ type: "prompt.kept.read", payload: {} }, CONTENT), { prompt: "builtin/short" });
+  assert.equal(fake.calls.length, 0);
+});
+
+test("a kept prompt that is not a text clears the session prompt", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await router.handleMessage({ type: "prompt.kept.write", payload: { prompt: "builtin/short" } }, CONTENT);
+
+  assert.deepEqual(await router.handleMessage({ type: "prompt.kept.write", payload: { prompt: 7 } }, CONTENT), { prompt: null });
+  assert.deepEqual(await router.handleMessage({ type: "prompt.kept.read", payload: {} }, CONTENT), { prompt: null });
 });
 
 test("options.open opens the options page and takes no payload", async () => {
