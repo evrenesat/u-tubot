@@ -1,0 +1,3 @@
+# Allowlist for scripts/check_no_secrets.py: one regex per line, matched against the offending
+# source line and the matched text; every line carries a reason after `::`.
+# Format: <regex> :: <why this match is harmless>

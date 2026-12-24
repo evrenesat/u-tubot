@@ -805,6 +805,9 @@ class ResearchConfig(BaseModel):
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
     spoken_max_chars: int = Field(400, ge=50)
+    # the short answer is `spoken_max_chars`; medium and full are built from the answer's blocks and cut at a sentence end at these lengths
+    spoken_medium_max_chars: int = Field(700, ge=50)
+    spoken_full_max_chars: int = Field(6000, ge=100)
     text_max_chars: int = Field(3000, ge=100)
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)

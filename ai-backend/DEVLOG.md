@@ -19,6 +19,21 @@
   an error there.
 - Tests: `tests/test_youtube_extract_clients.py`, `tests/test_video_hold_repair.py`.
 
+## 2026-12-24 (UTB-1601: the pure reader that makes the short, medium and full spoken text of an answer)
+
+- `src/utubot/research_spoken.py` (new): pure reading code for the three spoken levels. `build_levels(answer, rc, cap)`
+  returns `{"short", "medium", "full"}` from a finished answer: short is the writer's `spoken` line cleaned; medium adds
+  the first text block and card captions up to `rc.spoken_medium_max_chars`; full reads every block in page order (text,
+  heading, card, quote, table row, timeline item) up to `min(rc.spoken_full_max_chars, cap)`. A sentence already said is
+  never said twice; a cut full ends with "There is more on the page." Spoiler blocks are never read. `spoken_for(answer, detail)`
+  reads the asked level or falls back to the `spoken` line for old answers without levels.
+- `config.py`: `spoken_medium_max_chars: int = Field(700, ge=50)` and `spoken_full_max_chars: int = Field(6000, ge=100)`
+  after `spoken_max_chars`. `config.example.toml` and `ai/settings/server_schema.json` updated with the two new fields.
+- Tests: `tests/test_research_spoken.py` — short unchanged, medium adds first block and captions, full reads every block
+  in page order, cut at sentence end with more-on-page tail, spoiler never read, clean removes markup and spells symbols,
+  list items are sentences, empty short gives no levels, malformed blocks skipped, off/unknown read as medium, spoken_for
+  falls back for old answers.
+
 ## 2026-12-24 (UTB-1121-1: a tolerant reader for the writer's reply, no JSON ever shown as words)
 
 - `src/utubot/research_reply.py` (new): pure reading code for the phone research writer's reply.
