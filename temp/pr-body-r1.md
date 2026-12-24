@@ -1,23 +1,17 @@
 - [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`. (Not an AI feature: tick and write "n/a".)
-      n/a — release tooling is not an AI feature; it packages the extension for distribution.
+      n/a — update delivery is not an AI feature; `ai/CONTRACT.md` ("Clients") lists `GET /ext/updates.json` as extension only, because Firefox updates extensions itself (the TV uses `/app/update.json`).
+
 - [x] `ai/CONTRACT.md` changed together with the code that changes the wire.
-      ai/CONTRACT.md was not changed; this change does not touch the wire contract.
+      yes — commit 6c8e4d4d5 adds the `GET /ext/updates.json` and `GET /ext/{filename}` routes and updates `ai/CONTRACT.md` in the same change ("Extension updates" section and the "Clients" exception).
+
 - [x] No test or check contacts YouTube; no host, token or key in the tree.
-      All tests use mocks and fixtures; the release script reads signing keys from environment variables only (AMO_JWT_ISSUER, AMO_JWT_SECRET) and the update URL from UTUBOT_EXT_UPDATE_URL. No hardcoded hosts, tokens or keys.
+      The tests drive the app in process (httpx ASGITransport, `tmp_path` fixtures) with the placeholder host `utubot.example.com`; conftest's `block_youtube()` fails any real YouTube contact; the `/ext` routes serve files from `app_dir` and carry no token. Verified: `uv run pytest -q tests/test_ext_updates.py` → 6 passed, `ruff check` clean.
+
 - [x] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).
-      check: pass — all 9 steps passed including backend tests, extension lint, extension tests, and extension build. Heavy steps (Android SDK) were not needed for this change.
+      check: pass — run on this branch; only process files under `temp/` changed, so the heavy step app-unit-tests (Android SDK/Gradle) was skipped; android-static passed.
 
 ## Summary
 
-Release tooling for the browser extension: the update address comes from the environment (UTUBOT_EXT_UPDATE_URL), a release script with --dry-run support, and comprehensive tests.
+Backend serving of the extension's update file and signed package: `GET /ext/updates.json` (the Firefox update manifest, `Cache-Control: no-cache`, 404 "no update published" when absent) and `GET /ext/<filename>` (the signed `u-tubot-<version>.xpi`, only names matching `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$`), reading from `<app_dir>/ext/`; documented in `ai/CONTRACT.md` ("Extension updates") and `docs/server.md`.
 
-**Changes:**
-- `build.mjs`: firefox-unlisted takes gecko.update_url from UTUBOT_EXT_UPDATE_URL (https only); no raw.githubusercontent.com constant; without the variable, no update_url and one warning line.
-- `scripts/release.mjs` (new): reads extension/version, refuses without the update address, builds firefox-unlisted, runs web-ext lint (0 errors), signs with AMO_JWT_ISSUER/AMO_JWT_SECRET from environment only, writes u-tubot-<version>.xpi, SHA256SUMS and updates.json. --publish-dir copies package first and updates.json last through temporary names, keeping newest five packages. --dry-run uses unsigned zip and sends nothing. Missing keys without --dry-run: exit 2 with one line message.
-- `.gitignore`: keeps release/ out.
-- `package.json`: gains release and release:dry-run commands.
-- `docs/development.md`: documents both commands.
-- Tests: 13 new cases in tests/unit/release.test.js, manifest/icons tests pin the environment paths.
-
-**Assumption:** The 15-minute approval timeout is passed to web-ext's approvalTimeout parameter (its default is the same).  
-**Assumption:** check.sh and CI build firefox-unlisted without UTUBOT_EXT_UPDATE_URL — a warning line there is expected.
+The change itself is already on the default branch (merged as #801, commit 6c8e4d4d5); this branch carries only the process files of the fix rounds.
