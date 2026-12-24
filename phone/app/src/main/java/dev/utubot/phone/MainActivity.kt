@@ -106,6 +106,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val voice by vm.voice.collectAsState()
     val voiceError by vm.voiceError.collectAsState()
     val voiceSettings by vm.voiceSettings.collectAsState()
+    val appSettings by vm.appSettings.collectAsState()
     val settingsOpen by vm.settingsOpen.collectAsState()
     val pairError by vm.pairErrorText.collectAsState()
     val askMic by vm.askMic.collectAsState()
@@ -146,8 +147,8 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     }
 
     if (route != Route.Loading) {
-        LaunchedEffect(voiceSettings.themeMode) {
-            AppCompatDelegate.setDefaultNightMode(voiceSettings.themeMode.nightMode)
+        LaunchedEffect(appSettings.themeMode) {
+            AppCompatDelegate.setDefaultNightMode(appSettings.themeMode.nightMode)
         }
     }
     when (route) {
@@ -164,7 +165,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 voiceError = voiceError,
                 spokenDetail = voiceSettings.spokenDetail,
                 listensInBackground = voiceSettings.wakeWordEnabled,
-                themeMode = voiceSettings.themeMode,
+                themeMode = appSettings.themeMode,
                 onTranscript = vm::closeSettings,
                 onMic = vm::micTap,
                 onSettings = vm::openSettings,
@@ -203,8 +204,10 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     SettingsScreen(
                         settings = voiceSettings,
+                        appSettings = appSettings,
                         server = pairing?.server.orEmpty(),
                         onSave = vm::saveVoiceSettings,
+                        onSaveApp = vm::saveAppSettings,
                         onForget = { vm.closeSettings(); vm.forget() },
                         onBack = vm::closeSettings,
                         onCheckUpdates = vm::checkUpdates,

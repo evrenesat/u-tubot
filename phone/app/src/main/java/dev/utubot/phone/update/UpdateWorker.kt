@@ -4,10 +4,10 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.utubot.phone.BuildConfig
+import dev.utubot.phone.data.AppSettingsStore
 import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.voice.VoiceHub
-import dev.utubot.phone.voice.VoiceSettingsStore
 import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -18,7 +18,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val now = System.currentTimeMillis()
         UpdateHub.attach(applicationContext)
         val pairing = PairingStore(applicationContext).pairing.first() ?: return Result.success()
-        val settings = VoiceSettingsStore(applicationContext).settings.first()
+        val settings = AppSettingsStore(applicationContext).settings.first()
         val manual = inputData.getString(MODE_KEY) == MODE_INSTALL_NOW
         val path = UpdatePath.fromKey(inputData.getString(PATH_KEY))
         val mobileOk = inputData.getBoolean(MOBILE_OK_KEY, false)

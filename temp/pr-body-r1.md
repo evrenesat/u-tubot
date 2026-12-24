@@ -1,17 +1,33 @@
-- [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`. (Not an AI feature: tick and write "n/a".)
-      n/a — update delivery is not an AI feature; `ai/CONTRACT.md` ("Clients") lists `GET /ext/updates.json` as extension only, because Firefox updates extensions itself (the TV uses `/app/update.json`).
+- [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why
+      one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`.
+      (Not an AI feature: tick and write "n/a".)
+      n/a — not an AI feature: the phone app's own settings class. No wire, no TV app and no extension behaviour changes.
 
 - [x] `ai/CONTRACT.md` changed together with the code that changes the wire.
-      yes — commit 6c8e4d4d5 adds the `GET /ext/updates.json` and `GET /ext/{filename}` routes and updates `ai/CONTRACT.md` in the same change ("Extension updates" section and the "Clients" exception).
+      Not changed and not needed: the change touches no wire. The three keys stay in the same stored file (`utubot_voice`).
 
 - [x] No test or check contacts YouTube; no host, token or key in the tree.
-      The tests drive the app in process (httpx ASGITransport, `tmp_path` fixtures) with the placeholder host `utubot.example.com`; conftest's `block_youtube()` fails any real YouTube contact; the `/ext` routes serve files from `app_dir` and carry no token. Verified: `uv run pytest -q tests/test_ext_updates.py` → 6 passed, `ruff check` clean.
+      The new `AppSettingsStoreTest` reads and writes a DataStore over a temporary folder; the diff adds no URL, host, token or key.
 
 - [x] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).
-      check: pass — run on this branch; only process files under `temp/` changed, so the heavy step app-unit-tests (Android SDK/Gradle) was skipped; android-static passed.
+      `check: pass` — run as `sh scripts/check.sh --base origin/main --heavy`: app-unit-tests pass (538 s), phone-unit-tests
+      pass (392 tests, 0 failed). No heavy step was skipped: the Android SDK and Gradle are on this host.
 
 ## Summary
 
-Backend serving of the extension's update file and signed package: `GET /ext/updates.json` (the Firefox update manifest, `Cache-Control: no-cache`, 404 "no update published" when absent) and `GET /ext/<filename>` (the signed `u-tubot-<version>.xpi`, only names matching `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$`), reading from `<app_dir>/ext/`; documented in `ai/CONTRACT.md` ("Extension updates") and `docs/server.md`.
+C7a: the phone app's own settings get their own class over the same stored file.
 
-The change itself is already on the default branch (merged as #801, commit 6c8e4d4d5); this branch carries only the process files of the fix rounds.
+- New `phone/app/src/main/java/dev/utubot/phone/data/AppSettings.kt`: `AppSettings(themeMode, autoUpdate, wifiOnly)` and
+  `AppSettingsStore` over the same `DataStore` (`Context.voiceStore`, now documented as shared) and the same three key names
+  (`theme_mode`, `auto_update`, `update_wifi_only`).
+- `VoiceSettings` loses those three fields; `VoiceSettingsStore.save` neither writes nor removes the three keys.
+- Readers move to `AppSettings`: `PhoneViewModel` (`appSettings`, `saveAppSettings`, the Wi-Fi check in `startPass`),
+  `MainActivity`, `SettingsScreen` and `UpdateSettings` (each takes it and an `onSaveApp` next to the voice ones; layout and
+  the Save button unchanged) and `UpdateWorker`.
+- Cold-start flicker fixed: `loaded` turns true only after the first stored value of both settings flows arrived and the theme
+  was applied, so the Activity is not created with the default theme and then created again.
+- Assumption: the two `UpdateScheduler` calls moved from `saveVoiceSettings` to `saveAppSettings`, where the two update toggles
+  now live.
+- Tests: new `data/AppSettingsStoreTest` (keys an earlier release wrote read back; saving one store leaves the other's keys);
+  `VoiceSettingsStoreTest` adapted.
+- Parity: n/a, phone app only.

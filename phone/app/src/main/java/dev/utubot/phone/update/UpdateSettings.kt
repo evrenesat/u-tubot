@@ -25,15 +25,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.utubot.phone.BuildConfig
-import dev.utubot.phone.voice.VoiceSettings
+import dev.utubot.phone.data.AppSettings
 import java.text.SimpleDateFormat
 import java.util.Date
 
 /** The "App updates" block of Settings: versions, last check, state, the two toggles, and the install permission. */
 @Composable
 fun UpdateSettingsBlock(
-    settings: VoiceSettings,
-    onSave: (VoiceSettings) -> Unit,
+    settings: AppSettings,
+    onSave: (AppSettings) -> Unit,
     onCheckNow: () -> Unit,
     onInstallNow: () -> Unit,
 ) {

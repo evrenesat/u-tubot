@@ -9,10 +9,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import dev.utubot.phone.ui.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/** The one stored file the voice settings and the app settings ([dev.utubot.phone.data.AppSettingsStore]) read and write. */
 internal val Context.voiceStore: DataStore<Preferences> by preferencesDataStore(name = "utubot_voice")
 
 /** The longest one recording may run (the cap of `[listen] max_record_s`); 240 s of 16 kHz mono is 7.7 MB, under the 8 MiB upload limit. */
@@ -82,11 +82,8 @@ data class VoiceSettings(
     val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val spokenDetail: SpokenDetail = SpokenDetail.DEFAULT,
-    val themeMode: ThemeMode = ThemeMode.Auto,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
-    val autoUpdate: Boolean = true,
-    val wifiOnly: Boolean = true,
     val releaseMicForOtherApps: Boolean = true,
 )
 
@@ -120,11 +117,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val spoken = stringPreferencesKey("spoken_detail")
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val timeoutSet = booleanPreferencesKey("prompt_timeout_set")
-    private val theme = stringPreferencesKey("theme_mode")
     private val sourceKey = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
-    private val autoUpdateKey = booleanPreferencesKey("auto_update")
-    private val wifiOnlyKey = booleanPreferencesKey("update_wifi_only")
     /** Stored only when the user turned the release off; no value means the default (on). */
     private val micReleaseOff = booleanPreferencesKey("mic_release_off")
 
@@ -138,11 +132,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             spokenDetail = prefs[spoken]?.let { SpokenDetail.fromParam(it) }
                 ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) }
                 ?: defaults.spokenDetail,
-            themeMode = ThemeMode.fromParam(prefs[theme]),
             micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
-            autoUpdate = prefs[autoUpdateKey] ?: defaults.autoUpdate,
-            wifiOnly = prefs[wifiOnlyKey] ?: defaults.wifiOnly,
             releaseMicForOtherApps = prefs[micReleaseOff] != true,
         )
     }
@@ -169,11 +160,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[timeoutSet] = true
             it[spoken] = value.spokenDetail.param
-            it[theme] = value.themeMode.param
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
-            it[autoUpdateKey] = value.autoUpdate
-            it[wifiOnlyKey] = value.wifiOnly
             if (value.releaseMicForOtherApps) it.remove(micReleaseOff) else it[micReleaseOff] = true
         }
     }

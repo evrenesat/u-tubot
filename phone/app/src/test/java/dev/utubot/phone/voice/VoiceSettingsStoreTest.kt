@@ -1,7 +1,6 @@
 package dev.utubot.phone.voice
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import dev.utubot.phone.ui.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -34,7 +33,7 @@ class VoiceSettingsStoreTest {
     @Test
     fun gainOutsideTheRangeIsClampedOnTheWayIn() = runTest {
         val store = store()
-        store.save(VoiceSettings(inputGain = 9f, micSource = MicSource.Mic, themeMode = ThemeMode.Auto))
+        store.save(VoiceSettings(inputGain = 9f, micSource = MicSource.Mic))
         val read = store.settings.first()
         assertEquals(MAX_INPUT_GAIN, read.inputGain, 0f)
         assertEquals(MicSource.Mic, read.micSource)

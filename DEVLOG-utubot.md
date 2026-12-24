@@ -1,3 +1,16 @@
+## 2026-12-23 (UTB-1435: app settings get their own class over the same stored file)
+
+- Why: `voice/VoiceSettings.kt` also held the theme and the two update toggles, and the stand will add more app settings, so they needed their own home first.
+- New `data/AppSettings.kt`: `AppSettings(themeMode, autoUpdate, wifiOnly)` and `AppSettingsStore` over the same `DataStore` (`Context.voiceStore`, documented as shared) and the same three key names
+  (`theme_mode`, `auto_update`, `update_wifi_only`). `VoiceSettings` lost those three fields and `VoiceSettingsStore.save` neither writes nor removes the three keys.
+- Readers moved to `AppSettings`: `PhoneViewModel` (`appSettings`, `saveAppSettings`, the Wi-Fi check in `startPass`), `MainActivity`, `ui/SettingsScreen.kt` and `update/UpdateSettings.kt` (both take it and an
+  `onSaveApp` next to the voice ones, layout and Save button unchanged) and `update/UpdateWorker.kt`. The two `UpdateScheduler` calls moved from `saveVoiceSettings` to `saveAppSettings`, where the toggles live.
+- Fixed: the phone app flickered and loaded its page twice when it started with a fixed Day or Night theme. `PhoneViewModel` sets `loaded` only after the first stored value of both settings flows arrived and the
+  theme was applied, so the Activity is not created with the default theme and then created again.
+- Tests: new `data/AppSettingsStoreTest` (a store filled the old way reads back; saving one store leaves the other's keys) and `VoiceSettingsStoreTest` adapted. `cd phone && ./gradlew --no-daemon testDebugUnitTest
+  assembleDebug`: 392 tests, 0 failed, the APK builds.
+- Parity: n/a, phone app only.
+
 ## 2026-12-23 (UTB-1428: the phone follow-up pull request carries main, and its green gate is on record)
 
 - Why: the pull request's `check / check (pull_request)` run was red while the branch's own gate was green. The branch predated `#807` and still carried

@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import dev.utubot.phone.data.AppSettings
 import dev.utubot.phone.update.UpdateSettingsBlock
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -70,8 +71,10 @@ private const val WAKE_OFF = "Wake word off"
 @Composable
 fun SettingsScreen(
     settings: VoiceSettings,
+    appSettings: AppSettings,
     server: String,
     onSave: (VoiceSettings) -> Unit,
+    onSaveApp: (AppSettings) -> Unit,
     onForget: () -> Unit,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit = {},
@@ -84,7 +87,7 @@ fun SettingsScreen(
     var maxRecord by remember { mutableStateOf(settings.maxRecordS.toString()) }
     var timeout by remember { mutableStateOf(settings.promptTimeoutS) }
     var spoken by remember { mutableStateOf(settings.spokenDetail) }
-    var themeMode by remember { mutableStateOf(settings.themeMode) }
+    var themeMode by remember { mutableStateOf(appSettings.themeMode) }
     var gain by remember { mutableStateOf(settings.inputGain) }
     var source by remember { mutableStateOf(settings.micSource) }
     var releaseMic by remember { mutableStateOf(settings.releaseMicForOtherApps) }
@@ -107,20 +110,23 @@ fun SettingsScreen(
         }
     }
     val currentSettings by rememberUpdatedState(settings)
+    val currentAppSettings by rememberUpdatedState(appSettings)
     fun persistSliders() = onSave(currentSettings.copy(sensitivity = sensitivity, inputGain = clampInputGain(gain)))
-    fun save() = onSave(
-        settings.copy(
-            wakeWordEnabled = wake,
-            sensitivity = sensitivity,
-            maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
-            promptTimeoutS = clampTimeout(timeout),
-            spokenDetail = spoken,
-            themeMode = themeMode,
-            micSource = source,
-            inputGain = clampInputGain(gain),
-            releaseMicForOtherApps = releaseMic,
-        ),
-    )
+    fun save() {
+        onSave(
+            settings.copy(
+                wakeWordEnabled = wake,
+                sensitivity = sensitivity,
+                maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
+                promptTimeoutS = clampTimeout(timeout),
+                spokenDetail = spoken,
+                micSource = source,
+                inputGain = clampInputGain(gain),
+                releaseMicForOtherApps = releaseMic,
+            ),
+        )
+        onSaveApp(currentAppSettings.copy(themeMode = themeMode))
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -130,7 +136,7 @@ fun SettingsScreen(
         Text(server, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = onForget) { Text("Unpair this phone") }
         Spacer(Modifier.height(8.dp))
-        UpdateSettingsBlock(settings, onSave, onCheckUpdates, onInstallUpdate)
+        UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate)
         Spacer(Modifier.height(8.dp))
         Text("Voice", style = MaterialTheme.typography.titleMedium)
         ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {

@@ -4,8 +4,11 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.utubot.phone.data.AppSettings
+import dev.utubot.phone.data.AppSettingsStore
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
@@ -50,6 +53,7 @@ import kotlinx.coroutines.withContext
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
     private val voiceStore = VoiceSettingsStore(application)
+    private val appStore = AppSettingsStore(application)
 
     private val pairingError = MutableStateFlow<String?>(null)
     val pairErrorText: StateFlow<String?> = pairingError.asStateFlow()
@@ -89,6 +93,10 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
             paired.value = saved
+            // The page is drawn only once both stored settings arrived, so a cold start keeps one Activity and one theme.
+            voiceStore.settings.first()
+            val app = appStore.settings.first()
+            AppCompatDelegate.setDefaultNightMode(app.themeMode.nightMode)
             loaded.value = true
             openListening(ask = true)
         }
@@ -165,6 +173,15 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val before = voiceStore.settings.first().wakeWordEnabled
             voiceStore.save(value)
             if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
+        }
+    }
+
+    val appSettings: StateFlow<AppSettings> = appStore.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    fun saveAppSettings(value: AppSettings) {
+        viewModelScope.launch {
+            appStore.save(value)
             UpdateScheduler.schedulePeriodic(getApplication())
             UpdateScheduler.scheduleFirstCheck(getApplication())
         }
@@ -211,7 +228,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val cached = latest != null && withContext(Dispatchers.IO) {
                 UpdateDownloader.cachedIn(UpdateInstallReceiver.updatesDir(app), latest)
             }
-            val wifi = voiceStore.settings.first().wifiOnly
+            val wifi = appStore.settings.first().wifiOnly
             when (tapAction(wifi, UpdateScheduler.onUnmetered(app), cached)) {
                 TapAction.Ask -> {
                     pendingPass = PendingPass(installNow, path)
