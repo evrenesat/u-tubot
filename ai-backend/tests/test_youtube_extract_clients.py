@@ -24,7 +24,7 @@ from utubot.youtube import (
     each_player,
 )
 
-TRACK = "https://www.youtube.com/api/timedtext?v=abcdefghijk&lang=en&fmt=json3&c={client}"
+TRACK = "https://captions.example/api/timedtext?v=abcdefghijk&lang=en&fmt=json3&c={client}"
 NO_FORMAT = "ERROR: [youtube] abcdefghijk: Requested format is not available. Use --list-formats"
 
 
