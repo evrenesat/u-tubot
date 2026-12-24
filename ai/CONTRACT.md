@@ -2712,3 +2712,10 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 
 - `video_meta` rows written from a yt-dlp answer (`extract_meta`) keep, beside the older keys, `subscriber_count` (channel followers), `view_count`, `like_count`, `upload_date` (`YYYYMMDD` string), `channel_verified`, `chapters` (`[{start_s, title}]`, titles capped at 200 chars, at most 40), `categories` and `tags` (at most 15 each). A key yt-dlp did not return is null (and absent from a stored row).
 - Server-only: no endpoint returns these keys yet. The research pack (research-context plan, phase 1) reads them; the wire shapes above stay as they are until then.
+
+### Phone research: reply handling (UTB-1121)
+
+- The writer's reply is read by `research_reply.py`: strict JSON first, then fenced or prose-wrapped objects, then `json_repair`. A reply that still does not parse becomes a fallback answer (`answer_quality: "fallback"`, `fallback: true`): the screen description or a short note, never the raw JSON. The spoken line and every text block are sanitised of JSON keys, braces and links.
+- A reply cut short (`llm.chat` appends `CUT_MARK`) is asked once more with the answer limit doubled (`TRUNCATION_RETRY_FACTOR`) and a note to be shorter. `write_max_tokens` (6000) is the writer's limit.
+- The raw reply of a failed parse is logged to the ledger: component `research`, category `bug`, message `REPLY_FAILED_LEDGER`, detail capped at 4000 characters.
+- Dependency: `json-repair>=0.30` in the `research` extra.

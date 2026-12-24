@@ -254,7 +254,18 @@ JOBS_LIMIT_MAX = 200
 # The components the ledger records a failure under. A client-supplied component outside this set is
 # folded to "client" so a wrong value cannot pollute the admin page's category breakdown.
 LEDGER_COMPONENTS = frozenset(
-    {"client", "job", "youtube", "llm", "transcript", "cut", "download", "sync", "assess"}
+    {
+        "client",
+        "job",
+        "youtube",
+        "llm",
+        "transcript",
+        "cut",
+        "download",
+        "sync",
+        "assess",
+        "research",
+    }
 )
 
 
@@ -2210,6 +2221,7 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
     )
+    svc.research.ledger = svc.ledger
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,

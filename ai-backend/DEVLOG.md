@@ -23,6 +23,32 @@
   helper cuts with `timeout_s=None`: the cuts prove beep timing, and no wall clock decides.
 - Checked: the test green 5 times in a row with four other test processes running; `sh scripts/check.sh --base
   origin/main` passes.
+## 2026-12-24 (UTB-1121-2: an answer the model wrote badly shows plain sentences, never its JSON)
+
+- `src/utubot/research.py`: `fallback_answer(raw, found, cfg, question="", screen="", lang="en")` reads the reply
+  with `parse_reply` instead of `extract_json`. A parsed document gives its text blocks and `spoken` line as before
+  (spoiler blocks still dropped); a reply that is JSON but unparsed gives `extract_text`'s `markdown` or `spoken`;
+  plain prose stays prose. Text that still looks like JSON, or any text of an unparsed reply, goes through
+  `clean_text`; when nothing readable is left the block is `screen_fallback(screen)` ("On screen: <the TV shows>.")
+  and only then `FALLBACK_NOTE`. The spoken line goes through `sanitise_spoken`, and the note when it is empty.
+  The answer carries `answer_quality: "fallback"`, which `client_answer` copies to the client and
+  `conform_language` keeps, so a fallback that went through the language fix still says it is one.
+- `ResearchService`: `self.ledger = None`; the writer's nested `ask` helper is replaced by `_ask(task, model,
+  messages, shorter)`, which doubles the answer limit (`TRUNCATION_RETRY_FACTOR`) after a reply cut short
+  (`CUT_MARK`) and reports `(text, truncated)`. The writer loop reads each reply with `parse_reply`, asks again
+  with `SHORTER_NOTE` when the reply was cut and gave no valid answer, and never repeats an identical call.
+- A reply that was received but never parsed is written to the ledger by `_log_reply_failure`: component
+  `research`, category `bug`, message `REPLY_FAILED_LEDGER`, detail `raw_for_log(raw)` (4000 characters), and a
+  warning line without the reply text. A ledger error is caught and logged, so it never fails the answer.
+- `app.py`: `"research"` joins `LEDGER_COMPONENTS`; `svc.research.ledger = svc.ledger` after the service is built.
+- Ported from `origin/conduktor/UTB-1313` (PR 672), research part only; the `spoken_detail` hunks are UTB-1121-3.
+  `QUALITY_OK` of that branch is not ported: nothing reads it.
+- `ai/CONTRACT.md`: new section "Phone research: reply handling (UTB-1121)" at the end.
+- Tests: `tests/test_research_reply.py` — every broken reply becoming a clean answer or a clean fallback, the screen
+  standing in for an unreadable reply, the note when there is no screen, plain prose kept, plain words of an
+  unparsed reply kept (UTB-1336), the quality surviving the language fix, a cut reply asked again with a bigger
+  budget and a shorter note, the quick writer limit, two broken replies publishing the fallback and the ledger
+  entry, the 4000-character cap, and a ledger that fails not failing the answer.
 
 ## 2026-12-24 (fix: a video with no download format is no longer "unavailable")
 
