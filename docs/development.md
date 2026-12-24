@@ -31,6 +31,8 @@ contract changes together with `ai/CONTRACT.md`).
 
 ### Offline mode: a backend that never reaches YouTube
 
+Live YouTube checks: never poll or run a series from p100 or the server; at most 3 videos, once, minutes apart, and stop at the first 429 (the home address is shared with the owner's TV server).
+
 Tests, the emulator and E2E runs must not touch YouTube (owner rule, `AGENTS.md`). The real backend has an offline dev-proxy mode for
 that: every request to YouTube is refused before it is made, and answers come from what the server has locally — cached transcripts
 and metadata, and recorded fixtures ("cassettes", `ai-backend/fixtures/youtube/`).
@@ -227,6 +229,8 @@ benchmark and prints the server's own time per hop. Go 1.27 or newer is needed l
 owner's pipeline (`realtime/config.example.toml` shows the settings).
 
 ### Extension build and tests
+
+Live YouTube checks: never poll or run a series from p100 or the server; at most 3 videos, once, minutes apart, and stop at the first 429 (the home address is shared with the owner's TV server).
 
 Two fixed commands gate every extension checkpoint (plan run 13, checkpoint e00). Both stop at the first failure and end
 with one line, `check: ok` or `e2e: ok`:
