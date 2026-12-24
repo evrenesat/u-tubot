@@ -47,6 +47,26 @@ def test_caption_tracks_gain_the_timing_columns_additively():
     database.close()
 
 
+def test_an_old_device_tokens_table_gains_the_extension_version_additively(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE device_tokens(id TEXT PRIMARY KEY, user TEXT NOT NULL,"
+        " token_sha256 TEXT NOT NULL UNIQUE, device TEXT NOT NULL, created_at REAL NOT NULL, last_used REAL)"
+    )
+    conn.execute(
+        "INSERT INTO device_tokens(id,user,token_sha256,device,created_at) VALUES('d','u','h','TV',0)"
+    )
+    conn.commit()
+    conn.close()
+    database = db.Database(str(path))
+    row = database.one("SELECT ext_version, ext_seen_at FROM device_tokens WHERE id='d'")
+    assert row["ext_version"] == "" and row["ext_seen_at"] is None
+    database.close()
+
+
 def test_an_old_cut_requests_table_gains_refetch_additively(tmp_path):
     import sqlite3
 

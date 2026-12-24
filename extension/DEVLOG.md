@@ -58,6 +58,16 @@
   rate limit down ("never disturbs a block that is running"); the after-mount re-check runs after the forced collapse
   of a navigation, so a cached summary opens the panel there too.
 
+## 2026-12-24 (UTB-1641: every call tells the server which version this build is)
+
+- The background sends `X-Utubot-Extension-Version: <manifest version>` on every call to the stored backend (`client.js`
+  `send`, only to a URL under the backend, beside the bearer token); the version is read once from `runtime.getManifest()`
+  (`shared/api.js` `extensionVersion`) and passed through the router. The server keeps the last version and the time per
+  paired browser (`ai/CONTRACT.md`, "Extension version"), so a release can say whether the owner's browser has the new
+  version yet. One background bundle serves both builds, so Firefox and Chromium both send it.
+- Tests: `tests/unit/client.test.js` (the header on a backend call and on a caption file, never on another origin, and not
+  at all without a version), `tests/unit/router.test.js` (the router passes the version it was given).
+
 ## 2026-12-24 (preview 0.0.10: plain words for a video problem, one loading state, the chosen prompt is kept)
 
 - A failed summary with a video reason (`unavailable`, `forbidden`, `private`, `members_only`, `age_restricted`,

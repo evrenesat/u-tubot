@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createClient, HttpError } from "../../src/background/client.js";
+import { createClient, HttpError, VERSION_HEADER } from "../../src/background/client.js";
 
 const BASE = "http://127.0.0.2:8790";
 const TOKEN = "secret-token";
@@ -40,6 +40,10 @@ function bodyOf(call) {
 
 function authOf(call) {
   return call.options.headers.Authorization ?? null;
+}
+
+function versionOf(call) {
+  return call.options.headers[VERSION_HEADER] ?? null;
 }
 
 test("every endpoint has its method, path and query", async () => {
@@ -193,6 +197,19 @@ test("the bearer header is only on URLs under the backend", async () => {
   const call = await one((client) => client.captionFile("https://other.example/x.vtt"));
   assert.equal(authOf(call), null);
   assert.equal(createClient("https://u.example.com", TOKEN).authorizationFor("https://u.example.com.evil.net/x"), null);
+});
+
+test("the manifest version rides on every call to the backend and nowhere else", async () => {
+  const { calls, fetchImpl } = fake({});
+  const client = createClient(BASE, TOKEN, fetchImpl, { version: " 0.0.10 " });
+  await client.me();
+  await client.captionFile("/v1/videos/abcdefghijk/captions/en.vtt");
+  await client.captionFile("https://other.example/x.vtt");
+  assert.deepEqual(calls.map(versionOf), ["0.0.10", "0.0.10", null]);
+
+  const bare = fake({});
+  await createClient(BASE, TOKEN, bare.fetchImpl).me();
+  assert.deepEqual(bare.calls.map(versionOf), [null]);
 });
 
 test("an error status is an HttpError with the code", async () => {

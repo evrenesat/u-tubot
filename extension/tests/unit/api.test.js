@@ -6,11 +6,16 @@ let answer = null;
 globalThis.chrome = {
   runtime: {
     lastError: null,
+    getManifest: () => ({ version: "0.0.10" }),
     sendMessage: (message, callback) => callback(answer),
   },
 };
 
-const { sendMessage } = await import("../../src/shared/api.js");
+const { extensionVersion, sendMessage } = await import("../../src/shared/api.js");
+
+test("the version the server is told about is the manifest's", async () => {
+  assert.equal(extensionVersion(), "0.0.10");
+});
 
 test("a failed answer of the background rejects with its code, status and retry_after_s", async () => {
   answer = { error: "HTTP 429: slow down", code: "rate_limited", status: 429, retry_after_s: 7 };

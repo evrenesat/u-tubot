@@ -589,6 +589,9 @@ contract is built for both. Exceptions, each with its reason:
 - "What's new" after an app update: TV only (the extension's own version history is the add-on's). The two lists of `GET /v1/changelog`
   (app versions, backend deploys) are in the extension options page too; until the options page exists, that is row `whats-new` of the
   plan's parity matrix.
+- The version a client runs, as the server learns it: the extension sends `X-Utubot-Extension-Version` on every call and the server keeps
+  the last report per paired browser (`GET /v1/admin/browsers`); the TV app already reports its app version through settings sync
+  (`app_version`) and the phone app has no version to report, so neither sends the header (row `extension-version` of the parity matrix).
 
 The extension sends the bearer token from its background context only, to the backend's own origin, with no cookies
 (`credentials: "omit"`) and never as `?token=`. It needs no CORS headers from the backend.
@@ -617,6 +620,7 @@ The extension sends the bearer token from its background context only, to the ba
 - `GET /v1/me` also returns `"admin": bool`. `PUT /v1/me/policy` patches the caller's policy.
 - Admin only (user with `admin = true`, else `403 {"error":"forbidden"}`):
   `POST /v1/admin/pair {"user"}` -> `{"code","expires_in_s"}`, `GET /v1/admin/users`,
+  `GET /v1/admin/browsers` (the paired browsers and the extension version each last reported),
   `DELETE /v1/admin/devices/{id}`, `PUT /v1/admin/users/{name}/policy`.
 - One-time web sign-in link (issue 203): the TV's "u·tubot web admin" entry asks for a link that
   opens the web UI on the same device, signed in, instead of a QR. `POST /v1/web-login` (a bearer
@@ -2726,3 +2730,13 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 - A reply cut short (`llm.chat` appends `CUT_MARK`) is asked once more with the answer limit doubled (`TRUNCATION_RETRY_FACTOR`) and a note to be shorter. `write_max_tokens` (6000) is the writer's limit.
 - The raw reply of a failed parse is logged to the ledger: component `research`, category `bug`, message `REPLY_FAILED_LEDGER`, detail capped at 4000 characters.
 - Dependency: `json-repair>=0.30` in the `research` extra.
+
+## Extension version (addendum, 2026-12-24, UTB-1641)
+
+The server learns which extension version each paired browser runs, so a release can say whether the owner's browser has it yet.
+
+- The extension sends `X-Utubot-Extension-Version: <manifest version>` on every call it makes to its backend (`extension/src/background/client.js`; the version is read once from `runtime.getManifest()` in `extension/src/shared/api.js`). It goes only to the backend's own origin, beside the bearer token, on every call: health, pair, summaries, cuts and the ledger report.
+- The server keeps the last report per paired device: `device_tokens.ext_version` and `device_tokens.ext_seen_at` (additive columns). Only a paired device's token has a row to write. A version that is not a plain one (empty, longer than 64 characters, or not starting with a digit and holding only `0-9A-Za-z.+-`) is dropped and the call still answers; the last report is the one that stands.
+- `GET /v1/admin/browsers` (admin only) -> `{"browsers":[{"id","user","device","ext_version","ext_seen_at","created_at","last_used"}]}`, newest report first. Only a device that has reported a version is in it, so a TV, the phone and a browser that has not called since this revision are absent. `403` for an ordinary user.
+- The device rows of `GET /v1/me/devices` and of `GET /v1/admin/users` carry no new key; `utubot user devices` prints `ext <version>` after the device name of a browser that reported one.
+- Clients: the extension is the only sender. The TV app already reports its own app version through settings sync (`app_version`, `UtubotSettingsSync`) and the phone app has no version to report, so neither sends this header (row `extension-version` in the plan's parity matrix).

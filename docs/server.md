@@ -43,7 +43,7 @@ utubot user add NAME [--admin]      create a user, print a token once
 utubot user prime NAME on|off       put a user in the prime class or back to normal
 utubot user passwd NAME [--stdin]   set the web sign-in password (prompts twice; --stdin reads one line)
 utubot user pair NAME               one-time 6-digit code (15 minutes) for a TV
-utubot user devices [NAME]          list paired devices (id, user, name)
+utubot user devices [NAME]          list paired devices (id, user, name, extension version when reported)
 utubot user revoke DEVICE_ID        revoke one device token
 utubot app publish APK... --version-name V --version-code N [--changelog TEXT] [--abi ABI]
 utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]
@@ -365,6 +365,13 @@ account is at `max_devices_per_user` it is refused without being spent, so revok
 
 Pairing is rate limited and locks an IP out after repeated wrong codes. At most `max_devices_per_user`
 devices per user. Each user makes their own codes and revokes their own TVs under *TVs* in the web UI.
+
+A paired browser also says which extension version it runs: the extension sends
+`X-Utubot-Extension-Version` on every call and the server keeps the last version and the time it was
+reported on that device (`device_tokens.ext_version`, `ext_seen_at`). `GET /v1/admin/browsers` (admin only)
+lists those browsers, newest report first, so a release can say whether the owner's browser has the new
+version yet; a TV and the phone are not in it, and `utubot user devices` prints `ext <version>` for a device
+that reported one.
 
 ## Web UI
 

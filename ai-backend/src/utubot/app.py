@@ -32,6 +32,7 @@ from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
 from .auth import (
     CONFIG_TOKEN_ID,
+    EXTENSION_VERSION_HEADER,
     SESSION_TOKEN_ID,
     VIA_TAILSCALE,
     VIA_WEB_LOGIN,
@@ -728,6 +729,16 @@ def create_app(
         request.state.principal = Principal(user, SESSION_TOKEN_ID, VIA_TAILSCALE)
         return user
 
+    def note_extension_version(request: Request) -> None:
+        """Keep the version of the extension this call comes from, so the server knows which build each
+        paired browser runs. A call without the header (a TV, the phone, the web UI) writes nothing, and so
+        does a caller that is not a paired device."""
+        version = request.headers.get(EXTENSION_VERSION_HEADER)
+        principal = getattr(request.state, "principal", None)
+
+        if version and principal is not None:
+            svc.auth.record_extension_version(principal.token_id, version)
+
     async def authenticated(request: Request, token: str | None) -> UserConfig:
         """Authenticate off the event loop, then bind the class and the caller the route sees.
 
@@ -735,6 +746,8 @@ def create_app(
         and the per-user limits run the request's calls on that person, wherever they execute.
         """
         user = await run_in_threadpool(authenticate, request, token)
+        if EXTENSION_VERSION_HEADER in request.headers:
+            await run_in_threadpool(note_extension_version, request)
         bind_class(user.klass)
         limit = cfg.per_user_requests_per_min(user.name)
         if limit > 0:
@@ -1183,6 +1196,14 @@ def create_app(
                 }
             )
         return {"users": out}
+
+    @app.get("/v1/admin/browsers")
+    async def admin_browsers(admin: UserConfig = Depends(admin_user)):
+        """The paired browsers: the extension version each last reported and the time it said so.
+
+        A TV, the phone and a browser that has not called since this revision are not in the list; they have
+        no reported version to compare with a release."""
+        return {"browsers": svc.auth.browsers()}
 
     @app.get("/v1/admin/status")
     async def admin_status(admin: UserConfig = Depends(admin_user)):

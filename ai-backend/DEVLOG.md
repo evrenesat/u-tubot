@@ -64,6 +64,13 @@
   budget and a shorter note, the quick writer limit, two broken replies publishing the fallback and the ledger
   entry, the 4000-character cap, and a ledger that fails not failing the answer.
 
+## 2026-12-24 (UTB-1641: the server learns which extension version a paired browser runs)
+
+- `device_tokens` gains `ext_version` and `ext_seen_at` (`DEVICE_TOKEN_COLUMNS`, additive): the extension version a paired browser last reported and when it did. `Auth.record_extension_version(token_id, version)` keeps the last report of one device token and `Auth.browsers(user)` lists the devices that have reported one (newest report first). The device rows of `list_devices` keep their five keys, so `GET /v1/me/devices` and `GET /v1/admin/users` answer exactly what they answered before; `utubot user devices` reads `browsers()` and prints `ext <version>` after the name of a browser that reported one.
+- `app.py`: an authenticated call whose `X-Utubot-Extension-Version` header names a plain version (`auth.clean_extension_version`: a digit first, then `0-9A-Za-z.+-`, at most 64 characters) is recorded on that caller's device token. A call without the header (a TV, the phone, the web UI), a caller that is not a paired device and a version that is not a version write nothing, and the call still answers. New admin route `GET /v1/admin/browsers` -> `{"browsers":[...]}`, `403` for an ordinary user.
+- Tests: `tests/test_extension_version.py` (a paired browser reports 0.0.10 and the server returns it; a device that never reported is not a browser; the last report stands; junk is dropped; only an admin reads the list), `tests/test_db_migrations.py` (an old `device_tokens` table gains the columns). Contract: `ai/CONTRACT.md` ("Extension version", the admin route list). Docs: `docs/server.md` ("Users, pairing, devices", the CLI line). Parity: row `extension-version` of `ai/BROWSER_EXTENSION_PLAN.md`.
+- Assumption: a "paired browser" is a device token that has reported a version. The TV app already reports its app version through settings sync (`app_version`) and the phone app has no version to report, so neither sends the header.
+
 ## 2026-12-24 (fix: a video with no download format is no longer "unavailable")
 
 - Since 18 Dec many videos ended as "unavailable". The metadata call (`YoutubeFetcher._extract`) asked yt-dlp for

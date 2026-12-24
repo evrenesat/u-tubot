@@ -1,7 +1,7 @@
 /**
  * Blocking calls to the u-tubot backend over ai/CONTRACT.md. Every request carries `credentials: "omit"` and
- * `cache: "no-store"`; the bearer header is added only to a URL under the stored backend. Caption files are
- * fetched here and handed to the page as text.
+ * `cache: "no-store"`; the bearer header and the manifest version header are added only to a URL under the stored
+ * backend. Caption files are fetched here and handed to the page as text.
  */
 import { authorizationFor, isUnderBackend, stripTrailingSlash } from "./auth.js";
 import { addLiveFlag, addMeta, videoToJson } from "../shared/meta.js";
@@ -29,6 +29,8 @@ const MAX_ERROR_CHARS = 120;
 const LEDGER_PATH = "/ledger";
 const REPORT_WINDOW_MS = 60000;
 const MAX_REPORTS_PER_WINDOW = 10;
+/** How the server learns which extension version this browser runs (ai/CONTRACT.md, "Extension version"). */
+export const VERSION_HEADER = "X-Utubot-Extension-Version";
 
 export class HttpError extends Error {
   constructor(code, message, retryAfterSec = null) {
@@ -110,9 +112,10 @@ export function createFailureThrottle(now = () => Date.now()) {
   };
 }
 
-export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false } = {}) {
+export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false, version = "" } = {}) {
   const base = stripTrailingSlash(baseUrl);
   const bearer = (token ?? "").trim();
+  const reported = String(version ?? "").trim();
   const shouldReport = createFailureThrottle();
 
   /** Fire and forget: the ledger is best effort and the report call is never itself reported. */
@@ -139,14 +142,20 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
 
   async function send(url, options = {}) {
     const headers = {};
+    const underBackend = isUnderBackend(base, url.href);
     const authorization = options.auth === false ? null : authorizationFor(base, bearer, url.href);
 
-    if (options.auth !== false && isUnderBackend(base, url.href) && !authorization) {
+    if (options.auth !== false && underBackend && !authorization) {
       throw new Error("No token");
     }
 
     if (authorization) {
       headers.Authorization = authorization;
+    }
+
+    // The server keeps the version each paired browser last reported, so every call to the backend carries it.
+    if (reported && underBackend) {
+      headers[VERSION_HEADER] = reported;
     }
 
     if (options.sessionId) {

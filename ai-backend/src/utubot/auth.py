@@ -33,6 +33,23 @@ KIND_DEVICE = "device"
 KIND_SESSION = "session"
 KIND_CONFIG = "config"
 DEVICE_ORIGINATED_VIAS = frozenset({VIA_WEB_LOGIN, VIA_DEVICE_TOKEN, VIA_TOKEN})
+# The extension sends the version of its manifest with every call (ai/CONTRACT.md, "Extension version").
+EXTENSION_VERSION_HEADER = "X-Utubot-Extension-Version"
+MAX_EXTENSION_VERSION_CHARS = 64
+EXTENSION_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+-]*$")
+
+
+def clean_extension_version(value: str | None) -> str:
+    """The version a browser reported as it is kept, or `""` when what arrived is not a version.
+
+    A manifest version is short digits and separators (`0.3.1`, `0.3.1-1`); anything else is dropped rather
+    than stored, so no junk reaches the admin listing, a log line or the database."""
+    text = (value or "").strip()
+
+    if not text or len(text) > MAX_EXTENSION_VERSION_CHARS:
+        return ""
+
+    return text if EXTENSION_VERSION_RE.match(text) else ""
 
 
 class Unauthorized(Exception):
@@ -483,6 +500,40 @@ class Auth:
         sql = "SELECT id,user,device,created_at,last_used FROM device_tokens"
         rows = self.db.all(
             sql + (" WHERE user=?" if user else "") + " ORDER BY created_at", [user] if user else []
+        )
+        return [dict(r) for r in rows]
+
+    def record_extension_version(self, token_id: str, version: str) -> bool:
+        """Note the extension version a paired browser runs and when it last said so.
+
+        Only a paired device's token has a row to write, and only a plain version is kept; the last report
+        is the one that stands. True when a row was written."""
+        clean = clean_extension_version(version)
+
+        if not clean:
+            return False
+
+        return (
+            self.db.execute_rc(
+                "UPDATE device_tokens SET ext_version=?, ext_seen_at=? WHERE id=?",
+                [clean, time.time(), token_id],
+            )
+            > 0
+        )
+
+    def browsers(self, user: str | None = None) -> list[dict]:
+        """The paired browsers: the device tokens that have reported an extension version, newest report first.
+
+        A TV, the phone and a browser that has not called since the columns were added are not in it: they
+        have no reported version to compare with a release. The device rows of `list_devices` stay as they
+        were, so no client that reads them sees a new key."""
+        sql = (
+            "SELECT id,user,device,ext_version,ext_seen_at,created_at,last_used FROM device_tokens"
+            " WHERE ext_version<>''"
+        )
+        rows = self.db.all(
+            sql + (" AND user=?" if user else "") + " ORDER BY ext_seen_at DESC",
+            [user] if user else [],
         )
         return [dict(r) for r in rows]
 

@@ -77,7 +77,7 @@ async function defaultPromptKey(storage) {
   return typeof key === "string" && key ? key : null;
 }
 
-export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, isTest = false, hasOrigin = null, openOptions = null }) {
+export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, extensionVersion = "", isTest = false, hasOrigin = null, openOptions = null }) {
   async function connection() {
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
   }
@@ -123,7 +123,10 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       throw new RouterError("not_configured", "No backend address is stored");
     }
 
-    return createClient(connectionValues.backend, connectionValues.token, fetchImpl, { reportFailures: true });
+    return createClient(connectionValues.backend, connectionValues.token, fetchImpl, {
+      reportFailures: true,
+      version: extensionVersion,
+    });
   }
 
   /**

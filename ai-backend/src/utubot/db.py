@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS stage_cache(
   created_at REAL NOT NULL, PRIMARY KEY(video_id, stage, cache_key));
 CREATE TABLE IF NOT EXISTS device_tokens(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, token_sha256 TEXT NOT NULL UNIQUE, device TEXT NOT NULL,
-  created_at REAL NOT NULL, last_used REAL);
+  created_at REAL NOT NULL, last_used REAL, ext_version TEXT NOT NULL DEFAULT '', ext_seen_at REAL);
 CREATE TABLE IF NOT EXISTS pair_codes(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires_at REAL NOT NULL,
   used INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
@@ -470,6 +470,9 @@ CUT_REQUEST_BACKGROUND_COLUMNS = {"background": "INTEGER NOT NULL DEFAULT 0"}
 # session affinity and prompt cache stay with the video across its repeated calls (map/reduce,
 # repair rounds, several presets). Added read-only for the client, written on the create/fill calls.
 CUT_REQUEST_SESSION_COLUMNS = {"session_id": "TEXT"}
+# The extension version a paired browser last reported and when it did (UTB-1641). Empty on a TV, on the
+# phone and on a browser that has not called this server since the revision added the columns.
+DEVICE_TOKEN_COLUMNS = {"ext_version": "TEXT NOT NULL DEFAULT ''", "ext_seen_at": "REAL"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
 MODE_RULE_USER = "user"
@@ -538,6 +541,7 @@ class Database:
         self._add_missing_columns("cut_requests", CUT_REQUEST_MODE_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_BACKGROUND_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_SESSION_COLUMNS)
+        self._add_missing_columns("device_tokens", DEVICE_TOKEN_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(

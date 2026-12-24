@@ -176,8 +176,12 @@ def cmd_user_pair(args: argparse.Namespace) -> int:
 
 
 def cmd_user_devices(args: argparse.Namespace) -> int:
-    for dev in _auth(args).list_devices(args.name):
-        print(f"{dev['id']}  {dev['user']}  {dev['device']}")
+    auth = _auth(args)
+    reported = {row["id"]: row["ext_version"] for row in auth.browsers(args.name)}
+    for dev in auth.list_devices(args.name):
+        # The extension version a paired browser last reported, when it has reported one (UTB-1641).
+        version = f"  ext {reported[dev['id']]}" if dev["id"] in reported else ""
+        print(f"{dev['id']}  {dev['user']}  {dev['device']}{version}")
     return 0
 
 

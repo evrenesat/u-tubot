@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { createRouter } from "../../src/background/router.js";
+import { VERSION_HEADER } from "../../src/background/client.js";
 import { revive } from "../../src/shared/models.js";
 
 const BASE = "http://127.0.0.2:8790";
@@ -159,6 +160,15 @@ test("a content script may read settings and list prompts", async () => {
   const prompts = await router.handleMessage({ type: "prompts.list", payload: {} }, CONTENT);
   assert.equal(prompts.defaultKey, "builtin/tldr");
   assert.equal(fake.calls[0].url.pathname, "/v1/prompts");
+});
+
+test("the router tells the backend which version this build is", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ default: "builtin/tldr", sets: [] });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", extensionVersion: "0.0.11" });
+  await router.handleMessage({ type: "prompts.list", payload: {} }, PAGE);
+  assert.equal(fake.calls[0].options.headers[VERSION_HEADER], "0.0.11");
 });
 
 test("a second summary request for the same video and prompt makes no backend call", async () => {

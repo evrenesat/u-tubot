@@ -13,6 +13,11 @@ export function extensionUrl(path = "") {
   return api.runtime.getURL(path);
 }
 
+/** The version of this build's manifest, which every call to the backend carries (ai/CONTRACT.md, "Extension version"). */
+export function extensionVersion() {
+  return String(api.runtime.getManifest().version ?? "").trim();
+}
+
 export function sendMessage(message) {
   return new Promise((resolve, reject) => {
     api.runtime.sendMessage(message, (answer) => {
