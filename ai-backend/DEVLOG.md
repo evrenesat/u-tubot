@@ -24,6 +24,15 @@
 - Tests: `tests/test_device_settings.py` (a TV-token write and a web-login session write are
   `extension`, a config-token and a password-session write are `web`, a missing `version` still
   answers 428 with no audit row) and `tests/js/settings.test.mjs` (`whoWhere`).
+## 2026-12-24 (UTB-1664: a long voice question is proved end to end)
+
+- `tests/test_voice_long.py`: one real 60-second question (16 kHz mono PCM16, sound where a phrase is) is posted to `POST /v1/speech`
+  the way the phone posts it (field `audio`, `recording.wav`, `audio/wav`) and comes back `200` with the answer — never the `413` the
+  phone turns into "That recording was too long; please ask a shorter question". The minute is over `[speech] chunk_s` (45 s), so the
+  test also proves every sample of it reaches the engine (`speech: ... bytes=` per piece adds up to the recording's samples) and that no
+  piece is over the chunk cap the recogniser refuses over. Nothing else changed: the default `[speech] max_upload_bytes` (8 MiB) is the
+  only size rule the route has, and the test asserts the recording fits under it.
+- `tests/synth_speech.py`: `make_timeline(..., long_pause=False)` is one continuous talk (the timing tests keep the 25 s pause).
 
 ## 2026-12-24 (UTB-1078-4: the page logic for Send after)
 

@@ -35,8 +35,8 @@ CAPTION_TAIL_S = 0.5
 MUSIC_INSET_S = 1.0
 
 
-def make_timeline(seed: int, duration_s: float) -> list[Word]:
-    """Phrases of 3-9 words with unique tokens, pauses of 0.7-6 s and one pause of 25 s."""
+def make_timeline(seed: int, duration_s: float, long_pause: bool = True) -> list[Word]:
+    """Phrases of 3-9 words with unique tokens, pauses of 0.7-6 s and one 25 s pause (`long_pause`)."""
     rng = random.Random(seed)
     words: list[Word] = []
     cursor = rng.uniform(1.0, 3.0)
@@ -52,7 +52,7 @@ def make_timeline(seed: int, duration_s: float) -> list[Word]:
         if phrase[-1].end > duration_s:
             return words
         words.extend(phrase)
-        if not long_done and cursor > duration_s / 2:
+        if long_pause and not long_done and cursor > duration_s / 2:
             cursor += LONG_PAUSE_S
             long_done = True
         else:
