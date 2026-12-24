@@ -9,7 +9,9 @@ skipped; a version with nothing left says "Maintenance only" (backend) or has no
 
 The source of a new release note is the `Changelog:` line a pull request body carries (the rule of `AGENTS.md`):
 `parse_changelog_lines` reads it, `scripts/utubot_changelog_line.py` checks it; the title rules above stay the fallback
-for pull requests without the line.
+for pull requests without the line. `resolve` turns one squash commit into a line (its `Changelog:` line, else the title
+rule through `from_title`), `fix_round` names the review rounds of a pull request and `grouped` puts the lines of a
+release under New, Fixed and Changed; the release script renders them with their source.
 """
 
 from __future__ import annotations
@@ -222,6 +224,70 @@ def _task_key(text: str) -> str | None:
     """The owner task key the text names (`UTB-1325`), the first one when it names several."""
     match = TASK_KEY_RE.search(text)
     return match[1] if match else None
+
+
+# The review rounds of a pull request land as their own squash commits ("Review fixes for PR 650 (UTB-1129)",
+# "Fix review of PR 650"); one feature and its review rounds stay one line in the owner's words.
+FIX_ROUND_RE = re.compile(r"\bReview fixes for PR\s+(?P<pr>\d{1,7})\b", re.IGNORECASE)
+FIX_REVIEW_RE = re.compile(r"\bFix review of PR\s+(?P<pr>\d{1,7})\b", re.IGNORECASE)
+
+
+def fix_round(subject: str | None) -> int | None:
+    """The pull request a review-round subject reviews, or None when the subject is not one."""
+    for pattern in (FIX_ROUND_RE, FIX_REVIEW_RE):
+        match = pattern.search(subject or "")
+        if match:
+            return int(match["pr"])
+    return None
+
+
+def from_title(subject: str) -> Line | None:
+    """A commit without a `Changelog:` line: today's title rule on its subject as a line, with the pull request and
+    the task the subject names."""
+    line = to_line(subject)
+    if line is None:
+        return None
+    group, _, text = line.partition(": ")
+    return Line(group, text, strip_pr(subject)[1], _task_key(subject))
+
+
+def resolve(message: str) -> Line | None:
+    """One squash commit as a notes line: its `Changelog:` line when the body carries one, its title when it does not.
+
+    `Changelog: none` and a review round without a line of its own give None, so the commit leaves the notes: a review
+    round is merged into the line of the pull request it reviews when that pull request is in the same release, and
+    dropped when it is not, so a feature and its review rounds stay one line. The pull request number comes from the
+    body's `PR:` line or the subject's `(#N)` suffix; the task key from the first one the message names."""
+    subject, _, body = message.partition("\n")
+    pr = _pr_number(message)
+    if pr is None:
+        pr = strip_pr(subject)[1]
+    task = _task_key(message)
+    found = parse_changelog_lines(body)
+    if found:
+        line = found[0]
+        if line is None:
+            return None
+        return Line(line.group, line.text, pr, task)
+    if fix_round(subject) is not None:
+        return None
+    line = from_title(subject)
+    return None if line is None else Line(line.group, line.text, pr, task)
+
+
+def grouped(lines: Iterable[Line]) -> list[Line]:
+    """The lines under New, Fixed and Changed, in that order, each group in the order the commits came; the same plain
+    line twice is one line. No cap and no "+ N smaller fixes": a release lists every line it has."""
+    order = {group: index for index, group in enumerate(CHANGELOG_GROUPS)}
+    seen: set[str] = set()
+    out: list[Line] = []
+    for line in sorted(lines, key=lambda item: order.get(item.group, len(order))):
+        text = plain_line(line)
+        if text in seen:
+            continue
+        seen.add(text)
+        out.append(line)
+    return out
 
 
 def cap(lines: Iterable[str]) -> list[str]:

@@ -629,11 +629,15 @@ earlier push whose release failed or was cancelled is picked up by the next push
 The release workflow resolves the next version, builds the signed per-ABI APKs, writes `release.json` and `SHA256SUMS`,
 creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only one release runs at a time.
 
-- **Notes**: the lines of the `## Unreleased` section of `CHANGELOG.md` that the previous release's notes do not already contain;
-  without any, the commit subjects since the previous tag (merge commits left out). Write user-facing bullets under `## Unreleased`
-  in your pull request; rename the section to the version when you start a new series. Notes can never fail a release.
+- **Notes**: the release notes are the `Changelog:` lines of the merged pull requests since the previous tag (the rule of
+  `AGENTS.md`), grouped under New, Fixed and Changed, each line ending with its pull request and task key (a link when the
+  release sets `UTUBOT_PR_URL_BASE` and `UTUBOT_TASK_URL_BASE`, plain text when it does not); a pull request without the
+  line falls back to its title, and a review round of a pull request in the same release adds no line of its own.
+  `release.json` carries the same lines without that suffix and `changelog_sources` (the pull request number, the task key
+  and the pull request's https address per line), read from the `.lines.json` file the notes step writes beside the notes;
+  notes can never fail a release.
 - **`release.json`**: `version_name`, `version_code`, `abis`, `files` (name, SHA-256, size per ABI), `changelog`,
-  `signing_cert_sha256`. A backend reads it with `utubot app sync-github` ([server.md](server.md#updates)).
+  `changelog_sources`, `signing_cert_sha256`. A backend reads it with `utubot app sync-github` ([server.md](server.md#updates)).
 - **By hand**: push a tag `utubot-vX.Y.Z` (or run the workflow with the input `tag`) to build and publish exactly that version; the
   Gradle build gets the name from the tag, the unit tests run first, and the numbers must agree with the APKs or the release stops.
   The tag must be the newest `utubot-v*` tag, its release must not exist yet, its commit must be on `main` and CI must have finished green

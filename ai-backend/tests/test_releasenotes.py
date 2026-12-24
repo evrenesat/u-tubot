@@ -137,3 +137,94 @@ def test_the_pr_and_the_task_key_are_read_from_the_squash_body():
     line = rn.parse_changelog_line(body)
     assert line.pr == 444
     assert line.task == "UTB-1325"
+
+
+def test_a_commit_with_a_changelog_line_gives_that_line():
+    message = (
+        "UTB-1325: Films: episode details for series (#444)\n"
+        "\n"
+        "Changelog: New: episode details for a series\n"
+        "\n"
+        "PR: http://192.168.1.211:3000/evrenesat/u-tubot/pulls/444\n"
+    )
+    assert rn.resolve(message) == rn.Line("New", "episode details for a series", 444, "UTB-1325")
+
+
+def test_changelog_none_leaves_the_commit_out():
+    assert rn.resolve("fix/tv: stop the crash (#5)\n\nChangelog: none\n") is None
+
+
+def test_a_commit_without_the_line_falls_back_to_the_title_rule():
+    assert rn.resolve("fix/tv: stop the crash on resume (#5)\n") == rn.Line(
+        "Fixed", "stop the crash on resume (TV)", 5, None
+    )
+    assert rn.resolve("docs/plan: more words (#4)\n") is None
+
+
+def test_an_over_long_line_is_used_as_written():
+    sentence = (
+        "the films shelf now opens faster " * 6
+    ).strip()  # over CHANGELOG_LINE_MAX; the checker is UTB-1325-1's job
+    assert len(sentence) > rn.CHANGELOG_LINE_MAX
+    line = rn.resolve(f"feat/films: y (#1)\n\nChangelog: New: {sentence}\n")
+    assert line is not None and line.text == sentence
+
+
+def test_a_review_fixes_subject_is_a_fix_round():
+    assert rn.fix_round("Review fixes for PR 650 (UTB-1129)") == 650
+    assert rn.fix_round("UTB-1267: Review fixes for PR 731 (UTB-1254) (#746)") == 731
+
+
+def test_a_fix_review_subject_is_a_fix_round():
+    assert rn.fix_round("Fix review of PR 731") == 731
+    assert rn.fix_round("fix/tv: stop the crash (#5)") is None
+
+
+def test_a_fix_round_without_its_own_line_gives_no_line():
+    assert rn.resolve("UTB-1267: Review fixes for PR 731 (UTB-1254) (#746)\n") is None
+
+
+def test_a_fix_round_with_its_own_line_is_kept():
+    message = (
+        "UTB-1267: Review fixes for PR 731 (UTB-1254) (#746)\n"
+        "\n"
+        "Changelog: Fixed: the cut menu no longer jumps\n"
+    )
+    assert rn.resolve(message) == rn.Line("Fixed", "the cut menu no longer jumps", 746, "UTB-1267")
+
+
+def test_the_task_key_is_read_from_subject_or_body():
+    assert rn.resolve("UTB-1325: Films (#444)\n\nChangelog: New: films browse\n").task == "UTB-1325"
+    assert (
+        rn.resolve("feat/films: browse (#445)\n\nChangelog: New: films browse\n\nUTB-1325\n").task
+        == "UTB-1325"
+    )
+
+
+def test_the_pr_number_comes_from_the_pr_line_or_the_suffix():
+    message = (
+        "feat/films: browse (#445)\n"
+        "\n"
+        "Changelog: New: films browse\n"
+        "\n"
+        "PR: https://forge.example/u-tubot/pulls/445\n"
+    )
+    assert rn.resolve(message).pr == 445
+    assert rn.resolve("feat/films: browse\n\nChangelog: New: films browse\n").pr is None
+
+
+def test_from_title_wraps_the_title_rule():
+    assert rn.from_title("fix/tv: stop the crash on resume (#5)") == rn.Line(
+        "Fixed", "stop the crash on resume (TV)", 5, None
+    )
+    assert rn.from_title("docs/plan: more words (#4)") is None
+
+
+def test_grouped_puts_new_fixed_changed_in_order():
+    lines = [rn.Line("Fixed", "b"), rn.Line("New", "a"), rn.Line("Changed", "c")]
+    assert [line.text for line in rn.grouped(lines)] == ["a", "b", "c"]
+
+
+def test_grouped_keeps_commit_order_and_drops_duplicate_texts():
+    lines = [rn.Line("Fixed", "b"), rn.Line("Fixed", "a"), rn.Line("Fixed", "b")]
+    assert [line.text for line in rn.grouped(lines)] == ["b", "a"]
