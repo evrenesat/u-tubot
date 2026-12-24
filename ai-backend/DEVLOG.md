@@ -1,3 +1,24 @@
+## 2026-12-24 (UTB-1121-1: a tolerant reader for the writer's reply, no JSON ever shown as words)
+
+- `src/utubot/research_reply.py` (new): pure reading code for the phone research writer's reply.
+  `parse_reply` reads it tolerantly — strict JSON first, then fenced objects, then the first balanced
+  `{...}` repaired by `json-repair` (imported inside `_repair`, so a missing library gives
+  `REPAIR_FAILED`, never an exception); a cut object comes back with `truncated=True`; nothing raises.
+  `looks_like_json` only decides that a reply is JSON. `extract_text` pulls the `spoken` and first
+  `markdown` strings from a reply that is JSON but could not be parsed. `sanitise_spoken` and
+  `clean_text` strip citations, links and JSON leftovers; `raw_for_log` caps a raw reply at
+  `MAX_RAW_LOG_CHARS` (4000) for the log. Not wired into the answer yet (that is UTB-1121-2).
+- UTB-1336 fix: the cleanup removes JSON key words only in their JSON shape — a quoted `"type"` key with
+  its short identifier value (`JSON_TYPE_PAIR_RE`) and a quoted key of `JSON_KEYS` followed by a colon
+  (`JSON_KEY_RE`, either quote style) — never as bare words, so "the type of bridge", "Blood type: O"
+  and "spoken word" survive the cleanup. The branch's `JSON_KEY_WORD_RE` deleted them from any text.
+- `pyproject.toml` / `uv.lock`: `json-repair>=0.30` in the optional extra `research`; `THIRD_PARTY.md`
+  lists it (MIT, used as a library). Parity row `phone-research` in `ai/BROWSER_EXTENSION_PLAN.md` is
+  "Same", covered by slice UTB-1121-4.
+- Tests: `tests/test_research_reply.py` — the owner's reply shape, a cut reply marked truncated, the
+  sanitiser, `looks_like_json`, every broken reply reading as words or nothing, plain JSON-key words
+  surviving both cleanups, JSON-shaped keys removed, a missing repair library, empty replies.
+
 ## 2026-12-24 (UTB-1560: the plain backend test command runs with everything the tests need)
 
 - `pyproject.toml`: the `dev` group now also holds `trafilatura>=2.0` and `lingua-language-detector>=2.2`, the two the
