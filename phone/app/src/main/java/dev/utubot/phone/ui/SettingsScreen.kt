@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +17,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,7 +31,9 @@ import androidx.compose.ui.Alignment
 import dev.utubot.phone.data.AppSettings
 import dev.utubot.phone.update.UpdateSettingsBlock
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -57,7 +59,6 @@ import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampInputGain
-import dev.utubot.phone.voice.clampMaxRecord
 import dev.utubot.phone.voice.wakeLevelsText
 import dev.utubot.phone.BuildConfig
 import dev.utubot.phone.voice.isDebuggable
@@ -68,6 +69,7 @@ import kotlin.math.roundToInt
 private const val DIAGNOSTICS_INTERVAL_MS = 500L
 private const val GAIN_STEPS = 6
 private const val WAKE_OFF = "Wake word off"
+private const val MAX_RECORD_DIGITS = 3
 
 @Composable
 fun SettingsScreen(
@@ -85,20 +87,18 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val phrase = remember { bundledWakePhrase(context) }
-    var sensitivity by remember { mutableStateOf(settings.sensitivity) }
-    var wake by remember { mutableStateOf(settings.wakeWordEnabled) }
-    var maxRecord by remember { mutableStateOf(settings.maxRecordS.toString()) }
-    var timeout by remember { mutableStateOf(settings.promptTimeoutS) }
-    var spoken by remember { mutableStateOf(settings.spokenDetail) }
-    var themeMode by remember { mutableStateOf(appSettings.themeMode) }
-    var gain by remember { mutableStateOf(settings.inputGain) }
-    var source by remember { mutableStateOf(settings.micSource) }
-    var releaseMic by remember { mutableStateOf(settings.releaseMicForOtherApps) }
+    var sensitivityDrag by remember(settings.sensitivity) { mutableStateOf<Sensitivity?>(null) }
+    var gainDrag by remember(settings.inputGain) { mutableStateOf<Float?>(null) }
+    var timeoutDrag by remember(settings.promptTimeoutS) { mutableStateOf<Int?>(null) }
+    var maxRecordText by remember(settings.maxRecordS) { mutableStateOf<String?>(null) }
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
     var query by remember { mutableStateOf("") }
+    val sensitivity = sensitivityDrag ?: settings.sensitivity
+    val gain = gainDrag ?: settings.inputGain
+    val timeout = timeoutDrag ?: settings.promptTimeoutS
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(wake, lifecycle) {
-        if (!wake) return@LaunchedEffect
+    LaunchedEffect(settings.wakeWordEnabled, lifecycle) {
+        if (!settings.wakeWordEnabled) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             VoiceHub.meter?.tick()
             while (true) {
@@ -114,21 +114,14 @@ fun SettingsScreen(
     }
     val currentSettings by rememberUpdatedState(settings)
     val currentAppSettings by rememberUpdatedState(appSettings)
-    fun persistSliders() = onSave(currentSettings.copy(sensitivity = sensitivity, inputGain = clampInputGain(gain)))
-    fun save() {
-        onSave(
-            settings.copy(
-                wakeWordEnabled = wake,
-                sensitivity = sensitivity,
-                maxRecordS = clampMaxRecord(maxRecord.toIntOrNull() ?: settings.maxRecordS),
-                promptTimeoutS = clampTimeout(timeout),
-                spokenDetail = spoken,
-                micSource = source,
-                inputGain = clampInputGain(gain),
-                releaseMicForOtherApps = releaseMic,
-            ),
-        )
-        onSaveApp(currentAppSettings.copy(themeMode = themeMode))
+    fun saveSensitivity() = onSave(currentSettings.copy(sensitivity = sensitivity))
+    fun saveGain() = onSave(currentSettings.copy(inputGain = clampInputGain(gain)))
+    fun saveTimeout() = onSave(currentSettings.copy(promptTimeoutS = clampTimeout(timeout)))
+    fun saveMaxRecord() {
+        val text = maxRecordText ?: return
+        val edited = maxRecordEdit(currentSettings, text)
+        if (edited == currentSettings) maxRecordText = null
+        onSave(edited)
     }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -150,12 +143,10 @@ fun SettingsScreen(
             UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
             Spacer(Modifier.height(8.dp))
             Text("Voice", style = MaterialTheme.typography.titleMedium)
-            ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wake) {
-                wake = it
+            ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", settings.wakeWordEnabled) {
                 onSave(currentSettings.copy(wakeWordEnabled = it))
             }
-            ToggleRow("Release the microphone when another app records", releaseMic) {
-                releaseMic = it
+            ToggleRow("Release the microphone when another app records", settings.releaseMicForOtherApps) {
                 onSave(currentSettings.copy(releaseMicForOtherApps = it))
             }
             Text(
@@ -174,15 +165,16 @@ fun SettingsScreen(
                 "The wake word listens while the app is running. Open the app once after a restart.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (wake) {
+            if (settings.wakeWordEnabled) {
                 Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
                 Slider(
                     value = sensitivity.ordinal.toFloat(),
                     onValueChange = {
-                        sensitivity = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)]
-                        applySliders(VoiceHub.detector, sensitivity, gain)
+                        val value = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)]
+                        sensitivityDrag = value
+                        applySliders(VoiceHub.detector, value, gain)
                     },
-                    onValueChangeFinished = { persistSliders() },
+                    onValueChangeFinished = { saveSensitivity() },
                     valueRange = 0f..Sensitivity.entries.lastIndex.toFloat(),
                     steps = Sensitivity.entries.size - 2,
                 )
@@ -194,10 +186,11 @@ fun SettingsScreen(
                 Slider(
                     value = gain,
                     onValueChange = {
-                        gain = clampInputGain(it)
-                        applySliders(VoiceHub.detector, sensitivity, gain)
+                        val value = clampInputGain(it)
+                        gainDrag = value
+                        applySliders(VoiceHub.detector, sensitivity, value)
                     },
-                    onValueChangeFinished = { persistSliders() },
+                    onValueChangeFinished = { saveGain() },
                     valueRange = MIN_INPUT_GAIN..MAX_INPUT_GAIN,
                     steps = GAIN_STEPS,
                 )
@@ -211,23 +204,30 @@ fun SettingsScreen(
                 Text("Microphone source (debug build)", style = MaterialTheme.typography.titleMedium)
                 MicSource.entries.filter { it != MicSource.Injected || debuggable }.forEach { option ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = source == option, onClick = { source = option })
+                        RadioButton(
+                            selected = settings.micSource == option,
+                            onClick = { onSave(currentSettings.copy(micSource = option)) },
+                        )
                         Text(option.label, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
             OutlinedTextField(
-                value = maxRecord,
-                onValueChange = { maxRecord = it.filter(Char::isDigit).take(3) },
+                value = maxRecordText ?: settings.maxRecordS.toString(),
+                onValueChange = { maxRecordText = it.filter(Char::isDigit).take(MAX_RECORD_DIGITS) },
                 label = { Text("Longest recording (seconds, $MIN_MAX_RECORD_S to $MAX_MAX_RECORD_S)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { saveMaxRecord() }),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) saveMaxRecord() },
             )
-            Text("Spoken answers: ${spoken.label}", style = MaterialTheme.typography.titleMedium)
+            Text("Spoken answers: ${settings.spokenDetail.label}", style = MaterialTheme.typography.titleMedium)
             SpokenDetail.entries.forEach { option ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = spoken == option, onClick = { spoken = option })
+                    RadioButton(
+                        selected = settings.spokenDetail == option,
+                        onClick = { onSave(currentSettings.copy(spokenDetail = option)) },
+                    )
                     Text(option.label, style = MaterialTheme.typography.bodyLarge)
                 }
             }
@@ -238,7 +238,8 @@ fun SettingsScreen(
             Text("Prompt timeout: ${promptTimeoutLabel(timeout)}", style = MaterialTheme.typography.bodyLarge)
             Slider(
                 value = timeout.toFloat(),
-                onValueChange = { timeout = it.roundToInt().coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S) },
+                onValueChange = { timeoutDrag = it.roundToInt().coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S) },
+                onValueChangeFinished = { saveTimeout() },
                 valueRange = MIN_PROMPT_TIMEOUT_S.toFloat()..MAX_PROMPT_TIMEOUT_S.toFloat(),
             )
             Text(
@@ -248,12 +249,15 @@ fun SettingsScreen(
             Text("Theme", style = MaterialTheme.typography.titleMedium)
             ThemeMode.entries.forEach { option ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = themeMode == option, onClick = { themeMode = option })
+                    RadioButton(
+                        selected = appSettings.themeMode == option,
+                        onClick = { onSaveApp(currentAppSettings.copy(themeMode = option)) },
+                    )
                     Text(option.label, style = MaterialTheme.typography.bodyLarge)
                 }
             }
             Text(
-                "A microphone source change applies the next time listening starts. (sliders are saved as you move them)",
+                "A microphone source change applies the next time listening starts.",
                 style = MaterialTheme.typography.bodySmall,
             )
         } else {
@@ -270,19 +274,7 @@ fun SettingsScreen(
                 }
             }
         }
-        OutlinedButton(
-            onClick = { save(); onBack() },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Save") }
         TextButton(onClick = onBack) { Text("Back") }
-    }
-}
-
-@Composable
-private fun ToggleRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = onChange)
     }
 }
 

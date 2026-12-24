@@ -26,6 +26,24 @@
   unchanged. Plan: `ai/PHONE_SETTINGS_SEARCH_PLAN.md`.
 - Parity: n/a, not an AI feature; the browser extension has no settings screen.
 
+## 2026-12-24 (UTB-1719: every setting of the phone app saves the moment you change it)
+
+- Why: the phone Settings screen mixed three save models — four toggles saved at once, the sliders saved on release, everything else
+  waited for a Save button, and Back dropped the changes without a word. Its local copies never followed a value the service corrected
+  in between, so Save could write an old microphone source over the new one.
+- `ui/SettingsScreen.kt`: one model. Toggles and radio buttons (microphone source, spoken answers, theme) store on change; the three
+  sliders store on release and keep their value only while the finger is down; the longest-recording field stores when it loses focus
+  or on the keyboard's Done. The Save button and every local copy of a setting are gone: each save copies the current settings and
+  changes one field, so a corrected microphone source or gain survives an edit of another field.
+- `ui/SettingsEdits.kt` (new): `maxRecordEdit(current, text)` — the typed seconds clamped with `clampMaxRecord`, the stored seconds
+  when the text is empty or not a number, one field of `current` changed.
+- `ui/SettingsRows.kt` (new): the one `ToggleRow`; `update/UpdateSettings.kt` uses it and lost its private `ToggleLine`, and
+  `SettingsScreen` lost its own private copy.
+- Tests: new `ui/SettingsEditsTest` (a good value, empty and bad text, out of range, and an edit that keeps a microphone source and a
+  gain that changed in between). `sh scripts/check.sh --base origin/main --heavy`: `check: pass` (`phone-unit-tests`
+  173 s). `screenshotUpdate` re-wrote the two Settings reference pictures (search field, Save button gone); `screenshotCheck` passes.
+- Parity: n/a, phone app only.
+
 ## 2026-12-24 (UTB-1693: a question that arrives before the page collects is kept, not dropped)
 
 - Why: review r1 of UTB-1687 found the gap it left. `pageAttached` turns true when the screen is composed, but its collector subscribes

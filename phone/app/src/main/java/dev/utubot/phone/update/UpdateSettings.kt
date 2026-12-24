@@ -1,14 +1,10 @@
 package dev.utubot.phone.update
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -26,6 +21,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.utubot.phone.BuildConfig
 import dev.utubot.phone.data.AppSettings
+import dev.utubot.phone.ui.ToggleRow
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -59,8 +55,8 @@ fun UpdateSettingsBlock(
     }
     Text("Last check: ${lastCheckText(status.lastCheckMs)}", style = MaterialTheme.typography.bodyLarge)
     Text("State: ${stateText(status.state, status.latest)}", style = MaterialTheme.typography.bodyLarge)
-    ToggleLine("Update automatically", settings.autoUpdate) { onSave(settings.copy(autoUpdate = it)) }
-    ToggleLine("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
+    ToggleRow("Update automatically", settings.autoUpdate) { onSave(settings.copy(autoUpdate = it)) }
+    ToggleRow("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
     if (!allowed) {
         Text("Installs from this app are not allowed yet.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { context.openInstallSettings() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -72,14 +68,6 @@ fun UpdateSettingsBlock(
     }
     OutlinedButton(onClick = onCheckNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Check now") }
     Spacer(Modifier.height(4.dp))
-}
-
-@Composable
-private fun ToggleLine(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = value, onCheckedChange = onChange)
-    }
 }
 
 internal fun lastCheckText(ms: Long): String =
