@@ -20,6 +20,13 @@ class UpdateStatusStoreTest {
     }
 
     @Test
+    fun notesSurviveARestart() {
+        val withNotes = feed.copy(changelog = listOf("Faster search", "New film page"))
+        val saved = UpdateStatus(latest = withNotes, lastCheckMs = 1_700_000_000_000L, state = UpdateState.Available)
+        assertEquals(saved, roundTrip(saved))
+    }
+
+    @Test
     fun aFailureKeepsItsReason() {
         val saved = UpdateStatus(latest = null, lastCheckMs = 42L, state = UpdateState.Failed("No connection"))
         assertEquals(saved, roundTrip(saved))

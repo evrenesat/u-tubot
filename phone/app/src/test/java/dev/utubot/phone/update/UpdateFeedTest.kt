@@ -15,7 +15,11 @@ class UpdateFeedTest {
         file: String = "utubot-phone-0.3.8.apk",
         sha256: String = sha,
         size: String = "31316901",
-    ) = """{"package":"$pkg","versionCode":$code,"versionName":"0.3.8","file":"$file","sha256":"$sha256","size":$size}"""
+        changelog: String? = null,
+    ): String {
+        val notes = changelog?.let { ""","changelog":$it""" }.orEmpty()
+        return """{"package":"$pkg","versionCode":$code,"versionName":"0.3.8","file":"$file","sha256":"$sha256","size":$size$notes}"""
+    }
 
     @Test
     fun validFeedIsParsed() {
@@ -61,6 +65,32 @@ class UpdateFeedTest {
     fun versionCodeMustBePositiveInt() {
         assertThrows(BadFeedException::class.java) { parseUpdateFeed(feed(code = "0")) }
         assertThrows(BadFeedException::class.java) { parseUpdateFeed(feed(code = "99999999999")) }
+    }
+
+    @Test
+    fun changelogNotesAreParsed() {
+        val parsed = parseUpdateFeed(feed(changelog = """["Faster search","New film page"]"""))
+        assertEquals(listOf("Faster search", "New film page"), parsed.changelog)
+    }
+
+    @Test
+    fun changelogIsOptional() {
+        assertEquals(emptyList<String>(), parseUpdateFeed(feed()).changelog)
+    }
+
+    @Test
+    fun changelogKeepsOnlyValidStrings() {
+        assertEquals(emptyList<String>(), parseUpdateFeed(feed(changelog = "\"One text\"")).changelog)
+        val mixed = parseUpdateFeed(feed(changelog = """["  trimmed  ",42,null,"","   ","line one\nline two","ok"]"""))
+        assertEquals(listOf("trimmed", "line one line two", "ok"), mixed.changelog)
+    }
+
+    @Test
+    fun changelogIsCapped() {
+        val many = parseUpdateFeed(feed(changelog = "[${(1..10).joinToString(",") { "\"note $it\"" }}]"))
+        assertEquals((1..FEED_NOTES_MAX).map { "note $it" }, many.changelog)
+        val cut = parseUpdateFeed(feed(changelog = "[\"${"x".repeat(FEED_NOTE_MAX_CHARS + 50)}\"]")).changelog.single()
+        assertEquals("x".repeat(FEED_NOTE_MAX_CHARS), cut)
     }
 
     @Test

@@ -51,6 +51,11 @@ fun UpdateSettingsBlock(
     Text("App updates", style = MaterialTheme.typography.titleMedium)
     Text("Installed: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyLarge)
     Text("Latest known: ${status.latest?.let { "${it.versionName} (code ${it.versionCode})" } ?: "not checked yet"}", style = MaterialTheme.typography.bodyLarge)
+    val latest = status.latest
+    if (latest != null && newerKnown(latest, BuildConfig.VERSION_CODE) && latest.changelog.isNotEmpty()) {
+        Text("What is new in ${latest.versionName}:", style = MaterialTheme.typography.titleSmall)
+        latest.changelog.forEach { Text("- $it", style = MaterialTheme.typography.bodyMedium) }
+    }
     Text("Last check: ${lastCheckText(status.lastCheckMs)}", style = MaterialTheme.typography.bodyLarge)
     Text("State: ${stateText(status.state, status.latest)}", style = MaterialTheme.typography.bodyLarge)
     ToggleLine("Update automatically", settings.autoUpdate) { onSave(settings.copy(autoUpdate = it)) }
