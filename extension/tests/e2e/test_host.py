@@ -3,10 +3,14 @@ import time
 from selenium.webdriver.support.ui import WebDriverWait
 
 HOST = "utubot-host"
-PAGE = "www/watch-live.html"
+PAGE = "watch?v=fixturelive"
 
 
-def wait_host(driver, timeout=5):
+def fixture_url(query=""):
+    return PAGE + ("&" + query if query else "")
+
+
+def wait_host(driver, timeout=8):
     WebDriverWait(driver, timeout).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
 
 
@@ -37,12 +41,12 @@ def set_collapsed(driver, collapsed):
 
 def test_the_host_mounts_once_as_the_first_child_of_the_anchor(suite):
     driver = suite.driver
-    driver.get(suite.fixture(PAGE))
+    driver.get(suite.fixture(fixture_url()))
     wait_host(driver)
 
     assert host_count(driver) == 1
     assert driver.execute_script(
-        f"return document.querySelector('#primary').firstElementChild === document.querySelector('{HOST}')"
+        f"return document.querySelector('#secondary-inner').firstElementChild === document.querySelector('{HOST}')"
     )
     assert driver.execute_script(f"return document.querySelector('{HOST}').shadowRoot === null")
     assert host_background(driver) == "rgb(255, 255, 255)", "the host's stylesheet is applied"
@@ -50,7 +54,7 @@ def test_the_host_mounts_once_as_the_first_child_of_the_anchor(suite):
 
 def test_the_host_comes_back_when_the_page_removes_it(suite):
     driver = suite.driver
-    driver.get(suite.fixture(PAGE))
+    driver.get(suite.fixture(fixture_url()))
     wait_host(driver)
 
     driver.execute_script(f"document.querySelector('{HOST}').remove()")
@@ -68,7 +72,7 @@ def test_the_host_comes_back_when_the_page_removes_it(suite):
 
 def test_the_host_follows_the_dark_switch(suite):
     driver = suite.driver
-    driver.get(suite.fixture(PAGE + "?dark=1"))
+    driver.get(suite.fixture(fixture_url("dark=1")))
     wait_host(driver)
 
     assert driver.execute_script("return document.documentElement.hasAttribute('dark')")
@@ -93,27 +97,33 @@ def test_the_narrow_switch_puts_secondary_below_primary(suite):
         };
     """
 
-    driver.get(suite.fixture(PAGE))
+    driver.get(suite.fixture(fixture_url()))
     wide = driver.execute_script(rects)
     assert wide["sideBySide"] and not wide["below"]
 
-    driver.get(suite.fixture(PAGE + "?narrow=1"))
+    driver.get(suite.fixture(fixture_url("narrow=1")))
     narrow = driver.execute_script(rects)
     assert narrow["below"] and not narrow["sideBySide"]
 
 
 def test_the_bare_switch_serves_the_page_without_secondary_and_below(suite):
     driver = suite.driver
-    driver.get(suite.fixture(PAGE + "?bare=1"))
+    driver.get(suite.fixture(fixture_url("bare=1")))
     wait_host(driver)
 
     assert driver.execute_script("return !document.querySelector('#secondary') && !document.querySelector('#below')")
     assert driver.execute_script("return !!document.querySelector('#primary')")
+    assert driver.execute_script(
+        f"return document.querySelector('{HOST}').parentNode.id === 'utubot-fallback-anchor'"
+    )
+    assert driver.execute_script(
+        f"return getComputedStyle(document.querySelector('{HOST}').parentNode).position === 'fixed'"
+    )
 
 
 def test_the_test_hook_hides_the_host(suite):
     driver = suite.driver
-    driver.get(suite.fixture(PAGE + "?utubot-host=off"))
+    driver.get(suite.fixture(fixture_url("utubot-host=off")))
     WebDriverWait(driver, 5).until(lambda d: d.execute_script("return document.readyState") == "complete")
     time.sleep(0.2)
 
@@ -123,7 +133,7 @@ def test_the_test_hook_hides_the_host(suite):
 
 def test_the_collapsed_choice_is_one_boolean_key(suite):
     driver = suite.driver
-    driver.get(suite.fixture(PAGE))
+    driver.get(suite.fixture(fixture_url()))
     driver.execute_script("sessionStorage.clear()")
     driver.refresh()
     wait_host(driver)

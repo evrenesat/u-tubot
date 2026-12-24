@@ -10,7 +10,7 @@ import json
 from selenium.webdriver.support.ui import WebDriverWait
 
 HOST = "utubot-host"
-PAGE = "www/watch-live.html"
+PAGE = "watch?v=fixturelive"
 VIEW_ATTR = "data-utubot-view"
 DRAWN_ATTR = "data-utubot-drawn"
 CALLS_ATTR = "data-utubot-calls"
@@ -166,7 +166,7 @@ def calls(driver):
 
 def open_page(driver, suite, dark=False):
     """The watch fixture with the host mounted and its body open"""
-    driver.get(suite.fixture(PAGE + ("?dark=1" if dark else "")))
+    driver.get(suite.fixture(PAGE + ("&dark=1" if dark else "")))
     wait_host(driver)
     driver.execute_script(EXPAND)
     driver.refresh()
