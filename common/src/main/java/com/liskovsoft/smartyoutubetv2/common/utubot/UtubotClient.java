@@ -147,6 +147,23 @@ public class UtubotClient {
     }
 
     /**
+     * The Continue watching list with what to cache for the next re-validation (`GET /v1/films/continue`).
+     * On a 304 {@link #notModified} is true and {@link #body} is null (the client keeps its stored copy);
+     * on a fresh answer {@link #body} is the JSON to store, {@link #etag} the one to send next time.
+     */
+    public static final class ContinueCache {
+        public final String body;
+        public final String etag;
+        public final boolean notModified;
+
+        public ContinueCache(@Nullable String body, @Nullable String etag, boolean notModified) {
+            this.body = body;
+            this.etag = etag;
+            this.notModified = notModified;
+        }
+    }
+
+    /**
      * The cut list of a video with what to cache for the next re-validation. On a 304 {@link #notModified}
      * is true and the list is null (the client keeps its copy); {@link #body} is null then too. On a fresh
      * list {@link #body} is the JSON to store on disk, {@link #etag} the one to send next time.
@@ -518,6 +535,38 @@ public class UtubotClient {
     /** Removes a title from Continue watching on every TV (`DELETE /v1/films/progress/{id}`); the server keeps it as a removal */
     public void deleteProgress(String id) throws IOException {
         send(authorized(urlBuilder("/films/progress").addPathSegment(id)).delete(), PROGRESS_TIMEOUT_MS);
+    }
+
+    /**
+     * The server's Continue watching list (`GET /v1/films/continue`): a fresh answer with its body and ETag, or a
+     * 304 ({@link ContinueCache#notModified} true, no body) when the stored {@code ifNoneMatch} matched and the
+     * client keeps its copy. An error status becomes an {@link #send} exception; the stored copy stays.
+     *
+     * @param ifNoneMatch the ETag of the stored list, or null to always fetch
+     */
+    public ContinueCache filmsContinue(@Nullable String ifNoneMatch) throws IOException {
+        Request.Builder builder = authorized(urlBuilder("/films/continue"));
+
+        if (ifNoneMatch != null) {
+            builder.header("If-None-Match", ifNoneMatch);
+        }
+
+        try (Response response = sendResponse(builder, PROGRESS_TIMEOUT_MS)) {
+            String etag = response.header("ETag");
+
+            if (response.code() == 304) {
+                // Nothing changed: the stored copy stays, the ETag to send next time is the one already stored
+                return new ContinueCache(null, etag != null ? etag : ifNoneMatch, true);
+            }
+
+            String body = response.body() != null ? response.body().string() : "";
+
+            if (!response.isSuccessful()) {
+                throw new HttpException(response.code(), "HTTP " + response.code());
+            }
+
+            return new ContinueCache(body, etag, false);
+        }
     }
 
     private static void addFilmSubtitleFacts(HttpUrl.Builder url, UtubotFilmPlay film) {

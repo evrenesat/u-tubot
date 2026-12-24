@@ -130,4 +130,51 @@ public class UtubotFilmsLibrarySyncTest {
             throw new IOException("x");
         }).syncOutcome(UtubotFilmsLibrarySync.CYCLE_MIN_AGE_MS, now + MINUTE).isFailed());
     }
+
+    private static final String CONTINUE_BODY = "{\"seq\":3,\"more\":false,\"items\":[{\"title_id\":\"tt0112442\",\"type\":\"movie\","
+            + "\"name\":\"One\",\"poster\":\"\",\"kind\":\"resume\",\"id\":\"tt0112442\",\"season\":0,\"episode\":0,\"episode_title\":\"\","
+            + "\"position_ms\":1200000,\"duration_ms\":6000000,\"updated_ms\":1699999000000,\"device\":\"Living room\",\"reason\":null}],"
+            + "\"hidden\":[]}";
+
+    /** The stores the films round reads, cleared so the round starts from what a new TV has */
+    private void clearRoundStores() {
+        for (String name : Arrays.asList("utubot_films_continue", "utubot_films_progress", "utubot_films_progress_sync",
+                "utubot_films_progress_conflicts", "utubot_films_dismissed", "utubot_film_states")) {
+            RuntimeEnvironment.application.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
+    @Test
+    public void aChangedContinueListMakesTheRoundOutcomeChanged() throws IOException {
+        clearRoundStores();
+        TinyHttpServer http = new TinyHttpServer();
+        http.on("/v1/films/library", request -> new TinyHttpServer.Response(200, "{\"connected\":false}"));
+        http.on("/v1/films/states", request -> new TinyHttpServer.Response(200, "{\"seq\":0,\"more\":false,\"items\":[]}"));
+        http.on("/v1/films/prefs/progress", request -> new TinyHttpServer.Response(200, "{\"progress_conflict\":\"furthest\"}"));
+        http.on("/v1/films/progress", request -> request.path.endsWith("/conflicts")
+                ? new TinyHttpServer.Response(200, "{\"items\":[]}")
+                : new TinyHttpServer.Response(200, "{\"seq\":0,\"more\":false,\"items\":[]}"));
+        http.on("/v1/films/continue", request -> {
+            TinyHttpServer.Response response = new TinyHttpServer.Response(200, CONTINUE_BODY);
+            response.headers.put("etag", "\"list-1\"");
+
+            return response;
+        });
+
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.application);
+        settings.setUrl("http://127.0.0.1:" + http.getPort() + "/");
+        settings.setToken("token");
+
+        try {
+            UtubotFilmsLibrarySync.Outcome outcome = UtubotFilmsLibrarySync.outcomeInApp(RuntimeEnvironment.application, 0);
+
+            assertTrue("the continue list changed the round", outcome.changed);
+            assertFalse(outcome.isFailed());
+            assertEquals("the list is kept as this TV's copy", 1,
+                    new UtubotFilmsContinue(RuntimeEnvironment.application).stored().items.size());
+        } finally {
+            settings.setUrl("");
+            http.stop();
+        }
+    }
 }

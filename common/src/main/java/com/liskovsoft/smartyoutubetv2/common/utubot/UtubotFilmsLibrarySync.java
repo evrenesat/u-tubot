@@ -120,6 +120,9 @@ public final class UtubotFilmsLibrarySync {
         // The watch progress follows right after the states, at most every 5 minutes unless the round is asked for at once
         boolean progressChanged = UtubotFilmProgressSync.runInApp(context, Math.min(minAgeMs, UtubotFilmProgressSync.PULL_MIN_AGE_MS));
 
-        return (statesChanged || progressChanged) && !outcome.changed && !outcome.isFailed() ? Outcome.CHANGED : outcome;
+        // The server's Continue watching list follows the progress round: one fetch with the stored ETag, kept as this TV's copy
+        boolean continueChanged = UtubotFilmsContinue.refreshInApp(context);
+
+        return (statesChanged || progressChanged || continueChanged) && !outcome.changed && !outcome.isFailed() ? Outcome.CHANGED : outcome;
     }
 }
