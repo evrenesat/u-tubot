@@ -1,10 +1,13 @@
 /**
  * The u·tubot host: one element with a closed shadow root, mounted as the first child of the anchor it is given.
  * The page cannot reach inside it. When the page removes the host, a MutationObserver puts it back, at most once
- * per 250 ms. The collapsed or expanded choice is kept in the page's sessionStorage under one key that holds only
- * a boolean. The DOM is built with textContent only.
+ * per 250 ms, resolving the anchor again through the site layer's resolver. The collapsed or expanded choice is
+ * kept in the page's sessionStorage under one key that holds only a boolean. The DOM is built with textContent only.
+ * Every timer and observer checks that the extension context is alive first, tears everything down when it is not,
+ * then calls the onOrphaned listener.
  */
 import styles from "./styles.css";
+import { api } from "../../shared/api.js";
 
 const HOST_TAG = "utubot-host";
 const STATE_KEY = "utubot.host.collapsed";
@@ -17,6 +20,17 @@ let chevron = null;
 let anchorObserver = null;
 let darkObserver = null;
 let restoreTimer = null;
+let anchorResolver = null;
+let orphanListener = null;
+let orphaned = false;
+
+function alive() {
+  try {
+    return Boolean(api?.runtime?.id);
+  } catch (error) {
+    return false;
+  }
+}
 
 function element(name, className, text) {
   const node = document.createElement(name);
@@ -86,6 +100,11 @@ function build() {
   chevron.type = "button";
   chevron.setAttribute("aria-label", "Toggle summary");
   chevron.addEventListener("click", () => {
+    if (!alive()) {
+      handleOrphan();
+      return;
+    }
+
     const collapsed = !readCollapsed();
     writeCollapsed(collapsed);
     applyCollapsed(collapsed);
@@ -99,14 +118,81 @@ function build() {
   shadow.append(bar, bodyElement);
 }
 
+function handleOrphan() {
+  if (orphaned) {
+    return;
+  }
+
+  const listener = orphanListener;
+  unmount();
+  orphaned = true;
+
+  if (listener) {
+    try {
+      listener();
+    } catch (error) {
+      // The caller's listener failure stays inside the content script.
+    }
+  }
+}
+
+function attach(target) {
+  if (!host || !target) {
+    return;
+  }
+
+  if (target !== anchor) {
+    if (anchorObserver) {
+      anchorObserver.disconnect();
+      anchorObserver = null;
+    }
+
+    anchor = target;
+    anchorObserver = new MutationObserver(onAnchorChanged);
+    anchorObserver.observe(anchor, { childList: true });
+  }
+
+  if (host.parentNode !== anchor) {
+    anchor.prepend(host);
+  }
+}
+
 function restore() {
   restoreTimer = null;
+
+  if (!alive()) {
+    handleOrphan();
+    return;
+  }
 
   if (!host || !anchor || host.parentNode === anchor) {
     return;
   }
 
-  anchor.prepend(host);
+  let resolved = anchor;
+
+  try {
+    resolved = anchorResolver ? anchorResolver() : anchor;
+  } catch (error) {
+    // The site layer logs and turns the panel off itself; the host stays unmounted here.
+    return;
+  }
+
+  Promise.resolve(resolved).then(
+    (target) => {
+      if (!alive()) {
+        handleOrphan();
+        return;
+      }
+
+      attach(target);
+    },
+    () => {
+      if (!alive()) {
+        handleOrphan();
+      }
+    },
+  );
 }
 
 function scheduleRestore() {
@@ -114,21 +200,45 @@ function scheduleRestore() {
     return;
   }
 
-  restoreTimer = setTimeout(restore, RESTORE_MS);
+  restoreTimer = setTimeout(() => {
+    if (!alive()) {
+      handleOrphan();
+      return;
+    }
+
+    restore();
+  }, RESTORE_MS);
 }
 
 function onAnchorChanged() {
+  if (!alive()) {
+    handleOrphan();
+    return;
+  }
+
   if (host && anchor && host.parentNode !== anchor) {
     scheduleRestore();
   }
 }
 
-export function mount(anchorElement) {
+function onDarkChanged() {
+  if (!alive()) {
+    handleOrphan();
+    return;
+  }
+
+  syncDark();
+}
+
+export function mount(anchorElement, options = {}) {
   if (host) {
     unmount();
   }
 
   anchor = anchorElement;
+  anchorResolver = options.resolveAnchor ?? null;
+  orphanListener = options.onOrphaned ?? null;
+  orphaned = false;
   build();
 
   const collapsed = readCollapsed();
@@ -140,7 +250,7 @@ export function mount(anchorElement) {
 
   anchorObserver = new MutationObserver(onAnchorChanged);
   anchorObserver.observe(anchor, { childList: true });
-  darkObserver = new MutationObserver(syncDark);
+  darkObserver = new MutationObserver(onDarkChanged);
   darkObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["dark"] });
 
   return host;
@@ -152,6 +262,16 @@ export function mount(anchorElement) {
  */
 export function viewRoot() {
   return bodyElement;
+}
+
+/** Show the collapsed bar again (a new video starts with its bar closed). */
+export function collapse() {
+  if (!host) {
+    return;
+  }
+
+  writeCollapsed(true);
+  applyCollapsed(true);
 }
 
 export function unmount() {
@@ -178,4 +298,7 @@ export function unmount() {
   anchor = null;
   bodyElement = null;
   chevron = null;
+  anchorResolver = null;
+  orphanListener = null;
+  orphaned = false;
 }
