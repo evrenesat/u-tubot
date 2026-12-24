@@ -26,31 +26,31 @@ class StepsForTests(unittest.TestCase):
     def test_extension_files_need_the_extension_steps(self):
         self.assertEqual(
             names(["extension/src/a.js"]),
-            ["extension-install", "extension-lint", "extension-tests", "extension-build"],
+            ["extension-install", "extension-lint", "extension-tests", "extension-build", "no-secrets"],
         )
 
     def test_realtime(self):
-        self.assertEqual(names(["realtime/main.go"]), ["realtime-tests"])
+        self.assertEqual(names(["realtime/main.go"]), ["realtime-tests", "no-secrets"])
 
     def test_scripts_run_the_script_tests_and_nothing_else_for_a_plain_script(self):
-        self.assertEqual(names(["scripts/check_plan.py"]), ["scripts"])
+        self.assertEqual(names(["scripts/check_plan.py"]), ["scripts", "no-secrets"])
 
     def test_happy_path_scripts_run_the_shell_tests(self):
         self.assertEqual(
             names(["scripts/happy_path/run.py"]),
-            ["scripts", "happy-path-emulator", "happy-path-backend", "happy-path-gate"],
+            ["scripts", "happy-path-emulator", "happy-path-backend", "happy-path-gate", "no-secrets"],
         )
 
     def test_watchdog_scripts_run_their_tests_in_the_backend_group(self):
         got = check_plan.steps_for(ROOT, ["scripts/watchdog/probe.py"])
         self.assertEqual(got[0].name, "scripts")
-        self.assertEqual(got[-1].name, "watchdog")
-        self.assertEqual(got[-1].group, "backend")
+        watchdog = next(s for s in got if s.name == "watchdog")
+        self.assertEqual(watchdog.group, "backend")
 
     def test_app_code_is_syntax_checked_and_has_a_heavy_step(self):
         steps = check_plan.steps_for(ROOT, ["common/src/main/java/A.java"])
-        self.assertEqual([s.name for s in steps], ["android-static", "app-unit-tests"])
-        self.assertEqual([s.heavy for s in steps], [False, True])
+        self.assertEqual([s.name for s in steps], ["android-static", "app-unit-tests", "no-secrets"])
+        self.assertEqual([s.heavy for s in steps], [False, True, False])
         self.assertIn("common/src/main/java/A.java", steps[0].argv)
 
     def test_phone_code(self):
@@ -59,7 +59,7 @@ class StepsForTests(unittest.TestCase):
         self.assertTrue(next(s for s in steps if s.name == "phone-unit-tests").heavy)
 
     def test_the_release_train_has_its_own_tests(self):
-        self.assertEqual(names(["scripts/train/driver.py"]), ["scripts", "train"])
+        self.assertEqual(names(["scripts/train/driver.py"]), ["scripts", "train", "no-secrets"])
 
     def test_a_pipeline_change_needs_everything(self):
         got = names([".github/workflows/utubot-ci.yml"])
@@ -75,6 +75,12 @@ class StepsForTests(unittest.TestCase):
         tests = next(s for s in steps if s.name == "backend-tests")
         self.assertNotIn("tests/test_", " ".join(tests.argv))
         self.assertIn("--all", next(s for s in steps if s.name == "android-static").argv)
+
+    def test_no_secrets_scans_the_changed_files_and_counts_for_the_gate(self):
+        step = next(s for s in check_plan.steps_for(ROOT, ["docs/a.md"]) if s.name == "no-secrets")
+        self.assertIn("docs/a.md", step.argv)
+        self.assertTrue(step.gate)
+        self.assertFalse(step.heavy)
 
     def test_describe_marks_heavy_steps_and_shortens_long_lists(self):
         lines = check_plan.describe(check_plan.steps_for(ROOT, ["docs/server.md", "common/src/main/java/A.java"]))
