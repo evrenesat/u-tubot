@@ -14,7 +14,7 @@ export function videoToJson(meta, videoId) {
   }
 
   if (Number(meta?.durationSec) > 0) {
-    body.duration_s = Number(meta.durationSec);
+    body.duration_s = Math.round(Number(meta.durationSec));
   }
 
   body.is_short = Boolean(meta?.isShort ?? meta?.is_short);
@@ -76,7 +76,7 @@ export function addMeta(query, meta) {
   }
 
   if (Number(meta.durationSec) > 0) {
-    query.set("duration_s", String(meta.durationSec));
+    query.set("duration_s", String(Math.round(Number(meta.durationSec))));
   }
 
   return query;
