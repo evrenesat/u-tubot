@@ -141,7 +141,10 @@ def rebuild(db: Database, root: Path | None = None) -> int:
 
 
 async def polish(llm, task, lines: list[str], timeout_s: float = POLISH_TIMEOUT_S) -> list[str]:
-    """The deterministic lines in plainer words from the configured fast alias; the lines themselves on any problem."""
+    """The deterministic lines in plainer words from the configured fast alias; the lines themselves on any problem.
+
+    Only shortening is allowed: a rewritten line that is longer than the one it replaces, or that changes its group, is
+    thrown away with the whole answer, so the model can never add a fact or a claim the release did not make."""
     if not lines or llm is None or task is None:
         return lines
     prompt = POLISH_PROMPT.format(chars=releasenotes.MAX_LINE_CHARS)
@@ -163,6 +166,10 @@ async def polish(llm, task, lines: list[str], timeout_s: float = POLISH_TIMEOUT_
             and all(
                 releasenotes.LABELLED_RE.match(ln) and len(ln) <= releasenotes.MAX_LINE_CHARS
                 for ln in rewritten
+            )
+            and all(
+                releasenotes.group_of(new) == releasenotes.group_of(old) and len(new) <= len(old)
+                for new, old in zip(rewritten, lines, strict=True)
             )
             or lines == [releasenotes.MAINTENANCE_ONLY]
         )

@@ -374,6 +374,12 @@ async def test_polish_falls_back_on_error_and_accepts_good_rewrites():
     assert (
         await changelog.polish(Plain("Fixed: the TV no longer crashes"), task, lines) == lines
     )  # wrong count
-    good = "Fixed: the TV no longer crashes on resume\nNew: skip sponsor reads"
+    good = "Fixed: no crash on resume\nNew: skip reads"
     assert await changelog.polish(Plain(good), task, lines) == good.splitlines()
     assert await changelog.polish(Plain("blah\nblah"), task, lines) == lines
+    longer = (
+        "Fixed: stop the crash on resume and on every other screen (TV)\nNew: skip reads (cuts)"
+    )
+    assert await changelog.polish(Plain(longer), task, lines) == lines  # it may only shorten
+    other = "New: stop the crash (TV)\nNew: skip reads (cuts)"
+    assert await changelog.polish(Plain(other), task, lines) == lines  # the group never changes
