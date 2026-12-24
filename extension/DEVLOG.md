@@ -5,6 +5,11 @@
 - `scripts/ext-release/` (new, outside `extension/`) signs, checks and publishes a higher `extension/version` on main by itself: see
   `docs/development.md`, "Extension release". The version number alone starts a release; the step by hand is gone.
 
+## 2026-12-24 (a missing audio format in plain words)
+
+- The backend names a download with no usable format `no_audio_format` (it was "YouTube refused"). `utubot_reason_no_audio_format` tells it in
+  plain words and `RETRY_REASONS` offers Retry. No version change.
+
 ## 2026-12-24 (preview 0.0.10: plain words for a video problem, one loading state, the chosen prompt is kept)
 
 - A failed summary with a video reason (`unavailable`, `forbidden`, `private`, `members_only`, `age_restricted`,

@@ -36,7 +36,7 @@ export const MAX_RETRY_MS = 600000;
 export const MAX_POLLS = 6;
 
 /** The video problems a later try can clear: the others (private, members only, ...) stay as they are */
-const RETRY_REASONS = ["unavailable", "forbidden", "offline"];
+const RETRY_REASONS = ["unavailable", "forbidden", "no_audio_format", "offline"];
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const UNKNOWN = -1;

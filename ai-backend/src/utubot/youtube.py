@@ -63,6 +63,7 @@ REASON_MEMBERS_ONLY = "members_only"
 REASON_AGE_RESTRICTED = "age_restricted"
 REASON_UNAVAILABLE = "unavailable"
 REASON_FORBIDDEN_MEDIA = "forbidden"
+REASON_NO_AUDIO_FORMAT = "no_audio_format"
 REASON_TOO_LONG = "too_long"
 REASON_LIVE = "live"
 REASON_OFFLINE = "offline"
@@ -84,6 +85,7 @@ VIDEO_FAILURE_MESSAGES = {
     REASON_AGE_RESTRICTED: "This video is age-restricted and cannot be read without signing in.",
     REASON_UNAVAILABLE: "This video is unavailable.",
     REASON_FORBIDDEN_MEDIA: "YouTube refused the download for this video.",
+    REASON_NO_AUDIO_FORMAT: "No audio or picture format of this video could be read just now. Try again later.",
     REASON_TOO_LONG: "This video is too long to transcribe.",
     REASON_LIVE: "Live streams cannot be transcribed.",
     REASON_OFFLINE: (
@@ -112,6 +114,12 @@ REFUSED_RE = re.compile(
     r"requested format is not available|try again later|this content isn.t available",
     re.IGNORECASE,
 )
+# yt-dlp found no format it may use for the player client that answered. Not a refusal: another client, or another day, may give one.
+NO_FORMAT_RE = re.compile(r"requested format is not available", re.IGNORECASE)
+# The first client a media download asks is yt-dlp's own default set (no `player_client` argument: it gives the most formats), the second
+# android_vr; the configured `[youtube] player_clients` follow. `None` stands for the default set.
+DEFAULT_CLIENTS = None
+MEDIA_FIRST_CLIENTS = (DEFAULT_CLIENTS, "android_vr")
 METADATA_REQUEST_RE = re.compile(
     r"unable to download (?:webpage|api page|json|player)|player response|watch page", re.IGNORECASE
 )
@@ -267,6 +275,8 @@ def classify_failure(
         return YoutubeBlocked(REASON_BOT_CHECK, retry_after_s, klass)
     if RATE_LIMIT_RE.search(text):
         return YoutubeBlocked(REASON_RATE_LIMITED, retry_after_s, klass)
+    if media and NO_FORMAT_RE.search(text) and not GONE_PATTERN_RE.search(text):
+        return YoutubeVideoError(REASON_NO_AUDIO_FORMAT, klass)
     if media and REFUSED_RE.search(text) and not GONE_PATTERN_RE.search(text):
         return YoutubeVideoError(REASON_FORBIDDEN_MEDIA, klass)
     for reason, pattern in VIDEO_FAILURE_PATTERNS:
@@ -320,12 +330,28 @@ def is_forbidden_error(exc: Exception) -> bool:
     ) and not GONE_PATTERN_RE.search(text)
 
 
+def media_clients(configured: Iterable[str]) -> list[str | None]:
+    """The player clients of a media download, in order: yt-dlp's default set, android_vr, then the configured ones (no repeats)."""
+    ordered: list[str | None] = []
+    for client in (*MEDIA_FIRST_CLIENTS, *configured):
+        if client not in ordered:
+            ordered.append(client)
+    return ordered
+
+
+def with_client(opts: dict[str, Any], player: str | None) -> dict[str, Any]:
+    """`opts` for one step of `media_clients`: the default set adds nothing, any other client is named."""
+    if player is DEFAULT_CLIENTS:
+        return opts
+    return {**opts, "extractor_args": {"youtube": {"player_client": [player]}}}
+
+
 def retry_forbidden(
-    func: Callable[[str], Any],
-    players: Iterable[str],
+    func: Callable[[Any], Any],
+    players: Iterable[Any],
     backoff_s: float,
 ) -> Any:
-    """Run `func(player)` for each configured player client in turn, on an HTTP 403.
+    """Run `func(player)` for each player client in turn, on an HTTP 403 or a client's "no such format".
 
     `func` is the yt-dlp call for one player client. On a 403 with more players left, wait
     `backoff_s` and try the next; on the last player or a non-403 failure, re-raise the raw yt-dlp

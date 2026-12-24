@@ -101,7 +101,7 @@ is no text they say why:
 | `delayed` | `pending` | `error` (user-facing, "YouTube is limiting transcript downloads; retrying in ~N min"), `retry_after_s` | shows `error`, asks again after `retry_after_s` (not before) |
 | `none` | `needs_transcript` | `can_transcribe`, `message` ("No captions. Transcribe the audio in the background?", or while YouTube limits the caption API "Captions are temporarily unavailable from YouTube; transcribe the audio instead (~N s)?"), `estimate_s` (rough seconds, may be null) | shows `message`; when `can_transcribe` offers a "Transcribe in background?" action that calls `POST /v1/videos/{id}/transcribe` |
 | `transcribing` | `pending` | `progress` 0.0-1.0 (finished chunks over all chunks of the speech-recognition step), `estimate_s` | shows progress, asks again later |
-| `failed` | `failed` | `error`, `reason`, `can_transcribe` | shows `error`; `reason` is `private`, `members_only`, `age_restricted`, `unavailable`, `forbidden`, `too_long`, `live` (video problems), `offline` (a server in offline mode has no recorded answer for this video) or absent (a transcription job failed); offers the transcribe action again only when `can_transcribe` |
+| `failed` | `failed` | `error`, `reason`, `can_transcribe` | shows `error`; `reason` is `private`, `members_only`, `age_restricted`, `unavailable`, `forbidden`, `no_audio_format` (no download format of the video could be read just now; Retry may help), `too_long`, `live` (video problems), `offline` (a server in offline mode has no recorded answer for this video) or absent (a transcription job failed); offers the transcribe action again only when `can_transcribe` |
 | `null` | any | none | the problem is not the transcript (model busy, generic failure) |
 
 `delayed` means YouTube slowed the server down (HTTP 429, bot check, 403 on the watch request, network error, an incomplete answer or an open cooldown) **and the
@@ -672,7 +672,7 @@ it the build routes (`POST /v1/videos/{id}/cuts`, `PUT /v1/cut-requests/{id}`) a
 routes answer `200` with `"configured": false`, and `GET /v1/me` features carries `"cuts": false`.
 
 Refused download (addendum, 2026-11-26, issue #205): when YouTube answers the server's download with HTTP 403 the server retries with
-the next `[youtube] player_clients` entry after `forbidden_backoff_s`. If that fails too, a cut waits up to `[cuts] client_captions_wait_s`
+the next client after `forbidden_backoff_s` (24 Dec: yt-dlp's default clients first, then `android_vr`, then the `[youtube] player_clients` entries; a client with no usable format, "Requested format is not available", goes on the same way, and none having one is the reason `no_audio_format`, not `forbidden`). If that fails too, a cut waits up to `[cuts] client_captions_wait_s`
 for the TV to upload its captions (`POST /v1/videos/{id}/captions/client`) instead of failing: the request stays `needs_transcript` with
 `error` = "YouTube refused the server; using the TV's captions…" (the TV's cut picker shows it in place of "Needs a transcript"), then
 builds as soon as the captions arrive, or fails once the wait ends. Each such refusal adds one to the `youtube_forbidden` metric of the
@@ -1974,7 +1974,7 @@ All routes take a user token or browser session (a state-changing call from a se
   get the thread so far (`followup_depth` 4 answers: question, spoken, start of the article; at most `followup_context_chars`).
   `202` also returns `mode_reason` and `session_id`. `session_id` without `parent_id` is 400. `utc_offset_min` (minutes east of UTC, default 0) sets the day of the `other` session.
 - Scene brief (UTB-1073): for a question about the screen, after vision and before the plan, one model call (`[research] scene_model`, empty = the plan model; `scene_max_tokens`, `scene_max_chars`) writes a short brief from the screen title and episode, the captions near the position and the picture description. It is a step (`context`, `Scene: ...`), stored in `research_tasks.scene`, given to the planner and the writer (a person on screen is named with his role in THIS title, never another), and a failure only drops it (`The scene could not be described`). Search queries about the screen carry the title and episode tag (`S01E03`) once (`with_screen_names`).
-- Vague follow-ups (UTB-1073): a question with no subject of its own (a pronoun such as he, this, it, or why, or at most 3 words) on a title (video or film) that has a question asked within `followup_window_min` (default 10) minutes in the same session, and whose playback position is within `followup_position_s` (default 120) seconds of that question's, becomes a follow-up of that question (`parent_id`); a watch-along or background question never links, nor is one linked to; the thread (question, scene, answer, article start) reaches the planner and writer. An explicit question is not linked.
+- Vague follow-ups (UTB-1073): a question with no subject of its own (a pronoun such as he, this, it, or why, or at most 3 words) on a title (video or film) that has a question asked within `followup_window_min` (default 10) minutes in the same session (a cancelled question is no parent), and whose playback position is within `followup_position_s` (default 120) seconds of that question's, becomes a follow-up of that question (`parent_id`); a watch-along or background question never links, nor is one linked to; the thread (question, scene, answer, article start) reaches the planner and writer. An explicit question is not linked.
 - `GET /v1/me/research/sessions?limit=&before=` (newest `updated_at` first; `before` is the `next` of the previous page) -> `{"next","items":[{"id","subject_kind","subject_id","title","thumbnail","count","last_question",
   "created_at","updated_at"}]}` newest first; `GET /v1/me/research/sessions/{id}` -> the session with `tasks` as a tree (`id`, `parent_id`, `question`,
   `mode`, `status`, `error`, `created_at`, `spoken`, `document_title`, `children`); failed and working tasks are in it. `GET /v1/me/research` still works
@@ -1997,6 +1997,9 @@ All routes take a user token or browser session (a state-changing call from a se
 - Status `cancelled` (`research_tasks.status`, a finished state like `done` and `failed`, `error` "the research was
   cancelled", no answer; no migration because the column has no CHECK), listed in history, never reused from the cache
   because the cache reads only `done` rows.
+- A cancelled turn is no part of the thread (UTB-1078-3): it is no parent of a vague follow-up, and `conversation`,
+  `known_words` and `thread_about_screen` skip it (its own parent still counts), so its question, scene, answer and
+  words stay out of the thread.
 - `POST /v1/me/research/{id}/cancel` (owner only; 404 for an unknown or another user's id; 401 without a session) -> the
   task view. A queued or working task becomes `cancelled` and its pipeline stops; a finished task is returned unchanged
   (idempotent).

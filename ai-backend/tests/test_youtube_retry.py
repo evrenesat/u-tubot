@@ -103,12 +103,21 @@ def test_a_removed_or_private_video_is_never_retried():
 
 
 def test_refusals_of_a_download_classify_as_a_refusal_and_gone_ones_as_unavailable():
-    from utubot.youtube import REASON_FORBIDDEN_MEDIA, REASON_UNAVAILABLE, classify_failure
+    from utubot.youtube import (
+        REASON_FORBIDDEN_MEDIA,
+        REASON_NO_AUDIO_FORMAT,
+        REASON_UNAVAILABLE,
+        classify_failure,
+    )
 
     refused = classify_failure(
-        yt_dlp.utils.DownloadError("Requested format is not available"), 60.0, media=True
+        yt_dlp.utils.DownloadError("ERROR: try again later"), 60.0, media=True
     )
     assert refused.reason == REASON_FORBIDDEN_MEDIA and refused.can_transcribe
+    no_format = classify_failure(
+        yt_dlp.utils.DownloadError("Requested format is not available"), 60.0, media=True
+    )
+    assert no_format.reason == REASON_NO_AUDIO_FORMAT and not no_format.can_transcribe
     gone = classify_failure(
         yt_dlp.utils.DownloadError("Video unavailable. This video has been removed"),
         60.0,

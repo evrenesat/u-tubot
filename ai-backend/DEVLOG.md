@@ -1,3 +1,29 @@
+## 2026-12-24 (fix: a media download asks yt-dlp's default clients first)
+
+- The audio download (`captions/pipeline.py download_audio`), the watched-video download (`watch/video.py download_video`) and the frame
+  stream lookup (`screens.py youtube_stream`) asked `[youtube] player_clients` (`web`, `android`) only. Today those two give 4 to 5 formats
+  without a usable audio one, where yt-dlp's own default clients give 48. A viewer's "Transcribe in background" failed with
+  "Requested format is not available" and read "YouTube refused".
+- `youtube.media_clients` is the order for all three: the yt-dlp default set (no `player_client` argument), `android_vr`, then the
+  configured clients (no repeats); `with_client` builds the options of one step. `retry_forbidden` walks them: a 403 or a client's "no such
+  format" goes on to the next; a 429 or the bot check stops at the first client and opens the gate; the failure is classified once.
+- "Requested format is not available" after every client is `REASON_NO_AUDIO_FORMAT` (`no_audio_format`, "No audio or picture format of
+  this video could be read just now. Try again later."), not `forbidden`; it is not a hold-the-audio-can-stand-in case (`can_transcribe`
+  false). The web page job text and the extension panel have plain words for it (Retry offered). Other refusals (`try again later`, a
+  real 403 on the media) stay `forbidden`.
+- Tests: `tests/test_media_client_order.py` (fake clients for audio, watched video and frame stream).
+
+## 2026-12-24 (UTB-1638: the audio window test no longer fails under load)
+
+- `test_every_planned_window_of_a_4_minute_film_finds_every_beep` cut four 90 s windows with the production
+  `FFMPEG_TIMEOUT_S = 45`; on a loaded machine one cut passed 45 s, ffmpeg was killed and the window came back
+  short, so the test failed on machine speed, not timing.
+- `watch/ffmpeg.run` (and its `_wait`) now takes `timeout_s=None` for "no deadline"; `extract_window` passes it
+  through (`timeout_s: float | None = FFMPEG_TIMEOUT_S`, the production default unchanged). The test's `extract`
+  helper cuts with `timeout_s=None`: the cuts prove beep timing, and no wall clock decides.
+- Checked: the test green 5 times in a row with four other test processes running; `sh scripts/check.sh --base
+  origin/main` passes.
+
 ## 2026-12-24 (fix: a video with no download format is no longer "unavailable")
 
 - Since 18 Dec many videos ended as "unavailable". The metadata call (`YoutubeFetcher._extract`) asked yt-dlp for
@@ -1503,3 +1529,9 @@
 - Tests: `tests/test_optional_parts.py` (the table with a fake find_spec: present, missing, used, unused per part; health rows shape), `tests/test_app.py` (the health answer shape and rows), `tests/js/admin.test.mjs` (the card and the page wiring), `scripts/train/tests/test_deploy_check.py` (red, ok unused, ok no field). Contract: `ai/CONTRACT.md` (`GET /v1/health`).
 - Assumption: "research is on" for `used_by_config` means research mode enabled or a phone-research `search_url` set (the phone research feature has no separate switch); a missing part the config does not use is still listed in `optional_missing` with `used: false`, so the admin page shows it and the deploy check stays ok.
 - Review r1: the three classes of `tests/test_optional_parts.py` now follow pytest's `Test*` pattern (`TestProbe`, `TestUsed`, `TestHealthRows`); the `…Tests` suffix matched no class pattern, so the file collected zero tests and the table shipped without coverage.
+
+## 2026-12-24 (UTB-1078-3: a cancelled question is no part of the thread)
+
+- `src/utubot/research.py`: `_followed_task` adds `AND status<>?` with `CANCELLED`, so a cancelled question is never the parent of the next vague question; `conversation`, `known_words` and `thread_about_screen` select `status`, move the parent read up and skip a cancelled turn (its own parent still counts); a missing parent row still ends the walk, a cancelled one contributes nothing.
+- Tests: `tests/test_research_scene.py` (`test_a_cancelled_question_is_neither_a_parent_nor_known_words`, `test_a_cancelled_turn_in_the_middle_of_a_thread_is_skipped`).
+- Review r1 F1: `ai/CONTRACT.md` now says it — "Vague follow-ups" (a cancelled question is no parent) and the cancel addendum (a cancelled turn is skipped by `conversation`, `known_words` and `thread_about_screen`; its own parent still counts). No wire change, no client row moves.

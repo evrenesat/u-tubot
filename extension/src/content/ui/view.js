@@ -55,6 +55,7 @@ const HANDLER_OF = {
 const REASON_WORDS = {
   unavailable: "utubot_reason_unavailable",
   forbidden: "utubot_reason_forbidden",
+  no_audio_format: "utubot_reason_no_audio_format",
   private: "utubot_reason_private",
   members_only: "utubot_reason_members_only",
   age_restricted: "utubot_reason_age_restricted",
