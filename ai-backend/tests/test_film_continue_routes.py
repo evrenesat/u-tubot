@@ -198,6 +198,26 @@ async def test_a_stored_list_answers_next_after_the_finished_episode(env):
     assert card["id"] == f"{SHOW}:2:13"
 
 
+async def test_a_series_episode_in_progress_answers_a_resume_card_with_its_episode(env):
+    """The series the owner watched an hour ago and left mid-episode: the card names the episode and the position, so
+    the TV can draw the row from the answer alone (UTB-1661)."""
+    meta = Meta()
+    use_meta(env, meta)
+    insert(env, "owner", position_ms=900_000, duration_ms=2_700_000)
+    await env.svc.film_episodes.refresh(SHOW)
+
+    got = await env.client.get("/v1/films/continue")
+    assert got.status_code == 200, got.text
+    card = got.json()["items"][0]
+    assert card["type"] == "series" and card["kind"] == "resume"
+    assert card["title_id"] == SHOW and card["name"] == "Synthetic Show"
+    assert (card["season"], card["episode"]) == (2, 12)
+    assert card["id"] == f"{SHOW}:2:12"
+    assert card["episode_title"] == "Synthetic Twelve"
+    assert card["position_ms"] == 900_000 and card["duration_ms"] == 2_700_000
+    assert card["reason"] is None
+
+
 async def test_a_removed_title_is_hidden_with_its_reason(env):
     insert(env, "owner", updated_ms=NOW - 2 * MIN)
     insert(

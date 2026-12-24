@@ -13,12 +13,21 @@ public final class UtubotFilmCard {
     public final String id;
     public final String name;
     public final String poster;
+    /** The episode the card opens (0 for a film, or a card that names no episode) */
+    public final int season;
+    public final int episode;
 
     public UtubotFilmCard(String type, String id, String name, String poster) {
+        this(type, id, name, poster, 0, 0);
+    }
+
+    public UtubotFilmCard(String type, String id, String name, String poster, int season, int episode) {
         this.type = type;
         this.id = id;
         this.name = name;
         this.poster = poster;
+        this.season = season;
+        this.episode = episode;
     }
 
     /**

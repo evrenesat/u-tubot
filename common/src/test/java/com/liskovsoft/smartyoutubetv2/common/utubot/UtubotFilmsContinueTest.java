@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -10,6 +12,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -39,6 +42,91 @@ public class UtubotFilmsContinueTest {
 
     private static UtubotFilmsContinue.Source source(String body, String etag) {
         return ifNoneMatch -> new UtubotClient.ContinueCache(body, etag, false);
+    }
+
+    @Test
+    public void aCardWordsItsKindInTheLineUnderItsName() throws Exception {
+        UtubotFilmsContinue.Parsed parsed = UtubotFilmsContinue.parse(BODY);
+
+        UtubotFilmsContinue.Card resume = parsed.items.get(0);
+        assertEquals("1 h 20 min left", resume.subtitle());
+        assertEquals(0.2f, resume.share(), 0.0001f);
+
+        UtubotFilmsContinue.Card next = parsed.items.get(1);
+        assertEquals("Next: S01E13 The One", next.subtitle());
+        assertEquals("an episode that has not been started shows no progress bar", 0f, next.share(), 0f);
+
+        UtubotFilmsContinue.Card finished = parsed.items.get(2);
+        assertEquals("S02E12 finished", finished.subtitle());
+        assertEquals(1f, finished.share(), 0.0001f);
+    }
+
+    @Test
+    public void aKindTheTvDoesNotKnowReadsAsAnEpisodeInProgress() throws Exception {
+        String body = "{\"seq\":1,\"items\":[{\"title_id\":\"tt1\",\"type\":\"series\",\"name\":\"One\",\"kind\":\"later\","
+                + "\"id\":\"tt1:1:2\",\"season\":1,\"episode\":2,\"episode_title\":\"\",\"position_ms\":900000,"
+                + "\"duration_ms\":2700000,\"updated_ms\":0,\"device\":\"\",\"reason\":null}],\"hidden\":[]}";
+
+        UtubotFilmsContinue.Card card = UtubotFilmsContinue.parse(body).items.get(0);
+
+        assertEquals("S01E02 - 30 min left", card.subtitle());
+    }
+
+    @Test
+    public void theFilmsRowDrawsTheServersListWithItsSeries() throws Exception {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_watchlist", Context.MODE_PRIVATE).edit().clear().commit();
+
+        List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(context),
+                new UtubotFilmsWatchlist(context), null, 0, java.util.Collections.emptyMap(),
+                UtubotFilmsContinue.parse(BODY));
+
+        assertEquals(1, rows.size());
+        assertEquals(UtubotFilmsBrowse.ROW_CONTINUE, rows.get(0).title);
+        assertEquals("the server's order, films and series alike", 3, rows.get(0).cards.size());
+
+        Video film = rows.get(0).cards.get(0);
+        assertEquals("tt0112442", film.filmCard.id);
+        assertEquals("1 h 20 min left", film.secondTitle);
+        assertEquals(20f, film.percentWatched, 0.01f);
+
+        Video series = rows.get(0).cards.get(1);
+        assertEquals("tt0573315", series.filmCard.id);
+        assertEquals("Next: S01E13 The One", series.secondTitle);
+        assertEquals("the card carries the episode the details screen opens", 1, series.filmCard.season);
+        assertEquals(13, series.filmCard.episode);
+        assertEquals("an episode that has not been started shows no progress bar", -1f, series.percentWatched, 0f);
+
+        Video unknown = rows.get(0).cards.get(2);
+        assertEquals("S02E12 finished", unknown.secondTitle);
+        assertEquals(2, unknown.filmCard.season);
+        assertEquals(12, unknown.filmCard.episode);
+    }
+
+    @Test
+    public void withoutAServerListTheFilmsRowKeepsTheLocalRule() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_watchlist", Context.MODE_PRIVATE).edit().clear().commit();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        progress.save("tt1", "movie", "tt1", "One", "", 0, 0, 40 * 60_000, 100 * 60_000, 1);
+
+        List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(progress,
+                new UtubotFilmsWatchlist(context), null, 0, java.util.Collections.emptyMap(), null);
+
+        assertEquals(1, rows.size());
+        assertEquals("tt1", rows.get(0).cards.get(0).filmCard.id);
+        assertEquals("1 h left", rows.get(0).cards.get(0).secondTitle);
+    }
+
+    @Test
+    public void theCopyIsNullUntilTheServerAnswers() throws IOException {
+        assertNull("no answer yet: the row draws the local rule", mContinue.stored());
+
+        mContinue.refresh(source(BODY, ETAG));
+
+        assertEquals(3, new UtubotFilmsContinue(RuntimeEnvironment.application).stored().items.size());
     }
 
     @Test

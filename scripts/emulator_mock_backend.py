@@ -52,11 +52,14 @@ document whose skips sit at 25-45% and 70-85% of the video:
     GET|PUT|DELETE /v1/cut-channels[/CHANNEL_ID]
                                            per-channel defaults; a request's channel_id resolves through them
 
-Films work like the real ones for the checks that need them (ai/CONTRACT.md "Stremio library import" and "Scores of a title"):
-the made-up library of six titles (posters from `--films`, scripts/emulator_mock_films.py by default), empty states and progress,
-no Stremio account (so no catalog rows), and the scores of a title from a made-up table — the ratings service is never contacted.
+Films work like the real ones for the checks that need them (ai/CONTRACT.md "Stremio library import", "Scores of a title"
+and "Continue watching on the server"): the made-up library of six titles (posters from `--films`,
+scripts/emulator_mock_films.py by default), empty states and progress, no Stremio account (so no catalog rows), the
+scores of a title from a made-up table — the ratings service is never contacted — and a Continue watching list of one
+film in progress and one series on its next episode.
 
     GET  /v1/films/library                the six titles; PUT /v1/films/states and /v1/films/progress answer "stored"
+    GET  /v1/films/continue               the two cards above, with an ETag (a re-validation answers 304)
     GET  /v1/films/ratings?ids=tt..,tt..  {"enabled","items":[...]} for those titles, an error item for any other id
     GET  /__mock/ratings?on=1|0           the scores on or off; off is what a server without the service's key answers
 """
@@ -541,11 +544,34 @@ def film_body(body):
         return {}
 
 
+def continue_answer():
+    """The Continue watching list of the emulator checks (ai/CONTRACT.md, "Continue watching on the server"): one film
+    in progress and one series on its next episode, so the TV's row can be walked with a series in it. The two cards
+    are the made-up titles of FILM_TITLES; their fields are fixed, so the ETag is stable and a re-validation answers 304."""
+    now = int(time.time() * 1000)
+
+    def card(row, kind, season, episode, episode_title, position_ms, duration_ms, age_ms):
+        title_id = row[0]
+        return {"title_id": title_id, "type": row[1], "name": row[2],
+                "poster": "%s/img/p-%s.png" % (FILMS_CONFIG["base"], title_id), "kind": kind,
+                "id": "%s:%d:%d" % (title_id, season, episode) if season else title_id, "season": season,
+                "episode": episode, "episode_title": episode_title, "position_ms": position_ms,
+                "duration_ms": duration_ms, "updated_ms": now - age_ms, "device": "Emulator", "reason": None}
+
+    return {"seq": 2, "generated_ms": now, "more": False, "hidden": [],
+            "items": [card(FILM_TITLES[0], "resume", 0, 0, "", 1_500_000, 8_900_000, 60_000),
+                      card(FILM_TITLES[4], "next", 1, 4, "The Sealed Door", 0, 0, 3_600_000)]}
+
+
+CONTINUE_ETAG = '"emulator-continue-1"'
+
+
 def films_route(handler, method, path, body, q):
     """Answer a films route and return True; False when the path is not one of them. The Films section of the TV reads the
-    library, the states and the progress (ai/CONTRACT.md, "Stremio library import") and the scores of a title
-    (`GET /v1/films/ratings`); there is no Stremio account here, so the catalog rows are empty. The Stremio account
-    routes (`/v1/films/stremio/*`) are not films routes: they belong to the handlers below, not to this one."""
+    library, the states, the progress and the Continue watching list (ai/CONTRACT.md, "Stremio library import" and
+    "Continue watching on the server") and the scores of a title (`GET /v1/films/ratings`); there is no Stremio account
+    here, so the catalog rows are empty. The Stremio account routes (`/v1/films/stremio/*`) are not films routes: they
+    belong to the handlers below, not to this one."""
     if not path.startswith("/v1/films") or path.startswith("/v1/films/stremio"):
         return False
 
@@ -556,6 +582,9 @@ def films_route(handler, method, path, body, q):
                                       "poster": "%s/img/p-%s.png" % (FILMS_CONFIG["base"], row[0]), "season": 0,
                                       "episode": 0, "position_ms": 0, "watched": False, "last_watched_ms": 0}
                                      for row in FILM_TITLES]})
+        return True
+    if path == "/v1/films/continue" and method == "GET":
+        handler.send_json(continue_answer(), etag=CONTINUE_ETAG)
         return True
     if path in ("/v1/films/states", "/v1/films/progress") and method == "GET":
         handler.send_json({"seq": 0, "more": False, "items": []})

@@ -17,9 +17,10 @@ import java.util.Objects;
 
 /**
  * The server's "Continue watching" list (`GET /v1/films/continue`, ai/CONTRACT.md "Continue watching on the server"),
- * brought to this TV after each watch progress round and kept as its copy. The Films rows still draw from the local
- * rule ({@link UtubotFilmsProgress#continueRow}) until the next slice; this only fetches and stores. One refresh asks
- * with the stored ETag: a 304 only moves the time, a failure keeps the copy.
+ * brought to this TV after each watch progress round and kept as its copy, and drawn by the Films row
+ * ({@link UtubotFilmsBrowse#libraryRows}). One refresh asks with the stored ETag: a 304 only moves the time, a
+ * failure keeps the copy. A TV that never fetched an answer has no copy and its row draws the local rule
+ * ({@link UtubotFilmsProgress#continueRow}), the offline fallback.
  */
 public final class UtubotFilmsContinue {
     private static final String PREFS = "utubot_films_continue";
@@ -27,6 +28,9 @@ public final class UtubotFilmsContinue {
     private static final String KEY_ETAG = "etag";
     private static final String KEY_FETCHED_AT = "fetched_at";
     private static final String PATH = "/films/continue";
+    /** The kinds of a card the row words differently, as the server names them; any other kind reads as an episode in progress */
+    public static final String KIND_NEXT = "next";
+    public static final String KIND_FINISHED_UNKNOWN = "finished_unknown";
 
     /** The server's side; the backend client in the app, a fake in tests */
     public interface Source {
@@ -72,6 +76,36 @@ public final class UtubotFilmsContinue {
             this.reason = reason;
         }
 
+        /**
+         * The card's line under its name, as the server's kind words it: "Next: S01E02 Title", "S01E02 finished",
+         * "S01E02 - 20 min left" for an episode in progress, and a film's time left. A kind the TV does not know reads
+         * as an episode in progress when it carries one, else as a film.
+         */
+        public String subtitle() {
+            if (season <= 0) {
+                return UtubotFilmsProgress.timeLeft(durationMs - positionMs);
+            }
+
+            String code = String.format(java.util.Locale.US, "S%02dE%02d", season, episode);
+
+            if (KIND_NEXT.equals(kind)) {
+                return "Next: " + code + (episodeTitle == null || episodeTitle.isEmpty() ? "" : " " + episodeTitle);
+            }
+
+            if (KIND_FINISHED_UNKNOWN.equals(kind)) {
+                return code + " finished";
+            }
+
+            String left = UtubotFilmsProgress.timeLeft(durationMs - positionMs);
+
+            return left.isEmpty() ? code : code + " - " + left;
+        }
+
+        /** The share of the progress bar: none for an episode that has not been started, else the position over the running time */
+        public float share() {
+            return KIND_NEXT.equals(kind) || durationMs <= 0 ? 0f : Math.min(1f, positionMs / (float) durationMs);
+        }
+
         @Override
         public boolean equals(Object o) {
             if (this == o) {
@@ -113,26 +147,28 @@ public final class UtubotFilmsContinue {
         }
     }
 
-    private static final Parsed EMPTY = new Parsed(Collections.emptyList(), 0, 0);
-
     private final SharedPreferences mPrefs;
 
     public UtubotFilmsContinue(Context context) {
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** The stored copy; empty when there is none or it cannot be read */
+    /**
+     * The stored copy, or null when this TV holds none or it cannot be read. A null means the Films row draws the
+     * local rule (the offline fallback); an empty list is the server's answer that nothing is left to continue.
+     */
+    @Nullable
     public Parsed stored() {
         String body = mPrefs.getString(KEY_BODY, null);
 
         if (body == null) {
-            return EMPTY;
+            return null;
         }
 
         try {
             return parse(body);
         } catch (JSONException e) {
-            return EMPTY;
+            return null;
         }
     }
 
@@ -170,7 +206,8 @@ public final class UtubotFilmsContinue {
             throw new IOException("The continue answer is not readable");
         }
 
-        boolean changed = !parsed.items.equals(stored().items);
+        Parsed before = stored();
+        boolean changed = !parsed.items.equals(before == null ? Collections.emptyList() : before.items);
         SharedPreferences.Editor editor = mPrefs.edit()
                 .putString(KEY_BODY, cache.body)
                 .putLong(KEY_FETCHED_AT, System.currentTimeMillis());

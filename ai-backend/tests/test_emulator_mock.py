@@ -268,6 +268,24 @@ def test_processed_items_empty_failure_and_limit(mock):
     assert mock.get("/v1/processed?limit=0").status_code == 400
 
 
+def test_the_continue_route_serves_a_film_and_a_series_with_an_etag(mock):
+    first = mock.get("/v1/films/continue")
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert set(body) >= {"seq", "generated_ms", "more", "items", "hidden"}
+
+    film, series = body["items"]
+    assert film["kind"] == "resume" and film["type"] == "movie"
+    assert film["season"] == 0 and film["episode"] == 0
+    assert series["kind"] == "next" and series["type"] == "series"
+    assert (series["season"], series["episode"]) == (1, 4)
+    assert series["id"].startswith(series["title_id"] + ":")
+
+    etag = first.headers["etag"]
+    again = mock.get("/v1/films/continue", headers={"If-None-Match": etag})
+    assert again.status_code == 304 and again.headers["etag"] == etag
+
+
 def test_the_films_routes_serve_the_library_and_the_scores(mock):
     library = mock.get("/v1/films/library").json()
     assert library["connected"] is True
