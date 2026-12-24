@@ -8,7 +8,10 @@ The rules in force (owner):
 - only a release the happy-path suite signed off reaches a device;
 - every device he owns is tried; one that is off or in use waits, it never turns the release red;
 - a release is published as a prerelease and promoted after the pass (the in-app updater skips prereleases);
-- never two suites at once.
+- never two suites at once;
+- two independent tracks: (a) the newest signed-off release goes to every device that is on and behind, whatever the suite is doing now; (b) the suite
+  runs for the newest release only (the ones in between are skipped) and is never held back by a busy host for more than `PRIORITY_AFTER_MIN` minutes;
+- a device that is off or in use is never a fault: it is a `reason`, a machine-readable code and a subject, and Conduktor reads those.
 """
 from __future__ import annotations
 
@@ -27,6 +30,16 @@ MAX_INCONCLUSIVE = 3
 MAX_FAILED_RUNS = 3
 SAME_STEP_FAILS = 2
 MAX_INSTALL_FAILURES = 3
+PRIORITY_AFTER_MIN = 30
+
+# Reasons the status gives for not being done yet. The subject is a device name for the device_* and install_* codes, a version for the others.
+DEVICE_OFF = "device_off"
+DEVICE_IN_USE = "device_in_use"
+INSTALL_PENDING = "install_pending"
+INSTALL_FAILING = "install_failing"
+GATE_WAITING_HOST = "gate_waiting_host"
+GATE_RUNNING = "gate_running"
+NOT_PROMOTED = "not_promoted"
 
 GATE = "gate"
 PROMOTE = "promote"
@@ -78,6 +91,10 @@ class Facts:
     lease_free: bool = True
     gate_running: bool = False
     devices: tuple[Device, ...] = ()
+    busy_minutes: int = 0  # how long the host lease has been held while a suite was wanted
+    holder: str = ""  # what holds the lease, in a few words
+    gate_version: str = ""  # the release the gate worker is for
+    gate_phase: str = ""  # `waiting` (the worker waits for the host lease) or `running` (the suite runs); empty when no worker
 
 
 @dataclass(frozen=True)
@@ -86,6 +103,35 @@ class Action:
     version: str = ""
     device: str = ""
     why: str = ""
+    priority: bool = False  # the suite takes its turn on the host lease now (others give way)
+
+
+@dataclass(frozen=True)
+class Reason:
+    code: str
+    subject: str = ""
+    minutes: int = 0
+    holder: str = ""
+
+    def token(self) -> str:
+        return f"{self.code}: {self.subject}" if self.subject else self.code
+
+    def as_dict(self) -> dict:
+        data = {"code": self.code}
+        if self.subject:
+            data["subject"] = self.subject
+            if self.code.startswith(("device_", "install_")):
+                data["device"] = self.subject
+        if self.minutes:
+            data["minutes"] = self.minutes
+        if self.holder:
+            data["holder"] = self.holder
+        return data
+
+
+def reason_suffix(reasons: list[Reason] | tuple[Reason, ...]) -> str:
+    """The last part of a status line for Conduktor: ` | device_off: tv-tcl, device_off: tv-onn`, empty when there is no reason."""
+    return " | " + ", ".join(reason.token() for reason in reasons) if reasons else ""
 
 
 def published(releases: tuple[Release, ...]) -> list[Release]:
@@ -150,49 +196,97 @@ def device_state(device: Device, target: Release | None) -> str:
     return "todo"
 
 
-def next_action(facts: Facts) -> Action:
-    """The one thing to do now."""
+def next_actions(facts: Facts) -> list[Action]:
+    """What to do now, in two independent tracks. Track (b): start the suite for the newest release when the host is free, or, after the host has
+    been busy for PRIORITY_AFTER_MIN minutes, with priority (the holder finishes, nobody new starts, the suite goes next). Track (a): promote the
+    newest signed-off release and install it on every device that is behind; this never waits for the suite."""
+    actions: list[Action] = []
     newest = candidate(facts)
     if newest is not None and newest.version not in facts.passes and not facts.gate_running:
         state, why = gate_verdict(facts.gate_runs.get(newest.version, ()))
-        if state == "open" and facts.lease_free:
-            return Action(GATE, newest.version, why="no pass yet")
+        if state == "open":
+            if facts.lease_free:
+                actions.append(Action(GATE, newest.version, why="no pass yet"))
+            elif facts.busy_minutes >= PRIORITY_AFTER_MIN:
+                actions.append(Action(GATE, newest.version, why=f"the host was busy for {facts.busy_minutes} min", priority=True))
     target = wanted(facts)
     if target is not None and target.prerelease:
-        return Action(PROMOTE, target.version, why="the suite signed it off")
+        actions.append(Action(PROMOTE, target.version, why="the suite signed it off"))
     for device in facts.devices:
         if device_state(device, target) == "todo":
             goal = device.wanted or (target.version if target else "")
-            return Action(INSTALL, goal, device.name, "behind the signed-off release" if not device.wanted else "behind the newest build")
-    return Action(IDLE)
+            actions.append(Action(INSTALL, goal, device.name, "behind the signed-off release" if not device.wanted else "behind the newest build"))
+    return actions
+
+
+def next_action(facts: Facts) -> Action:
+    """The first of `next_actions`, or idle (kept for callers that want one thing)."""
+    return next(iter(next_actions(facts)), Action(IDLE))
 
 
 def summarize(facts: Facts) -> tuple[str, str]:
-    """(live | wait | red, one plain line). Live: the newest release is signed off and on every device."""
+    """(live | wait | red, one plain line). Live: the newest release is signed off, promoted, and every device that is on has it."""
+    state, line, _ = assess(facts)
+    return state, line
+
+
+def assess(facts: Facts) -> tuple[str, str, list[Reason]]:
+    """(live | wait | red, one plain line, reasons). Every reason is a code and a subject Conduktor can read; a device that is off or in use is a
+    reason, never a fault, and does not keep the state from being live."""
     newest = candidate(facts)
     if newest is None:
-        return WAIT, "no release yet"
+        return WAIT, "no release yet", []
     target = wanted(facts)
     if newest.version not in facts.passes:
         state, why = gate_verdict(facts.gate_runs.get(newest.version, ()))
         if state == "red":
-            return RED, f"{newest.version} failed the happy-path suite: {why}"
+            return RED, f"{newest.version} failed the happy-path suite: {why}", []
         if state == "stuck":
-            return RED, f"{newest.version}: the suite could not run: {why}"
-        return WAIT, f"{newest.version} waits for the happy-path suite" + ("" if facts.lease_free else " (host busy)")
+            return RED, f"{newest.version}: the suite could not run: {why}", []
+        reasons: list[Reason] = []
+        line = f"{newest.version} waits for the happy-path suite"
+        if facts.gate_running and facts.gate_phase == "waiting":
+            reasons.append(Reason(GATE_WAITING_HOST, newest.version, facts.busy_minutes, facts.holder))
+            line += f" (host busy for {facts.busy_minutes} min, the suite goes next)"
+        elif facts.gate_running:
+            version = facts.gate_version or newest.version
+            reasons.append(Reason(GATE_RUNNING, version))
+            line = f"{newest.version} is in the happy-path suite" if version == newest.version else f"{version} is in the happy-path suite, {newest.version} is next"
+        elif not facts.lease_free:
+            reasons.append(Reason(GATE_WAITING_HOST, newest.version, facts.busy_minutes, facts.holder))
+            line += f" (host busy for {facts.busy_minutes} min)" if facts.busy_minutes else " (host busy)"
+        return WAIT, line, reasons + device_reasons(facts.devices, target)
     return summarize_devices(newest, target, facts.devices)
 
 
-def summarize_devices(newest: Release, target: Release | None, devices: tuple[Device, ...]) -> tuple[str, str]:
-    """Live is: on at least one device of every kind that has a reachable device (or already has the build). Other devices are listed as
-    waiting without blocking, and a device that has been off for more than a day (`stale`) is not mentioned at all."""
+def device_reasons(devices: tuple[Device, ...], target: Release | None) -> list[Reason]:
+    reasons = []
+    for device in devices:
+        state = device_state(device, target)
+        if state == "done" or (device.stale and state == "wait"):
+            continue
+        if state == "wait":
+            reasons.append(Reason(DEVICE_IN_USE if device.reachable else DEVICE_OFF, device.name))
+        elif state == "todo":
+            reasons.append(Reason(INSTALL_PENDING, device.name))
+        else:
+            reasons.append(Reason(INSTALL_FAILING, device.name))
+    return reasons
+
+
+def summarize_devices(newest: Release, target: Release | None, devices: tuple[Device, ...]) -> tuple[str, str, list[Reason]]:
+    """Live is: signed off, promoted, no install pending or failing on a device that is on. A device that is off or in use is listed as a reason
+    and never blocks; a device that has been off for more than a day (`stale`) is not listed at all."""
     if newest.prerelease:
-        return WAIT, f"{newest.version} passed and is not promoted yet"
+        return WAIT, f"{newest.version} passed and is not promoted yet", [Reason(NOT_PROMOTED, newest.version)] + device_reasons(devices, target)
     states = {device.name: device_state(device, target) for device in devices}
+    reasons = device_reasons(devices, target)
+    installed = sorted(name for name, state in states.items() if state == "done")
+    waiting = sorted(device.name for device in devices if states[device.name] != "done" and not device.stale)
+    tail = f"; waiting for: {', '.join(waiting)}" if waiting else ""
     kinds: dict[str, list[Device]] = {}
     for device in devices:
         kinds.setdefault(device.kind, []).append(device)
-    installed = sorted(name for name, state in states.items() if state == "done")
     unmet, red = [], []
     for kind, members in kinds.items():
         if any(states[member.name] == "done" for member in members):
@@ -202,16 +296,14 @@ def summarize_devices(newest: Release, target: Release | None, devices: tuple[De
             continue
         if all(states[member.name] == "red" for member in reachable):
             red.append(kind)
-        else:
+        elif any(states[member.name] in ("todo", "red") for member in reachable):
             unmet.append(kind)
-    waiting = sorted(member.name for member in devices if states[member.name] != "done" and not member.stale)
-    tail = f"; waiting for: {', '.join(waiting)}" if waiting else ""
     if red:
-        return RED, f"{newest.version} could not be installed on any {' or '.join(red)} that is reachable"
+        return RED, f"{newest.version} could not be installed on any {' or '.join(red)} that is reachable", reasons
     if unmet:
-        return WAIT, f"{newest.version} passed; no {' or '.join(unmet)} has it yet{tail}"
+        return WAIT, f"{newest.version} passed; no {' or '.join(unmet)} has it yet{tail}", reasons
     if installed:
-        return LIVE, f"{newest.version} is installed on {', '.join(installed)}{tail}"
-    if all(member.stale for member in devices):
-        return LIVE, f"{newest.version} passed; no device has been reachable for a day, so none is waited for"
-    return WAIT, f"{newest.version} passed; every device is off{tail}"
+        return LIVE, f"{newest.version} is installed on {', '.join(installed)}{tail}", reasons
+    if devices and all(member.stale for member in devices):
+        return LIVE, f"{newest.version} passed; no device has been reachable for a day, so none is waited for", reasons
+    return LIVE, f"{newest.version} passed; no device has it yet{tail}", reasons

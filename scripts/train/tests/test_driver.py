@@ -1,4 +1,6 @@
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import subprocess
@@ -28,23 +30,34 @@ RELEASES = [
 class FakeHost:
     """Answers the commands the driver runs; records them."""
 
-    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns=""):
+    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns="", off=(), lease_acquires=True):
         self.releases, self.tv_installed, self.mdns = releases, tv_installed, mdns
         self.gate_code, self.tv_code, self.lease_code, self.phone_code = gate_code, tv_code, lease_code, phone_code
+        self.off, self.lease_acquires = set(off), lease_acquires
         self.calls = []
         self.cwds = []
         self.on_gate = lambda: None
+        self.on_install = lambda address: None
+
+    def per_device(self, value, address):
+        return value.get(address, 0) if isinstance(value, dict) else value
 
     def __call__(self, argv, **kwargs):
         self.calls.append(argv)
         self.cwds.append(kwargs.get("cwd"))
         program = os.path.basename(argv[0])
+        address = argv[2] if program == "adb" and argv[1:2] == ["-s"] else (kwargs.get("env") or {}).get("TV", "")
         out, code = "", 0
         if program == "gh" and argv[1] == "api":
             out = json.dumps(self.releases)
         elif program == "conduktor-lease" and argv[-1] == "true":
             code = self.lease_code
         elif program == "conduktor-lease":
+            if self.lease_acquires:
+                driver.gate_exec(self)
+            else:
+                code = 75
+        elif program == "bash":
             self.on_gate()
             code = self.gate_code
         elif program == "git" and "show" in argv:
@@ -54,11 +67,13 @@ class FakeHost:
         elif program == "adb" and "mdns" in argv:
             out = self.mdns
         elif program == "adb" and "get-state" in argv:
-            out = "device"
+            code, out = (1, "error") if address in self.off else (0, "device")
         elif program == "adb" and "package" in argv:
-            out = f"    versionName={self.tv_installed}\n"
+            version = self.per_device(self.tv_installed, address) or ""
+            out = f"    versionName={version}\n"
         elif program == "tv-install":
-            code = self.tv_code
+            self.on_install(address)
+            code = self.per_device(self.tv_code, address)
             out = "tv-install: TV done\n" if code == 0 else "tv-install: not reachable\n"
         elif program == "phone-install":
             code = self.phone_code
@@ -67,6 +82,9 @@ class FakeHost:
 
     def kinds(self):
         return [os.path.basename(c[0]) + (" " + c[1] if os.path.basename(c[0]) in ("gh",) else "") for c in self.calls]
+
+    def spawned(self):
+        return [c for c in self.calls if os.path.basename(c[0]) == driver.SYSTEMD_RUN]
 
 
 class DriverTests(unittest.TestCase):
@@ -82,6 +100,7 @@ class DriverTests(unittest.TestCase):
             (driver, "PHONE_APK_DIRS", (root / "phones",)),
             (driver, "MIRROR", root / "state" / "repo.git"),
             (driver, "ANDROID_LOCK", str(root / "android.lock")),
+            (driver, "LEASE_DIR", root / "lease"),
         ]
         self.saved = [(module, name, getattr(module, name)) for module, name, _ in self.patches]
         for module, name, value in self.patches:
@@ -134,17 +153,45 @@ class DriverTests(unittest.TestCase):
             self.assertTrue(driver.lock_held(lock))
         self.assertFalse(driver.lock_held(lock))
 
-    def test_the_gate_runs_under_the_lease_and_a_pass_is_recorded(self):
+    def run_worker(self, host, version="0.3.171", priority=False):
+        """What the transient unit a tick starts does; the tick before it has written the target."""
+        if not (self.root / "state" / "gate-target.json").exists():
+            driver.tick(run=host)
+        return driver.gate_worker(version, priority, host)
+
+    def seen_today(self, *names):
+        """Devices the train has seen before (one never seen is not mentioned as off: it may not exist any more)."""
+        path = self.root / "state" / "state.json"
+        state = json.loads(path.read_text()) if path.exists() else {}
+        for name in names:
+            state.setdefault("devices", {}).setdefault(name, {})["last_seen"] = driver.stamp()
+        path.write_text(json.dumps(state))
+
+    def test_a_free_host_starts_the_gate_as_its_own_unit_and_the_tick_does_not_wait_for_it(self):
+        host = FakeHost()
+        record = driver.tick(run=host)
+        unit = host.spawned()[0]
+        self.assertIn("--no-block", unit)
+        self.assertEqual(unit[-2:], ["gate-worker", "0.3.171"])
+        self.assertNotIn("--priority", unit)
+        self.assertIn("gate 0.3.171: started", record["did"])
+        self.assertFalse([c for c in host.calls if c[0] == "bash"], "the tick itself ran no suite")
+        self.assertEqual(json.loads((self.root / "state" / "gate-target.json").read_text())["version"], "0.3.171")
+
+    def test_the_worker_takes_the_lease_runs_the_suite_there_and_records_a_pass(self):
         host = FakeHost()
         host.on_gate = lambda: self.write_pass("0.3.171")
+        self.run_worker(host)
+        lease = next(c for c in host.calls if c[0] == driver.LEASE and c[-1] == "gate-exec")
+        self.assertEqual(lease[:5], [driver.LEASE, "--wait", str(driver.GATE_LEASE_WAIT_S), driver.LEASE_NAME, "--"])
+        suite = next(c for c in host.calls if c[0] == "bash")
+        self.assertEqual(suite[-1], "0.3.171")
+        self.assertEqual(host.cwds[host.calls.index(suite)], str(driver.CLONE))
+        gates = json.loads((self.root / "state" / "gates.json").read_text())
+        self.assertEqual(gates["runs"]["0.3.171"], [{"outcome": train.PASS, "step": ""}])
+        self.assertFalse((self.root / "state" / "gate-worker.json").exists())
         record = driver.tick(run=host)
-        gate = next(c for c in host.calls if c[0] == driver.LEASE and c[-1] != "true")
-        self.assertEqual(gate[:5], [driver.LEASE, "--wait", str(driver.GATE_LEASE_WAIT_S), driver.LEASE_NAME, "--"])
-        self.assertEqual(gate[5], "bash")
-        self.assertEqual(gate[-1], "0.3.171")
-        self.assertEqual(host.cwds[host.calls.index(gate)], str(driver.CLONE))
-        self.assertIn("gate 0.3.171: pass", record["did"])
-
+        self.assertIn("promote 0.3.171: done", record["did"])
     def test_two_failed_runs_at_the_same_step_turn_the_release_red_and_it_is_not_run_a_third_time(self):
         host = FakeHost(gate_code=1)
 
@@ -153,46 +200,211 @@ class DriverTests(unittest.TestCase):
 
         host.on_gate = fail_file
         driver.tick(run=host)
+        self.run_worker(host)
+        driver.tick(run=host)
         self.assertEqual(self.status()["state"], train.WAIT)
+        self.run_worker(host)
         driver.tick(run=host)
         self.assertEqual(self.status()["state"], train.RED)
-        gates = sum(1 for c in host.calls if c[0] == driver.LEASE and c[-1] != "true")
+        started = len(host.spawned())
         driver.tick(run=host)
-        self.assertEqual(sum(1 for c in host.calls if c[0] == driver.LEASE and c[-1] != "true"), gates)
+        self.assertEqual(len(host.spawned()), started)
         self.assertIn("step 4 failed twice", self.status()["line"])
 
-    def test_a_busy_lease_runs_nothing_and_waits(self):
+    def test_a_worker_whose_lease_never_came_records_nothing(self):
+        host = FakeHost(lease_acquires=False)
+        self.run_worker(host)
+        self.assertEqual(json.loads((self.root / "state" / "gates.json").read_text())["runs"], {})
+        self.assertFalse((self.root / "state" / "gate-worker.json").exists())
+
+    def test_the_suite_runs_for_the_newest_release_when_the_lease_comes_and_skips_the_ones_in_between(self):
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.190", "draft": False, "prerelease": True}, {"tag_name": "utubot-v0.3.189", "draft": False, "prerelease": False}])
+        driver.tick(run=host)
+        (self.root / "state" / "gate-target.json").write_text(json.dumps({"version": "0.3.191"}))
+        host.on_gate = lambda: self.write_pass("0.3.191")
+        self.run_worker(host, "0.3.190")
+        suite = next(c for c in host.calls if c[0] == "bash")
+        self.assertEqual(suite[-1], "0.3.191")
+        self.assertIn("0.3.191", json.loads((self.root / "state" / "gates.json").read_text())["runs"])
+        self.assertNotIn("0.3.190", json.loads((self.root / "state" / "gates.json").read_text())["runs"])
+
+    def test_a_target_that_already_passed_or_is_red_runs_nothing(self):
+        host = FakeHost()
+        (self.root / "state" / "gate-target.json").write_text(json.dumps({"version": "0.3.171"}))
+        self.write_pass("0.3.171")
+        self.run_worker(host)
+        self.assertFalse([c for c in host.calls if c[0] == "bash"])
+
+    def test_the_runs_an_older_version_kept_in_state_json_move_to_gates_json(self):
+        (self.root / "state" / "state.json").write_text(json.dumps({"gate_runs": {"0.3.171": [{"outcome": train.FAIL, "step": "4"}]}}))
+        driver.tick(run=FakeHost())
+        self.assertEqual(json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"][0]["step"], "4")
+        self.assertNotIn("gate_runs", json.loads((self.root / "state" / "state.json").read_text()))
+    def hold_lease(self, minutes_ago=0):
+        (self.root / "lease").mkdir(exist_ok=True)
+        (self.root / "lease" / "android-build.lock").write_text("pid 1\nsince x\ncommand ./gradlew --no-daemon :common:testDebugUnitTest\n")
+
+    def test_a_busy_host_starts_nothing_at_first_and_the_waiting_is_shown_with_who_holds_it(self):
+        self.hold_lease()
         host = FakeHost(lease_code=75)
         record = driver.tick(run=host)
         self.assertEqual(record["did"], "idle")
         self.assertEqual(record["state"], train.WAIT)
+        self.assertEqual(host.spawned(), [])
         self.assertIn("host busy", record["line"])
+        reason = record["reasons"][0]
+        self.assertEqual((reason["code"], reason["subject"]), (train.GATE_WAITING_HOST, "0.3.171"))
+        self.assertIn("gradlew", reason["holder"])
 
-    def test_a_pass_promotes_then_installs_on_a_device_and_reports_the_record_per_device(self):
+    def test_after_thirty_minutes_of_waiting_the_suite_asks_for_priority_and_a_niced_up_unit(self):
+        self.hold_lease()
+        host = FakeHost(lease_code=75)
+        driver.tick(run=host)
+        state = json.loads((self.root / "state" / "state.json").read_text())
+        state["gate_busy_since"] = (driver.now() - dt.timedelta(minutes=train.PRIORITY_AFTER_MIN + 1)).isoformat(timespec="seconds")
+        (self.root / "state" / "state.json").write_text(json.dumps(state))
+        record = driver.tick(run=host)
+        unit = host.spawned()[0]
+        self.assertEqual(unit[-3:], ["gate-worker", "0.3.171", "--priority"])
+        self.assertIn(f"--nice={driver.GATE_PRIORITY_NICE}", unit)
+        self.assertIn("with priority", record["did"])
+
+    def test_the_priority_worker_asks_the_lease_for_priority_and_waits_up_to_an_hour(self):
+        host = FakeHost()
+        self.run_worker(host, priority=True)
+        lease = next(c for c in host.calls if c[0] == driver.LEASE and c[-1] == "gate-exec")
+        self.assertEqual(lease[1:6], ["--priority", "--wait", str(driver.GATE_PRIORITY_WAIT_S), driver.LEASE_NAME, "--"])
+
+    def test_a_worker_that_waits_is_shown_and_no_second_one_is_started(self):
+        self.hold_lease()
+        host = FakeHost(lease_code=75)
+        (self.root / "state").mkdir(exist_ok=True)
+        import fcntl
+
+        with open(self.root / "state" / "gate.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            (self.root / "state" / "gate-worker.json").write_text(json.dumps({"version": "0.3.171", "phase": "waiting"}))
+            record = driver.tick(run=host)
+        self.assertEqual(host.spawned(), [])
+        self.assertEqual(record["reasons"][0]["code"], train.GATE_WAITING_HOST)
+        self.assertIn("the suite goes next", record["line"])
+        self.assertEqual(record["gate"]["phase"], "waiting")
+
+    def test_a_running_suite_is_shown_as_gate_running(self):
+        host = FakeHost(lease_code=75)
+        import fcntl
+
+        with open(self.root / "state" / "gate.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            (self.root / "state" / "gate-worker.json").write_text(json.dumps({"version": "0.3.171", "phase": "running"}))
+            record = driver.tick(run=host)
+        self.assertEqual((record["reasons"][0]["code"], record["reasons"][0]["subject"]), (train.GATE_RUNNING, "0.3.171"))
+    def test_a_pass_promotes_and_installs_in_the_same_tick_and_reports_the_record_per_device(self):
         self.write_pass("0.3.171")
         host = FakeHost()
         record = driver.tick(run=host)
         self.assertIn("promote 0.3.171: done", record["did"])
+        self.assertIn("install 0.3.171 on tv-tcl: done", record["did"])
         edit = next(c for c in host.calls if c[:3] == ["gh", "release", "edit"])
         self.assertIn("--prerelease=false", edit)
-        host.releases = [{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}]
-        record = driver.tick(run=host)
-        self.assertIn("install 0.3.171 on tv-tcl: done", record["did"])
         install = next(c for c in host.calls if c[0] == "tv-install")
         self.assertEqual(install, ["tv-install", "--require-pass", "0.3.171"])
         self.assertEqual(set(record["devices"]["tv-tcl"]), {"wanted", "installed", "last_error", "state"})
         self.assertEqual(record["devices"]["tv-tcl"]["wanted"], "0.3.171")
-
-    def test_a_device_that_is_off_is_parked_not_failed_and_the_next_one_is_tried(self):
+    def test_a_refusal_of_the_install_is_not_a_failure_and_the_device_is_tried_again_next_tick(self):
         self.write_pass("0.3.171")
         host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_code=3)
         record = driver.tick(run=host)
         self.assertIn("install 0.3.171 on tv-tcl: off", record["did"])
         state = json.loads((self.root / "state" / "state.json").read_text())
-        self.assertEqual(state["devices"]["tv-tcl"]["failures"] if "failures" in state["devices"]["tv-tcl"] else 0, 0)
-        self.assertTrue(state["devices"]["tv-tcl"]["off_until"])
-        self.assertEqual(record["state"], train.WAIT)
+        self.assertEqual(state["devices"]["tv-tcl"].get("failures", 0), 0)
+        self.assertNotIn("off_until", state["devices"]["tv-tcl"])
+        installs = sum(1 for c in host.calls if c[0] == "tv-install")
+        driver.tick(run=host)
+        self.assertGreater(sum(1 for c in host.calls if c[0] == "tv-install"), installs)
 
+    def test_an_install_another_installer_is_doing_is_busy_not_a_failure(self):
+        self.write_pass("0.3.171")
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_code=driver.INSTALL_BUSY)
+        for _ in range(5):
+            record = driver.tick(run=host)
+        self.assertIn("tv-tcl: busy", record["did"])
+        self.assertNotEqual(record["state"], train.RED)
+        state = json.loads((self.root / "state" / "state.json").read_text())
+        self.assertEqual(state["devices"]["tv-tcl"].get("failures", 0), 0)
+
+    def test_every_device_that_is_behind_gets_the_install_in_one_tick_at_the_same_time(self):
+        self.write_pass("0.3.171")
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}])
+        (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
+        host.mdns = "adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n"
+        record = driver.tick(run=host)
+        for name in ("tv-tcl", "tv-onn", "phone-xcover7"):
+            self.assertIn(f"on {name}: done", record["did"])
+
+    def test_this_mornings_sequence(self):
+        """0.3.189 passed and was promoted, the TCL is behind and the onn box is off; 0.3.190 appears and the host is busy."""
+        tcl, onn = "192.168.1.195:5555", "192.168.1.182:5555"
+        published = [{"tag_name": "utubot-v0.3.190", "draft": False, "prerelease": True}, {"tag_name": "utubot-v0.3.189", "draft": False, "prerelease": False}]
+        self.write_pass("0.3.189")
+        self.hold_lease()
+        host = FakeHost(releases=published, tv_installed={tcl: "0.3.188", onn: "0.3.188"}, off=[onn], lease_code=75)
+        self.seen_today("tv-tcl", "tv-onn")
+        record = driver.tick(run=host)
+        self.assertIn(f"install 0.3.189 on tv-tcl: done", record["did"])
+        self.assertEqual(record["state"], train.WAIT)  # 0.3.190 has not passed
+        codes = [(r["code"], r.get("subject")) for r in record["reasons"]]
+        self.assertIn((train.GATE_WAITING_HOST, "0.3.190"), codes)
+        self.assertIn((train.DEVICE_OFF, "tv-onn"), codes)
+        self.assertEqual(host.spawned(), [])
+        # the suite for 0.3.190 passes later; both devices that are on have 0.3.189 already
+        self.write_pass("0.3.190")
+        host.tv_installed = {tcl: "0.3.189", onn: "0.3.188"}
+        host.lease_code = 0
+        host.on_install = lambda address: host.tv_installed.update({address: "0.3.190"})
+        host.releases = [{"tag_name": "utubot-v0.3.190", "draft": False, "prerelease": False}, *published[1:]]
+        record = driver.tick(run=host)
+        self.assertEqual(record["state"], train.LIVE)
+        self.assertIn("install 0.3.190 on tv-tcl: done", record["did"])
+        self.assertNotIn("tv-onn", record["did"])  # off: nothing was tried
+        self.assertIn((train.DEVICE_OFF, "tv-onn"), [(r["code"], r.get("subject")) for r in record["reasons"]])
+        self.assertTrue(driver.status_line(record["state"], record["line"], driver.reasons_of(record)).endswith("| device_off: tv-onn"))
+
+    def test_a_device_that_comes_on_is_installed_in_the_very_next_tick(self):
+        tcl = "192.168.1.195:5555"
+        self.write_pass("0.3.171")
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed={tcl: "0.3.170"}, off=[tcl])
+        self.seen_today("tv-tcl")
+        record = driver.tick(run=host)
+        self.assertNotIn("on tv-tcl", record["did"])
+        self.assertIn(("device_off", "tv-tcl"), [(r["code"], r.get("subject")) for r in record["reasons"]])
+        host.off.clear()
+        record = driver.tick(run=host)
+        self.assertIn("install 0.3.171 on tv-tcl: done", record["did"])
+
+    def test_a_device_that_went_off_after_failed_installs_starts_again_when_it_comes_back(self):
+        tcl = "192.168.1.195:5555"
+        self.write_pass("0.3.171")
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed={tcl: "0.3.170"}, tv_code={tcl: 1})
+        for _ in range(4):
+            driver.tick(run=host)
+        self.assertEqual(json.loads((self.root / "state" / "state.json").read_text())["devices"]["tv-tcl"]["failures"], 3)
+        host.off.add(tcl)
+        driver.tick(run=host)
+        host.off.clear()
+        host.tv_code = {}
+        record = driver.tick(run=host)
+        self.assertIn("install 0.3.171 on tv-tcl: done", record["did"])
+
+    def test_a_second_tick_while_one_runs_does_nothing(self):
+        import fcntl
+
+        with open(self.root / "state" / "tick.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            host = FakeHost()
+            record = driver.tick(run=host)
+        self.assertEqual(record["did"], "another tick is running")
+        self.assertEqual(host.calls, [])
     def test_three_real_install_failures_turn_it_red(self):
         self.write_pass("0.3.171")
         host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_code=1)
@@ -207,7 +419,7 @@ class DriverTests(unittest.TestCase):
         record = driver.tick(dry_run=True, run=FakeHost())
         self.assertTrue(record["did"].startswith("would gate 0.3.171"))
         self.assertFalse((self.root / "state" / "status.json").exists())
-
+        self.assertFalse((self.root / "state" / "gate-target.json").exists())
     def test_a_phone_installs_the_newest_apk_and_remembers_it(self):
         (self.root / "phones" / "utubot-phone-9.apk").write_text("x")
         host = FakeHost(releases=[], mdns="adb-R5GL10H7K8N-abc _adb-tls-connect._tcp 192.168.1.45:34781\n")
@@ -221,6 +433,23 @@ class DriverTests(unittest.TestCase):
             (self.root / "state" / "status.json").write_text(json.dumps({"state": state, "line": "x"}))
             self.assertEqual(driver.main(["status"]), code)
 
+    def test_the_last_line_of_status_and_await_ends_with_the_reasons_and_json_has_the_whole_record(self):
+        record = {"state": train.LIVE, "line": "0.3.189 is installed on tv-onn; waiting for: tv-tcl", "newest_commit": "",
+                  "reasons": [{"code": "device_off", "subject": "tv-tcl", "device": "tv-tcl"}, {"code": "device_in_use", "subject": "tv-x"}]}
+        (self.root / "state" / "status.json").write_text(json.dumps(record))
+        expected = "train: live: 0.3.189 is installed on tv-onn; waiting for: tv-tcl | device_off: tv-tcl, device_in_use: tv-x"
+        for argv in (["status"], ["await"]):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = driver.main(argv)
+            self.assertEqual((out.getvalue().splitlines()[-1], code), (expected, 0))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            driver.main(["await", "--json"])
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1])["reasons"], record["reasons"])
+
+    def test_a_status_without_reasons_has_no_separator(self):
+        self.assertEqual(driver.status_line("live", "x", []), "train: live: x")
     def test_await_returns_at_once_for_a_settled_state_and_times_out_on_a_wait(self):
         (self.root / "state" / "status.json").write_text(json.dumps({"state": train.RED, "line": "x"}))
         self.assertEqual(driver.main(["await", "abc"]), 1)
