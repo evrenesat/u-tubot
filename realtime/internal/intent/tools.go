@@ -18,6 +18,8 @@ const (
 	Seek         = "seek"
 	NextPart     = "next_part"
 	PreviousPart = "previous_part"
+	NextEpisode  = "next_episode"
+	Search       = "search"
 	CutOff       = "cut_off"
 	CutOn        = "cut_on"
 	CutPreset    = "cut_preset"
@@ -36,23 +38,32 @@ const (
 
 // Families group the tools for the statistics.
 const (
-	FamilyPlayer  = "player"
-	FamilyCut     = "cut"
-	FamilyCaption = "captions"
-	FamilyView    = "view"
-	FamilyAsk     = "ask"
-	FamilyOther   = "other"
+	FamilyPlayer   = "player"
+	FamilyCut      = "cut"
+	FamilyCaption  = "captions"
+	FamilyView     = "view"
+	FamilyNavigate = "navigate"
+	FamilyAsk      = "ask"
+	FamilyOther    = "other"
 )
 
 // Limits of arguments.
 const (
 	MaxPromptChars   = 2000
 	MaxQuestionChars = 2000
+	MaxQueryChars    = 200
 	MaxOptions       = 4
 	MaxSeekBySeconds = 24 * 60 * 60
 	// LongVideoSeconds is the length over which HQ captions ask first (plan 2.8: 30 minutes).
 	LongVideoSeconds = 30 * 60
 	ModeWatched      = "watched"
+)
+
+// The rows a search can be narrowed to: the search chips of the screen (plan 2.8).
+const (
+	SourceYouTube = "youtube"
+	SourceFilms   = "films"
+	SourceSeries  = "series"
 )
 
 // Spec describes one tool.
@@ -72,6 +83,8 @@ var specs = map[string]Spec{
 	Seek:         {Name: Seek, Family: FamilyPlayer, NeedsVideo: true},
 	NextPart:     {Name: NextPart, Family: FamilyPlayer, NeedsVideo: true},
 	PreviousPart: {Name: PreviousPart, Family: FamilyPlayer, NeedsVideo: true},
+	NextEpisode:  {Name: NextEpisode, Family: FamilyPlayer, NeedsVideo: true},
+	Search:       {Name: Search, Family: FamilyNavigate},
 	CutOff:       {Name: CutOff, Family: FamilyCut, NeedsVideo: true},
 	CutOn:        {Name: CutOn, Family: FamilyCut, NeedsVideo: true},
 	CutPreset:    {Name: CutPreset, Family: FamilyCut, NeedsVideo: true},
@@ -152,6 +165,8 @@ func Validate(d Decision, focus *proto.Focus) (map[string]any, error) {
 			return nil, fault("Scroll up or down")
 		}
 		return map[string]any{"direction": dir}, nil
+	case Search:
+		return validateSearch(args)
 	case CutCustom:
 		prompt, _ := args["prompt"].(string)
 		prompt = strings.TrimSpace(prompt)
@@ -213,6 +228,25 @@ func Validate(d Decision, focus *proto.Focus) (map[string]any, error) {
 func withMode(out, args map[string]any) (map[string]any, error) {
 	if mode, ok := args["mode"].(string); ok && mode != "" {
 		out["mode"] = mode
+	}
+	return out, nil
+}
+
+// validateSearch cleans a search: the term is required and short, the source is one of the screen's chips.
+func validateSearch(args map[string]any) (map[string]any, error) {
+	q, _ := args["query"].(string)
+	q = strings.TrimSpace(q)
+	if q == "" || len([]rune(q)) > MaxQueryChars {
+		return nil, fault("Search for up to %d characters", MaxQueryChars)
+	}
+	out := map[string]any{"query": q}
+	if source, _ := args["source"].(string); source != "" {
+		switch source {
+		case SourceYouTube, SourceFilms, SourceSeries:
+			out["source"] = source
+		default:
+			return nil, fault("Search YouTube, films or series")
+		}
 	}
 	return out, nil
 }

@@ -280,7 +280,7 @@ type helloOpts struct {
 	mic    bool
 }
 
-var playerTools = []string{"play", "pause", "seek", "next_part", "previous_part", "cut_on", "cut_off", "show_more", "close_view", "cancel", "research"}
+var playerTools = []string{"play", "pause", "seek", "next_part", "previous_part", "next_episode", "search", "cut_on", "cut_off", "show_more", "close_view", "cancel", "research"}
 
 // connect dials, says hello and returns the welcome frame.
 func (e *env) connect(token string, o helloOpts) (*tc, map[string]any) {

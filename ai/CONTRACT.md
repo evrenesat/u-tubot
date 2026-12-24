@@ -1325,7 +1325,7 @@ is understood by the phrase matcher only, and `listen` answers "Speech is not av
 Routes (under the path, default `/rt`): `GET /rt/v1/ws` (WebSocket), `GET /rt/v1/health` (`{"ok":true}`, no auth),
 `GET /rt/v1/stats` (`Authorization: Bearer <admin token>` from `UTUBOT_RT_ADMIN_TOKEN`; `404` when none is set, `401` otherwise wrong): the last
 1,000 commands as `{"count","window","outcomes","hops":{hop:{"n","p50_ms","p90_ms","p99_ms","max_ms"}},"families":{family:{hop:...}}}` with
-hops `server`, `push_ack`, `act`, `total`, `queue` and families `player`, `cut`, `captions`, `view`, `ask`, `other`.
+hops `server`, `push_ack`, `act`, `total`, `queue` and families `player`, `cut`, `captions`, `view`, `navigate`, `ask`, `other`.
 
 Frames are JSON text, every one has `"t"`; unknown types and fields are ignored. Binary frames are audio of an open `listen`. A frame over
 64 KiB closes the socket. Sides: D = device, S = server.
@@ -1373,6 +1373,10 @@ Frames are JSON text, every one has `"t"`; unknown types and fields are ignored.
   command was made. A command is sent once, never replayed after a reconnect, and a screen must ignore one past `expires_ms` and one it
   already saw. The target is the pinned screen, else the only connected one that lists the tool, else the one that is playing, else the
   one whose focus changed last within 10 minutes; two playing screens and no pin give an `ask` frame.
+  The commands of the voice remote (UTB-1657) are `next_episode` — no arguments; the screen that is playing starts the next episode of the
+  series and answers `refused` with its own message when there is none — and `search`, whose `args` are `{"query"}` (the term, at most 200
+  characters) and `{"source"}` one of `youtube`, `films`, `series`, left out when the words name no row. A screen is sent only a tool it
+  listed in its `hello`: one that cannot do it is told so ("… cannot do that") and the command never reaches it.
 - D (screen) to S `ack`: `{"t":"ack","id","state":"received|confirm_shown|started|done|failed|refused","message"?,"data"?}`. `received` first
   (within 2 s, or the command is dead and the controller is told "The TV did not answer"), then `done`/`started`/`failed`/`refused` (within
   30 s). A screen handles one command at a time; up to 3 wait behind it (each expiring at 10 s), more are refused as `busy`. The `message` of
