@@ -48,6 +48,19 @@
 - `ScreenStore` keeps one `asyncio.Event` per user (`_changed`, `_event`); `save` sets the user's event after it writes the row. `wait` now clears the event, reads the store once, then `asyncio.wait_for(event.wait(), ...)` instead of sleeping in a 0.2 s loop, so an idle waiter does almost no database work and a TV report wakes it within milliseconds. The order is clear, read, wait: a `save` between the read and the wait sets the event, so no report is lost (everything runs on one event loop thread, no lock). `LONG_POLL_STEP_S = 0.2` becomes `LONG_POLL_IDLE_S = 2.0`, the longest an idle waiter sleeps without a wake (it still notices a disconnect and a TV that goes quiet); `devicesettings.py` keeps its own `LONG_POLL_STEP_S` for its poll. No route, contract text or setting changed.
 - Tests: `tests/test_screens.py` adds `test_the_long_poll_wakes_from_save_not_from_polling` (raises `LONG_POLL_IDLE_S` to 30 s, so a wake under 2 s can only come from `save`) and `test_an_idle_waiter_reads_the_store_rarely` (counts `latest`/`followed` calls, at most 3 for a 1 s idle poll, about 6 before). The old long poll tests pass unchanged.
 
+## 2026-12-24 (UTB-681-2: the context pack builder; answers use real context, not the thumbnail)
+
+- New `src/utubot/contextpack.py` (plan `ai/RESEARCH_CONTEXT_PLAN.md` sections 2.1 to 2.3 and 2.6, phase 1.2): the frozen dataclasses `Subject`,
+  `Fact`, `Body` and `Pack` (version 1, `private_texts()` for the writer-only facts), plus `subject_of` (screen snapshot to subject: `video`,
+  `card`, `film`, `menu`, `none`), `intent_of` (closed list by copied English and Turkish patterns: `summarize`, `so_far`, `creator`, `visual`
+  only while playing, `pick`, `fact`, `menu`; the empty and default question asks for a summary, never a picture), `build` (ranked facts from the
+  stored meta row, the subscription flag and the transcript, with the caps `CHAPTERS_MAX` 10, `DESCRIPTION_MAX_CHARS` 600 and `OTHERS_MAX` 10) and
+  `render` (the `<Label>: <text> [<source>]` lines, the transcript heading or the "could not be read" line, then the visible titles for `pick`).
+- Pure standard library only: no import of `research.py`, the database or the config; the pipeline switches over in a later slice (UTB-681-3).
+- Tests: `tests/test_contextpack.py`, 24 tests, the owner's case first (browse card "Some Scientists Say AI Will Never Outsmart Us" plus "Just
+  summarize" names the creator and the subscription and uses the transcript; no `Focused card:` line), then subjects per screen, every intent,
+  Turkish questions, the missing-transcript gap, the private relation and the caps.
+
 ## 2026-12-24 (UTB-981-1: the phone update feed can carry "what is new" notes)
 
 - Owner (6 Dec, UTB-981): "I wanted version number to be visible. Updates to be what is new. Is there an update? This information to be visible in
