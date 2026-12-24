@@ -1,5 +1,10 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (automatic release)
+
+- `scripts/ext-release/` (new, outside `extension/`) signs, checks and publishes a higher `extension/version` on main by itself: see
+  `docs/development.md`, "Extension release". The version number alone starts a release; the step by hand is gone.
+
 ## 2026-12-24 (a missing audio format in plain words)
 
 - The backend names a download with no usable format `no_audio_format` (it was "YouTube refused"). `utubot_reason_no_audio_format` tells it in
