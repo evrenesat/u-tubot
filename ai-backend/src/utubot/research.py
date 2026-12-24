@@ -1781,7 +1781,7 @@ class ResearchService:
         clock=time.time,
         transport: httpx.AsyncBaseTransport | None = None,
         resolver=system_resolver,
-        browser: Any = None,
+        browser: BrowserDriver | None = None,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.llm = user_providers, llm
