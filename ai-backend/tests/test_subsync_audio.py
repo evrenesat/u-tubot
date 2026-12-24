@@ -305,8 +305,15 @@ async def film_proxy(film, max_bytes=None):
 
 
 async def extract(proxy, window, channels, target):
+    """No wall-clock limit: the cuts prove timing, and a loaded machine must not turn them into timeouts."""
     return await asyncio.to_thread(
-        extract_window, proxy.url, window, channels=channels, target=target, proxy=proxy
+        extract_window,
+        proxy.url,
+        window,
+        channels=channels,
+        target=target,
+        proxy=proxy,
+        timeout_s=None,
     )
 
 

@@ -35,8 +35,10 @@ def _args(program: str, args: list[str], threads: int) -> list[str]:
     return out
 
 
-def _wait(process: subprocess.Popen, cancel: threading.Event | None, timeout_s: float) -> int:
-    deadline = time.monotonic() + timeout_s
+def _wait(
+    process: subprocess.Popen, cancel: threading.Event | None, timeout_s: float | None
+) -> int:
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
     while True:
         if cancel is not None and cancel.is_set():
             process.terminate()
@@ -48,7 +50,7 @@ def _wait(process: subprocess.Popen, cancel: threading.Event | None, timeout_s: 
         code = process.poll()
         if code is not None:
             return code
-        if time.monotonic() > deadline:
+        if deadline is not None and time.monotonic() > deadline:
             process.terminate()
             try:
                 process.wait(timeout=5)
@@ -69,7 +71,7 @@ def run(
     *,
     cancel: threading.Event | None = None,
     threads: int,
-    timeout_s: float,
+    timeout_s: float | None,
     stdout_path: Path | None = None,
 ) -> None:
     """One blocking program call; stdout goes to a file or is discarded, stderr is trimmed."""

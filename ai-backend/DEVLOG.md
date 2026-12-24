@@ -1,3 +1,14 @@
+## 2026-12-24 (UTB-1638: the audio window test no longer fails under load)
+
+- `test_every_planned_window_of_a_4_minute_film_finds_every_beep` cut four 90 s windows with the production
+  `FFMPEG_TIMEOUT_S = 45`; on a loaded machine one cut passed 45 s, ffmpeg was killed and the window came back
+  short, so the test failed on machine speed, not timing.
+- `watch/ffmpeg.run` (and its `_wait`) now takes `timeout_s=None` for "no deadline"; `extract_window` passes it
+  through (`timeout_s: float | None = FFMPEG_TIMEOUT_S`, the production default unchanged). The test's `extract`
+  helper cuts with `timeout_s=None`: the cuts prove beep timing, and no wall clock decides.
+- Checked: the test green 5 times in a row with four other test processes running; `sh scripts/check.sh --base
+  origin/main` passes.
+
 ## 2026-12-24 (fix: a video with no download format is no longer "unavailable")
 
 - Since 18 Dec many videos ended as "unavailable". The metadata call (`YoutubeFetcher._extract`) asked yt-dlp for
