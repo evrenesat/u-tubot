@@ -347,7 +347,7 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
 - Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (the Android gate, below), `--gate` (the pull request gate, below), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
 - Steps: scripts (`scripts/tests`, the happy-path shell tests, the watchdog tests); backend (`uv sync`, ruff check and format, `pytest -n`, the web
   module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
-  changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests (`--heavy` only).
+  changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests and phone screenshot checks (`--heavy` only).
 - The backend step runs only the test files a change can reach, found from the Python import graph (`scripts/check_select.py`). A change to the test
   setup, dependencies, prompts, fixtures or the settings schema runs all of them. The step prints how many files it ran. Test databases skip fsync
   (`no_database_fsync` in `ai-backend/tests/conftest.py`; the suite opens about 4000 databases and fsync was most of its run time); a test that checks the real
@@ -633,6 +633,31 @@ The phone voice end-to-end test (`phone/scripts/voice-e2e.sh`) is not in CI: it 
 paired to a server. Run it by hand: `phone/scripts/voice-e2e.sh <serial> --all` (or one case with `<wav> <expected-substring>`); the
 contract is in `ai/CONTRACT.md` ("Phone voice end-to-end test"). The debug build's `Injected file` source reads the WAV in place of the microphone; the script restores the phone's previous microphone source on every exit. `phone/scripts/voice-e2e.sh --self-test` checks that restore with a fake adb (no device).
 A `--all` run where every case passed and none was skipped writes a pass file, `$PASS_DIR/e2e-pass-<versionCode>.txt` (`PASS_DIR` defaults to `$HOME/.cache/utubot-phone-e2e`), and a failed `--all` run removes the one of the build on the phone. The phone installer installs a build only when that file exists for its version code, so a build reaches the owner only after the real-phone test passed.
+
+### Phone screenshots
+
+The phone screens are pinned by JVM screenshot tests (Compose Preview Screenshot Testing) without an emulator: the previews in
+`phone/app/src/screenshotTest/` render to PNGs under layoutlib at 360 x 800 dp in the light and dark schemes (SettingsScreen at its
+whole scroll height as the debug build, so the preview forces `debuggable = true`; the dialogs render their content panel because
+layoutlib does not capture Dialog windows), and the references live in `phone/app/src/screenshotTestDebug/reference/`. The previews
+cover PairScreen (empty and error), SettingsScreen, ShellChrome for every microphone status label and its error line, ShellError,
+UpdateBanner, the two UpdatePrompt dialogs, MobileDataDialog and MicButton's recording and transcribing states.
+
+```sh
+cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotUpdate
+cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotCheck
+```
+
+`screenshotUpdate` writes the reference pictures after an intended screen change; `screenshotCheck` fails when a rendered screen
+differs from its reference. Both take the Android lock like every Gradle run on a shared host, start no emulator and touch no device.
+The phone Gradle step in `scripts/check_plan.py` (`check.sh --heavy` and `--gate`) runs `validateDebugScreenshotTest` beside
+`testDebugUnitTest`, so a changed screen fails the gate; `testDebugUnitTest` alone does not run the comparison.
+
+For before and after pictures in a pull request: the before picture is the reference picture of the base commit
+(`phone/app/src/screenshotTestDebug/reference/`), and the after picture is the one `screenshotCheck` renders
+(`phone/app/build/outputs/screenshotTest-results/preview/debug/rendered/`); attach both PNGs for the changed preview to the pull
+request body, naming which is before and which is after. Run `screenshotUpdate` after the intended change to write and commit the new
+reference.
 
 ### Releasing
 
