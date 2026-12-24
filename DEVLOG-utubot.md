@@ -1,3 +1,11 @@
+## 2026-12-24 (UTB-1519: screenshot tests pin the debug Settings screen, dialogs, mic and chrome, and the gate runs the comparison)
+
+- Review fixes (round 2 for PR 821): `SettingsScreen` takes a `debuggable` parameter defaulting to `LocalContext.current.isDebuggable()` (same default for the app), the Settings preview forces `debuggable = true`, and its two references were regenerated at the real debug scroll height 2512 dp (6594 px, ending with the 24 dp bottom padding) so the "Microphone source (debug build)" title and radio rows are pinned.
+- Dialogs: layoutlib does not capture Dialog windows, so `UpdateUi.kt` shares the dialog title/message/button parts between the real Material3 `AlertDialog` calls and the preview panels (`UpdatePromptDialogPanel`, `MobileDataDialogPanel`); previews pin `UpdatePromptDialog` for Notifications and InstallPermission and `MobileDataDialog` in the light and dark schemes. Also pinned: `MicButton` recording and transcribing, and `ShellChrome` for the Off, Released, UserPaused and Silent labels (Listening and the error line were already pinned).
+- Gate: the phone Gradle step in `scripts/check_plan.py` now runs `testDebugUnitTest validateDebugScreenshotTest` under the Android lease (`check.sh --heavy` and `--gate`), and `scripts/tests/test_check_plan.py` asserts the screenshot task is in the phone argv. The CI phone job stays unchanged; the pull request gate is the check that pins the screens.
+- Tests: 16 preview groups, 32 reference PNGs (light/dark distinct); `screenshotCheck` passes and fails when the debug title is temporarily changed (reverted); `testDebugUnitTest validateDebugScreenshotTest assembleDebug` passes; scripts tests 79 pass; `sh scripts/check.sh --base origin/main --heavy` passes (app-unit-tests 421.4 s, phone-unit-tests 31.5 s); the light `check.sh --base origin/main` passes with the two heavy steps skipped.
+- Parity: n/a, phone app only.
+
 ## 2026-12-23 (UTB-1319: subtitles on/off is one global state, the per-title memory only picks the language)
 
 - Owner decision (22 Dec): "remember on/off state globally". On main, `UtubotFilmSubtitlesController.remembered()` returned the per-title stored `Choice` first (`Store.get(progressId)`, then `titleId`) and only then fell back to the account default, so after Off on film B, film A - which had a stored on choice - still opened with subtitles on.
@@ -54,6 +62,14 @@
 - `--self-test` (no device): the fake `adb` answers `shell dumpsys package` with `versionCode=12`; new checks cover `write_pass_file` (the file it writes, its three lines, the log line) and that a failing `--all` leaves the pass directory empty and removes a pass file left for version 12. 18 of 18 checks pass, `shellcheck` clean.
 - The gate itself (`/root/.local/bin/phone-install` refusing a build without a pass file, `FORCE=1` overriding) is the coordinator's change outside the repo, not this one.
 - Parity: n/a, a phone test script (the extension has no microphone).
+
+## 2026-12-24 (UTB-1470: the phone screens are pinned by JVM screenshot tests without an emulator)
+
+- Why: the phone app had no picture test, and the owner's rule is to pin what each screen shows today before it changes, with before and after pictures in the pull request and no emulator.
+- Tool: Google's Compose Preview Screenshot Testing plugin (`com.android.compose.screenshot` 0.0.1-alpha16, `screenshot-validation-api` 0.0.1-alpha16) built with AGP 9.3.0 on its first try and rendered this module's composables to PNGs with layoutlib on the JVM, so Roborazzi was not used. It is test-only (`screenshotTestImplementation`, listed in `phone/THIRD_PARTY.md`) and lives behind two Gradle tasks in `phone/app/build.gradle.kts`: `screenshotUpdate` (writes references) and `screenshotCheck` (fails on a changed screen). The comparison is a separate screenshot test task, never inside `testDebugUnitTest`.
+- Screens: previews in `phone/app/src/screenshotTest/java/dev/utubot/phone/ScreenPreviews.kt` pin PairScreen empty, PairScreen with an error line, SettingsScreen (whole scroll height, width 360), ShellChrome with "listening", ShellChrome with an error text, ShellError and UpdateBanner, each in the light and the dark scheme (360 x 800 dp except SettingsScreen's 2235 dp scroll height); 14 reference PNGs are committed under `phone/app/src/screenshotTestDebug/reference/`. `UpdateSettingsBlock` and `SettingsScreen` take an `installedVersion` text (default from BuildConfig) and the previews pass `0.0.0 (code 0)`; the wake word diagnostics line shows its off text.
+- Tests: `cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotUpdate` wrote the references, `screenshotCheck` passes on them and fails when the error preview differs (checked by a temporary change, reverted), and `testDebugUnitTest assembleDebug` ran 392 tests, 0 failed, built the APK, without the screenshot comparison. `sh scripts/check.sh --base origin/main`: `check: pass` (phone heavy step skipped).
+- Parity: n/a, phone app only.
 
 ## 2026-12-23 (UTB-1435: app settings get their own class over the same stored file)
 

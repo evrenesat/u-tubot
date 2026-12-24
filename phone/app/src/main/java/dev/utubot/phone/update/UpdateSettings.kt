@@ -36,6 +36,7 @@ fun UpdateSettingsBlock(
     onSave: (AppSettings) -> Unit,
     onCheckNow: () -> Unit,
     onInstallNow: () -> Unit,
+    installedVersion: String = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
 ) {
     val context = LocalContext.current
     val status by UpdateHub.status.collectAsState()
@@ -49,7 +50,7 @@ fun UpdateSettingsBlock(
         onDispose { lifecycle.removeObserver(observer) }
     }
     Text("App updates", style = MaterialTheme.typography.titleMedium)
-    Text("Installed: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyLarge)
+    Text("Installed: $installedVersion", style = MaterialTheme.typography.bodyLarge)
     Text("Latest known: ${status.latest?.let { "${it.versionName} (code ${it.versionCode})" } ?: "not checked yet"}", style = MaterialTheme.typography.bodyLarge)
     val latest = status.latest
     if (latest != null && newerKnown(latest, BuildConfig.VERSION_CODE) && latest.changelog.isNotEmpty()) {
