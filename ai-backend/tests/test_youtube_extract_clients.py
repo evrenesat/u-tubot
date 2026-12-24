@@ -1,5 +1,5 @@
-"""The metadata call asks every player client before it says a video has no captions, and a missing
-download format is no reason to call a video unavailable."""
+"""The metadata and caption call asks the caption clients in order, on the raw yt-dlp answer, until one
+gives caption text; a video that is really unavailable keeps its own classification."""
 
 from __future__ import annotations
 
@@ -8,20 +8,38 @@ import pytest
 import yt_dlp
 
 from tests.fakes import FakeClock
-from tests.test_youtube_fetch import CAPTIONS, TRACK_URL, VID, info
+from tests.test_youtube_fetch import CAPTIONS, VID, info
 from utubot.config import Config
 from utubot.db import Database
 from utubot.transcripts import NoCaptions, TranscriptService, YoutubeFetcher
-from utubot.youtube import YoutubeGate, retry_forbidden
+from utubot.youtube import (
+    REASON_AGE_RESTRICTED,
+    REASON_EMPTY,
+    REASON_MEMBERS_ONLY,
+    REASON_PRIVATE,
+    REASON_UNAVAILABLE,
+    YoutubeDelayed,
+    YoutubeGate,
+    YoutubeVideoError,
+    each_player,
+)
 
+TRACK = "https://www.youtube.com/api/timedtext?v=abcdefghijk&lang=en&fmt=json3&c={client}"
 NO_FORMAT = "ERROR: [youtube] abcdefghijk: Requested format is not available. Use --list-formats"
+
+
+def answer(client: str, track: bool = True) -> dict:
+    out = info(captions=False)
+    if track:
+        out["automatic_captions"] = {"en": [{"ext": "json3", "url": TRACK.format(client=client)}]}
+    return out
 
 
 class FakeYoutubeDL:
     """Stands in for yt_dlp.YoutubeDL: `answers` maps a player client to what it gives."""
 
     answers: dict[str, object] = {}
-    calls: list[dict] = []
+    calls: list[tuple[str, dict, dict]] = []
 
     def __init__(self, opts: dict):
         self.opts = opts
@@ -33,20 +51,12 @@ class FakeYoutubeDL:
     def __exit__(self, *exc):
         return False
 
-    def extract_info(self, url: str, download: bool = False):
-        type(self).calls.append(self.opts)
-        answer = type(self).answers[self.player]
-        if answer == "no-format":
-            if self.opts.get("ignore_no_formats_error"):
-                return {
-                    **info(captions=False),
-                    "formats": [],
-                    "automatic_captions": {"en": [{"ext": "json3", "url": TRACK_URL}]},
-                }
-            raise yt_dlp.utils.DownloadError(NO_FORMAT)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+    def extract_info(self, url: str, download: bool = True, **options):
+        type(self).calls.append((self.player, self.opts, options))
+        given = type(self).answers[self.player]
+        if isinstance(given, Exception):
+            raise given
+        return given
 
 
 @pytest.fixture
@@ -58,83 +68,163 @@ def ydl(monkeypatch):
     return FakeYoutubeDL
 
 
-def service(tmp_path) -> TranscriptService:
+def service(tmp_path, bodies: dict[str, str] | None = None) -> TranscriptService:
+    """`bodies` maps a client to the caption body its track downloads; the default is the full text."""
     cfg = Config()
     cfg.youtube.min_interval_s = 0.0
     cfg.youtube.jitter_s = 0.0
     cfg.youtube.forbidden_backoff_s = 0.0
     db = Database(tmp_path / "t.sqlite")
-    transport = httpx.MockTransport(lambda req: httpx.Response(200, text=CAPTIONS))
-    fetcher = YoutubeFetcher(cfg, None, transport)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        client = request.url.params["c"]
+        return httpx.Response(200, text=(bodies or {}).get(client, CAPTIONS))
+
+    fetcher = YoutubeFetcher(cfg, None, httpx.MockTransport(handler))
     return TranscriptService(cfg, db, fetcher, YoutubeGate(cfg.youtube, db, FakeClock()))
 
 
-async def test_a_video_without_a_download_format_still_gives_its_captions(tmp_path, ydl):
-    ydl.answers = {"web": "no-format", "android": "no-format"}
-    svc = service(tmp_path)
-    transcript = await svc.get(VID)
+def clients(ydl) -> list[str]:
+    return [player for player, _opts, _options in ydl.calls]
+
+
+def test_the_caption_clients_default_to_android_first_and_web_last():
+    assert Config().youtube.caption_clients == ["android", "android_vr", "web"]
+
+
+async def test_the_call_reads_the_raw_answer_and_never_swallows_a_format_error(tmp_path, ydl):
+    ydl.answers = {"android": answer("android")}
+    await service(tmp_path).get(VID)
+    (_player, opts, options) = ydl.calls[0]
+    assert options == {"process": False}
+    assert "ignore_no_formats_error" not in opts
+
+
+async def test_the_first_client_with_the_text_ends_the_asking(tmp_path, ydl):
+    ydl.answers = {"android": answer("android"), "android_vr": answer("android_vr")}
+    transcript = await service(tmp_path).get(VID)
     assert transcript.source == "youtube_captions" and "Hello world." in transcript.text
-    assert all(opts["ignore_no_formats_error"] for opts in ydl.calls)
-    assert svc.hold(VID) is None
+    assert clients(ydl) == ["android"]
 
 
-async def test_a_client_that_lists_no_caption_track_is_followed_by_the_next_client(tmp_path, ydl):
-    ydl.answers = {"web": info(captions=False), "android": info()}
+async def test_a_client_that_lists_no_track_is_followed_by_the_next_one(tmp_path, ydl):
+    ydl.answers = {"android": answer("android", track=False), "android_vr": answer("android_vr")}
     svc = service(tmp_path)
-    transcript = await svc.get(VID)
-    assert transcript.source == "youtube_captions"
-    assert [c["extractor_args"]["youtube"]["player_client"] for c in ydl.calls] == [
-        ["web"],
-        ["android"],
-    ]
+    assert (await svc.get(VID)).source == "youtube_captions"
+    assert clients(ydl) == ["android", "android_vr"]
     assert not svc.no_captions(VID)
 
 
-async def test_no_caption_track_on_any_client_is_still_no_captions(tmp_path, ydl):
-    ydl.answers = {"web": info(captions=False), "android": info(captions=False)}
+async def test_an_empty_download_goes_on_to_the_next_clients_track(tmp_path, ydl):
+    ydl.answers = {
+        "android": answer("android"),
+        "android_vr": answer("android_vr"),
+        "web": answer("web"),
+    }
+    svc = service(tmp_path, {"android": "", "android_vr": ""})
+    transcript = await svc.get(VID)
+    assert "Hello world." in transcript.text
+    assert clients(ydl) == ["android", "android_vr", "web"]
+
+
+async def test_every_download_empty_is_an_empty_response_never_no_captions(tmp_path, ydl):
+    ydl.answers = {c: answer(c) for c in ("android", "android_vr", "web")}
+    svc = service(tmp_path, {"android": "", "android_vr": "", "web": ""})
+    with pytest.raises(YoutubeDelayed) as raised:
+        await svc.get(VID)
+    assert raised.value.reason == REASON_EMPTY
+    assert not svc.no_captions(VID)
+
+
+async def test_no_track_on_any_client_is_no_captions_with_the_metadata(tmp_path, ydl):
+    ydl.answers = {c: answer(c, track=False) for c in ("android", "android_vr", "web")}
     svc = service(tmp_path)
     with pytest.raises(NoCaptions):
         await svc.get(VID)
-    assert len(ydl.calls) == 2 and svc.no_captions(VID)
+    assert clients(ydl) == ["android", "android_vr", "web"]
+    assert svc.no_captions(VID) and svc.cached_meta(VID)["title"] == "A title"
 
 
-async def test_the_first_client_with_a_track_ends_the_asking(tmp_path, ydl):
-    ydl.answers = {"web": info(), "android": info(captions=False)}
-    await service(tmp_path).get(VID)
-    assert len(ydl.calls) == 1
-
-
-async def test_a_later_client_that_fails_keeps_the_metadata_already_found(tmp_path, ydl):
-    ydl.answers = {"web": info(captions=False), "android": yt_dlp.utils.DownloadError(NO_FORMAT)}
+async def test_a_client_that_refuses_after_an_answer_keeps_that_answer(tmp_path, ydl):
+    ydl.answers = {
+        "android": answer("android", track=False),
+        "android_vr": yt_dlp.utils.DownloadError("HTTP Error 500: server error"),
+    }
     svc = service(tmp_path)
     with pytest.raises(NoCaptions):
         await svc.get(VID)
     assert svc.no_captions(VID)
 
 
-def test_retry_forbidden_keeps_the_most_complete_answer_of_the_unaccepted_ones():
-    answers = {"web": {"id": "x"}, "android": {"id": "x", "title": "T"}}
-    got = retry_forbidden(lambda p: answers[p], ["web", "android"], 0.0, accept=lambda r: False)
-    assert got == answers["android"]
-    got = retry_forbidden(lambda p: answers[p], ["android", "web"], 0.0, accept=lambda r: False)
-    assert got == answers["android"]
+@pytest.mark.parametrize(
+    ("said", "reason"),
+    [
+        ("ERROR: [youtube] abcdefghijk: This video is unavailable", REASON_UNAVAILABLE),
+        (
+            "ERROR: [youtube] abcdefghijk: Video unavailable. This video has been removed",
+            REASON_UNAVAILABLE,
+        ),
+        (
+            "ERROR: [youtube] abcdefghijk: Private video. Sign in if you've been granted access",
+            REASON_PRIVATE,
+        ),
+        (
+            "ERROR: [youtube] abcdefghijk: Join this channel to get access to members-only content",
+            REASON_MEMBERS_ONLY,
+        ),
+        (
+            "ERROR: [youtube] abcdefghijk: Sign in to confirm your age. This video may be inappropriate",
+            REASON_AGE_RESTRICTED,
+        ),
+    ],
+)
+async def test_a_video_that_cannot_be_read_keeps_its_own_classification(
+    tmp_path, ydl, said, reason
+):
+    ydl.answers = {c: yt_dlp.utils.DownloadError(said) for c in ("android", "android_vr", "web")}
+    svc = service(tmp_path)
+    with pytest.raises(YoutubeVideoError) as raised:
+        await svc.get(VID)
+    assert raised.value.reason == reason
+    assert clients(ydl) == ["android"]
+    assert svc.hold(VID)["reason"] == reason
 
 
-def test_retry_forbidden_without_accept_returns_the_first_answer():
-    calls: list[str] = []
+def test_each_player_asks_one_client_per_step():
+    asked: list[str] = []
 
     def run(player: str) -> str:
-        calls.append(player)
+        asked.append(player)
         return player
 
-    assert retry_forbidden(run, ["web", "android"], 0.0) == "web" and calls == ["web"]
+    steps = each_player(run, ["a", "b", "c"], 0.0)
+    assert next(steps) == "a" and asked == ["a"]
+    assert next(steps) == "b" and asked == ["a", "b"]
 
 
-def test_a_failed_client_after_an_unaccepted_answer_returns_that_answer():
-    def run(player: str):
-        if player == "web":
-            return {"id": "x", "title": "T"}
-        raise yt_dlp.utils.DownloadError(NO_FORMAT)
+def test_each_player_goes_on_after_a_client_specific_refusal(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr("utubot.youtube.time.sleep", sleeps.append)
 
-    got = retry_forbidden(run, ["web", "android"], 0.0, accept=lambda r: False)
-    assert got == {"id": "x", "title": "T"}
+    def run(player: str) -> str:
+        if player == "a":
+            raise yt_dlp.utils.DownloadError(NO_FORMAT)
+        return player
+
+    assert list(each_player(run, ["a", "b"], 2.5)) == ["b"]
+    assert sleeps == [2.5]
+
+
+def test_each_player_raises_when_nothing_was_given_and_stops_quietly_after():
+    def fails_first(player: str) -> str:
+        raise yt_dlp.utils.DownloadError("This video is unavailable")
+
+    with pytest.raises(yt_dlp.utils.DownloadError):
+        list(each_player(fails_first, ["a", "b"], 0.0))
+
+    def fails_second(player: str) -> str:
+        if player == "b":
+            raise yt_dlp.utils.DownloadError("This video is unavailable")
+        return player
+
+    assert list(each_player(fails_second, ["a", "b"], 0.0)) == ["a"]

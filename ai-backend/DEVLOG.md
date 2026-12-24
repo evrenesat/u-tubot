@@ -1,17 +1,22 @@
 ## 2026-12-24 (fix: a video with no download format is no longer "unavailable")
 
-- Since 18 Dec many videos ended as "unavailable". The metadata call (`YoutubeFetcher._extract`) asks yt-dlp
-  for one player client; yt-dlp raised "Requested format is not available" although it had the title and the
-  caption tracks, and `classify_failure` read "not available" as an unavailable video. The call now sets
-  `ignore_no_formats_error` (it reads tracks, never a stream).
-- `retry_forbidden` takes an optional `accept` predicate. The metadata call accepts only an answer with a
-  usable caption track, so a client that lists none (web for `kffacxfA7G4`) is followed by the next client
-  (android) before the video counts as "no captions". The most complete rejected answer is kept and is
-  returned when no client does better or a later client fails. It is one gate call, so pacing is unchanged.
-- `info_complete` accepts an answer without a formats list when caption tracks are listed.
-- `db._migrate` drops `video_holds` rows (`failed`, `unavailable`), so videos held by this fault are asked
-  again by themselves after the deploy. Other yt-dlp calls (`screens.youtube_stream`, caption audio,
-  watch video) need a real format; there a missing one stays an error.
+- Since 18 Dec many videos ended as "unavailable". The metadata call (`YoutubeFetcher._extract`) asked yt-dlp for
+  one player client; yt-dlp raised "Requested format is not available" although it had the title and the caption
+  tracks, and `classify_failure` read "not available" as an unavailable video.
+- The call now uses `extract_info(..., process=False)`: no format selection, so no format error; a video that is
+  unavailable, private, members-only or age-gated still raises its own error and keeps its classification
+  (`This video is unavailable` now matches `REASON_UNAVAILABLE` too). `ignore_no_formats_error` is not used: it
+  swallowed those errors. Checked on 3 videos: `extract_meta` of the raw answer equals that of the processed one.
+- The caption clients are their own list, `[youtube] caption_clients` (default `android`, `android_vr`, `web`):
+  `web` and `web_safari` list a track whose download is an empty answer, or no track at all, where `android` and
+  `android_vr` give the text. `youtube.each_player` yields one client's answer per step; `YoutubeFetcher.__call__`
+  asks the next client when one lists no track or its track downloads empty (`_Outcome` remembers what was seen).
+  Only when every download is empty is it `empty_response`; no track on any client is "no captions". It is one fetch
+  for the gate, the clients `forbidden_backoff_s` apart. `retry_forbidden` is unchanged (caption audio uses it).
+- `db`: a `migrations_done` table marks one-time statements (`_once`); the hold clean-up (`failed`/`unavailable` rows
+  of this fault) runs once, so videos held by it are asked again after the deploy.
+- Other yt-dlp calls (`screens.youtube_stream`, caption audio, watch video) need a real format; a missing one stays
+  an error there.
 - Tests: `tests/test_youtube_extract_clients.py`, `tests/test_video_hold_repair.py`.
 
 ## 2026-12-24 (UTB-1121-1: a tolerant reader for the writer's reply, no JSON ever shown as words)

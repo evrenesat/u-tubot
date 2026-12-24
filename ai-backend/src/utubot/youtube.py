@@ -19,7 +19,7 @@ import logging
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -125,7 +125,7 @@ VIDEO_FAILURE_PATTERNS = (
     (
         REASON_UNAVAILABLE,
         re.compile(
-            r"video unavailable|not available|has been removed|no longer available"
+            r"video (?:is )?unavailable|not available|has been removed|no longer available"
             r"|been terminated|who has blocked it|not made this video available",
             re.I,
         ),
@@ -320,53 +320,57 @@ def is_forbidden_error(exc: Exception) -> bool:
     ) and not GONE_PATTERN_RE.search(text)
 
 
-def _more_complete(candidate: Any, best: Any) -> bool:
-    """True when `candidate` carries more of a video's identity than `best` (id, title)."""
-    if best is None:
-        return True
-
-    def score(answer: Any) -> int:
-        return sum(1 for key in ("id", "title") if isinstance(answer, dict) and answer.get(key))
-
-    return score(candidate) > score(best)
-
-
 def retry_forbidden(
     func: Callable[[str], Any],
     players: Iterable[str],
     backoff_s: float,
-    accept: Callable[[Any], bool] | None = None,
 ) -> Any:
-    """Run `func(player)` for each configured player client in turn, until one gives a usable answer.
+    """Run `func(player)` for each configured player client in turn, on an HTTP 403.
 
     `func` is the yt-dlp call for one player client. On a 403 with more players left, wait
     `backoff_s` and try the next; on the last player or a non-403 failure, re-raise the raw yt-dlp
-    error so the caller classifies it once (opening the breaker a single time).
-
-    With `accept`, an answer it rejects (a client that lists no caption track) also goes on to the
-    next client. The most complete rejected answer is kept: it is returned when no client does
-    better, or when a later client fails. All of it is one call for the gate, whatever the number
-    of clients asked."""
+    error so the caller classifies it once (opening the breaker a single time)."""
     clients = list(players)
-    best: Any = None
+    last_exc: yt_dlp.utils.YoutubeDLError | None = None
     for index, player in enumerate(clients):
-        last = index == len(clients) - 1
+        try:
+            return func(player)
+        except yt_dlp.utils.YoutubeDLError as exc:
+            last_exc = exc
+            if not is_forbidden_error(exc) or index == len(clients) - 1:
+                raise
+            time.sleep(backoff_s)
+    assert last_exc is not None
+    raise last_exc
+
+
+def each_player(
+    func: Callable[[str], Any],
+    players: Iterable[str],
+    backoff_s: float,
+) -> Iterator[Any]:
+    """Yield `func(player)` for the player clients in order, one request per step, as the caller asks.
+
+    The caller stops asking when it has what it needs. A client-specific refusal (403, no such
+    format) goes on to the next client after `backoff_s`; any other failure, or a refusal of the
+    last client, is raised when nothing was yielded yet and ends the run quietly after that, so what
+    an earlier client gave is never lost to a later one."""
+    clients = list(players)
+    yielded = False
+    for index, player in enumerate(clients):
         try:
             result = func(player)
         except yt_dlp.utils.YoutubeDLError as exc:
-            if is_forbidden_error(exc) and not last:
+            if is_forbidden_error(exc) and index < len(clients) - 1:
                 time.sleep(backoff_s)
                 continue
-            if best is not None:
-                return best
+            if yielded:
+                return
             raise
-        if accept is None or accept(result):
-            return result
-        if _more_complete(result, best):
-            best = result
-        if not last:
+        yielded = True
+        yield result
+        if index < len(clients) - 1:
             time.sleep(backoff_s)
-    return best
 
 
 class RedactUrls(logging.Filter):
