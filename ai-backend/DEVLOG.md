@@ -32,6 +32,17 @@
 - Verified on a clean checkout: the three research files pass with the plain command, and the whole suite passes
   (3857 passed); after the server-shaped sync `uv pip list` shows neither package.
 
+## 2026-12-24 (UTB-1078-2: cancelling an answer stops and clears its voice)
+
+- `src/utubot/research.py`: a per-task map of speech jobs (`self._speaking`). `_start_speech` stores the job in
+  `_speaking[task_id]` with a done callback that removes it only when the entry still holds that same job (a newer job
+  is not removed by an older one finishing). `cancel` pops the job and cancels it, then clears the voice state: a
+  cancelled task loses both pending and ready voices (`speech_state` `none`, file deleted); a finished task loses only a
+  pending voice. A ready voice of a finished answer stays.
+- Tests: `tests/test_research_cancel.py`: four speech tests (a pending voice is cleared and the job stops, a ready voice
+  is cleared so the audio is not fetchable, a done answer keeps its ready voice, cancelling releases the speech lock).
+  Contract: `ai/CONTRACT.md`, "Phone research: cancel".
+
 ## 2026-12-24 (UTB-1078-1: cancel a waiting or running answer)
 
 - `src/utubot/research.py`: the status `cancelled` (`CANCELLED`, `CANCELLED_TEXT` "the research was cancelled") next to

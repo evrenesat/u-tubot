@@ -1714,6 +1714,7 @@ class ResearchService:
         self._speech_jobs: set[asyncio.Task] = set()
         self._tts_gate = asyncio.Semaphore(1)
         self._running: dict[int, asyncio.Task] = {}
+        self._speaking: dict[int, asyncio.Task] = {}
         self._queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
 
@@ -1919,6 +1920,17 @@ class ResearchService:
             running = self._running.get(task_id)
             if running is not None:
                 running.cancel()
+            row = self.one(user, task_id)
+        speaking = self._speaking.pop(task_id, None)
+        if speaking is not None:
+            speaking.cancel()
+        states = [SPEECH_PENDING, SPEECH_READY] if row["status"] == CANCELLED else [SPEECH_PENDING]
+        if row["speech_state"] in states:
+            self.db.execute(
+                "UPDATE research_tasks SET speech_state=?, speech_reason=NULL WHERE id=?",
+                [SPEECH_NONE, task_id],
+            )
+            self._speech_path(task_id).unlink(missing_ok=True)
             row = self.one(user, task_id)
         return self.view(row)
 
@@ -2180,7 +2192,13 @@ class ResearchService:
         self._set(task_id, DONE, speech_state=SPEECH_PENDING, speech_reason=None)
         job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars], lang, voice))
         self._speech_jobs.add(job)
+        self._speaking[task_id] = job
         job.add_done_callback(self._speech_jobs.discard)
+        job.add_done_callback(
+            lambda done, tid=task_id: (
+                self._speaking.pop(tid, None) if self._speaking.get(tid) is done else None
+            )
+        )
 
     async def _speak(self, task_id: int, spoken: str, lang: str, voice: str) -> None:
         rc = self.cfg.research
