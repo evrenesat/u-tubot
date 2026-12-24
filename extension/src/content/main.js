@@ -31,6 +31,7 @@ let off = false;
 let initialDone = false;
 let syncGeneration = 0;
 let publishSiteHook = null;
+let publishLiveHook = null;
 
 function drawPanel(viewState, handlers) {
   const root = viewRoot();
@@ -46,6 +47,10 @@ function drawPanel(viewState, handlers) {
     hint.className = "hint";
     hint.textContent = controller.hint();
     root.append(hint);
+  }
+
+  if (publishLiveHook) {
+    publishLiveHook(root);
   }
 }
 
@@ -253,6 +258,7 @@ if (__UTUBOT_TEST__) {
         label: button.textContent,
       })),
       copy: partText(root, ".action-copy"),
+      hint: partText(root, ".hint"),
       buttons: [...root.querySelectorAll("button")].map((button) => ({
         tag: button.tagName,
         type: button.type,
@@ -324,6 +330,20 @@ if (__UTUBOT_TEST__) {
   }
 
   publishSiteHook = publishSite;
+  const focusRoots = new WeakSet();
+
+  publishLiveHook = (root) => {
+    publish("data-utubot-live", describeView(root));
+
+    const shadow = root.getRootNode();
+
+    if (!focusRoots.has(shadow)) {
+      focusRoots.add(shadow);
+      shadow.addEventListener("focusin", () => {
+        document.documentElement.setAttribute("data-utubot-focus", shadow.activeElement?.textContent ?? "");
+      });
+    }
+  };
 
   const viewObserver = new MutationObserver(() => {
     if (!isAlive()) {
