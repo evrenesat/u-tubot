@@ -803,6 +803,9 @@ bytes and duration, never the audio or the words. Wire details:
   "Speech is not configured on this server; type the cut instead." and `GET /v1/me` features
   carries `"speech": false`.
 - `GET /v1/speech/backends` (any signed-in user) lists the speech aliases modelgate offers (its `GET /v1/audio/models`, cached 30 s) with the engines behind each and whether the alias balances load; `listed` is false when modelgate cannot be asked (an older modelgate), and the list then holds only the alias in use. A user picks one in the web UI under Advanced, Voice backend (`voice.speech_alias`); the Services page can reuse the same route. Failover and balancing between engines happen inside modelgate, not here.
+- `[speech] stop_phrases` (default `["send it jarvis", "goodbye jarvis"]`) names the phrases that end a
+  hands-free capture: the last words of a transcript that match one of them (the name word tolerates
+  small spelling slips, `jarvus`) are removed by `stopphrase.strip_stop_phrase` before the text is used.
 - The upload has its own cap (`[speech] max_upload_bytes`, 8 MiB default) because the global
   `security.max_body_bytes` (256 KiB) covers JSON bodies only; oversize answers `413`
   `"request too large"` before the form is read.

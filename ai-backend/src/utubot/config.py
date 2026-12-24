@@ -1218,6 +1218,9 @@ class SpeechConfig(BaseModel):
     per_user_per_min: int = 10
     timeout_s: float = 60.0
     language: str | None = None
+    # the phrases that end a hands-free capture (no silence end); `thanks jarvis` is opt-in because
+    # Whisper invents `thank you` on silence
+    stop_phrases: list[str] = Field(default_factory=lambda: ["send it jarvis", "goodbye jarvis"])
 
 
 class SettingsSyncConfig(BaseModel):
