@@ -1,5 +1,23 @@
 # u·tubot browser extension devlog
 
+## 2026-12-24 (preview 0.0.10: plain words for a video problem, one loading state, the chosen prompt is kept)
+
+- A failed summary with a video reason (`unavailable`, `forbidden`, `private`, `members_only`, `age_restricted`,
+  `too_long`, `live`, `offline`) is told in plain words with what the viewer can do (`utubot_reason_*` in
+  `_locales/en/messages.json`; `view.js` `failedWords`). `unavailable`, `forbidden` and `offline` offer Retry
+  (`panelmodel.js` `RETRY_REASONS`); a private, members-only, age-restricted, too long or live video offers nothing.
+  A reason the client does not know is still shown as the server wrote it.
+- Nothing is sent before Summarize is pressed, also when the panel is opened with the arrow: e2e
+  `test_opening_the_panel_with_the_arrow_asks_nothing_until_summarize_is_pressed` presses the arrow three times with real
+  Tab and Enter keys and sees no `/v1/` call. A real Tab reaches Summarize first and the arrow second, so a Tab and
+  Enter from the top of the page presses Summarize (that was the 09:49:30 request on the live server).
+- One loading state: a short block that is still working is not drawn (it had an empty label above the heading); the
+  one state line below speaks for it. A block label is drawn only when there is one.
+- The chosen prompt is kept across page loads: content messages `prompt.kept.read` and `prompt.kept.write`
+  (`storage.local` key `utubot.keptPrompt`). The controller reads it at the first Summarize, and drops a key the server
+  does not list. Nothing is read or written before Summarize.
+- Version 0.0.10.
+
 ## 2026-12-24 (preview 0.0.9: Summarize on demand joined up, pairing by code, first installable package)
 
 - Branch `ext/preview-0.0.9` = main + the heads of the e08 (site layer) and e11 (options page) pull requests, merged

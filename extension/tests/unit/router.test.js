@@ -522,6 +522,17 @@ test("options.open opens the options page and takes no payload", async () => {
   assert.equal(opened, 1);
 });
 
+test("the kept prompt is written and read back, and only a real key is kept", async () => {
+  const storage = memory();
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  assert.deepEqual(await router.handleMessage({ type: "prompt.kept.read", payload: {} }, CONTENT), { key: null });
+  await router.handleMessage({ type: "prompt.kept.write", payload: { key: "brief" } }, CONTENT);
+  await router.handleMessage({ type: "prompt.kept.write", payload: { key: 7 } }, CONTENT);
+  assert.deepEqual(await router.handleMessage({ type: "prompt.kept.read", payload: {} }, CONTENT), { key: "brief" });
+  await assert.rejects(() => router.handleMessage({ type: "prompt.kept.read", payload: {} }, { url: "https://evil.example/" }));
+});
+
 test("a backend call with no backend stored is not_configured", async () => {
   const storage = memory();
   const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });

@@ -35,6 +35,8 @@ export const MAX_RETRY_MS = 600000;
 /** At most this many long polls of one summary request, then the answer is `pending` with a Retry */
 export const MAX_POLLS = 6;
 
+/** The video problems a later try can clear: the others (private, members only, ...) stay as they are */
+const RETRY_REASONS = ["unavailable", "forbidden", "offline"];
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const UNKNOWN = -1;
@@ -287,7 +289,7 @@ export function createPanelModel(options = {}) {
         phase: Phase.FAILED,
         error: answer.error ?? null,
         reason: answer.reason ?? null,
-        canRetry: answer.reason == null,
+        canRetry: answer.reason == null || RETRY_REASONS.includes(answer.reason),
         canTranscribe: Boolean(answer.canTranscribe),
         estimateMinutes: minutesOf(answer.estimateSec),
       });

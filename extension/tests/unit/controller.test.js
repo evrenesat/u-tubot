@@ -16,7 +16,7 @@ function ready(text, prompt) {
  * A `send` that answers by message type from a table of functions; every message is recorded. An answer is a value,
  * an Error (rejects with its fields) or a promise.
  */
-function harness(table = {}) {
+function harness(table = {}, stored = { key: null }) {
   const sent = [];
   const drawn = [];
   const answers = {
@@ -24,6 +24,11 @@ function harness(table = {}) {
     "summary.cached": () => null,
     summary: (payload) => ready(`text of ${payload.video_id} for ${payload.prompt}`, payload.prompt),
     "options.open": () => ({ ok: true }),
+    "prompt.kept.read": () => ({ key: stored.key }),
+    "prompt.kept.write": (payload) => {
+      stored.key = payload.key;
+      return { ok: true };
+    },
     ...table,
   };
   let opened = 0;
@@ -268,4 +273,44 @@ test("dispose drops what is under way and draws nothing more", async () => {
 
   assert.equal(h.drawn.length, drawnBefore);
   assert.equal(h.controller.getVideoId(), null);
+});
+
+test("the prompt the viewer chose is kept for the next page load", async () => {
+  const stored = { key: null };
+  const first = harness({}, stored);
+  first.controller.show(A);
+  first.controller.summarize();
+  await settle();
+  first.last().long.prompts.length;
+  first.controller.handlers.onPrompt("brief");
+  await settle();
+
+  assert.equal(stored.key, "brief");
+
+  const second = harness({}, stored);
+  second.controller.show(A);
+  second.controller.summarize();
+  await settle();
+
+  const long = second.sent.filter((message) => message.type === "summary" && message.payload.prompt !== "panel");
+  assert.deepEqual(long.map((message) => message.payload.prompt), ["brief"]);
+  assert.equal(second.last().long.selectedKey, "brief");
+});
+
+test("a kept prompt this server does not list is dropped and the default stands", async () => {
+  const h = harness({}, { key: "gone" });
+  h.controller.show(A);
+  h.controller.summarize();
+  await settle();
+
+  const long = h.sent.filter((message) => message.type === "summary" && message.payload.prompt !== "panel");
+  assert.deepEqual(long.map((message) => message.payload.prompt), ["summary"]);
+});
+
+test("nothing is read or written about the kept prompt before Summarize", async () => {
+  const h = harness();
+  h.controller.show(A);
+  await settle();
+
+  assert.deepEqual(h.sent, []);
 });

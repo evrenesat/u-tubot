@@ -38,6 +38,8 @@ export const CONTENT = new Set([
   "cuts.request",
   "cuts.follow",
   "settings.read",
+  "prompt.kept.read",
+  "prompt.kept.write",
   "options.open",
   "open.take",
   "diagnostics.report",

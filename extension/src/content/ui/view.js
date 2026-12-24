@@ -51,6 +51,17 @@ const HANDLER_OF = {
   settings: "onOpenSettings",
   reload: "onReload",
 };
+/** The words of a video problem the backend names by a code (`reason`), and the ones Retry can help */
+const REASON_WORDS = {
+  unavailable: "utubot_reason_unavailable",
+  forbidden: "utubot_reason_forbidden",
+  private: "utubot_reason_private",
+  members_only: "utubot_reason_members_only",
+  age_restricted: "utubot_reason_age_restricted",
+  too_long: "utubot_reason_too_long",
+  live: "utubot_reason_live",
+  offline: "utubot_reason_offline",
+};
 const NO_SOURCE = "-";
 
 function element(name, className, text) {
@@ -113,6 +124,16 @@ function problemWords(state) {
  * The words of one block: what the backend said wins over the client's own (`statetext.js`). The three working phases
  * are the state line's, so a block that is working says nothing of its own.
  */
+function failedWords(state) {
+  const key = REASON_WORDS[state?.reason];
+
+  if (key) {
+    return t(key);
+  }
+
+  return state?.reason ?? t("utubot_panel_failed", state?.error ?? NO_SOURCE);
+}
+
 function blockWords(state, isLong) {
   switch (state?.phase) {
     case Phase.NEEDS_TRANSCRIPT:
@@ -120,7 +141,7 @@ function blockWords(state, isLong) {
     case Phase.DELAYED:
       return delayedWithCountdown(state);
     case Phase.FAILED:
-      return state?.reason ?? t("utubot_panel_failed", state?.error ?? NO_SOURCE);
+      return failedWords(state);
     case Phase.PROBLEM:
       return problemWords(state);
     default:
@@ -164,7 +185,7 @@ export function actionsFor(state) {
     return [{ kind: "transcribe", label: transcribeAction(state) }];
   }
 
-  if (phase === Phase.FAILED && state.reason != null) {
+  if (phase === Phase.FAILED && state.reason != null && !state.canRetry) {
     return list;
   }
 
@@ -299,9 +320,11 @@ function promptRow(state, handlers) {
 function block(state, name, isLong, handlers) {
   const card = element("div", `block block-${name}`);
 
-  card.append(
-    isLong ? element("div", "block-heading", t("utubot_summary")) : element("div", "block-label", state?.promptLabel ?? ""),
-  );
+  if (isLong) {
+    card.append(element("div", "block-heading", t("utubot_summary")));
+  } else if (state?.promptLabel) {
+    card.append(element("div", "block-label", state.promptLabel));
+  }
 
   const prompts = isLong ? promptRow(state, handlers) : null;
 
@@ -375,7 +398,9 @@ export function render(root, viewState, handlers = {}) {
     root.removeChild(root.firstChild);
   }
 
-  if (state.short) {
+  // A short block that is still working has nothing to draw: the one state line below speaks for it, so no empty
+  // block (an empty label above the heading) stands in front of the summary meanwhile
+  if (state.short && !WORKING_PHASES.includes(state.short.phase)) {
     root.append(block(state.short, "short", false, handlers));
   }
 

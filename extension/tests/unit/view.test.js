@@ -378,3 +378,24 @@ test("an empty view state draws nothing", () => {
 
   assert.deepEqual(root.childNodes, []);
 });
+test("a video problem is told in plain words, with Retry when a later try can help", () => {
+  const root = tree();
+  const unavailable = { phase: "failed", error: "This video is unavailable.", reason: "unavailable", canRetry: true };
+  render(root, { short: unavailable, long: null }, {});
+
+  assert.notEqual(one(root, "block-words").textContent, "unavailable");
+  assert.match(one(root, "block-words").textContent, /Press Retry/);
+  assert.equal(one(root, "action-retry").textContent, "Retry");
+  assert.deepEqual(actionsFor({ phase: "failed", reason: "private", canRetry: false }), []);
+  assert.deepEqual(actionsFor(unavailable).map((action) => action.kind), ["retry"]);
+});
+
+test("a short block that is still loading draws nothing, the one state line speaks for it", () => {
+  const root = tree();
+
+  render(root, { short: { phase: "loading", promptLabel: "Glance" }, long: { phase: "ready", text: "the long one", prompts: [] } }, {});
+
+  assert.equal(one(root, "block-short"), null);
+  assert.equal(every(root, "state-line").length, 1);
+  assert.equal(one(root, "block-heading").textContent, "Summary");
+});

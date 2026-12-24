@@ -47,6 +47,7 @@ export function createController(deps) {
   let promptList = [];
   let defaultKey = null;
   let keptKey = null;
+  let keptRestored = false;
   let transcribing = false;
 
   function mapMeta() {
@@ -160,13 +161,47 @@ export function createController(deps) {
     models[slot].start();
   }
 
-  function summarize() {
+  /** The prompt the viewer chose last, kept across page loads; one that this server does not list is dropped */
+  async function restoreKept() {
+    if (keptRestored) {
+      return;
+    }
+
+    keptRestored = true;
+
+    try {
+      const stored = await send({ type: "prompt.kept.read", payload: {} });
+
+      if (typeof stored?.key !== "string" || !stored.key) {
+        return;
+      }
+
+      await ensurePrompts();
+
+      if (keptKey == null && promptList.some((prompt) => prompt.key === stored.key)) {
+        keptKey = stored.key;
+      }
+    } catch {
+      // The kept choice is a convenience: the default prompt stands in
+    }
+  }
+
+  async function summarize() {
     if (!videoId) {
       return;
     }
 
     if (!started) {
       started = true;
+
+      const token = generation;
+
+      await restoreKept();
+
+      if (token !== generation || !started) {
+        return;
+      }
+
       createModels();
       models.short.start();
       models.long.start();
@@ -194,6 +229,7 @@ export function createController(deps) {
     }
 
     keptKey = key;
+    send({ type: "prompt.kept.write", payload: { key } }).catch(() => {});
     startSlot("long");
     redraw();
   }

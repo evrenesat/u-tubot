@@ -123,11 +123,11 @@ def press(suite, label):
         ActionChains(driver).send_keys(Keys.TAB).perform()
         focused = driver.execute_script(f"return document.documentElement.getAttribute('{FOCUS_ATTR}')")
 
-        if focused is not None and focused.startswith(label):
+        if focused is not None and focused.startswith(label if isinstance(label, str) else tuple(label)):
             ActionChains(driver).send_keys(Keys.ENTER).perform()
             return
 
-    raise AssertionError(f"no button '{label}' was reached with the Tab key")
+    raise AssertionError(f"no button '{label}' was reached with the Tab key, last focus {focused!r}")
 
 
 def start_recording(driver):
@@ -173,6 +173,29 @@ def test_opening_a_watch_page_asks_nothing_and_summarize_shows_both_summaries(su
     assert all(query["title"] == ["Live fixture: a stand-in watch page"] or query["title"] for query in by_prompt.values())
     assert all(query["channel"] for query in by_prompt.values())
     assert all(entry["authorization"] is True for entry in asked)
+
+
+def test_opening_the_panel_with_the_arrow_asks_nothing_until_summarize_is_pressed(suite):
+    """Tab reaches Summarize first, then the arrow: the arrow only opens and closes the panel."""
+    driver = suite.driver
+    set_up_and_pair(suite)
+    open_watch(suite)
+    mock_call(suite, "/__mock/requests?clear=1")
+
+    for turn in range(3):
+        if turn:
+            open_watch(suite)
+
+        press(suite, ("\u25b8", "\u25be"))
+        time.sleep(0.5)
+
+    assert [entry for entry in requests_of(suite) if entry["path"].startswith("/v1/")] == []
+
+    open_watch(suite)
+    press(suite, "Summarize")
+    wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+
+    assert len(summary_requests(suite)) == 2
 
 
 def test_a_second_visit_shows_the_same_summaries_with_no_new_summary_request(suite):
@@ -298,3 +321,34 @@ def test_a_failed_summary_offers_retry_and_retry_shows_the_summary_once_the_serv
     state = wait_live(driver, lambda s: s["long"] and s["long"]["text"])
 
     assert state["short"]["lead"].startswith("→")
+
+
+def test_a_video_that_is_unavailable_is_told_in_plain_words_with_retry(suite):
+    driver = suite.driver
+    set_up_and_pair(suite)
+    mock_call(suite, "/__mock/set?mode=failed&reason=unavailable")
+    open_watch(suite)
+    press(suite, "Summarize")
+    state = wait_live(driver, lambda s: s["long"] and s["long"]["words"])
+
+    assert state["long"]["words"] != "unavailable"
+    assert "Press Retry" in state["long"]["words"]
+    assert [a["kind"] for a in state["actions"]] == ["retry"], json.dumps(state)
+
+
+def test_the_chosen_prompt_is_kept_after_a_reload(suite):
+    driver = suite.driver
+    set_up_and_pair(suite)
+    open_watch(suite)
+    press(suite, "Summarize")
+    first = wait_live(driver, lambda s: s["short"] and s["long"] and s["long"]["text"])
+    other = [p["label"] for p in first["long"]["prompts"] if not p["selected"]][0]
+    press(suite, other)
+    wait_live(driver, lambda s: s["long"] and s["long"]["text"] and any(p["selected"] and p["label"] == other for p in s["long"]["prompts"]))
+    mock_call(suite, "/__mock/requests?clear=1")
+
+    open_watch(suite)
+    press(suite, "Summarize")
+    state = wait_live(driver, lambda s: s["long"] and s["long"]["text"] and any(p["selected"] for p in s["long"]["prompts"]))
+
+    assert [p["label"] for p in state["long"]["prompts"] if p["selected"]] == [other]
