@@ -10,6 +10,7 @@ import { heldCards } from "./held.js";
 import {
   DEPTHS,
   FRAME_CHOICES,
+  FOLLOW_DEFAULT_LABEL,
   HELD_LABEL,
   QUIET_SECONDS,
   ROLE_LABELS,
@@ -730,7 +731,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     const voice = h("select", { class: "field", "aria-label": "Voice" }, [h("option", { value: "" }, "Default voice"), ...state.voices.map((v) => h("option", { value: v, selected: v === f.voice_id }, v))]);
     voice.addEventListener("change", () => (f.voice_id = voice.value));
     const choice = (key, options, label) => {
-      const el = h("select", { class: "field", "aria-label": label }, [h("option", { value: "" }, "Follow my setting"), ...options.map((o) => h("option", { value: o.id, selected: o.id === f[key] }, o.label))]);
+      const el = h("select", { class: "field", "aria-label": label }, [h("option", { value: "" }, FOLLOW_DEFAULT_LABEL), ...options.map((o) => h("option", { value: o.id, selected: o.id === f[key] }, o.label))]);
       el.addEventListener("change", () => (f[key] = el.value));
       return el;
     };

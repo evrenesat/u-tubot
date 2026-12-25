@@ -184,6 +184,14 @@ test("the persona form is checked and turned into the server's body", () => {
   assert.equal(back.traits.warmth, 50);
 });
 
+test("the persona form's empty option is named honestly: Server default", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { FOLLOW_DEFAULT_LABEL } = await import("../../src/utubot/web/ui/js/phone/watchlogic.js");
+  assert.equal(FOLLOW_DEFAULT_LABEL, "Server default");
+  const source = readFileSync(new URL("../../src/utubot/web/ui/js/phone/watchalong.js", import.meta.url), "utf8");
+  assert.ok(!source.includes("Follow my setting"));
+});
+
 test("the confirmation says which job, which model and for how long", () => {
   assert.equal(confirmText("talker", "fast-small", "session"), "Use fast-small for talking for this session?");
   assert.equal(confirmText("watcher", "eye", "persona"), "Use eye for seeing for this persona from now on?");

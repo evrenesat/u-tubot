@@ -11,6 +11,7 @@ export const STRATEGIES = [
   { id: "live", label: "Live", hint: "Learns as the video plays" },
 ];
 export const FRAME_CHOICES = [15, 30, 60, 120, 300];
+export const FOLLOW_DEFAULT_LABEL = "Server default";
 export const TRAIT_KEYS = [
   ["humor", "Humour"],
   ["skepticism", "Scepticism"],

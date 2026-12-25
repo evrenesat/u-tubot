@@ -1,3 +1,12 @@
+## 2026-12-25 (UTB-2022: "Follow my setting" is renamed to what it follows)
+
+- `web/ui/js/phone/watchlogic.js`: new export `FOLLOW_DEFAULT_LABEL = "Server default"`.
+- `web/ui/js/phone/watchalong.js`: the persona form's `choice` (depth and strategy selects) now uses that constant
+  for the empty option, so the label names what it actually follows — the server default from
+  `GET /v1/me/watch/settings`, which no page can change yet. A settings card is a later feature.
+- Tests: `tests/js/watchalong.test.mjs` gains one test (the constant reads "Server default"; `watchalong.js` no
+  longer contains "Follow my setting"). `node --test tests/js/*.test.mjs` passes (283 tests).
+
 ## 2026-12-24 (UTB-1093-2: the taste brief and the question gate)
 
 - Ported from UTB-1101 into `taste_profile.py`: `brief(profile, cfg)` builds a short plain-text brief for the model —
