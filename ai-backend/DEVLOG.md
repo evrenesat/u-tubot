@@ -69,6 +69,30 @@
   `uv run python -c "...print(p('hey jarvis, search films for Dune'))"` printing
   `Command(action='search', args={'query': 'dune', 'scope': 'films'}, confirm=False)`.
 
+## 2026-12-25 (UTB-2391: the Continue watching rule is checked on 300 random mixes of rows, not only on the table)
+
+- Why: `derive_continue` was pinned by `tests/test_film_continue_table.py` alone, one hand-made case per shape
+  (UTB-793 slice 3, design checkpoint 4). A change could keep every one of those cases and still drop a series
+  the owner finished (UTB-1003) or lose a title that has a live row, because no test drew a random mix.
+- `tests/test_film_continue_property.py` (new): `make_case(random.Random(seed))` draws 2 to 4 imdb titles
+  (`tt9000001` and up) plus one non-imdb id, 0 to 6 rows per title with the 13 fields the table uses, positions
+  from the shapes that matter (0, under the floor, above it, 94 percent of a long duration, the 1 ms mark),
+  title removals, dismissals, watched ids and an episode list per series with some episodes aired after the
+  clock. No new dependency: the standard library `random` with a fixed seed, so a failing case is replayable.
+- Seven invariants, one test each over `SEED_COUNT = 300` seeds, each failure naming its seed: the output
+  ignores the order of the rows and of the watched ids; every title with a live row appears exactly once in
+  `items` or `hidden`, only with a reason of `HIDDEN_REASONS`, and a title with only removed rows appears in
+  neither; `items` are ordered by their anchor `(-updated_ms, -seq, title_id)` with no title twice; a `next`
+  card names an episode of the title's list that is aired, after the anchor and neither watched nor a finished
+  row; a live row under the floor never changes a card; a removal hides a title only when it is newer than its
+  anchors; a watched mark never hides a series that still has an aired unfinished episode after its anchor.
+- `src/utubot/film_continue.py` is unchanged: no seed broke a rule, so there was nothing to fix.
+- Verified: each invariant was checked against a broken rule (the air-date check dropped, the sort of `items`
+  dropped, removals ignored, the oldest anchor picked, any watched mark hiding a series, under-floor rows
+  counted as anchors, the `below_floor` entry dropped) and each was caught by the invariant that names it.
+  `uv run pytest -q tests/test_film_continue_property.py tests/test_film_continue_table.py
+  tests/test_film_continue_routes.py` (57 pass; the new file 0.33 s), `uv run ruff check`,
+  `uv run ruff format --check`.
 ## 2026-12-25 (UTB-2350: the echo window follows the length of the spoken answer and matches nearby)
 
 - Why: a Full answer reads for minutes, and the page only counted a heard turn as its own voice within a fixed
