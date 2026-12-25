@@ -9,6 +9,8 @@ export const PAGE_ONLY = new Set([
   "setup.apply",
   "pair",
   "backend.set",
+  "backend.clear",
+  "connection.read",
   "token.set",
   "health",
   "me",

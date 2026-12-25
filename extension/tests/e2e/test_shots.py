@@ -166,6 +166,25 @@ def test_the_options_import_scene(shots, suite):
     assert path.stat().st_size > 0
 
 
+def test_the_options_paired_scene(shots, suite):
+    """The settings page after the viewer paired: the connection test's line, Advanced closed, in the light palette"""
+    driver = suite.driver
+    set_up_and_pair(suite)
+    WebDriverWait(driver, 10).until(lambda d: "Connected" in (d.execute_script("return document.querySelector('.pair-status').textContent") or ""))
+
+    open_viewport(driver, *OPTIONS_SIZE)
+    driver.execute_script("window.scrollTo(0, 0)")
+    time.sleep(0.3)
+
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    path = SHOTS / "options-paired-light.png"
+    path.write_bytes(driver.get_screenshot_as_png())
+
+    assert path.is_file()
+    assert path.read_bytes()[:8] == PNG_MAGIC
+    assert path.stat().st_size > 0
+
+
 def test_the_popup_ready_scene(shots, suite):
     """The toolbar popup of a watch tab with both summaries ready, in the light palette at its own size. The palette is
     pinned through the test build's `?dark=` hook, as the scenes pin it through the fixture, so the shot does not

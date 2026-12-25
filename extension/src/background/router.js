@@ -316,6 +316,25 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return { token: Boolean(payload.token) };
       }
 
+      /**
+       * What the settings page's Advanced section shows: the stored address and whether a token is stored. The token
+       * itself never leaves the background, so no page node can hold it.
+       */
+      case "connection.read": {
+        const current = await connection();
+        return { backend: current.backend, token: Boolean(current.token) };
+      }
+
+      /**
+       * Clearing the address: the stored address, the token and the user go, with the session caches. The page removes
+       * the address's host permission with the address this answer names.
+       */
+      case "backend.clear": {
+        const previous = await connection();
+        await setConnection("", "", "");
+        return { cleared: true, backend: previous.backend };
+      }
+
       case "health":
         return { ok: await (await clientFor(await connection())).health() };
 
@@ -531,7 +550,7 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       }
 
       try {
-        if (["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.import", "prompts.refresh",
+        if (["setup.fetch", "setup.apply", "pair", "backend.set", "backend.clear", "connection.read", "token.set", "health", "me", "prompts.import", "prompts.refresh",
           "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
           return await dispatchPage(type, payload);
         }

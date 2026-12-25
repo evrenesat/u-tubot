@@ -1,9 +1,11 @@
 /**
- * The options page, first part: Import setup with both permission flows and the YouTube permission notice. The page
- * builds its DOM with textContent only, talks to the background only through messages and calls permissions.request
- * directly in the click handler, before any await. No backend address, token or user name is read from storage here.
+ * The options page: the YouTube notice, Import setup with both permission flows, Pair with code with the connection
+ * test after it, and Advanced (closed) with the address and the token by hand. The page builds its DOM with
+ * textContent only, talks to the background only through messages and calls permissions.request directly in the click
+ * handler, before any await. It reads the stored address and whether a token is stored through `connection.read`; the
+ * token itself never reaches a node of the page.
  */
-import { originOf, resolveUrl } from "../background/setup.js";
+import { originOf, requireUrl, resolveUrl, SetupError } from "../background/setup.js";
 import { hasOrigins, originPattern, removeOrigins, requestOrigins } from "../background/permissions.js";
 import { sendMessage } from "../shared/api.js";
 import { YOUTUBE_ORIGINS } from "../shared/messages.js";
@@ -32,12 +34,25 @@ function errorText(error) {
   return error?.message ? String(error.message) : String(error);
 }
 
+/** The address typed in Advanced: a whole URL, held to the private-host rule the router's `backend.set` holds it to. */
+function typedBackend(value) {
+  const typed = (value ?? "").trim();
+
+  if (!typed) {
+    throw new SetupError("Type the server address");
+  }
+
+  return requireUrl(typed, "backend address");
+}
+
 export function renderOptions(target, helpers = {}) {
   const doc = target.ownerDocument;
   const send = helpers.sendMessage ?? sendMessage;
   const has = helpers.hasOrigins ?? hasOrigins;
   const request = helpers.requestOrigins ?? requestOrigins;
   const remove = helpers.removeOrigins ?? removeOrigins;
+  /** The stored address the page knows (the connection test names it, Advanced shows it); never the token. */
+  let storedBackend = "";
 
   const root = element(doc, "main", "utubot-options");
   const heading = element(doc, "h1", null, "u·tubot");
@@ -162,16 +177,23 @@ export function renderOptions(target, helpers = {}) {
     return errorText(error);
   }
 
-  function checkConnection() {
-    pairStatus.textContent = t("utubot_testing");
+  /** The reason of a failed pairing: a wrong code, a lockout with the wait the server named, or what it said. */
+  function reasonOf(error) {
+    if (error?.code === "rate_limited" && typeof error.retry_after_s === "number") {
+      return t("utubot_pair_limited", error.retry_after_s);
+    }
 
+    return error?.status === 403 ? t("utubot_pair_wrong_code") : errorText(error);
+  }
+
+  /**
+   * The connection test of the plan's matrix row `connection-test`: health, then me. It answers with the line to show,
+   * so the pairing can word its own failure around it ("Paired as <user>, but the connection test failed: <reason>").
+   */
+  function testConnection() {
     return send({ type: "health", payload: {} }).then(() => send({ type: "me", payload: {} })).then(
-      (me) => {
-        pairStatus.textContent = t("utubot_test_ok", "ok", me?.user ?? "");
-      },
-      (error) => {
-        pairStatus.textContent = wordsOfFailure(error);
-      },
+      (me) => ({ ok: true, line: t("utubot_test_ok", storedBackend, me?.user ?? "") }),
+      (error) => ({ ok: false, reason: wordsOfFailure(error) }),
     );
   }
 
@@ -188,15 +210,14 @@ export function renderOptions(target, helpers = {}) {
     }
 
     pairStatus.textContent = t("utubot_pairing");
-
     send({ type: "pair", payload: { code, device: DEVICE_NAME } }).then(
       (answer) => {
         pairInput.value = "";
-        pairStatus.textContent = t("utubot_paired", answer?.user ?? "");
-        return checkConnection().then(() => {
-          if (pairStatus.textContent.startsWith("Connected")) {
-            pairStatus.textContent = `${t("utubot_paired", answer?.user ?? "")}. ${pairStatus.textContent}`;
-          }
+        const paired = t("utubot_paired", answer?.user ?? "");
+
+        return testConnection().then((tested) => {
+          pairStatus.textContent = tested.ok ? `${paired}. ${tested.line}` : t("utubot_paired_test_failed", answer?.user ?? "", tested.reason);
+          return readConnection();
         });
       },
       (error) => {
@@ -205,8 +226,7 @@ export function renderOptions(target, helpers = {}) {
           return;
         }
 
-        const reason = error?.status === 403 ? t("utubot_pair_wrong_code") : errorText(error);
-        pairStatus.textContent = t("utubot_pair_failed", reason);
+        pairStatus.textContent = t("utubot_pair_failed", reasonOf(error));
       },
     );
   });
@@ -216,7 +236,10 @@ export function renderOptions(target, helpers = {}) {
       return;
     }
 
-    checkConnection();
+    pairStatus.textContent = t("utubot_testing");
+    testConnection().then((tested) => {
+      pairStatus.textContent = tested.ok ? tested.line : tested.reason;
+    });
   });
 
   let pendingSetup = null;
@@ -224,11 +247,151 @@ export function renderOptions(target, helpers = {}) {
   let pendingPattern = "";
   let typedPattern = "";
 
+  /**
+   * Advanced, closed by default: the address by hand and the token by hand. The token field is never filled from
+   * storage — the page only learns whether one is stored — and the address's Save requests the new origin in its own
+   * click handler, before any await, and releases the previous one after the store.
+   */
+  const advanced = element(doc, "details", "advanced");
+  const advancedSummary = element(doc, "summary", "advanced-summary", t("utubot_advanced"));
+  const advancedLabel = element(doc, "label", "advanced-address-label", t("utubot_backend_url"));
+  const advancedInput = element(doc, "input", "advanced-address");
+  advancedInput.id = "utubot-advanced-address";
+  advancedInput.type = "text";
+  advancedInput.name = "advanced-address";
+  advancedInput.placeholder = "utubot.example.com";
+  advancedLabel.htmlFor = advancedInput.id;
+  advancedLabel.setAttribute("for", advancedInput.id);
+  const advancedSave = element(doc, "button", "advanced-save", t("utubot_save"));
+  advancedSave.type = "button";
+  const advancedClear = element(doc, "button", "advanced-clear", t("utubot_clear"));
+  advancedClear.type = "button";
+  const advancedStatus = element(doc, "p", "advanced-status", "");
+  advancedStatus.setAttribute("aria-live", "polite");
+  const tokenLabel = element(doc, "label", "token-label", t("utubot_token"));
+  const tokenInput = element(doc, "input", "token-input");
+  tokenInput.id = "utubot-token";
+  tokenInput.type = "password";
+  tokenInput.name = "token";
+  tokenInput.autocomplete = "off";
+  tokenLabel.htmlFor = tokenInput.id;
+  tokenLabel.setAttribute("for", tokenInput.id);
+  const tokenStatus = element(doc, "p", "token-status", "");
+  const tokenSave = element(doc, "button", "token-save", t("utubot_save"));
+  tokenSave.type = "button";
+  const tokenClear = element(doc, "button", "token-clear", t("utubot_clear"));
+  tokenClear.type = "button";
+  advanced.append(advancedSummary, advancedLabel, advancedInput, advancedSave, advancedClear, advancedStatus,
+    tokenLabel, tokenInput, tokenSave, tokenClear, tokenStatus);
+  root.append(advanced);
+
+  function showStored(stored) {
+    storedBackend = stored?.backend ?? "";
+    advancedInput.value = storedBackend;
+    tokenStatus.textContent = stored?.token ? t("utubot_token_stored") : t("utubot_token_unset");
+  }
+
+  function readConnection() {
+    return Promise.resolve(send({ type: "connection.read", payload: {} })).then(showStored, () => showStored({}));
+  }
+
+  readConnection();
+
+  advancedSave.addEventListener("click", (event) => {
+    if (!event || event.isTrusted !== true) {
+      return;
+    }
+
+    advancedStatus.textContent = "";
+    let url;
+    let pattern;
+
+    try {
+      url = typedBackend(advancedInput.value);
+      pattern = originPattern(url);
+    } catch (error) {
+      advancedStatus.textContent = errorText(error);
+      return;
+    }
+
+    const previous = storedBackend ? originPattern(storedBackend) : "";
+    let asking;
+
+    try {
+      asking = request([pattern]);
+    } catch (error) {
+      advancedStatus.textContent = errorText(error);
+      return;
+    }
+
+    Promise.resolve(asking).then((granted) => {
+      if (!granted) {
+        advancedStatus.textContent = PERMISSION_DENIED;
+        return;
+      }
+
+      return send({ type: "backend.set", payload: { url } }).then((answer) => {
+        const stored = answer?.backendUrl ?? url;
+        const cleanup = previous && previous !== originPattern(stored) ? remove([previous]) : Promise.resolve(false);
+
+        return Promise.resolve(cleanup).catch(() => false).then(readConnection);
+      });
+    }).catch((error) => {
+      advancedStatus.textContent = errorText(error);
+    });
+  });
+
+  advancedClear.addEventListener("click", (event) => {
+    if (!event || event.isTrusted !== true) {
+      return;
+    }
+
+    advancedStatus.textContent = "";
+
+    send({ type: "backend.clear", payload: {} }).then((answer) => {
+      const cleared = answer?.backend ?? "";
+
+      return Promise.resolve(cleared ? remove([originPattern(cleared)]) : false).catch(() => false).then(readConnection);
+    }).catch((error) => {
+      advancedStatus.textContent = errorText(error);
+    });
+  });
+
+  function writeToken(token) {
+    advancedStatus.textContent = "";
+
+    return Promise.resolve(send({ type: "token.set", payload: { token } })).then(() => {
+      tokenInput.value = "";
+      return readConnection();
+    }, (error) => {
+      advancedStatus.textContent = errorText(error);
+    });
+  }
+
+  tokenSave.addEventListener("click", (event) => {
+    if (!event || event.isTrusted !== true) {
+      return;
+    }
+
+    writeToken(tokenInput.value.trim());
+  });
+
+  tokenClear.addEventListener("click", (event) => {
+    if (!event || event.isTrusted !== true) {
+      return;
+    }
+
+    writeToken("");
+  });
+
   function showApplied(backendUrl) {
     appliedAddress.textContent = `Server: ${backendUrl}`;
+    storedBackend = backendUrl;
+    advancedInput.value = backendUrl;
     applied.hidden = false;
     allowAccess.hidden = true;
     importStatus.textContent = "";
+    readConnection();
   }
 
   importButton.addEventListener("click", (event) => {

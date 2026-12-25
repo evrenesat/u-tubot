@@ -451,6 +451,37 @@ test("a backend change drops the token when the origin changes and clears the se
   assert.equal(storage.areas.session["utubot.cache.summaries"], undefined);
 });
 
+test("connection.read answers the address and whether a token is stored, and never the token", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  assert.deepEqual(await router.handleMessage({ type: "connection.read", payload: {} }, PAGE), { backend: BASE, token: true });
+
+  await router.handleMessage({ type: "token.set", payload: { token: "" } }, PAGE);
+  assert.deepEqual(await router.handleMessage({ type: "connection.read", payload: {} }, PAGE), { backend: BASE, token: false });
+  assert.equal(storage.areas.local["utubot.token"], "");
+
+  await assert.rejects(() => router.handleMessage({ type: "connection.read", payload: {} }, CONTENT), /extension page only/);
+});
+
+test("backend.clear removes the address, its token and the user, and names the address it removed", async () => {
+  const storage = memory();
+  prepared(storage);
+  storage.areas.session["utubot.cache.summaries"] = [{ key: "abcdefghijk|panel", value: { status: "ready" }, at: 1 }];
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+
+  assert.deepEqual(await router.handleMessage({ type: "backend.clear", payload: {} }, PAGE), { cleared: true, backend: BASE });
+  assert.equal(storage.areas.local["utubot.backend"], "");
+  assert.equal(storage.areas.local["utubot.token"], "");
+  assert.equal(storage.areas.local["utubot.user"], "");
+  assert.equal(storage.areas.session["utubot.cache.summaries"], undefined);
+  assert.deepEqual(await router.handleMessage({ type: "connection.read", payload: {} }, PAGE), { backend: "", token: false });
+  await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "not_configured");
+
+  await assert.rejects(() => router.handleMessage({ type: "backend.clear", payload: {} }, CONTENT), /extension page only/);
+});
+
 test("open.set writes a one-shot request and open.take removes it", async () => {
   const storage = memory();
   const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });

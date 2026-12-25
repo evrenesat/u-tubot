@@ -1,5 +1,37 @@
 # u·tubot browser extension devlog
 
+## 2026-12-25 (checkpoint s05: the settings page tests the connection after pairing, and Advanced is by hand)
+
+- The connection test after the pairing and the Test button say `Connected: backend <address>, user <user>` — the TV's
+  `utubot_test_ok`, which the page had been filling with a literal `"ok"` — and a pairing whose test failed says
+  `Paired as <user>, but the connection test failed: <reason>` (the TV's `utubot_paired_test_failed`). A 429 on the
+  pairing itself shows the wait the server named (`utubot_pair_limited`, from `retry_after_s`).
+- `Advanced`, closed by default: the address with **Save**, whose click requests the new origin under the private-host
+  rule before any await, stores it on grant and removes the previous origin's permission; a refused request stores
+  nothing and says "Permission was not given". **Clear** removes the address, its permission and the token. The token
+  field is never filled from storage — the page shows only `a token is stored` / `Not set` — with **Save** and
+  **Clear** (`token.set`; an empty token clears it, as it always did).
+- Two page-only messages, in `shared/messages.js` and the router: `connection.read` (the stored address and whether a
+  token is stored, never the token) and `backend.clear` (the address, the token, the user and the session caches; it
+  names the address the page then releases). `backend.set` cannot clear the address (`requireUrl` throws) and no
+  message returned the stored address, so the page had no way to show either.
+- **About is not in this checkpoint**: `src/pages/options.js` passes 400 lines with Advanced alone (505 now), so the
+  checkpoint's rule moves About to a follow-up.
+- `tests/e2e/test_pairing.py` (new) walks the pairing and Advanced against the mock backend: the Connected line, the
+  wrong code, the lockout's wait, a pairing whose test failed, Advanced saving another origin (granted, the old one
+  released), a public http address refused with no request, Clear, and the token field never showing the stored token.
+  `test_shots.py` gains the paired scene: `docs/screenshots/extension/r1/options-paired-light.png`.
+- Version 0.0.15.
+- Evidence: `sh extension/scripts/check.sh` (`check: ok`, `npm test` 310 pass, lint clean, `web-ext lint` 0 errors
+  0 warnings 0 notices), `sh extension/scripts/e2e.sh test_pairing.py test_setup.py` (14 passed), the paired shot,
+  and the release dry run with `UTUBOT_EXT_UPDATE_URL` leaving a non-empty `u-tubot-0.0.15.xpi`. No test contacted
+  YouTube or any other service.
+- Assumptions: `Connected: backend <version>` names the stored address, as the TV's `UtubotConnectionTest` does
+  (`client.getBaseUrl()`) — the health answer carries no version to the page and `client.js` and `models.js` are not
+  this checkpoint's files; the Advanced address is a whole URL held to the rule `backend.set` holds it to
+  (`requireUrl`), not a bare host as Import takes; the page re-reads the connection after an import and after a
+  pairing, so Advanced and the token line are never stale.
+
 ## 2026-12-25 (preview 0.0.14: the video's own states are proved, and the updated panel says so)
 
 - `tests/e2e/test_transcript_states.py` (new) walks the mock backend's transcript states as the viewer walks them:

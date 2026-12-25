@@ -8,7 +8,7 @@ const PAGE = { url: `${BASE}pages/popup.html` };
 const YOUTUBE = { url: "https://www.youtube.com/watch?v=abcdefghijk", tab: { id: 1 } };
 
 test("the two sets keep the page messages apart from the content ones", () => {
-  for (const type of ["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.list",
+  for (const type of ["setup.fetch", "setup.apply", "pair", "backend.set", "backend.clear", "connection.read", "token.set", "health", "me", "prompts.list",
     "prompts.import", "prompts.refresh", "prompts.default", "settings.read", "settings.write", "processed", "open.set", "diagnostics.read"]) {
     assert.equal(PAGE_ONLY.has(type), true, type);
   }

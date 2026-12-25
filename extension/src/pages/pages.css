@@ -62,12 +62,18 @@ h2 {
   line-height: 1.2;
 }
 
-section {
+section,
+details {
   margin: 0 0 1rem;
   padding: 1rem;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 0.5rem;
+}
+
+summary {
+  font-weight: 600;
+  cursor: pointer;
 }
 
 p {
@@ -81,7 +87,8 @@ label {
   font-weight: 600;
 }
 
-input[type="text"] {
+input[type="text"],
+input[type="password"] {
   display: block;
   width: 100%;
   max-width: 26rem;
@@ -117,7 +124,8 @@ input:focus-visible {
 
 .notice-text,
 .youtube-status,
-.import-status {
+.import-status,
+.advanced-status {
   color: var(--error);
 }
 

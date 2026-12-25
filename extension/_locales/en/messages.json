@@ -245,6 +245,28 @@
   "utubot_pair_wrong_code": {
     "message": "the code is wrong, used or expired"
   },
+  "utubot_pair_limited": {
+    "message": "the server is limiting requests, try again in $1 s",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "30"
+      }
+    }
+  },
+  "utubot_paired_test_failed": {
+    "message": "Paired as $1, but the connection test failed: $2",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "owner"
+      },
+      "2": {
+        "content": "$2",
+        "example": "can't connect to the server"
+      }
+    }
+  },
   "utubot_pair_failed": {
     "message": "Pairing failed: $1",
     "placeholders": {
@@ -272,6 +294,27 @@
         "example": "owner"
       }
     }
+  },
+  "utubot_advanced": {
+    "message": "Advanced"
+  },
+  "utubot_backend_url": {
+    "message": "Backend address"
+  },
+  "utubot_save": {
+    "message": "Save"
+  },
+  "utubot_clear": {
+    "message": "Clear"
+  },
+  "utubot_token": {
+    "message": "Access token"
+  },
+  "utubot_token_stored": {
+    "message": "a token is stored"
+  },
+  "utubot_token_unset": {
+    "message": "Not set"
   },
   "utubot_error_server_permission": {
     "message": "Allow access to your server in the settings"

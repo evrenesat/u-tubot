@@ -18,9 +18,20 @@ const state = {
   stored: {},
   setup: { backendUrl: "http://127.0.0.2:8790", defaults: {}, promptSetUrls: [] },
   fetchFailure: null,
+  healthFailure: null,
+  meFailure: null,
+  pairFailure: null,
 };
 
-function reset({ requestAllowed = true, setup = { backendUrl: "http://127.0.0.2:8790", defaults: {}, promptSetUrls: [] }, stored = {}, fetchFailure = null } = {}) {
+function reset({
+  requestAllowed = true,
+  setup = { backendUrl: "http://127.0.0.2:8790", defaults: {}, promptSetUrls: [] },
+  stored = {},
+  fetchFailure = null,
+  healthFailure = null,
+  meFailure = null,
+  pairFailure = null,
+} = {}) {
   state.granted.clear();
   state.requestAllowed = requestAllowed;
   state.requestCalls = [];
@@ -30,6 +41,18 @@ function reset({ requestAllowed = true, setup = { backendUrl: "http://127.0.0.2:
   state.stored = stored;
   state.setup = setup;
   state.fetchFailure = fetchFailure;
+  state.healthFailure = healthFailure;
+  state.meFailure = meFailure;
+  state.pairFailure = pairFailure;
+}
+
+function failure(answer) {
+  return {
+    error: answer.message ?? "the request failed",
+    code: answer.code ?? "unreachable",
+    status: answer.status ?? null,
+    retry_after_s: answer.retry_after_s ?? null,
+  };
 }
 
 function answerFor(message) {
@@ -46,6 +69,45 @@ function answerFor(message) {
     const backendUrl = message.payload.setup.backendUrl;
     state.stored["utubot.backend"] = backendUrl;
     return { applied: true, backendUrl };
+  }
+
+  if (message.type === "connection.read") {
+    return { backend: state.stored["utubot.backend"] ?? "", token: Boolean(state.stored["utubot.token"]) };
+  }
+
+  if (message.type === "backend.set") {
+    state.stored["utubot.backend"] = message.payload.url;
+    return { backendUrl: message.payload.url };
+  }
+
+  if (message.type === "backend.clear") {
+    const backend = state.stored["utubot.backend"] ?? "";
+    state.stored["utubot.backend"] = "";
+    state.stored["utubot.token"] = "";
+    return { cleared: true, backend };
+  }
+
+  if (message.type === "token.set") {
+    state.stored["utubot.token"] = message.payload.token ?? "";
+    return { token: Boolean(message.payload.token) };
+  }
+
+  if (message.type === "pair") {
+    if (state.pairFailure) {
+      return failure(state.pairFailure);
+    }
+
+    state.stored["utubot.token"] = "utb_emulator";
+    state.stored["utubot.user"] = "emu";
+    return { token: "utb_emulator", user: "emu" };
+  }
+
+  if (message.type === "health") {
+    return state.healthFailure ? failure(state.healthFailure) : { ok: true };
+  }
+
+  if (message.type === "me") {
+    return state.meFailure ? failure(state.meFailure) : { user: "emu" };
   }
 
   return { error: `Unknown message: ${message.type}` };
@@ -190,6 +252,11 @@ function settle() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** What the page sent after it opened: the open read of the connection is not part of a flow's own messages. */
+function sent() {
+  return state.messages.filter((message) => message.type !== "connection.read");
+}
+
 const YOUTUBE_PATTERNS = ["https://www.youtube.com/*", "https://m.youtube.com/*"];
 
 test("originPattern turns a URL into its host permission pattern without the port", () => {
@@ -296,7 +363,7 @@ test("untrusted clicks do not request permissions or send messages", async () =>
   await settle();
 
   assert.deepEqual(state.requestCalls, []);
-  assert.deepEqual(state.messages, []);
+  assert.deepEqual(sent(), []);
 });
 
 test("a refused import permission stores nothing and shows Permission was not given", async () => {
@@ -311,7 +378,7 @@ test("a refused import permission stores nothing and shows Permission was not gi
   assert.deepEqual(state.requestCalls, [["http://127.0.0.2/*"]], "the request runs synchronously in the handler");
   await settle();
 
-  assert.deepEqual(state.messages, []);
+  assert.deepEqual(sent(), []);
   assert.equal(byClass(target, "import-status").textContent, "Permission was not given");
   assert.equal(byClass(target, "applied").hidden, true);
   assert.equal(byClass(target, "allow-access").hidden, true);
@@ -330,9 +397,9 @@ test("a same-origin import fetches the setup, applies it and shows the next step
   assert.deepEqual(state.requestCalls, [["http://127.0.0.2/*"]], "the request runs synchronously in the handler");
   await settle();
 
-  assert.deepEqual(state.messages.map((message) => message.type), ["setup.fetch", "setup.apply"]);
-  assert.deepEqual(state.messages[0].payload, { url: "http://127.0.0.2:8790/setup.json" });
-  assert.equal(state.messages[1].payload.setup.backendUrl, "http://127.0.0.2:8790");
+  assert.deepEqual(sent().map((message) => message.type), ["setup.fetch", "setup.apply"]);
+  assert.deepEqual(sent()[0].payload, { url: "http://127.0.0.2:8790/setup.json" });
+  assert.equal(sent()[1].payload.setup.backendUrl, "http://127.0.0.2:8790");
   assert.equal(state.stored["utubot.backend"], "http://127.0.0.2:8790");
   assert.equal(byClass(target, "applied").hidden, false);
   assert.match(byClass(target, "applied-address").textContent, /http:\/\/127\.0\.0\.2:8790/);
@@ -351,7 +418,7 @@ test("a setup on another origin is applied only after Allow access, and the type
   byClass(target, "import-button").click();
   await settle();
 
-  assert.deepEqual(state.messages.map((message) => message.type), ["setup.fetch"], "nothing is applied yet");
+  assert.deepEqual(sent().map((message) => message.type), ["setup.fetch"], "nothing is applied yet");
   assert.equal(state.stored["utubot.backend"], undefined);
   assert.equal(state.granted.has("http://127.0.0.2/*"), true);
   assert.equal(state.granted.has("http://127.0.0.3/*"), false);
@@ -365,7 +432,7 @@ test("a setup on another origin is applied only after Allow access, and the type
   assert.deepEqual(state.requestCalls, [["http://127.0.0.2/*"], ["http://127.0.0.3/*"]], "the request runs synchronously");
 
   await settle();
-  assert.deepEqual(state.messages.map((message) => message.type), ["setup.fetch", "setup.apply"]);
+  assert.deepEqual(sent().map((message) => message.type), ["setup.fetch", "setup.apply"]);
   assert.equal(state.stored["utubot.backend"], "http://127.0.0.3:8790");
   assert.deepEqual(state.removeCalls, [["http://127.0.0.2/*"]]);
   assert.equal(state.granted.has("http://127.0.0.2/*"), false);
@@ -397,7 +464,7 @@ test("a refused Allow access stores nothing, keeps the previous backend and show
   assert.deepEqual(state.requestCalls[1], ["http://127.0.0.3/*"], "the request runs synchronously");
   await settle();
 
-  assert.deepEqual(state.messages.map((message) => message.type), ["setup.fetch"], "no apply was sent");
+  assert.deepEqual(sent().map((message) => message.type), ["setup.fetch"], "no apply was sent");
   assert.equal(state.stored["utubot.backend"], "http://127.0.0.5:8790");
   assert.equal(byClass(target, "import-status").textContent, "Permission was not given");
   assert.equal(byClass(target, "applied").hidden, true);
@@ -422,8 +489,8 @@ test("http is accepted for private hosts and a public http address is refused wi
     assert.deepEqual(state.requestCalls, [[pattern]]);
     await settle();
 
-    assert.equal(state.messages[0].payload.url, url, typed);
-    assert.deepEqual(state.messages.map((message) => message.type), ["setup.fetch", "setup.apply"], typed);
+    assert.equal(sent()[0].payload.url, url, typed);
+    assert.deepEqual(sent().map((message) => message.type), ["setup.fetch", "setup.apply"], typed);
     assert.equal(byClass(target, "import-status").textContent, "", typed);
   }
 
@@ -436,7 +503,7 @@ test("http is accepted for private hosts and a public http address is refused wi
   await settle();
 
   assert.deepEqual(state.requestCalls, []);
-  assert.deepEqual(state.messages, []);
+  assert.deepEqual(sent(), []);
   assert.equal(
     byClass(target, "import-status").textContent,
     "http is allowed for private addresses only: http://example.com/setup.json",
@@ -453,10 +520,192 @@ test("a failed setup fetch is shown and nothing is applied", async () => {
   byClass(target, "import-button").click();
   await settle();
 
-  assert.deepEqual(state.messages.map((message) => message.type), ["setup.fetch"]);
+  assert.deepEqual(sent().map((message) => message.type), ["setup.fetch"]);
   assert.equal(state.stored["utubot.backend"], undefined);
   assert.equal(byClass(target, "import-status").textContent, "HTTP 404");
   assert.equal(byClass(target, "applied").hidden, true);
+});
+
+test("the page reads the stored connection on open and shows the address, never the token", async () => {
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790", "utubot.token": "secret-token", "utubot.user": "emu" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+
+  assert.deepEqual(state.messages.map((message) => message.type), ["connection.read"]);
+  assert.equal(byClass(target, "advanced-summary").textContent, "Advanced");
+  assert.equal(byClass(target, "advanced-address-label").textContent, "Backend address");
+  assert.equal(byId(target, "utubot-advanced-address").value, "http://127.0.0.2:8790");
+  assert.equal(byClass(target, "token-label").textContent, "Access token");
+  assert.equal(byClass(target, "token-status").textContent, "a token is stored");
+  assert.equal(byClass(target, "token-input").value, "", "the field is never filled from storage");
+  assert.equal(all(target).some((node) => node.textContent.includes("secret-token")), false, "the token is in no node");
+
+  reset();
+  const second = makeRoot();
+  renderOptions(second);
+  await settle();
+  assert.equal(byClass(second, "token-status").textContent, "Not set");
+  assert.equal(byId(second, "utubot-advanced-address").value, "");
+});
+
+test("the pairing ends in Connected with the stored address and the user", async () => {
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byId(target, "utubot-pair-code").value = "123456";
+  byClass(target, "pair-button").click();
+  await settle();
+
+  assert.equal(byClass(target, "pair-status").textContent, "Paired as emu. Connected: backend http://127.0.0.2:8790, user emu");
+  assert.deepEqual(sent().map((message) => message.type), ["pair", "health", "me"]);
+});
+
+test("a pairing whose connection test failed says so around the user it paired as", async () => {
+  reset({
+    stored: { "utubot.backend": "http://127.0.0.2:8790" },
+    meFailure: { message: "can't connect to the server", code: "unreachable" },
+  });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byId(target, "utubot-pair-code").value = "123456";
+  byClass(target, "pair-button").click();
+  await settle();
+
+  assert.equal(byClass(target, "pair-status").textContent, "Paired as emu, but the connection test failed: can't connect to the server");
+});
+
+test("a lockout on pairing shows the wait the server named", async () => {
+  reset({ pairFailure: { message: "HTTP 429", code: "rate_limited", status: 429, retry_after_s: 30 } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byId(target, "utubot-pair-code").value = "123456";
+  byClass(target, "pair-button").click();
+  await settle();
+
+  assert.equal(byClass(target, "pair-status").textContent, "Pairing failed: the server is limiting requests, try again in 30 s");
+});
+
+test("Test connection alone shows the same line, and its failure in the page's words", async () => {
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byClass(target, "test-button").click();
+  await settle();
+  assert.equal(byClass(target, "pair-status").textContent, "Connected: backend http://127.0.0.2:8790, user emu");
+
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790" }, healthFailure: { message: "HTTP 503", code: "server", status: 503 } });
+  const second = makeRoot();
+  renderOptions(second);
+  await settle();
+  byClass(second, "test-button").click();
+  await settle();
+  assert.equal(byClass(second, "pair-status").textContent, "HTTP 503");
+});
+
+test("Advanced Save requests the new origin in the click, stores it on grant and releases the previous one", async () => {
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byId(target, "utubot-advanced-address").value = "http://127.0.0.3:8790";
+  byClass(target, "advanced-save").click();
+
+  assert.deepEqual(state.requestCalls, [["http://127.0.0.3/*"]], "the request runs synchronously in the handler");
+  await settle();
+
+  assert.equal(state.stored["utubot.backend"], "http://127.0.0.3:8790");
+  assert.deepEqual(state.removeCalls, [["http://127.0.0.2/*"]]);
+  assert.equal(byId(target, "utubot-advanced-address").value, "http://127.0.0.3:8790");
+  assert.equal(byClass(target, "advanced-status").textContent, "");
+});
+
+test("a refused Advanced Save stores nothing, keeps the previous address and says so", async () => {
+  reset({ requestAllowed: false, stored: { "utubot.backend": "http://127.0.0.2:8790" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byId(target, "utubot-advanced-address").value = "http://127.0.0.3:8790";
+  byClass(target, "advanced-save").click();
+
+  assert.deepEqual(state.requestCalls, [["http://127.0.0.3/*"]]);
+  await settle();
+
+  assert.equal(state.stored["utubot.backend"], "http://127.0.0.2:8790");
+  assert.deepEqual(state.removeCalls, []);
+  assert.deepEqual(sent().map((message) => message.type), [], "no backend.set was sent");
+  assert.equal(byClass(target, "advanced-status").textContent, "Permission was not given");
+  assert.equal(byId(target, "utubot-advanced-address").value, "http://127.0.0.3:8790");
+});
+
+test("an http address that is not private is refused in Advanced without a request", async () => {
+  reset();
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byId(target, "utubot-advanced-address").value = "http://example.com";
+  byClass(target, "advanced-save").click();
+  await settle();
+
+  assert.deepEqual(state.requestCalls, []);
+  assert.deepEqual(sent(), []);
+  assert.match(byClass(target, "advanced-status").textContent, /^http is allowed for private addresses only: /);
+});
+
+test("clearing the address removes its permission, the token and the address", async () => {
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790", "utubot.token": "secret-token" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  byClass(target, "advanced-clear").click();
+  await settle();
+
+  assert.deepEqual(sent().map((message) => message.type), ["backend.clear"]);
+  assert.equal(state.stored["utubot.backend"], "");
+  assert.equal(state.stored["utubot.token"], "");
+  assert.deepEqual(state.removeCalls, [["http://127.0.0.2/*"]]);
+  assert.equal(byId(target, "utubot-advanced-address").value, "");
+  assert.equal(byClass(target, "token-status").textContent, "Not set");
+});
+
+test("the token field saves what is typed and clears with an empty token", async () => {
+  reset({ stored: { "utubot.backend": "http://127.0.0.2:8790" } });
+
+  const target = makeRoot();
+  renderOptions(target);
+  await settle();
+  assert.equal(byClass(target, "token-status").textContent, "Not set");
+
+  byClass(target, "token-input").value = "secret-token";
+  byClass(target, "token-save").click();
+  await settle();
+
+  assert.deepEqual(sent().map((message) => message.type), ["token.set"]);
+  assert.deepEqual(sent()[0].payload, { token: "secret-token" });
+  assert.equal(state.stored["utubot.token"], "secret-token");
+  assert.equal(byClass(target, "token-input").value, "");
+  assert.equal(byClass(target, "token-status").textContent, "a token is stored");
+  assert.equal(all(target).some((node) => node.textContent.includes("secret-token")), false, "the token is in no node");
+
+  byClass(target, "token-clear").click();
+  await settle();
+
+  assert.deepEqual(sent()[1].payload, { token: "" });
+  assert.equal(state.stored["utubot.token"], "");
+  assert.equal(byClass(target, "token-status").textContent, "Not set");
 });
 
 test("the options page links its stylesheet, which has light and dark palettes, focus outlines and zoom-friendly sizes", () => {
