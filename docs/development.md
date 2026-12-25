@@ -94,6 +94,11 @@ without a real LLM or YouTube, run `uv run python tests/webui_demo.py temp/webui
 its first output line) and, for the screenshots in `docs/screenshots/webui/`,
 `NODE_PATH=<dir with playwright> node docs/screenshots/webui/capture.cjs http://127.0.0.1:8791 docs/screenshots/webui`
 (Playwright with Chromium; the script also fails on console errors and sideways scrolling at 360 px).
+The stand view pictures in `docs/screenshots/phone-stand/` come from the same demo server with
+`NODE_PATH=<dir with playwright> node docs/screenshots/phone-stand/capture.cjs http://127.0.0.1:8791 docs/screenshots/phone-stand`:
+it pins the screen and research replies through `page.route` (nothing leaves for a third host), enters the stand with
+`window.utubotPhone.setStand(true)` and checks the block fits 70 % of the screen, the spoiler's markdown never reaches
+the stand, and the block moved between two pictures 10 s apart.
 Both browser scripts stop themselves: the whole run is budgeted below the shell timeout
 (`BROWSER_BUDGET_MS`, default 90 s — give the shell a longer timeout), and SIGTERM/SIGINT close the
 browser before exiting, so a killed run never leaves an orphaned headless Chromium behind.

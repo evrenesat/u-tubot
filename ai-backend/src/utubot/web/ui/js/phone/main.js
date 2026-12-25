@@ -2,7 +2,8 @@ import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createToast } from "./toast.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
+import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, standExit, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
+import { createStand } from "./stand.js";
 import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
@@ -94,6 +95,17 @@ let posting = 0;
 let cancelOnAccept = false;
 let graceBar = null;
 let graceTick = null;
+
+// The stand view: one block on a black screen; `standAt` is when the screen poll last answered, `doneAt` when the
+// research loop last saw its answer done or failed (the hold of a finished answer starts there).
+let standAt = 0;
+let doneAt = 0;
+const stand = createStand({ root: document.getElementById("stand"), getTv: () => app.tv, getReceivedAt: () => standAt, getCurrent: () => app.current, getDoneAt: () => doneAt, getVoice: () => app.voice, exit: () => { standExit(); setStand(false); }, now: () => Date.now(), setTimer: (fn, ms) => setInterval(fn, ms), clearTimer: (id) => clearInterval(id), screenSize: () => ({ w: window.innerWidth, h: window.innerHeight }) });
+function setStand(on) {
+  document.body.classList.toggle("stand", on);
+  if (on) stand.show();
+  else stand.hide();
+}
 
 // localStorage can be missing or throw (a private window, blocked site data): the choice then lasts for this visit only.
 function pageStorage() {
@@ -223,6 +235,8 @@ async function screenLoop(mine) {
       const reply = await api("/v1/me/screen", { query });
       if (mine !== app.loop) return;
       app.tv = reply.state ? reply : null;
+      standAt = Date.now();
+      stand.update();
       have = reply.rev;
       haveDevice = reply.device;
       if (reply.device && !app.tvs.some((tv) => tv.device === reply.device)) loadTvs();
@@ -493,6 +507,7 @@ async function watch(id, speakWhenDone, openWhenDone = false, startAfter = 0) {
     Object.assign(cur, { status: view.status, mode: view.mode, mode_reason: view.mode_reason, answer: view.answer, error: view.error, seconds: view.seconds, frame_url: view.frame_url, cached: view.cached, about: view.about, created_at: view.created_at, speech: view.speech, speech_reason: view.speech_reason, session_id: view.session_id, parent_id: view.parent_id });
     renderStage();
     if (isFinished(view.status)) {
+      if (view.status === "done" || view.status === "failed") doneAt = Date.now();
       if (view.status === "done" && speakWhenDone && view.answer) {
         speakAnswer(id, view.answer.spoken, view.speech, view.speech_reason);
       }
@@ -1246,7 +1261,7 @@ async function start() {
   textFocus = trackTextFocus(document);
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => queueAsk(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: setSpokenDetail, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer });
+  const bridge = install({ ask: (text, mode, meta) => queueAsk(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: setSpokenDetail, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer, stand: (on) => setStand(on) });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {

@@ -551,3 +551,30 @@ tr:last-child td { border-bottom: 0; }
   .shell[data-view="watch"] .strip { position: relative; }
   .wa { gap: 10px; }
 }
+
+/* ---- the stand view: a phone on a stand beside the TV, read from a few metres ----
+   Its own design language: black, no boxes or buttons, thin light grey text, one block that
+   holds everything and drifts slowly so the picture never burns in. The accent colour is only
+   the status line of an open answer. */
+body.stand { background: #000; }
+body.stand .shell, body.stand .toast { display: none; }
+.stand { position: fixed; inset: 0; background: #000; overflow: hidden; z-index: 60; }
+.stand[hidden] { display: none; }
+.stand-block { position: absolute; top: 0; left: 0; max-width: 70%; max-height: 70%; overflow: hidden; display: flex; flex-direction: column; gap: 2.5vmin; color: #d9dde6; transition: transform 1s linear; }
+.stand-clock { font-size: clamp(56px, 18vmin, 160px); font-weight: 200; line-height: 1; }
+.stand-block.has-answer .stand-clock { font-size: clamp(28px, 9vmin, 80px); }
+.stand-lines { display: flex; flex-direction: column; gap: 1.2vmin; min-width: 0; }
+.stand-title { font-size: 22px; font-weight: 300; }
+.stand-minute, .stand-next, .stand-voice { font-size: 18px; font-weight: 300; }
+.stand-answer { display: flex; flex-direction: column; gap: 0.8vmin; }
+.stand-question { font-size: 14px; font-weight: 300; }
+.stand-status { font-size: 16px; font-weight: 400; color: var(--accent); }
+.stand-text { font-size: clamp(20px, 5vmin, 34px); font-weight: 300; }
+.stand-spoiler { font-size: 16px; font-weight: 300; }
+.stand [hidden] { display: none; }
+@media (orientation: landscape) {
+  .stand-block { flex-direction: row; align-items: center; gap: 5vmin; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stand-block { transition: none; }
+}
