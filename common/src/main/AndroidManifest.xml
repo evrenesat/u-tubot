@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <!-- The network a player failure happened on (see DeviceCapabilities). ExoPlayer's manifest has it too. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- The Wi-Fi link speed the stream choice reads (see UtubotLinkMeter). -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <!-- Starting targetSDK 33+, foreground services require explicit permissions in the manifest. -->
     <!-- NOTE: only works with 'mediaPlayback' type service. Others types will fail. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
