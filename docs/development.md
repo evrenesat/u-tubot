@@ -131,6 +131,15 @@ export JAVA_HOME=/path/to/jdk-25 ANDROID_HOME=/path/to/android-sdk
 Debug APKs: `smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<version>_<abi>.apk`. The flavor is `stutubot`, application id
 `dev.utubot.tv`. Other flavors (`stbeta`, `ststable`) are Electric Eel's and must keep working.
 
+A preview build installs beside the release app instead of replacing it: `./gradlew :smarttubetv:assembleStutubotDebug -PappIdSuffix=.preview
+-PutubotVersionName=<series>.<patch>-<suffix>` gives the application id `dev.utubot.tv.preview` and the file
+`u-tubot_<version>_preview_<abi>.apk`, which the release scripts refuse, so a preview can never be published as a release. The suffix reaches the search
+provider's authority too (`dev.utubot.tv.preview`), the one install-time identifier the two apps must not share: the release app's authority is
+`dev.utubot.tv` instead of the SmartTube `org.smarttube` literal the two would otherwise both declare, which Android refuses (conflicting provider) and
+which collided with any SmartTube-family app on the device as well. The version name must start with
+`<major>.<minor>.<patch>` (`utubotVersionCodeOf` derives the code from it, `UTUBOT_VERSION_CODE` sets it), and an `appIdSuffix` that is not a leading dot followed
+by letters, digits and dots stops the build.
+
 An end-to-end test (`UtubotBackendE2eTest`) runs against a real backend when `UTUBOT_E2E_URL` and `UTUBOT_E2E_CODE` are set. Run that
 backend in offline mode (above) so the E2E run cannot reach YouTube either; unknown videos then answer `offline` instead of a fetch.
 

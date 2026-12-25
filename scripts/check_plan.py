@@ -111,6 +111,14 @@ def app_steps(workers: int | None) -> tuple[Step, ...]:
             heavy=True,
             why_not_run="needs the Android SDK and Gradle",
         ),
+        Step(
+            "app-preview-manifest",
+            "app",
+            ".",
+            ("python3", "scripts/check_preview_manifest.py"),
+            heavy=True,
+            why_not_run="needs the Android SDK and Gradle",
+        ),
     )
 
 

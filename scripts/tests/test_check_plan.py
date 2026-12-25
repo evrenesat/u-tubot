@@ -49,8 +49,8 @@ class StepsForTests(unittest.TestCase):
 
     def test_app_code_is_syntax_checked_and_has_a_heavy_step(self):
         steps = check_plan.steps_for(ROOT, ["common/src/main/java/A.java"])
-        self.assertEqual([s.name for s in steps], ["android-static", "app-unit-tests", "no-secrets"])
-        self.assertEqual([s.heavy for s in steps], [False, True, False])
+        self.assertEqual([s.name for s in steps], ["android-static", "app-unit-tests", "app-preview-manifest", "no-secrets"])
+        self.assertEqual([s.heavy for s in steps], [False, True, True, False])
         self.assertIn("common/src/main/java/A.java", steps[0].argv)
 
     def test_phone_code(self):

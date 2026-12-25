@@ -1,0 +1,27 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools"
+          package="com.liskovsoft.leanbackassistant">
+
+    <application android:allowBackup="true"
+                 android:label="@string/app_name"
+                 android:supportsRtl="true"
+                 android:theme="@style/AppTheme">
+
+        <!--    SEARCH    -->
+
+        <!-- The authority follows ${applicationId}, so a preview build (-PappIdSuffix=.preview) registers its own
+             authority and installs beside the release app: the main manifest's literal is shared by the two and
+             PackageManager refuses the second one (INSTALL_FAILED_CONFLICTING_PROVIDER). The res of this flavor
+             names the same authority for the search suggestions (search_authority, search_suggest_intent_data). -->
+        <provider android:name=".search.VideoContentProvider"
+                  android:authorities="${applicationId}"
+                  android:exported="true"
+                  android:initOrder="1999999999"
+                  tools:ignore="ExportedContentProvider"
+                  tools:node="replace" />
+
+        <!--  END  SEARCH    -->
+
+    </application>
+
+</manifest>

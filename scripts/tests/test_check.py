@@ -214,7 +214,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(sorted(data), ["base", "files", "heavy", "steps", "verdict"])
         self.assertEqual(data["files"], 1)
         self.assertIn("skipped-heavy", [s["status"] for s in data["steps"]])
-        self.assertEqual(lines[-1], "check: pass (1 heavy steps skipped)")
+        self.assertEqual(lines[-1], "check: pass (2 heavy steps skipped)")
         self.assertTrue(any(line.startswith("NOT RUN: app-unit-tests") for line in lines))
 
     def test_heavy_with_no_app_change_passes_at_once_and_runs_nothing(self):
@@ -228,7 +228,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([line.split(":")[0] for line in lines], ["phone-unit-tests"])
         code, lines = self.main(["common/A.java", "phone/src/A.kt"], "--heavy", "--list")
-        self.assertEqual([line.split(":")[0] for line in lines], ["app-unit-tests", "phone-unit-tests"])
+        self.assertEqual([line.split(":")[0] for line in lines], ["app-unit-tests", "app-preview-manifest", "phone-unit-tests"])
 
     def test_heavy_without_the_sibling_repositories_says_so_and_builds_nothing(self):
         with unittest.mock.patch.object(check, "missing_siblings", return_value=["SharedModules"]):
@@ -247,7 +247,16 @@ class MainTests(unittest.TestCase):
         with unittest.mock.patch.object(check, "missing_siblings", return_value=[]), unittest.mock.patch.object(check, "run_steps", fake_run_steps):
             code, lines = self.main(["common/A.java", "phone/src/A.kt"], "--heavy")
         self.assertEqual(code, 0)
-        self.assertEqual(order, [[("app-unit-tests", "android-gate", True), ("phone-unit-tests", "android-gate", True)]])
+        self.assertEqual(
+            order,
+            [
+                [
+                    ("app-unit-tests", "android-gate", True),
+                    ("app-preview-manifest", "android-gate", True),
+                    ("phone-unit-tests", "android-gate", True),
+                ]
+            ],
+        )
         self.assertEqual(lines[-1], "check: pass")
 
     def test_a_busy_lease_ends_with_exit_75_and_says_to_run_again(self):
