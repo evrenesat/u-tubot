@@ -29,7 +29,7 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 28)
 public class EmbeddedSubtitleDedupeTest {
     private static final Format SRT = text("2", MimeTypes.APPLICATION_SUBRIP, "eng");
-    private static final Format ASS = text("3", MimeTypes.TEXT_VTT, "nld");
+    private static final Format ASS = text("3", MimeTypes.TEXT_SSA, "nld");
     private static final Format VIDEO = ExoFormatItem.from(FormatItem.TYPE_VIDEO, TrackSelectorManager.RENDERER_INDEX_VIDEO,
             "22", null, 1920, 1080, 30f, null, false, 0, false, false).getTrack().format;
 
@@ -43,7 +43,6 @@ public class EmbeddedSubtitleDedupeTest {
     @Test
     public void embeddedSubtitleIsKeptInMergedSource() {
         SubtitleTrack track = new SubtitleTrack(TrackSelectorManager.RENDERER_INDEX_SUBTITLE);
-        track.format = Format.createTextSampleFormat("2", MimeTypes.APPLICATION_SUBRIP, 0, "eng");
 
         assertFalse(TrackSelectorManager.needsUniqueCheck(true, track));
     }
