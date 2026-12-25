@@ -21,6 +21,29 @@
   (the last call carries their own key); an own-upstream cut of another release is neither offered as
   `adjust_from` nor carried over, while the server's still is; the `user` column is added to an old
   database; the server's cut key does not change. All six fail on the previous revision.
+## 2026-12-25 (UTB-2073: the server voice reads the level the task was asked with, and the whole Full answer)
+
+- `research.py`: all three places that start a voice now read the text of the level the task was asked with,
+  through `spoken_for(answer, spoken_detail)`: `run_one` after the answer is stored, the cached path `_reuse`
+  and the restart path `resume_speech` (which now selects `spoken_detail` too). Before, all three read the
+  stored `spoken` short line, so a `full` ask got the one-line voice.
+- `research.py` `_reuse`: the earlier MP3 is copied only when the asked level and the earlier task's level read
+  the same text (`new_text == old_text`); otherwise a voice is made for the asked level. An answer stored
+  before the levels read as its short line at every level, so such a copy is still correct.
+- `config.py`, `config.example.toml`, `ai/settings/server_schema.json`: `tts_max_chars` default 2000 -> 6000
+  (`spoken_full_max_chars`), the cap `attach_levels` already stores the levels with, so the `full` level is
+  read to its end and the voice cut `spoken[: tts_max_chars]` no longer bites; a smaller owner value still
+  cuts at a sentence end with "There is more on the page."
+- `ai/CONTRACT.md`: the "Server speech" bullet now says the job reads the asked level's text and a cached
+  answer copies the file only when both levels read the same text (review r1, UTB-2086 finding 1).
+- Tests: `tests/test_research_levels.py` gains nine tests in its voice section — short says only the short line, the default
+  (`medium`) says the medium text (review r1, finding 3), full says every sentence, a text longer than 2000 is
+  spoken to its last sentence, a cached answer with the same level copies the voice, a cached answer with
+  another level makes a new voice, a restart makes the voice again from the asked level, a failing service
+  marks the speech failed, and `tts_max_chars >= spoken_full_max_chars`. Six of them fail on the previous
+  revision; the `medium` test guards the default level's voice content. Two assertions in
+  `tests/test_research.py` name `spoken_detail="short"` because the default `medium` now adds the card caption.
+  Slice 4 of 8 of UTB-682 (the voice-level slice UTB-1963 promised).
 
 ## 2026-12-25 (UTB-2056: review r1 — the scoped triage read in the summary, and Retry after an own-upstream failure)
 

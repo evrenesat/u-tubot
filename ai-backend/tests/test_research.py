@@ -1224,7 +1224,7 @@ async def test_the_spoken_answer_is_made_on_the_server_and_served_as_mp3(env, wo
 async def test_speech_is_sentence_by_sentence_and_retries_a_busy_service(env, world):
     world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one! Third?"})]
     world.speech_codes = [429]
-    task = (await ask(env, "quick: speech"))["id"]
+    task = (await ask(env, "quick: speech", spoken_detail="short"))["id"]
     view = await speech_ready(env, task)
     assert view["speech"] == "ready"
     assert [r["input"] for r in world.speech] == [
@@ -1576,7 +1576,7 @@ async def test_the_speech_file_has_no_tags_between_the_sentences(env, world):
 
     env.svc.research.speech_transport = httpx.MockTransport(handle)
     world.replies = [json.dumps({**GOOD, "spoken": "One. Two."})]
-    task = (await ask(env, "quick: tags"))["id"]
+    task = (await ask(env, "quick: tags", spoken_detail="short"))["id"]
     await speech_ready(env, task)
     got = await env.client.get(f"/v1/me/research/{task}/speech")
     assert got.content == _frame(b"\x07") * 2

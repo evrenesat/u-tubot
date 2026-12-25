@@ -2211,18 +2211,19 @@ class ResearchService:
     def resume_speech(self) -> None:
         """A voice that was being made when the server stopped is made again, so no player waits for ever."""
         for row in self.db.all(
-            "SELECT id, answer, answer_lang FROM research_tasks WHERE speech_state=? AND status=?",
+            "SELECT id, answer, answer_lang, spoken_detail FROM research_tasks WHERE speech_state=? AND status=?",
             [SPEECH_PENDING, DONE],
         ):
             task_id = int(row["id"])
             try:
-                spoken = json.loads(row["answer"])["spoken"] if row["answer"] else ""
+                answer = json.loads(row["answer"]) if row["answer"] else {}
+                spoken = spoken_for(answer, row["spoken_detail"])
             except (ValueError, KeyError, TypeError):
                 spoken = ""
             if not spoken or not self._speech_on():
                 self._set(task_id, DONE, speech_state=SPEECH_FAILED)
             else:
-                self._start_speech(task_id, spoken, row["answer_lang"])
+                self._start_speech(task_id, spoken, row["answer_lang"], row["spoken_detail"])
         self.db.execute(
             "UPDATE research_tasks SET speech_state=? WHERE speech_state=? AND status<>?",
             [SPEECH_FAILED, SPEECH_PENDING, DONE],
@@ -2306,7 +2307,12 @@ class ResearchService:
             answer=json.dumps(answer, ensure_ascii=False),
             finished_at=self.clock(),
         )
-        self._start_speech(task_id, answer["spoken"], row["answer_lang"], row["spoken_detail"])
+        self._start_speech(
+            task_id,
+            spoken_for(answer, row["spoken_detail"]),
+            row["answer_lang"],
+            row["spoken_detail"],
+        )
 
     def _bind(self, user: UserConfig):
         try:
@@ -2321,7 +2327,7 @@ class ResearchService:
         ttl = self.cfg.research.cache_ttl_s
         earlier = None
         for candidate in self.db.all(
-            "SELECT id, answer, frame, speech_state FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
+            "SELECT id, answer, frame, speech_state, spoken_detail FROM research_tasks WHERE user=? AND cache_key=? AND status=? AND id<?"
             " AND finished_at>=? ORDER BY id DESC LIMIT ?",
             [row["user"], row["cache_key"], DONE, row["id"], self.clock() - ttl, CACHE_LOOKBACK],
         ):
@@ -2349,13 +2355,16 @@ class ResearchService:
         )
         if row["spoken_detail"] == SPOKEN_OFF:
             self._start_speech(task_id, "", row["answer_lang"], SPOKEN_OFF)
-        elif not self._copy_speech(int(earlier["id"]), earlier["speech_state"], task_id):
-            self._start_speech(
-                task_id,
-                json.loads(earlier["answer"])["spoken"],
-                row["answer_lang"],
-                row["spoken_detail"],
-            )
+        else:
+            stored = json.loads(earlier["answer"])
+            new_text = spoken_for(stored, row["spoken_detail"])
+            old_text = spoken_for(stored, earlier["spoken_detail"])
+            if new_text == old_text and self._copy_speech(
+                int(earlier["id"]), earlier["speech_state"], task_id
+            ):
+                pass
+            else:
+                self._start_speech(task_id, new_text, row["answer_lang"], row["spoken_detail"])
         return True
 
     # -- the spoken answer

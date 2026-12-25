@@ -965,7 +965,7 @@ class ResearchConfig(BaseModel):
     tts_retry_wait_s: float = Field(2.0, ge=0)
     # one request carries one sentence of at most this many characters (the service takes 5000)
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
-    tts_max_chars: int = Field(2000, ge=20)
+    tts_max_chars: int = Field(6000, ge=20)
     tts_enabled: bool = False
     # a transcript made only of these phrases (cleaned, ignoring case and punctuation) is acknowledged without a model call
     chatter_phrases: list[str] = Field(

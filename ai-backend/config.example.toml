@@ -415,7 +415,7 @@ max_tokens = 2000
 # tts_timeout_s = 30.0
 # tts_retry_wait_s = 2.0
 # tts_sentence_max_chars = 400
-# tts_max_chars = 2000
+# tts_max_chars = 6000
 
 # [taste]                        # taste profile: a compact summary of the user's watching, precomputed on the server for local models; personal data, never logged in full
 # enabled = true                 # the switch the owner or the user turns off

@@ -4,8 +4,10 @@ reading the short line. No network: the same fake world as `tests.test_research`
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 
 import pytest
 
@@ -126,3 +128,135 @@ async def test_a_failure_while_making_levels_leaves_the_answer_and_logs_one_line
     assert len(lines) == 1
     assert str(view["id"]) in lines[0].getMessage()
     assert "ValueError" in lines[0].getMessage()
+
+
+# ---- voice tests for UTB-2073 ---------------------------------------------------------------------------
+
+
+async def speech_ready(env, task_id, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        view = (await env.client.get(f"/v1/me/research/{task_id}")).json()
+        if view["speech"] in ("ready", "failed"):
+            return view
+        await asyncio.sleep(0.03)
+    raise AssertionError(view)
+
+
+async def test_short_makes_the_voice_say_only_the_short_line(env, world):
+    task = (await ask(env, "quick: short voice", spoken_detail="short"))["id"]
+    view = await finished(env, task)
+    stored = _stored(env, view)
+    assert stored[LEVELS_KEY]["short"] == GOOD["spoken"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    inputs = [r["input"] for r in world.speech]
+    joined = " ".join(inputs)
+    assert joined == stored[LEVELS_KEY]["short"]
+
+
+async def test_the_default_level_makes_the_voice_say_the_medium_text(env, world):
+    task = (await ask(env, "quick: default voice"))["id"]
+    view = await finished(env, task)
+    stored = _stored(env, view)
+    assert stored[LEVELS_KEY]["medium"] != stored[LEVELS_KEY]["short"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    inputs = [r["input"] for r in world.speech]
+    joined = " ".join(inputs)
+    assert joined == stored[LEVELS_KEY]["medium"]
+
+
+async def test_full_makes_the_voice_say_every_sentence_of_the_full_text(env, world):
+    task = (await ask(env, "quick: full voice", spoken_detail="full"))["id"]
+    view = await finished(env, task)
+    stored = _stored(env, view)
+    assert stored[LEVELS_KEY]["full"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    inputs = [r["input"] for r in world.speech]
+    joined = " ".join(inputs)
+    assert joined == stored[LEVELS_KEY]["full"]
+
+
+async def test_a_text_longer_than_two_thousand_characters_is_spoken_to_its_last_sentence(
+    env, world
+):
+    long_blocks = [
+        {"type": "text", "markdown": " ".join(f"Sentence {n} of the story." for n in range(200))},
+        {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
+    ]
+    world.replies = [json.dumps({**GOOD, "blocks": long_blocks})]
+    task = (await ask(env, "quick: long full voice", spoken_detail="full"))["id"]
+    view = await finished(env, task)
+    stored = _stored(env, view)
+    full_text = stored[LEVELS_KEY]["full"]
+    assert len(full_text) > 2000
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    inputs = [r["input"] for r in world.speech]
+    last_input = inputs[-1] if inputs else ""
+    sentences = full_text.split(". ")
+    expected_last = sentences[-1].rstrip(".") if sentences else ""
+    assert expected_last.rstrip(".") in last_input
+
+
+async def test_a_cached_answer_with_the_same_level_copies_the_voice(env, world):
+    await finished(
+        env, (await ask(env, "Quick: Who built the harbour bridge?", spoken_detail="short"))["id"]
+    )
+    second = await finished(
+        env, (await ask(env, "Quick: Who built the harbour bridge?", spoken_detail="short"))["id"]
+    )
+    assert second["cached"] is True
+    view = await speech_ready(env, second["id"])
+    assert view["speech"] == "ready"
+    assert len(world.speech) == 1
+
+
+async def test_a_cached_answer_with_another_level_makes_a_new_voice(env, world):
+    await finished(
+        env, (await ask(env, "Quick: Who built the harbour bridge?", spoken_detail="short"))["id"]
+    )
+    second = await finished(
+        env, (await ask(env, "Quick: Who built the harbour bridge?", spoken_detail="full"))["id"]
+    )
+    assert second["cached"] is True
+    view = await speech_ready(env, second["id"])
+    assert view["speech"] == "ready"
+    assert len(world.speech) >= 2
+
+
+async def test_a_restart_makes_the_voice_again_from_the_asked_level(env, world):
+    task = (await ask(env, "quick: restart voice", spoken_detail="full"))["id"]
+    view = await finished(env, task)
+    stored = _stored(env, view)
+    env.svc.db.execute("UPDATE research_tasks SET speech_state=? WHERE id=?", ["pending", task])
+    world.speech.clear()
+    env.svc.research.resume_speech()
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    inputs = [r["input"] for r in world.speech]
+    joined = " ".join(inputs)
+    assert joined == stored[LEVELS_KEY]["full"]
+
+
+async def test_a_failing_voice_service_marks_the_speech_failed_and_the_view_keeps_the_full_text(
+    env, world
+):
+    world.speech_codes = [500]
+    task = (await ask(env, "quick: broken tts full", spoken_detail="full"))["id"]
+    view = await finished(env, task)
+    stored = _stored(env, view)
+    assert stored[LEVELS_KEY]["full"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "failed"
+    assert view["status"] == "done"
+    assert view["answer"]["spoken"]
+
+
+def test_tts_max_chars_is_not_below_spoken_full_max_chars():
+    from utubot.config import ResearchConfig
+
+    rc = ResearchConfig()
+    assert rc.tts_max_chars >= rc.spoken_full_max_chars
