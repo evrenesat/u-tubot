@@ -117,6 +117,7 @@ public class PlayerUIController extends BasePlayerController {
 
         if (item != null && !item.equals(getVideo())) {
             mIsMetadataLoaded = false; // metadata isn't loaded yet at this point
+            getPlayerData().clearSeekBoost();
             resetButtonStates();
         }
     }
@@ -141,7 +142,7 @@ public class PlayerUIController extends BasePlayerController {
 
         boolean isHandled = handleBackKey(keyCode) || handleMenuKey(keyCode) ||
                 handleConfirmKey(keyCode) || handleStopKey(keyCode) || handleNumKeys(keyCode) ||
-                handlePlayPauseKey(keyCode) || handleNextFrameKey(keyCode) || handleLeftRightSkip(keyCode) || handleUpDownSkip(keyCode);
+                handlePlayPauseKey(keyCode) || handleNextFrameKey(keyCode) || handleSeekBoostKey(keyCode) || handleLeftRightSkip(keyCode) || handleUpDownSkip(keyCode);
 
         if (isHandled) {
             // A key consumed here never reaches the cut's double-press gesture: it must break the pair there too
@@ -366,6 +367,11 @@ public class PlayerUIController extends BasePlayerController {
         // Maybe dialog just closed. Reset timeout just in case.
         enableUiAutoHideTimeout();
         applySoundOffButtonState();
+    }
+
+    @Override
+    public void onViewDestroyed() {
+        getPlayerData().clearSeekBoost();
     }
 
     @Override
@@ -840,6 +846,22 @@ public class PlayerUIController extends BasePlayerController {
         }
 
         return false;
+    }
+
+    private boolean handleSeekBoostKey(int keyCode) {
+        if (PlayerKeyTranslator.isSeekBoostKey(keyCode) && getPlayer() != null) {
+            toggleSeekBoost(!getPlayerData().isSeekBoostEnabled());
+            enableUiAutoHideTimeout();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void toggleSeekBoost(boolean enabled) {
+        getPlayerData().setSeekBoostEnabled(enabled);
+
+        MessageHelpers.showMessage(getContext(), enabled ? R.string.seek_boost_on_msg : R.string.seek_boost_off_msg);
     }
 
     private boolean handleNextFrameKey(int keyCode) {

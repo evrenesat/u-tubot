@@ -7,6 +7,8 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
+- New: in the player the green key switches a temporary x10 jump on and off: with it on, a forward or rewind jump moves ten times as
+  far, and it switches itself off after ten minutes without a jump, on a new video and when the player closes.
 - Fixed: a film or an episode no longer stops for a second a few seconds after it starts when its subtitle is already on the TV — the
   player carries that subtitle in the stream it opens, so the stream is opened once and nothing is fetched or opened again while it plays.
   The first play of a title whose subtitle is not on the TV still fetches it while the title plays.
