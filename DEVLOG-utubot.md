@@ -31,6 +31,32 @@
 - Tests: new `UtubotRemoteTesterTest` (11: the branch's 8 — waiting, the lines newest first, a closed tester takes no keys, the hold and the triple and the idle values, which keys go on to the dialog, LEFT and RIGHT, no learned key while closed — plus the three the branch had none of: a learnable key is stored and announced, BACK is refused and stores nothing, no key yet is refused). `UtubotContextKeySettingsTest.theRemoteListSaysWhatTheKeysDoInThePlayer` now walks five rows, the fifth the tester button. `SettingsIndexAssetTest` passes with the committed index (the walk of the Remote list adds no entry: the tester's rows live in a dialog of its own).
 - Command: `./gradlew :common:testStutubotDebugUnitTest --tests '*UtubotRemoteTesterTest' --tests '*UtubotContextKeySettingsTest' --tests '*SettingsIndexAssetTest'`, then the full `:common:testStutubotDebugUnitTest :smarttubetv:testStutubotDebugUnitTest`, `./gradlew :smarttubetv:assembleStutubotDebug` and `sh scripts/check.sh --base origin/main --heavy`.
 - Parity: n/a; remote keys exist only on the TV, the extension has no remote (`ai/BROWSER_EXTENSION_PLAN.md`, row `remote-context-keys`). Not in this slice: a second Settings entry point and a key tester for the phone (not asked).
+## 2026-12-24 (UTB-1120-6: the stream choice follows the link)
+
+- Why: owner 8 Dec 22:40 (UTB-1120): the film keeps pausing; his TCL TV is on 2.4 GHz Wi-Fi and the 4K rule assumes 200 Mbit/s (`UtubotStreamChoice.ASSUMED_BITS_PER_S`). Slice 6 of 7 of UTB-1120, the link-aware 4K choice of PR 673: the stream
+  choice now uses the link the TV really has — 0.7 of the Wi-Fi link speed as its base, else the 200 Mbit/s assumption, raised by a good measurement and lowered by one only after a real film stall — so a 2.4 GHz TV gets the 1080p file before the 4K
+  remux. Built on UTB-1120-2 (`UtubotLinkEstimate`), -4 (`UtubotLinkMeter`) and -5 (the stall record), all on main.
+- What: ported by hand from branch `conduktor/UTB-1334` (tip `a7759274`, the head of PR 673); the four files had not moved on main since that branch's merge base (`7ca129121`), so the hunks re-applied as they are. `UtubotStreamChoice`: `SPEED_SHARE`
+  0.8 becomes `1 / 1.5` with its comment ("a stream at 1.5 times its bitrate must fit"), and `limitsFor` uses `device.linkBitsPerS()` when it is positive, else `ASSUMED_BITS_PER_S`. `UtubotFilmFormat.Device` gains `linkBitsPerS()` as a default method
+  returning 0 ("not known"), so every other implementation — including the test stubs — still compiles. `UtubotFilmDevice` reads `UtubotLinkMeter.read(context)` once in its constructor, stores `UtubotLinkEstimate.effective(measured, wifiMbps,
+  ASSUMED_BITS_PER_S, stalled)` in a final field, exposes it and adds ` linkMbps=<n>` to `describe()`. Addition to the branch, not on PR 673: the constructor logs one line per construction,
+  `Film link for the stream choice: <n> Mbit/s (measured <n> kbit/s, Wi-Fi <n> Mbit/s, <band> GHz, stalled <bool>)`, under a private `TAG`, so the owner can see on logcat the number the choice used. The callers that build the device
+  (`VideoLoaderController` twice, `UtubotFilmCutOpen`, `UtubotFilmStreamsController` twice, `FilmDetailsActivity`) need no edit.
+  This also moves the fallback rule: with no Wi-Fi and no measurement, a stream above about 133 Mbit/s (was 160) now ranks below the ones that fit.
+- Assumption: the 0.7 Wi-Fi share (UTB-1120-2) and the 1.5 factor are assumptions taken from the branch; no other number is invented here. A link of 0 or unknown means "not known" and gives the 200 Mbit/s assumption, exactly as today.
+- Failure paths: no Wi-Fi manager, no permission, ethernet or an unreadable radio gives Wi-Fi speed 0, so the base stays the assumption; an unknown measurement (fewer than six large loads in the 20 minute window) gives the base; a measurement below
+  the base is ignored until a real stall in that window. None is silent — each shows in the new log line.
+- Known limit, stated and not fixed here: a 144 Mbit/s Wi-Fi link gives a base of 100.8 Mbit/s, so a 4K file up to about 67 Mbit/s still ranks first until the first real stall lowers the limit; the stall then makes the next choice use the
+  measurement.
+- Tests: `UtubotStreamChoiceTest` gains `aStreamAtOnePointFiveTimesItsBitrateAboveTheLinkIsNotPlayableFirst` (on a 30 Mbit/s link a 22 Mbit/s stream is not playable first and a 15 Mbit/s one is) and `owner_4kTvOn2GHzWifi_prefers1080` (the 20 GB 2160p
+  remux loses to the 5 GB 1080p, and `limitsFor` reports the device's link), with the `fourKDevice(linkBitsPerS)` helper. The branch's third test, `aMeasurementOnlyLowersTheLinkAfterARealStall`, is not added: it is already in `UtubotLinkEstimateTest`
+  from UTB-1120-2. All 16 older tests of the class pass unchanged with `SPEED_SHARE` at 1 / 1.5.
+- Command: `./gradlew :common:testStutubotDebugUnitTest --tests '*UtubotStreamChoiceTest' --tests '*UtubotFilmFormatTest' --tests '*VideoLoaderControllerTest' --tests '*UtubotLinkEstimateTest'` — 56 tests (18, 11, 17 and 10), 0 failures, 0 errors, 0
+  skipped. Then `sh scripts/check.sh --base origin/main --heavy` on the Android host: `check: pass` (`app-unit-tests` 283.3 s, the whole `:common` suite and the TV module's compile, `app-preview-manifest` 15.8 s). No emulator, no network.
+- Not verified on a device: what the owner sees needs an Android build and his TCL TV — opening a film with both a 4K remux and a 1080p release must choose the 1080p when the real link is too slow, with `adb logcat | grep "Film link for the stream
+  choice"` showing the number; on a fast link the 4K file is still chosen first.
+- Parity: TV only, device-local — the link samples live in their own `utubot_link` preferences and add no `UtubotSettings` key, so `ai/settings/schema.json` and its device-only lists do not change. The `film-link` matrix row and the contract text
+  (which still says 0.8 of 200 Mbit/s) come with UTB-1120-7. Not in this slice: the Film buffer setting (UTB-1335-1), the "Slow network" notice with the Wi-Fi band (UTB-1335-2) and the buffer readout (UTB-1335-3).
 
 ## 2026-12-24 (UTB-1080: device installers in the repo)
 

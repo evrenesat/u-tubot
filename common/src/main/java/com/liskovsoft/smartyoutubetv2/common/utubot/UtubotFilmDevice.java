@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import android.content.Context;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
+import android.util.Log;
 import android.view.Display;
 import android.view.WindowManager;
 
@@ -12,6 +13,7 @@ import androidx.annotation.Nullable;
  * What this TV decodes (MediaCodecList) and which HDR its display shows (Display.HdrCapabilities), for {@link UtubotFilmFormat}.
  */
 public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
+    private static final String TAG = UtubotFilmDevice.class.getSimpleName();
     private static final String MIME_HEVC = "video/hevc";
     private static final String MIME_AVC = "video/avc";
     private static final String MIME_AV1 = "video/av01";
@@ -25,6 +27,7 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
     private final boolean mDolbyVision;
     private final boolean mHdr10;
     private final int mMaxHeight;
+    private final long mLinkBitsPerS;
 
     public UtubotFilmDevice(Context context) {
         mHevc = hasDecoder(MIME_HEVC);
@@ -33,6 +36,16 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
         mDolbyVision = hasDecoder(MIME_DOLBY_VISION);
         mHdr10 = displaysHdr10(context);
         mMaxHeight = displayMaxHeight(context);
+        UtubotLinkMeter.Reading link = UtubotLinkMeter.read(context);
+        mLinkBitsPerS = UtubotLinkEstimate.effective(link.measuredBitsPerS, link.wifiLinkMbps, UtubotStreamChoice.ASSUMED_BITS_PER_S,
+                link.stalled);
+        Log.i(TAG, "Film link for the stream choice: " + mLinkBitsPerS / 1_000_000 + " Mbit/s (measured " + link.measuredBitsPerS / 1000
+                + " kbit/s, Wi-Fi " + link.wifiLinkMbps + " Mbit/s, " + link.wifiBand + " GHz, stalled " + link.stalled + ")");
+    }
+
+    @Override
+    public long linkBitsPerS() {
+        return mLinkBitsPerS;
     }
 
     @Override
@@ -66,7 +79,7 @@ public final class UtubotFilmDevice implements UtubotFilmFormat.Device {
 
     public String describe() {
         return "hevc=" + mHevc + " avc=" + mAvc + " av1=" + mAv1 + " dolbyVisionDecoder=" + mDolbyVision + " displayHdr10=" + mHdr10
-                + " maxHeight=" + mMaxHeight;
+                + " maxHeight=" + mMaxHeight + " linkMbps=" + mLinkBitsPerS / 1_000_000;
     }
 
     /** The largest physical height of the display's modes (the 4K TV reports 2160); the current mode when none is listed */
