@@ -2276,6 +2276,8 @@ All routes take a user token or browser session (a state-changing call from a se
 - The TV converts the cues as it shows them (`SubtitleManager.toShow`, for the file's own tracks and for the internet's alike, both through the
   same text output): the same cues at the same time and place, with their size and alignment, and every other track (a mixed-case one, a picture
   track) is left alone. Subtitle files are never rewritten.
+- The TV's own copy of the track carries the same converted text: the captions it uploads for a film cut and the subtitle lines of the screen
+  report are read through a reader of the session's own (`UtubotFilmCaptions`).
 - The switch is the device-only setting `subtitle_case` (`UtubotSettings.isSubtitleCaseEnabled`, on by default, never synced): it decides for the
   track on the screen at once, and the track the player selects is the one converted (`PlayerUIController.onTrackSelected`).
 - Clients: TV only (the browser extension has no film player: `ai/BROWSER_EXTENSION_PLAN.md`, row `film-captions`).

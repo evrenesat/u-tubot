@@ -1,11 +1,14 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.graphics.Bitmap;
+
 import com.google.android.exoplayer2.text.Cue;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCaptions.CueEntry;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.VideoMeta;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -22,6 +25,12 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 28)
 public class UtubotFilmCaptionsTest {
     private static final String STREAM = "http://127.0.0.1/Big.Buck.Bunny.mkv";
+
+    /** The track of the selected subtitles decides the case, and that state is shared by the whole class */
+    @Before
+    public void setUp() {
+        UtubotFilmSubtitleText.selectTrack(false, null);
+    }
 
     private static UtubotFilmPlay film() {
         return new UtubotFilmPlay("tt0234456", "movie", "tt0234456", "Big Buck Bunny", null, 0, 0, STREAM, "Big.Buck.Bunny.mkv", 0, 1000000L);
@@ -100,6 +109,58 @@ public class UtubotFilmCaptionsTest {
         session.onCues(Collections.singletonList(new Cue("First")));
 
         assertEquals(2, session.count());
+    }
+
+    /**
+     * The owner 7 Dec 2026 (UTB-1109): a film cut built from the TV's own captions and an answer that quotes the subtitles must not
+     * carry capitals, so the cues this reader stores are the ones the case rule gives.
+     */
+    @Test
+    public void anAllCapsTrackIsStoredInSentenceCase() {
+        UtubotFilmSubtitleText.selectTrack(true, "en");
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
+
+        session.setPosition(5000);
+        session.onCues(Collections.singletonList(new Cue("HELLO THERE, FRIEND.")));
+
+        assertEquals("Hello there, friend.", session.lines().get(0).text);
+        assertTrue(session.vtt().contains("Hello there, friend.\n"));
+        assertFalse(session.vtt().contains("HELLO"));
+    }
+
+    @Test
+    public void aMixedCaseTrackIsStoredAsItIs() {
+        UtubotFilmSubtitleText.selectTrack(true, "en");
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
+
+        session.setPosition(5000);
+        session.onCues(Collections.singletonList(new Cue("Hello There")));
+
+        assertEquals("Hello There", session.lines().get(0).text);
+    }
+
+    @Test
+    public void theSwitchOffStoresTheCapitalsAsTheyAre() {
+        UtubotFilmSubtitleText.selectTrack(false, "en");
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
+
+        session.setPosition(5000);
+        session.onCues(Collections.singletonList(new Cue("HELLO THERE, FRIEND.")));
+
+        assertEquals("HELLO THERE, FRIEND.", session.lines().get(0).text);
+    }
+
+    @Test
+    public void aPictureCueIsNotStored() {
+        UtubotFilmSubtitleText.selectTrack(true, "en");
+        UtubotFilmCaptions.Session session = new UtubotFilmCaptions.Session(film(), org.robolectric.RuntimeEnvironment.getApplication(), new VideoMeta(), null);
+
+        session.setPosition(5000);
+        session.onCues(Collections.singletonList(new Cue(Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888), 0.5f,
+                Cue.ANCHOR_TYPE_MIDDLE, 0.9f, Cue.ANCHOR_TYPE_END, 0.2f, 0.1f)));
+
+        assertEquals(0, session.count());
+        assertTrue(session.lines().isEmpty());
     }
 
     @Test

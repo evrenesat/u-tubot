@@ -207,6 +207,7 @@ public final class UtubotFilmCaptions {
         private boolean needsCaptions;
         private String presetId;
         private volatile boolean uploading;
+        private UtubotFilmSubtitleText.Reader mCase;
 
         Session(UtubotFilmPlay film, Context context, @Nullable VideoMeta meta, @Nullable String presetId) {
             this.film = film;
@@ -219,9 +220,10 @@ public final class UtubotFilmCaptions {
         @Override
         public void onCues(List<Cue> newCues) {
             long position = positionProvider != null ? positionProvider.getAsLong() : positionMs.get();
+            mCase = UtubotFilmSubtitleText.reader(mCase);
 
             synchronized (entries) {
-                for (Cue cue : newCues) {
+                for (Cue cue : mCase.cues(newCues)) {
                     String text = cue.text == null ? "" : cue.text.toString().trim();
                     if (text.isEmpty()) {
                         continue;
