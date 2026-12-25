@@ -1,5 +1,34 @@
 # u·tubot browser extension devlog
 
+## 2026-12-25 (checkpoint s07: the first full release, 0.1.1)
+
+- `version`: 0.1.1, the first full release. 0.1.0 is used up at Mozilla and is never signed again (`sign.sh` refuses
+  it, `plan.py` refuses it), so the number after 0.0.15 is 0.1.1. Nothing else in the package changes — the release is
+  the number: the timer `utubot-ext-release` on p100 builds, signs unlisted, live-checks and publishes it from main by
+  itself once that commit's `conduktor/gate` is green (`docs/development.md`, "Extension release"), and no signing, no
+  store listing and no hand step belong to this pull request.
+- What the owner can do with it (release 1, `plans/extension-r1.md` steps s01 to s06, all of it in this package):
+  import his server's setup and pair with a code on the settings page, with the connection test after pairing and
+  *Advanced* (server address, token) below it; on a YouTube video page, a collapsed **u·tubot** bar whose **Summarize**
+  draws the short summary and the long Summary with his prompt list, and a summary the session already holds shows by
+  itself when the page opens with nothing sent; the video's own states (no captions with **Transcribe in background**
+  and its progress, YouTube's delay with its countdown, failed, slow) and every way the connection can fail each say
+  one plain line with the one button that helps; the toolbar button opens the same summary for the tab he is on in a
+  popup, and a summary made there shows on the page; Firefox updates it by itself from his server's
+  `/ext/updates.json`, about once a day.
+- The open findings of s05 and s06 stay open and none of them is broken for the owner: the shot run's race (the
+  temporary add-on's install tab can take the window over during the first scene) lives in `tests/e2e/test_shots.py`
+  and `conftest.py`, is test-only, and the committed pictures are the right ones; the About section of the settings
+  page — the s05 owner table names it, s05's 400-line rule moved it to a follow-up and `identity-about` is not marked
+  `R1` — is a missing nicety, not a fault, and `src/pages/options.js` is not this checkpoint's file.
+- Evidence: `sh extension/scripts/check.sh` (`check: ok`, `npm test` 310 pass, lint clean, the three release builds
+  and `web-ext lint` 0 errors 0 warnings 0 notices); the release dry run with `UTUBOT_EXT_UPDATE_URL` leaving a
+  non-empty `u-tubot-0.1.1.xpi` whose `updates.json` names 0.1.1 and its own hash; `sh scripts/check.sh --base
+  origin/main` ends `check: pass` (5 steps, no heavy step needed). No test contacted YouTube or any other service.
+- Assumptions: the update proof of the plan (0.1.2 on the owner's Firefox, and the two tags) is not this pull
+  request's — the timer publishes 0.1.1 from main on its own and a later bump proves the update path; the About
+  section stays the follow-up s05 named, because this checkpoint's files are `version` and this devlog.
+
 ## 2026-12-25 (checkpoint s06: the docs and the visual pack)
 
 - `docs/install.md` gains **Browser extension (Firefox on the computer)**: install from the server's link, Import
