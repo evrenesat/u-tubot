@@ -111,31 +111,18 @@ public class UtubotRdProxyTest {
     }
 
     @Test
-    public void onlyRealDebridAndTheAddonGoThroughTheProxy() {
+    public void everyFilmStreamGoesThroughTheProxyWhateverItsHost() {
         UtubotRdProxy.Config proxy = UtubotRdProxy.Config.of("http://home.example:3128", "", "");
-        String addon = "https://torrentio.example/realdebrid=KEY";
 
-        assertTrue(proxy.routes("https://4.download.real-debrid.com/d/f.mkv", addon));
-        assertTrue(proxy.routes("https://torrentio.example/resolve/realdebrid/KEY/abc", addon));
-        assertFalse(proxy.routes("https://www.youtube.com/watch?v=x", addon));
-        assertFalse(proxy.routes("https://utubot.example.com/v1/films/states", addon));
-        assertFalse(proxy.routes("https://media.example/f.mkv", addon));
-        // an address whose host cannot be read is routed too (fail closed): it must never turn into a direct connection
-        assertTrue(proxy.routes("not an address", addon));
-        assertTrue(proxy.routes(null, addon));
-        assertFalse(UtubotRdProxy.Config.NONE.routes("https://4.download.real-debrid.com/d/f.mkv", addon));
-    }
-
-    @Test
-    public void theAddonHintFormatAndALinkWithASpaceOrBracketStillRoute() {
-        UtubotRdProxy.Config proxy = UtubotRdProxy.Config.of("http://home.example:3128", "", "");
-        // the app's own add-on hint (utubot_films_addon_hint): java.net.URI refused the pipe and the braces, so the
-        // add-on host read as null and a stream from the add-on went direct, following its redirect to Real-Debrid
-        String hint = "https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}";
-
-        assertTrue(proxy.routes("https://torrentio.strem.fun/stream/movie/tt123.json", hint));
-        assertTrue(proxy.routes("https://4.download.real-debrid.com/d/[RD] my film.mkv", hint));
-        assertTrue(proxy.routes("https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}", hint));
+        // A Real-Debrid link, an add-on redirect, a CDN host the app has never seen and an address that cannot be read at all are all
+        // the owner's film traffic: with a proxy set none of them may go direct. Only the film start and the player ask; YouTube and
+        // the u-tubot backend never do.
+        assertTrue(proxy.routes());
+        // set and pointing at nothing (the server said this TV must use the proxy and no address has arrived): it routes, and fails
+        assertTrue(UtubotRdProxy.Config.BLOCKED.routes());
+        // an address that cannot be read is set too: it routes, and points at nothing
+        assertTrue(UtubotRdProxy.Config.of("home.example:3128", "", "").routes());
+        assertFalse(UtubotRdProxy.Config.NONE.routes());
     }
 
     @Test
@@ -205,6 +192,44 @@ public class UtubotRdProxyTest {
 
         assertEquals(1, new UtubotRealDebridClient(addon(), SECRET, proxy).streams("tt1").size());
         assertEquals(1, asked.get());
+    }
+
+    @Test
+    public void anHttpsAddonGoesThroughAConnectThatCarriesTheLoginTheProxyDemands() throws Exception {
+        TinyConnectProxy proxy = new TinyConnectProxy("owner", "pw");
+        String address = "http://127.0.0.1:" + proxy.getPort();
+
+        try {
+            // The tunnel is closed after the CONNECT (no TLS server stands behind it), so both calls fail; what the proxy saw is the point
+            throughTheProxy(new UtubotRealDebridClient("https://addon.example.invalid", SECRET, UtubotRdProxy.Config.of(address, "", "")));
+            throughTheProxy(new UtubotRealDebridClient("https://addon.example.invalid", SECRET, UtubotRdProxy.Config.of(address, "owner", "pw")));
+
+            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(1, 10_000));
+            TinyConnectProxy.Attempt refused = proxy.attempts().get(0);
+            assertEquals("CONNECT", refused.method);
+            assertEquals("addon.example.invalid:443", refused.target);
+            assertEquals("", refused.authorization);
+            assertEquals("the proxy asks for the login first", 407, refused.answered);
+
+            String login = okhttp3.Credentials.basic("owner", "pw");
+            assertTrue("the login never arrived: " + proxy.attempts(), proxy.awaitAuthorization(login, 10_000));
+            TinyConnectProxy.Attempt answered = proxy.withAuthorization(login);
+            assertEquals("CONNECT", answered.method);
+            assertEquals("addon.example.invalid:443", answered.target);
+            assertEquals(200, answered.answered);
+            assertEquals(0, mOriginHits.get());
+        } finally {
+            proxy.stop();
+        }
+    }
+
+    /** One call of the Real-Debrid client through the proxy: it can only end in the closed tunnel */
+    private static void throughTheProxy(UtubotRealDebridClient client) {
+        try {
+            client.streams("tt1");
+        } catch (IOException expected) {
+            // the proxy answered the CONNECT; the handshake behind it had no server
+        }
     }
 
     @Test

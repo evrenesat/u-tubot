@@ -488,9 +488,11 @@ public class VideoLoaderController extends BasePlayerController {
         getPlayer().showProgressBar(false);
         getPlayer().showBackground(null);
 
+        // The settings are built before the proxy is read, so the process default is never read as "no proxy" (see ExoMediaSourceFactory)
+        UtubotSettings.instance(getContext());
         UtubotRdProxy.Config proxy = UtubotRdProxy.current();
 
-        if (!proxy.routes(film.streamUrl, UtubotSettings.instance(getContext()).getFilmsAddonUrl())) {
+        if (!proxy.routes()) {
             getPlayer().openProgressiveUrl(film.streamUrl);
             return;
         }

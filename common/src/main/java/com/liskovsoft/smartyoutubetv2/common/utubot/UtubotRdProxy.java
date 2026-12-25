@@ -13,7 +13,6 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Credentials;
-import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -30,7 +29,11 @@ import okhttp3.Response;
  */
 public final class UtubotRdProxy {
     public static final String UNREACHABLE = "Real-Debrid proxy unreachable";
-    /** A host that ends with one of these (on a label boundary) belongs to Real-Debrid */
+    /**
+     * The hosts that belong to Real-Debrid. The TV no longer routes by host (every film stream goes through the proxy, see
+     * {@link Config#routes()}); the list stays because the server routes by host and {@code ai-backend/tests/test_rd_hosts_parity.py}
+     * compares the two, so a host added on one side is seen on the other.
+     */
     static final String[] RD_HOST_SUFFIXES = {"real-debrid.com", "rdeb.io", "debrid.it", "rdb.so"};
     /** The check of a proxy goes to Real-Debrid's public time service: no key, no account */
     private static final String CHECK_URL = "https://api.real-debrid.com/rest/1.0/time/iso";
@@ -79,7 +82,7 @@ public final class UtubotRdProxy {
         return !config.isSet() ? "off" : config.reachable() ? "reachable" : "unreachable";
     }
 
-    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it, rdb.so or any subdomain of them */
+    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it, rdb.so or any subdomain of them (the server's rule) */
     public static boolean isRealDebridHost(@Nullable String host) {
         if (host == null || host.isEmpty()) {
             return false;
@@ -98,22 +101,6 @@ public final class UtubotRdProxy {
         }
 
         return false;
-    }
-
-    /**
-     * The host of an address, or null when it has none. Read with OkHttp's lenient parser: {@link java.net.URI}
-     * rejects the pipe, braces and spaces the add-on hint and release names carry, and an address it cannot read
-     * must not turn into a direct connection.
-     */
-    @Nullable
-    static String hostOf(@Nullable String url) {
-        if (url == null) {
-            return null;
-        }
-
-        HttpUrl parsed = HttpUrl.parse(url.trim());
-
-        return parsed == null ? null : parsed.host();
     }
 
     /** The Real-Debrid request failed because of the proxy, not because of Real-Debrid; the message is fixed and holds no address */
@@ -284,24 +271,13 @@ public final class UtubotRdProxy {
         }
 
         /**
-         * Whether a stream address goes through the proxy: a Real-Debrid host, or the stream add-on's own host (its links redirect to
-         * Real-Debrid, and the redirect stays on the same client). An address whose host cannot be read is routed too (fail closed:
-         * an unreadable address must never turn into a direct connection). False when no proxy is set.
+         * Whether a film stream leaves through the proxy: with a proxy set, every film stream does, whatever its host is. A Real-Debrid
+         * link, an add-on redirect and a CDN host the app has never seen are all the owner's film traffic, and one direct request is
+         * enough for Real-Debrid to see a second address. Only film traffic asks (the player's progressive source and the film start);
+         * YouTube and the u·tubot backend never do, so they stay direct. False when no proxy is set.
          */
-        public boolean routes(@Nullable String url, @Nullable String addonUrl) {
-            if (!mSet) {
-                return false;
-            }
-
-            String host = hostOf(url);
-
-            if (host == null) {
-                return true;
-            }
-
-            String addonHost = hostOf(addonUrl);
-
-            return isRealDebridHost(host) || addonHost != null && addonHost.equalsIgnoreCase(host);
+        public boolean routes() {
+            return mSet;
         }
 
         /** Whether the proxy accepts a TCP connection now; only the proxy is contacted. False when the address cannot be read. */

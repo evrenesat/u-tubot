@@ -176,7 +176,61 @@ public final class ReportUploader {
 
     /** The proxy login: masked at any length (see {@link ReportRedaction#redactWithLogins}), so it goes apart from the other secrets */
     private static String[] loginsOf(UtubotSettings settings) {
-        return new String[]{settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword()};
+        return proxyLogins(settings.getFilmsRdProxyUrl(), settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword());
+    }
+
+    /**
+     * What of the proxy is a secret on its own: the user and the password, the login the address carries itself
+     * ({@code socks5://user:password@host:port}, which is kept even when the separate user is empty), and the bare host. A message may
+     * quote a piece of the address rather than all of it, so each part is masked wherever it appears.
+     */
+    @VisibleForTesting
+    static String[] proxyLogins(@Nullable String url, @Nullable String user, @Nullable String password) {
+        List<String> logins = new ArrayList<>();
+        String authority = authorityOf(url);
+        int at = authority.indexOf('@');
+
+        addLogin(logins, user);
+        addLogin(logins, password);
+        addLogin(logins, at < 0 ? null : authority.substring(0, at + 1));
+        addLogin(logins, hostOf(authority));
+
+        return logins.toArray(new String[0]);
+    }
+
+    /** Everything after the scheme of an address, up to its path; "" when it has none */
+    private static String authorityOf(@Nullable String url) {
+        String text = url == null ? "" : url.trim();
+        int scheme = text.indexOf("://");
+        String rest = scheme < 0 ? text : text.substring(scheme + 3);
+        int end = rest.length();
+
+        for (char stop : new char[]{'/', '?', '#'}) {
+            int index = rest.indexOf(stop);
+
+            if (index >= 0) {
+                end = Math.min(end, index);
+            }
+        }
+
+        return rest.substring(0, end);
+    }
+
+    /** The host of an authority, without its login and its port; null when it has none */
+    @Nullable
+    private static String hostOf(String authority) {
+        int at = authority.lastIndexOf('@');
+        String host = at < 0 ? authority : authority.substring(at + 1);
+        int colon = host.indexOf(':');
+        String name = colon < 0 ? host : host.substring(0, colon);
+
+        return name.isEmpty() ? null : name;
+    }
+
+    private static void addLogin(List<String> logins, @Nullable String login) {
+        if (login != null && !login.isEmpty()) {
+            logins.add(login);
+        }
     }
 
     private static String[] secretsOf(UtubotSettings settings) {
