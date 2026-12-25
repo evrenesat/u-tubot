@@ -25,7 +25,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from . import page_outcome
+from . import page_outcome, speed
 from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
@@ -2742,7 +2742,11 @@ class ResearchService:
                     task_id,
                     STEP_VISION,
                     self._vision(
-                        task_id, state, resolved_question, local_only=bool(row["no_future"])
+                        task_id,
+                        state,
+                        resolved_question,
+                        local_only=bool(row["no_future"]),
+                        speed_name=speed.clean(user.policy.analysis_speed),
                     ),
                     None,
                 )
@@ -2771,7 +2775,11 @@ class ResearchService:
             description = None
             if looks:
                 description = await self._vision(
-                    task_id, state, resolved_question, local_only=bool(row["no_future"])
+                    task_id,
+                    state,
+                    resolved_question,
+                    local_only=bool(row["no_future"]),
+                    speed_name=speed.clean(user.policy.analysis_speed),
                 )
             scene, found = await self._scene_plan_search(
                 task_id,
@@ -3357,7 +3365,13 @@ class ResearchService:
         return "\n".join(near)[: self.cfg.research.transcript_max_chars]
 
     async def _vision(
-        self, task_id: int, state: dict[str, Any], question: str, *, local_only: bool = False
+        self,
+        task_id: int,
+        state: dict[str, Any],
+        question: str,
+        *,
+        local_only: bool = False,
+        speed_name: str = speed.DEFAULT,
     ) -> str | None:
         rc = self.cfg.research
         if local_only and (state.get("screen") or "") == "film":
@@ -3420,7 +3434,10 @@ class ResearchService:
             return await self.llm.chat(
                 task,
                 messages,
-                model=rc.vision_model or None,
+                model=speed.vision_model(
+                    speed_name, rc.vision_model, rc.vision_fast_model, rc.vision_accurate_model
+                )
+                or None,
                 max_tokens=rc.vision_max_tokens,
                 priority=CALL_PRIORITY.get(),
                 feature=task.feature,

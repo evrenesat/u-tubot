@@ -356,6 +356,8 @@ max_tokens = 2000
 # plan_model = ""                 # alias that writes the search queries; empty = the [llm.summary] model
 # resolve_model = ""              # alias that reads the spoken question against the screen and repairs it; empty = the [llm.summary] model
 # vision_model = ""               # alias that describes the frame; empty = [llm.cuts_vision] when set, else [llm.summary]
+# vision_fast_model = ""          # ...the alias of the `fast` analysis speed; empty = `vision_model`
+# vision_accurate_model = ""      # ...the alias of the `accurate` analysis speed; empty = `vision_model`
 # plan_max_tokens = 400
 # resolve_max_tokens = 400
 # vision_max_tokens = 500

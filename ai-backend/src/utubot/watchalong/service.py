@@ -72,6 +72,7 @@ class WatchAlongService:
         self._last_prune = 0.0
         self._probe_tasks: set[asyncio.Task] = set()
         settings = WatchSettings(cfg, db, clock)
+        settings.speed_of = auth.analysis_speed
         roles = Roles(cfg, llm.features)
         budget = Budget(cfg, db, settings, clock)
         engine = Engine(cfg, db, llm, roles, budget, clock)

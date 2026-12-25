@@ -365,6 +365,7 @@ def build_services(
     reports = JobReports(cfg, db, jobs, transcripts)
     transcription = Transcription(cfg, transcripts, jobs)
     auth = Auth(cfg, db)
+    jobs.speed_of = auth.analysis_speed
     catalog = ModelCatalog(cfg, db, llm)
     assessor = Assessor(cfg, db, llm, transcripts)
     content = ContentService(cfg, db, llm, transcripts, prompts, transcription)

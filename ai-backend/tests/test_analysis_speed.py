@@ -2,11 +2,42 @@
 
 from __future__ import annotations
 
+import contextlib
+from types import SimpleNamespace
+
 import pytest
 
+from tests.test_asr_engines import (
+    WORDS_PER_S,
+    Clock,
+    FakeEngine,
+    engine_cfg,
+    make_wav,
+    run,
+    transcript_words,
+)
 from utubot import speed
-from utubot.config import UserPolicy
+from utubot.captions.engines import AsrRouter
+from utubot.config import AsrEngineConfig, CaptionsConfig, UserPolicy
+from utubot.db import Database
 from utubot.settings import SECTION_FIELDS
+from utubot.watchalong.session import WatchSession
+from utubot.watchalong.settings import WatchSettings
+
+
+def chain_router(engines: list[AsrEngineConfig], fakes: dict[str, FakeEngine]) -> AsrRouter:
+    cfg = CaptionsConfig(asr_engines=engines, sample_rate=10)
+    return AsrRouter(cfg, engine_factory=lambda e: fakes[e.name], clock=Clock())
+
+
+@contextlib.contextmanager
+def at_speed(name: str):
+    """Bind `name` as the owner's speed for the body of the test, and undo it after."""
+    token = speed.CURRENT.set(name)
+    try:
+        yield
+    finally:
+        speed.CURRENT.reset(token)
 
 
 def test_speed_values_and_the_default_are_the_three_named_ones():
@@ -59,3 +90,92 @@ def test_vision_alias_is_the_speed_one_and_falls_back_to_balanced():
 def test_the_policy_rejects_a_speed_that_is_not_named():
     with pytest.raises(ValueError):
         UserPolicy(analysis_speed="slow")
+
+
+def test_fast_picks_the_quickest_healthy_engine_first():
+    slow = engine_cfg("slow", priority=5, speed_factor=2.0)
+    quick = engine_cfg("quick", priority=20, speed_factor=40.0)
+    r = chain_router([slow, quick], {"slow": FakeEngine("slow"), "quick": FakeEngine("quick")})
+    assert [e.name for e in r.candidates(None)] == ["slow", "quick"]
+    with at_speed("fast"):
+        assert [e.name for e in r.candidates(None)] == ["quick", "slow"]
+    with at_speed("accurate"):
+        assert [e.name for e in r.candidates(None)] == ["slow", "quick"]
+
+
+async def test_balanced_transcribes_in_the_configured_chunks(tmp_path):
+    wav = make_wav(tmp_path / "a.wav", 1300)
+    fake = FakeEngine("box")
+    r = chain_router([engine_cfg("box", max_chunk_s=600)], {"box": fake})
+    result, _ = await run(r, wav)
+    assert [c[0] for c in sorted(fake.chunks)] == [0.0, 598.0, 1196.0]
+    assert transcript_words(result) == [f"w{k}" for k in range(1300 * WORDS_PER_S)]
+
+
+async def test_fast_transcribes_in_larger_chunks(tmp_path):
+    wav = make_wav(tmp_path / "a.wav", 1300)
+    fake = FakeEngine("box")
+    r = chain_router([engine_cfg("box", max_chunk_s=600)], {"box": fake})
+    with at_speed("fast"):
+        result, progress = await run(r, wav)
+    assert [c[0] for c in sorted(fake.chunks)] == [0.0, 898.0]
+    assert transcript_words(result) == [f"w{k}" for k in range(1300 * WORDS_PER_S)]
+    assert progress[-1] == 1.0
+
+
+async def test_accurate_transcribes_in_smaller_chunks(tmp_path):
+    wav = make_wav(tmp_path / "a.wav", 1300)
+    fake = FakeEngine("box")
+    r = chain_router([engine_cfg("box", max_chunk_s=600)], {"box": fake})
+    with at_speed("accurate"):
+        result, _ = await run(r, wav)
+    assert [c[0] for c in sorted(fake.chunks)] == [0.0, 298.0, 596.0, 894.0, 1192.0]
+    assert transcript_words(result) == [f"w{k}" for k in range(1300 * WORDS_PER_S)]
+
+
+async def test_fast_never_relistens_and_the_other_speeds_keep_the_review(tmp_path, monkeypatch):
+    wav = make_wav(tmp_path / "a.wav", 1300)
+    fake = FakeEngine("box")
+    r = chain_router([engine_cfg("box", max_chunk_s=600)], {"box": fake})
+    calls: list[str] = []
+
+    async def review(chain, spans, results, job, expected_language):
+        calls.append("review")
+        return results
+
+    monkeypatch.setattr(r, "_review", review)
+    with at_speed("fast"):
+        await run(r, wav)
+    assert calls == []
+    with at_speed("accurate"):
+        await run(r, wav)
+    assert calls == ["review"]
+    await run(r, wav)
+    assert calls == ["review", "review"]
+
+
+def test_the_watch_settings_report_the_owner_speed_and_the_default_without_a_lookup(tmp_path, cfg):
+    settings = WatchSettings(cfg, Database(tmp_path / "t.db"))
+    assert settings.analysis_speed("owner") == "balanced"
+    settings.speed_of = lambda name: "fast"
+    assert settings.analysis_speed("owner") == "fast"
+    settings.speed_of = lambda name: "nonsense"
+    assert settings.analysis_speed("owner") == "balanced"
+
+
+def test_a_picture_interval_follows_the_speed_unless_the_viewer_set_one(tmp_path, cfg):
+    settings = WatchSettings(cfg, Database(tmp_path / "t.db"))
+    settings.speed_of = lambda name: "fast"
+    session = WatchSession.__new__(WatchSession)
+    session.d = SimpleNamespace(cfg=cfg, settings=settings)
+    session.user, session.frame_s = "owner", 0
+    session.persona = {"frame_s": 0}
+    wa = cfg.watchalong
+    base = wa.glance_frame_s
+    assert session.frame_interval_s() == min(wa.glance_frame_max_s, base * speed.FAST_FRAME_FACTOR)
+    settings.speed_of = lambda name: "accurate"
+    assert session.frame_interval_s() == max(
+        wa.glance_frame_min_s, round(base * speed.ACCURATE_FRAME_FACTOR)
+    )
+    session.frame_s = 45
+    assert session.frame_interval_s() == 45

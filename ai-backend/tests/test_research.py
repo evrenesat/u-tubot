@@ -341,7 +341,7 @@ async def test_a_quick_answer_runs_its_steps_at_once_and_stops_at_the_budget(
     plan_started = asyncio.Event()
     started: list[str] = []
 
-    async def slow_vision(task_id, state, question, *, local_only=False):
+    async def slow_vision(task_id, state, question, *, local_only=False, speed_name="balanced"):
         started.append("vision")
         await asyncio.wait_for(plan_started.wait(), timeout=5)
         return "seen"
@@ -386,6 +386,20 @@ async def test_each_mode_uses_its_configured_model(env, world):
         and ("vision", "eyes") in models
     )
     assert "resolve-alias" in world.resolve_models
+
+
+async def test_the_owner_analysis_speed_picks_the_vision_model(env, world):
+    await with_tv(env)
+    env.cfg.research.vision_model = "eyes"
+    env.cfg.research.vision_fast_model = "quick-eyes"
+    env.cfg.research.vision_accurate_model = "sharp-eyes"
+    cases = (("fast", "quick-eyes"), ("accurate", "sharp-eyes"), ("balanced", "eyes"))
+    for number, (speed_name, alias) in enumerate(cases):
+        env.svc.auth.write_override("owner", {"analysis_speed": speed_name})
+        world.calls.clear()
+        await finished(env, (await ask(env, f"what is shown here, look {number}"))["id"])
+        vision = [json.loads(m) for k, m in world.calls if k == "vision"]
+        assert vision == [alias], speed_name
 
 
 async def test_no_tv_report_still_answers_from_the_question(env, world):

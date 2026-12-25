@@ -10,6 +10,7 @@ import pytest
 
 from tests.conftest import TRANSCRIPT
 from tests.fakes import settle
+from utubot import speed
 from utubot.captions.pipeline import AsrTranscript
 from utubot.llm import BACKGROUND, INTERACTIVE
 from utubot.transcripts import FetchResult, NoCaptions
@@ -750,3 +751,22 @@ async def test_an_audio_download_every_player_client_refuses_fails_the_job_as_be
     assert len(gate_waits(env, job["id"])) == len(walk)
     assert env.svc.gate.state(CLASS_MEDIA) == STATE_CLOSED
     await env.svc.jobs.stop()
+
+
+async def test_a_transcription_job_runs_with_the_owners_analysis_speed(env):
+    seen: list[str] = []
+
+    async def get(video_id, priority=INTERACTIVE, recheck=False):
+        raise NoCaptions(video_id)
+
+    async def transcribe(video_id, progress, *, priority, language, klass=None, yield_check=None):
+        seen.append(speed.CURRENT.get())
+        return AsrTranscript(ASR_TEXT, "en", [], "mac", "m")
+
+    env.svc.transcripts.get = get
+    env.svc.jobs.pipeline.transcribe = transcribe
+    await policy(env, analysis_speed="fast")
+    env.svc.jobs.enqueue_transcript("owner", VID, "t", INTERACTIVE)
+    assert await env.svc.jobs.run_one() is True
+    assert seen == ["fast"]
+    assert speed.CURRENT.get() == speed.DEFAULT
