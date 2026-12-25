@@ -10,10 +10,13 @@ import java.net.Socket;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.Credentials;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
  * The one place that decides how Real-Debrid traffic leaves the TV. Real-Debrid bans an account that is used from several IP addresses, so
@@ -29,6 +32,12 @@ public final class UtubotRdProxy {
     public static final String UNREACHABLE = "Real-Debrid proxy unreachable";
     /** A host that ends with one of these (on a label boundary) belongs to Real-Debrid */
     static final String[] RD_HOST_SUFFIXES = {"real-debrid.com", "rdeb.io", "debrid.it", "rdb.so"};
+    /** The check of a proxy goes to Real-Debrid's public time service: no key, no account */
+    private static final String CHECK_URL = "https://api.real-debrid.com/rest/1.0/time/iso";
+    private static final int CHECK_TIMEOUT_MS = 5_000;
+    public static final String CHECK_OK = "ok";
+    public static final String CHECK_FAILED = "failed";
+    public static final String CHECK_OFF = "off";
     private static final String SCHEME_HTTP = "http";
     private static final String[] SOCKS_SCHEMES = {"socks5", "socks5h", "socks"};
     private static final int MAX_PORT = 65_535;
@@ -128,6 +137,11 @@ public final class UtubotRdProxy {
     /** The proxy settings: not set (the default), a usable proxy, or set but unreadable (every Real-Debrid request then fails) */
     public static final class Config {
         public static final Config NONE = new Config(false, null, "", "");
+        /**
+         * The server says this TV must use the proxy, or has not answered yet, and no address is held: set, pointing at nothing, so
+         * every Real-Debrid request fails ("unreachable") and none goes direct
+         */
+        public static final Config BLOCKED = new Config(true, null, "", "");
 
         private final boolean mSet;
         @Nullable
@@ -196,6 +210,38 @@ public final class UtubotRdProxy {
             }
 
             return false;
+        }
+
+        /** Whether a usable address is held (false for {@link #NONE}, {@link #BLOCKED} and an address that cannot be read) */
+        public boolean hasAddress() {
+            return mProxy != null;
+        }
+
+        /**
+         * One request through the proxy to Real-Debrid's own time service: "ok" when the proxy relayed it (any answer), "failed" when it
+         * did not, "off" with no proxy set. Never carries the key. Blocks (up to {@code CHECK_TIMEOUT_MS}); not on the main thread.
+         */
+        public String check() {
+            return checkVia(CHECK_URL);
+        }
+
+        String checkVia(String url) {
+            if (!mSet) {
+                return CHECK_OFF;
+            }
+
+            if (mProxy == null) {
+                return CHECK_FAILED;
+            }
+
+            OkHttpClient client = apply(new OkHttpClient.Builder().connectTimeout(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .readTimeout(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS).followRedirects(false)).build();
+
+            try (Response ignored = client.newCall(new Request.Builder().url(url).get().build()).execute()) {
+                return CHECK_OK;
+            } catch (IOException | RuntimeException e) {
+                return CHECK_FAILED;
+            }
         }
 
         /** Whether a proxy is set (Real-Debrid traffic is then never direct) */

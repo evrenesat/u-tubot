@@ -1609,6 +1609,19 @@ are additive and need a signed-in caller.
   through it, an unreachable proxy fails the job ("Real-Debrid proxy unreachable"), and a malformed address (no scheme, `socks4`, no host)
   fails with "Real-Debrid proxy setting is invalid" — the address, host and user included, never enters that message. The u-tubot backend
   address and YouTube never use it.
+  With a proxy set, every hop of a server fetch of a film leaves through it except a host listed in `film_stream_hosts` (the add-on's own
+  host included: it may pass the caller's address on to Real-Debrid); `NO_PROXY` in the environment changes nothing. `GET /v1/admin/status`
+  also carries `"rd_proxy":{"state":"off"|"invalid"|"reachable"|"unreachable"}` (`off`: the server's film reads leave directly); the
+  address is never shown. A frame or subtitle read that the proxy refuses records the reason `rd_proxy_unreachable` or `rd_proxy_invalid`.
+  The TV's film-length probe (the platform's own HTTP stack) does not run while a proxy is set.
+  **One TV only.** The three secrets can be kept for one paired TV (`PUT|DELETE /v1/admin/devices/{device_id}/secrets/{name}` for an admin,
+  `{"value"}` in the body, or `utubot device secret set <device_id> <name>` with the value on stdin); on that TV they win over the user's
+  own value, the other TVs of the user keep the user's value or none. `GET /v1/device/secrets` adds `"films_rd_proxy_required":"1"|"0"` to
+  `secrets` ("1" when an address applies to this TV); the `set` list names the device's own values too. The TV stores "required", applies
+  it with no prompt and fails closed: with no address held, a required TV, and a paired TV the server has not answered for yet, send no
+  Real-Debrid request (the plain "Real-Debrid proxy unreachable"). It reports `rd_proxy_required`, `rd_proxy_applied` and `rd_proxy_check`
+  (`yes`/`no`/`blocked`, `ok`/`failed`/`off`, one request through the proxy to Real-Debrid's time service) in the `report` of its settings post,
+  never the address or login; `GET /v1/admin/devices/{device_id}/rd-proxy` shows `required`, `delivered_at`, `assigned_to_device` and that report.
 - The owner's Stremio auth key (`films_stremio_auth`, set by `POST /v1/films/stremio/login` from the Stremio login) uses the same store but
   is server-side only: it is not in the schema, is never delivered to a TV and never returned by the secret routes. The import runs on the
   server, so the key never leaves it; see [Stremio library import](#stremio-library-import-addendum-2026-11-28-issue-308).

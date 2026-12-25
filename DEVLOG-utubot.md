@@ -1,3 +1,15 @@
+## 2026-12-25 (UTB-1228: PR 717 finishing — per-TV proxy, fail closed, no direct probe)
+
+- Merged origin/main (only `ai-backend/uv.lock` conflicted: regenerated with `uv lock`).
+- Leak closed: `UtubotStreamLength.platformProbe()` opened the film address with `MediaMetadataRetriever` (the platform's own HTTP stack, no proxy). With a proxy set it now answers 0 (the catalogue runtime is used); DASH and SmoothStreaming film sources use the proxied data source too. `rdb.so` joined the Real-Debrid host list (server and TV; a parity test compares them).
+- `UtubotRdProxyAuditTest`: every file of the TV's u-tubot code that builds an HTTP client is classified (must use the proxy, or never carries a Real-Debrid address), no stale entries.
+- Per-TV assignment: the server can hold the three proxy secrets for one device id; they win over the user's own values on that TV. Delivery adds `films_rd_proxy_required` ("1" when an address applies to the TV). The TV keeps it in `films_rd_proxy_required` and applies it with no prompt.
+- Fail closed: `UtubotSettings.refreshRdProxy()` gives `Config.BLOCKED` (set, points at nothing) when no address is held and the server said "required", or the TV is paired and the server has not answered once yet (`rd_proxy_known`). Every Real-Debrid request then fails as "Real-Debrid proxy unreachable" and none goes direct. A server without secrets (404 or 503) counts as an answer.
+- The secrets are now fetched in full when the TV has not heard the server yet or this app brought new secret names (an unchanged settings version used to skip the fetch).
+- The TV reports `rd_proxy_required`, `rd_proxy_applied` (`yes`, `blocked`, `no`) and `rd_proxy_check` (`ok`, `failed`, `off`: one request through the proxy to Real-Debrid's public time service) in the settings post, never the address or the login.
+- Messages: cut streams, episode navigation and the uncached download name the proxy when it is the cause.
+- Tests: `UtubotSettingsSyncTest` (8 new), `UtubotStreamLengthTest`, `UtubotRdProxyAuditTest` (3).
+
 ## 2026-12-23 (UTB-1320: PR 717 review — the host-parse leak, the SOCKS5 login, the invalid-proxy message)
 
 - Fable's final review of PR 717 (Real-Debrid proxy) on `conduktor/UTB-1228-rd-proxy`; every finding fixed, origin/main merged in first.

@@ -71,6 +71,10 @@ public class UtubotSettings {
     private static final String KEY_FILMS_RD_PROXY_URL = "films_rd_proxy_url";
     private static final String KEY_FILMS_RD_PROXY_USER = "films_rd_proxy_user";
     private static final String KEY_FILMS_RD_PROXY_PASSWORD = "films_rd_proxy_password";
+    /** The server said this TV must use the proxy (kept across restarts: a TV told to use it never goes direct without it) */
+    private static final String KEY_FILMS_RD_PROXY_REQUIRED = "films_rd_proxy_required";
+    /** The server has answered about the secrets at least once since this TV was paired: whether a proxy is required is known */
+    private static final String KEY_RD_PROXY_KNOWN = "rd_proxy_known";
     private static final String KEY_FILMS_FEW_STREAMS = "films_few_streams";
     private static final String KEY_FILMS_PROGRESS_CONFLICT = "films_progress_conflict";
     private static final String KEY_FILMS_PREFERRED_GB = "films_preferred_gb";
@@ -988,9 +992,38 @@ public class UtubotSettings {
         refreshRdProxy();
     }
 
-    /** Hands the proxy settings to {@link UtubotRdProxy}, which every Real-Debrid request asks */
-    private void refreshRdProxy() {
-        UtubotRdProxy.setCurrent(UtubotRdProxy.Config.of(getFilmsRdProxyUrl(), getFilmsRdProxyUser(), getFilmsRdProxyPassword()));
+    public boolean isFilmsRdProxyRequired() {
+        return mPrefs.getBoolean(KEY_FILMS_RD_PROXY_REQUIRED, false);
+    }
+
+    public void setFilmsRdProxyRequired(boolean required) {
+        mPrefs.edit().putBoolean(KEY_FILMS_RD_PROXY_REQUIRED, required).commit();
+        refreshRdProxy();
+    }
+
+    public boolean isRdProxyKnown() {
+        return mPrefs.getBoolean(KEY_RD_PROXY_KNOWN, false);
+    }
+
+    public void setRdProxyKnown(boolean known) {
+        mPrefs.edit().putBoolean(KEY_RD_PROXY_KNOWN, known).commit();
+        refreshRdProxy();
+    }
+
+    /**
+     * Hands the proxy settings to {@link UtubotRdProxy}, which every Real-Debrid request asks. Fail closed: with no address held, a TV
+     * the server told to use the proxy, or a paired TV the server has not yet answered for, gets a proxy that points at nothing, so no
+     * Real-Debrid request goes direct before the address has arrived.
+     */
+    public void refreshRdProxy() {
+        UtubotRdProxy.Config config = UtubotRdProxy.Config.of(getFilmsRdProxyUrl(), getFilmsRdProxyUser(), getFilmsRdProxyPassword());
+        boolean awaitingServer = !isRdProxyKnown() && isConfigured() && !getToken().isEmpty();
+
+        if (!config.isSet() && (isFilmsRdProxyRequired() || awaitingServer)) {
+            config = UtubotRdProxy.Config.BLOCKED;
+        }
+
+        UtubotRdProxy.setCurrent(config);
     }
 
     /** The secrets the server may give this TV, by their name on the server (see {@link UtubotSettingsSync#SECRET_NAMES}) */

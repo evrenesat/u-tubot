@@ -1,3 +1,11 @@
+## 2026-12-25 (UTB-1228: PR 717 finishing — every hop through the proxy, one TV by device id, admin status)
+
+- `guarded_get(proxy_url=)`: with a proxy set every hop leaves through it except a host in `film_stream_hosts` (the add-on's own host may hand the caller's address to Real-Debrid); `NO_PROXY` and friends cannot send a hop direct. `rdb.so` joined `RD_HOST_SUFFIXES`.
+- `FilmSeekProxy.read_range` records `rd_proxy_unreachable` / `rd_proxy_invalid` like `_forward`.
+- `GET /v1/admin/status` carries `rd_proxy.state` (`off`, `invalid`, `reachable`, `unreachable`; one TCP connect, never the address).
+- A secret can be kept for one TV: stored as `<name>@<device id>` in `user_secrets`, wins over the user's value on that TV, delivered with `films_rd_proxy_required`. `PUT|DELETE /v1/admin/devices/{id}/secrets/{name}`, `GET /v1/admin/devices/{id}/rd-proxy` and `utubot device secret set <device_id> <name>` (value from stdin).
+- Tests: `test_rd_proxy_callers.py`, `test_rd_proxy_audit.py` (every outgoing HTTP call is classified), `test_rd_hosts_parity.py`, `test_rd_proxy_status.py`, `test_rd_proxy_device.py`.
+
 ## 2026-12-23 (UTB-1320: PR 717 review — a malformed Real-Debrid proxy setting is a plain error)
 
 - A malformed `UTUBOT_RD_PROXY_URL` (no scheme, `socks4`, no host) reached httpx, whose `ValueError` quotes the address (host and user). `urlguard.check_rd_proxy_url` now refuses it before the client is built, raising `RdProxyInvalid` with the fixed message "Real-Debrid proxy setting is invalid" (no address); `film.py` and the two `screens.py` film reads map it like `RdProxyUnreachable` (a `FilmDownloadError`, a refuse reason, an empty byte range).
