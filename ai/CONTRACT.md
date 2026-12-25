@@ -2176,7 +2176,8 @@ All routes take a user token or browser session (a state-changing call from a se
   The shell releases the microphone while any reason holds: the page (reason `page`) or another app recording (`AudioManager` recording callback, reason
   `other-app`; a silenced recording of ours counts as taken). The voice loop goes to `idle` while paused; after the other app stops recording the
   shell waits 2 s and reopens the microphone, retrying with back-off 2 s, 4 s, ... up to 30 s while it is still busy. The shell also drops the page's
-  reason when the WebView is disposed or a new page starts (a reload leaves no blur). Clients: the browser extension has no phone app or microphone (`n/a`).
+  reason when the WebView is disposed, when a new page starts (a reload leaves no blur), and when the app leaves the screen (UTB-2149: a field that never
+  blurred cannot dictate with the screen off, and the wake word must not stay deaf). Clients: the browser extension has no phone app or microphone (`n/a`).
 - Explicit recording (UTB-740). Every user-started recording (a mic tap, a wake word, or a follow-up) runs until the user ends it: nothing ends it on silence, so a
   thinking pause never cuts a sentence. `PromptRecorder` counts samples, not time, so it needs no clock and has no energy gate and no `NO_SPEECH_TIMEOUT` end; energy
   feeds only the level ring and the voiced count. It ends on a second tap (`USER_DONE`), a Cancel (`USER_CANCEL`, discards), the wake phrase said again

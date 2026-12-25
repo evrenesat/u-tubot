@@ -283,10 +283,11 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         return action
     }
 
-    /** The app left the screen: with the scope "only on screen" the wake word stops, the update bookkeeping stays. */
+    /** The app left the screen: with the scope "only on screen" the wake word stops, the page's pause ends, the update bookkeeping stays. */
     fun backgrounded() {
         VoiceHub.appVisible = false
         listening.hidden(VoiceHub.appVisible, voiceSettings.value.listenScope)
+        VoiceHub.pageLeft()
         UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
     }
 

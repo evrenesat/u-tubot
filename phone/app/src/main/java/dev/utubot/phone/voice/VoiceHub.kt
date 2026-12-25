@@ -121,6 +121,9 @@ object VoiceHub {
         publishPauses()
     }
 
+    /** The app left the screen: a text field cannot dictate any more, so its pause ends. */
+    fun pageLeft() = resume(PAUSE_REASON_PAGE)
+
     @Synchronized
     fun isPaused(reason: String): Boolean = reason in pauseReasons
 
