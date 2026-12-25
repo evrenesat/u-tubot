@@ -2,6 +2,27 @@
 
 - The settings routes answer a caller that is no paired device with `400` and `no_device`, or `no_device_proxy` when its user keeps a
   proxy address for the account or for any one TV (`SecretStore.has_rd_proxy`). The TV lifts its film block on `no_device` only.
+## 2026-12-25 (UTB-1104-2: the voice command grammar in Turkish and Dutch)
+
+- `voice_phrases/tr.toml` and `voice_phrases/nl.toml` (new): the same tables as `en.toml` — wake words (not
+  translated: "hey jarvis" everywhere), fillers, question words, one phrase list per action, numbers and units —
+  plus the seek, search and open-title word lists that `en.toml` now carries too. Turkish surface forms per the
+  owner's answer of 7 Dec ("duraklat", "devam et", "sonraki bölüm", "önceki bölüm", "altyazıyı aç", "ana sayfa",
+  "geri git", "10 saniye ileri", "30 saniye geri sar"); Dutch ("pauzeer", "ga verder", "volgende aflevering",
+  "vorige aflevering", "ondertitels aan", "ga naar home", "ga terug", "10 seconden vooruit", "30 seconden terug").
+  The reference files of the unmerged UTB-1149 branch were read but not copied: its schema differs and its phrases
+  were not checked against the tables.
+- `voice_commands.py`: the English words the rules matched on (`SEEK_*_VERBS`, `SEARCH_ROWS`, `SEARCH_ON_ROWS`,
+  `SCOPE_OF_ROW`, `SEARCH_LINK_WORDS`, the `search`/`for`/`on`/`open`/`play`/`the`/kind literals) moved into the
+  `[seek]`, `[search]` and `[open_title]` tables of every phrase file; the loader builds the patterns from those
+  words. A seek may now also be count-first with the direction word last ("10 saniye ileri"); a bare "30 seconds"
+  is still no command. `normalise(text, language)` puts "İ"→"i" and "I"→"ı" before the casefold for `tr`, so
+  "İleri" and "İLERİ" both match "ileri". No other logic change; the action names and the order of the rules stand.
+- `ai/CONTRACT.md`: the grammar addendum now names the three phrase files, the per-language word tables, the
+  count-first seek and the Turkish normalisation.
+- Tests: `tests/test_voice_command_grammar.py` — a Turkish and a Dutch table of commands (every action at least
+  once, 45 and 47 rows) and of questions that must stay `None` (20 and 19), the dotless-i normalisation, and the
+  three phrase files ship inside the package. The English table is unchanged.
 
 ## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
 

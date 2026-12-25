@@ -1,4 +1,4 @@
-"""UTB-1104 A1 (card UTB-2400): the English voice command grammar.
+"""UTB-1104 A1 (card UTB-2400) and UTB-1104-2: the voice command grammar in English, Turkish and Dutch.
 
 A spoken command in, a `Command` out; a question, a chat line, an address or a text too long to be
 a command stays `None` and reaches the model as today. No model is imported or called here.
@@ -184,6 +184,198 @@ def test_the_phrase_file_ships_inside_the_package():
     path = pathlib.Path(voice_commands.__file__).parent / "voice_phrases" / "en.toml"
     assert path.is_file()
     assert load_phrases("en").exact
+
+
+# UTB-1104-2: the same grammar in Turkish and Dutch. Every action of `ACTIONS` appears at least
+# once in each table; the questions must stay `None`.
+TR_COMMANDS = [
+    ("oynat", "play", {}, False),
+    ("başlat", "play", {}, False),
+    ("videoyu başlat", "play", {}, False),
+    ("duraklat", "pause", {}, False),
+    ("beklet", "pause", {}, False),
+    ("lütfen duraklat", "pause", {}, False),
+    ("devam et", "resume", {}, False),
+    ("kaldığın yerden devam et", "resume", {}, False),
+    ("10 saniye ileri", "seek", {"by_s": 10}, False),
+    ("30 saniye geri sar", "seek", {"by_s": -30}, False),
+    ("atla 30 saniye", "seek", {"by_s": 30}, False),
+    ("yirmi saniye ileri", "seek", {"by_s": 20}, False),
+    ("5 dakika ileri", "seek", {"by_s": 300}, False),
+    ("yeniden başlat", "restart", {}, False),
+    ("baştan başlat", "restart", {}, False),
+    ("durdur", "stop", {}, False),
+    ("bitir", "stop", {}, False),
+    ("sonraki bölüm", "next_episode", {}, False),
+    ("bir sonraki bölüm", "next_episode", {}, False),
+    ("önceki bölüm", "previous_episode", {}, False),
+    ("önceki bölüme geç", "previous_episode", {}, False),
+    ("sonraki sahne", "next_part", {}, False),
+    ("sonraki parça", "next_part", {}, False),
+    ("önceki sahne", "previous_part", {}, False),
+    ("önceki parça", "previous_part", {}, False),
+    ("ara dune", "search", {"query": "dune", "scope": "all"}, False),
+    ("ara filmler için dune", "search", {"query": "dune", "scope": "films"}, False),
+    ("bul stargate", "search", {"query": "stargate", "scope": "all"}, False),
+    ("ara hepsi için dune", "search", {"query": "dune", "scope": "all"}, False),
+    ("aç stargate", "open_title", {"title": "stargate"}, True),
+    ("oynat dune", "open_title", {"title": "dune"}, True),
+    ("göster film arrival", "open_title", {"title": "arrival"}, True),
+    ("göster dizi arrival", "open_title", {"title": "arrival"}, True),
+    ("geri git", "back", {}, False),
+    ("geri", "back", {}, False),
+    ("önceki ekran", "back", {}, False),
+    ("ana sayfa", "home", {}, False),
+    ("ana menü", "home", {}, False),
+    ("eve git", "home", {}, False),
+    ("altyazıyı aç", "subtitles", {}, False),
+    ("altyazıları kapat", "subtitles", {}, False),
+    ("altyazı", "subtitles", {}, False),
+    ("ne oynuyor", "whats_playing", {}, False),
+    ("şu an ne var", "whats_playing", {}, False),
+    ("hey jarvis duraklat", "pause", {}, False),
+]
+
+TR_QUESTIONS = [
+    "bu oyuncu kim",
+    "ne oldu",
+    "kim bu adam",
+    "nerede çekildi",
+    "neden ayrıldı",
+    "nasıl çalışıyor",
+    "hangi daha iyi",
+    "kaç bölüm var",
+    "ne zaman çıktı",
+    "niye ağlıyor",
+    "o kimdi",
+    "bu film gerçek mi",
+    "ne kadar sürüyor",
+    "merhaba",
+    "teşekkürler",
+    "hava durumu",
+    "ara",
+    "aç",
+    "dune",
+    "iyi akşamlar",
+]
+
+NL_COMMANDS = [
+    ("speel", "play", {}, False),
+    ("afspelen", "play", {}, False),
+    ("video afspelen", "play", {}, False),
+    ("pauzeer", "pause", {}, False),
+    ("pauzeer even", "pause", {}, False),
+    ("alstublieft pauzeer", "pause", {}, False),
+    ("ga verder", "resume", {}, False),
+    ("hervatten", "resume", {}, False),
+    ("doorgaan", "resume", {}, False),
+    ("10 seconden vooruit", "seek", {"by_s": 10}, False),
+    ("30 seconden terug", "seek", {"by_s": -30}, False),
+    ("spring 5 minuten vooruit", "seek", {"by_s": 300}, False),
+    ("dertig seconden terug", "seek", {"by_s": -30}, False),
+    ("een minuut vooruit", "seek", {"by_s": 60}, False),
+    ("herstart", "restart", {}, False),
+    ("opnieuw beginnen", "restart", {}, False),
+    ("vanaf het begin", "restart", {}, False),
+    ("stop", "stop", {}, False),
+    ("beëindig", "stop", {}, False),
+    ("volgende aflevering", "next_episode", {}, False),
+    ("speel volgende aflevering", "next_episode", {}, False),
+    ("vorige aflevering", "previous_episode", {}, False),
+    ("terug naar vorige aflevering", "previous_episode", {}, False),
+    ("volgende scène", "next_part", {}, False),
+    ("volgende deel", "next_part", {}, False),
+    ("vorige scène", "previous_part", {}, False),
+    ("vorige deel", "previous_part", {}, False),
+    ("zoek stargate", "search", {"query": "stargate", "scope": "all"}, False),
+    ("zoek naar dune", "search", {"query": "dune", "scope": "all"}, False),
+    ("zoek films voor dune", "search", {"query": "dune", "scope": "films"}, False),
+    ("zoek dune op youtube", "search", {"query": "dune", "scope": "youtube"}, False),
+    ("open stargate", "open_title", {"title": "stargate"}, True),
+    ("speel de film dune", "open_title", {"title": "dune"}, True),
+    ("bekijk inception", "open_title", {"title": "inception"}, True),
+    ("ga terug", "back", {}, False),
+    ("terug", "back", {}, False),
+    ("vorige scherm", "back", {}, False),
+    ("ga naar home", "home", {}, False),
+    ("hoofdmenu", "home", {}, False),
+    ("naar home", "home", {}, False),
+    ("ondertitels aan", "subtitles", {}, False),
+    ("zet ondertitels uit", "subtitles", {}, False),
+    ("ondertitels", "subtitles", {}, False),
+    ("wat speelt er", "whats_playing", {}, False),
+    ("wat is er te zien", "whats_playing", {}, False),
+    ("hey jarvis speel", "play", {}, False),
+]
+
+NL_QUESTIONS = [
+    "wie is die acteur",
+    "wat gebeurde er",
+    "waar is dit gefilmd",
+    "wanneer komt dit uit",
+    "waarom is hij boos",
+    "hoe werkt dit",
+    "welke is beter",
+    "is dit waar",
+    "heeft zij dat gezegd",
+    "kan jij dit uitleggen",
+    "wat is zijn naam",
+    "hoeveel episodes zijn er",
+    "het weer",
+    "hallo",
+    "bedankt",
+    "zoek",
+    "open",
+    "de film",
+    "zijn we op de film",
+]
+
+
+@pytest.mark.parametrize(("text", "action", "args", "confirm"), TR_COMMANDS)
+def test_a_spoken_turkish_command_becomes_its_action(text, action, args, confirm):
+    assert parse_command(text, "tr") == Command(action=action, args=args, confirm=confirm)
+
+
+@pytest.mark.parametrize("text", TR_QUESTIONS)
+def test_a_turkish_question_or_chat_line_is_not_a_command(text):
+    assert parse_command(text, "tr") is None
+
+
+@pytest.mark.parametrize(("text", "action", "args", "confirm"), NL_COMMANDS)
+def test_a_spoken_dutch_command_becomes_its_action(text, action, args, confirm):
+    assert parse_command(text, "nl") == Command(action=action, args=args, confirm=confirm)
+
+
+@pytest.mark.parametrize("text", NL_QUESTIONS)
+def test_a_dutch_question_or_chat_line_is_not_a_command(text):
+    assert parse_command(text, "nl") is None
+
+
+@pytest.mark.parametrize(
+    ("language", "commands", "questions"),
+    (("tr", TR_COMMANDS, TR_QUESTIONS), ("nl", NL_COMMANDS, NL_QUESTIONS)),
+)
+def test_the_new_language_tables_cover_every_action(language, commands, questions):
+    assert len(commands) >= 40
+    assert len(questions) >= 15
+    seen = [action for _, action, _, _ in commands]
+    assert set(seen) == set(ACTIONS)
+
+
+def test_turkish_dotless_i_is_normalised():
+    # "İ" casefolds to "i" plus a combining dot and "I" to "i"; for tr both are put in place first,
+    # so every capitalisation of "ileri" matches the same command.
+    want = Command(action="seek", args={"by_s": 10}, confirm=False)
+    assert parse_command("10 saniye ileri", "tr") == want
+    assert parse_command("10 saniye İleri", "tr") == want
+    assert parse_command("10 saniye İLERİ", "tr") == want
+
+
+def test_the_phrase_files_of_the_three_languages_ship_inside_the_package():
+    directory = pathlib.Path(voice_commands.__file__).parent / "voice_phrases"
+    for language in ("en", "tr", "nl"):
+        assert (directory / f"{language}.toml").is_file()
+        assert load_phrases(language).exact
 
 
 def test_an_unknown_language_is_refused():

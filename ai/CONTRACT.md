@@ -3059,9 +3059,14 @@ The server tells which build each linked device runs and which phone build is ne
 
 Step A1 of the voice remote plan: the first words a device hears are read by rules, with no model.
 `ai-backend/src/utubot/voice_commands.py` turns one transcript into a command or into nothing, and
-`ai-backend/src/utubot/voice_phrases/en.toml` holds the English words (Turkish and Dutch are
-UTB-1104-2). Nothing is on the wire yet: no route, no endpoint, no client change, and a text that
-is not a command reaches the intent gate and the model exactly as today.
+`ai-backend/src/utubot/voice_phrases/en.toml` holds the English words. UTB-1104-2 added
+`tr.toml` and `nl.toml` with the same tables: every word the rules match on — the wake words, the
+fillers, the question words, the exact phrases, the numbers, the units, and the seek, search and
+open-title word lists — lives in the phrase file, so a language is a file and not a code change.
+The wake word is not translated ("hey jarvis" in every language); for `tr` the normaliser puts
+"İ"→"i" and "I"→"ı" before the casefold, so every capitalisation of a Turkish word matches.
+Nothing is on the wire yet: no route, no endpoint, no client change, and a text that is not a
+command reaches the intent gate and the model exactly as today.
 
 - `parse_command(text, language="en") -> Command | None`, with `Command(action, args, confirm)`.
   **It returns None for a question; no model is called.** A question, a chat line, an address or a
@@ -3079,16 +3084,20 @@ is not a command reaches the intent gate and the model exactly as today.
   a leading wake word (`hey jarvis`, `ok jarvis`, `jarvis`) and the politeness around the command
   (`please`, `can you`, …), then a text that starts with a question word is a question — except the
   `whats_playing` phrases ("what's playing", "what is playing"), which are exact matches found
-  before that rule. Then the exact phrases, the seek family ("skip|jump|go|fast forward|forward
-  [forward|ahead] N unit", "rewind|go back|back|skip back|jump back N unit", N a digit or a word of
-  the number map, "go back" alone being the `back` action), the search family ("search [for] Q",
-  "search <row> for Q", "search Q on <row>") and `open`/`play` + a title.
+  before that rule. Then the exact phrases, the seek family (a verb of the direction leads —
+  "skip|jump|go|fast forward|forward [forward|ahead] N unit", "rewind|go back|back|skip back|jump
+  back N unit" — or the count leads and a verb of the direction closes it, "10 saniye ileri",
+  "30 seconden terug"; N a digit or a word of the number map, "go back" alone being the `back`
+  action), the search family ("search [for] Q", "search <row> for Q", "search Q on <row>") and
+  `open`/`play` + a title. The verbs, rows and kinds are the words of the phrase file, not of the
+  code.
 - A title is a name, not a sentence: more than 8 words, or a question word inside it, and
   "play the part again where he laughs" stays a question. A text holding `://`, `www.` or a
   digit-dot-digit address is never a command.
-- Tests: `ai-backend/tests/test_voice_command_grammar.py` (74 commands over every action, 42
-  questions and chat lines that must stay `None`, and that the module imports nothing of the
-  backend but the standard library).
+- Tests: `ai-backend/tests/test_voice_command_grammar.py` (74 English commands over every action,
+  42 English questions and chat lines that must stay `None`, and since UTB-1104-2 a Turkish and a
+  Dutch table of at least 40 commands and 15 questions each, the Turkish dotless-i normalisation,
+  and that the module imports nothing of the backend but the standard library).
 - Clients: backend-only plumbing; the phone, the TV app and the extension see nothing new in this
   checkpoint (no route reads the grammar yet): not applicable. The extension's side stays the
   `voice-control` row of the plan's parity matrix until a voice client checkpoint gives it a Talk

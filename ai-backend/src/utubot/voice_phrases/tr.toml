@@ -1,0 +1,74 @@
+# The Turkish words of the voice command grammar (UTB-1104-2), the same tables as `en.toml`.
+# The wake word is not translated: the phone wakes on "hey jarvis" in every language.
+
+language = "tr"
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = ["lütfen", "rica ederim", "ee", "ıı", "tamam", "peki", "haydi"]
+
+question_words = [
+  "ne", "kim", "nerede", "nereye", "neden", "niye", "nasıl", "hangi", "kaç",
+  "mı", "mi", "mu", "mü", "mıdır", "midir",
+]
+
+[phrases]
+play = ["oynat", "başlat", "çal", "videoyu başlat", "oynatmaya başla"]
+pause = ["duraklat", "beklet", "şimdilik duraklat"]
+resume = ["devam et", "devam", "kaldığın yerden devam et"]
+restart = ["yeniden başlat", "baştan başlat", "tekrar oynat", "ilkten başla"]
+stop = ["durdur", "bitir", "oynatmayı durdur"]
+next_episode = ["sonraki bölüm", "bir sonraki bölüm", "sonraki bölüme geç"]
+previous_episode = ["önceki bölüm", "bir önceki bölüm", "önceki bölüme geç"]
+next_part = ["sonraki sahne", "sonraki parça"]
+previous_part = ["önceki sahne", "önceki parça"]
+back = ["geri", "geri git", "önceki ekran", "geri dön"]
+home = ["ana sayfa", "ana ekran", "ana menü", "eve git"]
+subtitles = ["altyazı", "altyazıları", "altyazıyı aç", "altyazıyı kapat", "altyazıları aç", "altyazıları kapat"]
+whats_playing = ["ne oynuyor", "ne var", "şu an ne var", "hangi video oynuyor"]
+
+[numbers]
+"sıfır" = 0
+bir = 1
+iki = 2
+"üç" = 3
+"dört" = 4
+"beş" = 5
+"altı" = 6
+yedi = 7
+sekiz = 8
+dokuz = 9
+on = 10
+"onbeş" = 15
+yirmi = 20
+otuz = 30
+"kırk" = 40
+elli = 50
+"altmış" = 60
+"yetmiş" = 70
+seksen = 80
+doksan = 90
+"yüz" = 100
+
+[units]
+saniye = 1
+dakika = 60
+saat = 3600
+
+# The direction word may close a seek ("10 saniye ileri") or a verb may lead it ("atla 30 saniye").
+[seek]
+forward = ["atla", "ileri"]
+backward = ["geri sar", "geri atla", "geri"]
+ahead = []
+
+[search]
+verbs = ["ara", "bul", "arama yap"]
+for_words = ["için"]
+on_words = []
+rows = { youtube = "youtube", film = "films", filmler = "films", dizi = "films", diziler = "films", hepsi = "all" }
+link_words = ["için"]
+
+[open_title]
+verbs = ["aç", "oynat", "göster", "başlat"]
+the_words = []
+kinds = ["film", "dizi"]

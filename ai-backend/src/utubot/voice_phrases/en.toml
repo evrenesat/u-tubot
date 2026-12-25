@@ -1,6 +1,7 @@
-# The English words of the voice command grammar (UTB-1104 A1). The rules live in
-# `voice_commands.py`, the words live here, so a phrase can be added without a code change.
-# Turkish and Dutch are UTB-1104-2. Every list is read once per language and cached.
+# The English words of the voice command grammar (UTB-1104 A1, languages UTB-1104-2). The rules
+# live in `voice_commands.py`, the words live here, so a phrase can be added without a code change.
+# Turkish (`tr.toml`) and Dutch (`nl.toml`) follow this file's tables. Every list is read once per
+# language and cached.
 
 language = "en"
 
@@ -73,3 +74,26 @@ minute = 60
 minutes = 60
 min = 60
 mins = 60
+
+# The seek family: the verbs that lead a seek per direction, the word that may follow a forward
+# verb ("go forward 2 minutes"), and the words that may close it ("10 seconds forward").
+[seek]
+forward = ["skip", "jump", "go", "fast forward", "forward"]
+backward = ["rewind", "go back", "skip back", "jump back", "back"]
+ahead = ["forward", "ahead"]
+
+# The search family: the verb, the words that join the parts, the rows a search narrows to (a row
+# and the scope it means), and the words that are no query of their own ("search for", alone).
+[search]
+verbs = ["search"]
+for_words = ["for"]
+on_words = ["on"]
+rows = { youtube = "youtube", film = "films", films = "films", movie = "films", movies = "films", series = "films", everything = "all" }
+link_words = ["for", "on", "the", "a", "an"]
+
+# The open-title family: the verbs that open a title, the article and the kind words between a
+# verb and a title ("open the series The Expanse").
+[open_title]
+verbs = ["open", "play"]
+the_words = ["the"]
+kinds = ["series", "movie", "film"]

@@ -1,0 +1,82 @@
+# The Dutch words of the voice command grammar (UTB-1104-2), the same tables as `en.toml`.
+# The wake word is not translated: the phone wakes on "hey jarvis" in every language.
+
+language = "nl"
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = ["alstublieft", "please", "um", "uh", "ok", "okay", "hé"]
+
+question_words = [
+  "wat", "wie", "waar", "wanneer", "waarom", "hoe", "hoeveel", "welke", "wiens",
+  "is", "zijn", "was", "waren", "heb", "heeft", "hebben", "had", "kan", "kunnen",
+  "moet", "moeten", "mag", "mogen", "zullen", "zou", "zouden",
+]
+
+[phrases]
+play = ["speel", "afspelen", "beginnen", "start", "video afspelen"]
+pause = ["pauzeer", "pauze", "onderbreek", "pauzeer even"]
+resume = ["ga verder", "verder", "hervatten", "doorgaan"]
+restart = ["herstart", "herstarten", "opnieuw beginnen", "vanaf het begin", "opnieuw afspelen"]
+stop = ["stop", "stoppen", "beëindig", "stop de video"]
+next_episode = ["volgende aflevering", "ga naar volgende aflevering", "speel volgende aflevering"]
+previous_episode = ["vorige aflevering", "ga naar vorige aflevering", "terug naar vorige aflevering"]
+next_part = ["volgende scène", "volgende deel", "volgende hoofdstuk"]
+previous_part = ["vorige scène", "vorige deel", "vorige hoofdstuk"]
+back = ["terug", "ga terug", "vorige scherm"]
+home = ["naar home", "ga naar home", "hoofdscherm", "hoofdmenu"]
+subtitles = ["ondertitels", "ondertiteling", "ondertitels aan", "ondertitels uit", "zet ondertitels aan", "zet ondertitels uit"]
+whats_playing = ["wat speelt er", "wat is er te zien", "wat speelt", "huidige video"]
+
+[numbers]
+nul = 0
+een = 1
+twee = 2
+drie = 3
+vier = 4
+vijf = 5
+zes = 6
+zeven = 7
+acht = 8
+negen = 9
+tien = 10
+elf = 11
+twaalf = 12
+dertien = 13
+veertien = 14
+vijftien = 15
+twintig = 20
+dertig = 30
+veertig = 40
+vijftig = 50
+zestig = 60
+
+[units]
+seconde = 1
+seconden = 1
+sec = 1
+secs = 1
+minuut = 60
+minuten = 60
+min = 60
+mins = 60
+uur = 3600
+uren = 3600
+
+# The direction word may close a seek ("10 seconden vooruit") or a verb may lead it ("spring 5 minuten vooruit").
+[seek]
+forward = ["spring", "vooruit", "versnel"]
+backward = ["terug", "achteruit", "terugspoelen"]
+ahead = []
+
+[search]
+verbs = ["zoek", "zoeken", "vind"]
+for_words = ["naar", "voor"]
+on_words = ["op"]
+rows = { youtube = "youtube", film = "films", films = "films", serie = "films", series = "films", alles = "all" }
+link_words = ["naar", "voor", "op", "de", "het", "een"]
+
+[open_title]
+verbs = ["open", "speel", "bekijk"]
+the_words = ["de", "het"]
+kinds = ["film", "serie", "series"]
