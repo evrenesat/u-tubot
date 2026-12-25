@@ -13,16 +13,24 @@ internal class FakeVoiceControl(override var running: Boolean = false) : VoiceCo
     var stops = 0
     var keeps = 0
 
+    /** The stored wake word setting the service opens with. */
+    var wakeSetting = true
+
+    /** What the service listens for now: it opens only when the wake word runs, which the stand forces on with the setting off. */
+    var listens = false
+
     /** Models the service: a capture the user started survives a stop, which then waits for the capture's end. */
     var capturing = false
     var stopWhenIdle = false
 
     override fun start() {
         starts++
-        running = true
+        listens = effectiveWakeOn(wakeSetting, VoiceHub.standOn)
+        running = listens
     }
     override fun stopWakeWord() {
         stops++
+        listens = false
         if (capturing) stopWhenIdle = true else running = false
     }
     override fun keepWakeWord() {
@@ -92,6 +100,18 @@ class ListeningLauncherTest {
             ListenScope.entries.forEach { scope ->
                 assertEquals("$state scope=$scope", scope == ListenScope.Always || state.appVisible, ListeningLauncher.mayRun(scope, state.appVisible))
             }
+        }
+    }
+
+    @Test
+    fun theStandForcesTheForegroundScopeAndTheWakeWordOn() {
+        ListenScope.entries.forEach { scope ->
+            assertEquals("$scope", ListenScope.ForegroundOnly, effectiveScope(scope, standOn = true))
+            assertEquals("$scope", scope, effectiveScope(scope, standOn = false))
+        }
+        flags.forEach { settingOn ->
+            assertTrue("stand on wakes the word whatever the setting", effectiveWakeOn(settingOn, standOn = true))
+            assertEquals("$settingOn", settingOn, effectiveWakeOn(settingOn, standOn = false))
         }
     }
 

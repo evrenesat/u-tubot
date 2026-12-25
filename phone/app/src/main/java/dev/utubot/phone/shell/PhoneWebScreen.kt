@@ -87,6 +87,7 @@ fun PhoneWebScreen(
     chromeVisible: Boolean,
     standOn: Boolean = false,
     onStandExit: () -> Unit = { },
+    onStand: () -> Unit = { },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -227,7 +228,8 @@ fun PhoneWebScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    BackHandler(enabled = canGoBack) { holder.webView?.goBack() }
+    // In the stand Back leaves the stand (the shell's own handler), so the page's history never takes the first press.
+    BackHandler(enabled = canGoBack && !standOn) { holder.webView?.goBack() }
 
     Box(Modifier.fillMaxSize()) {
         key(generation) {
@@ -283,6 +285,7 @@ fun PhoneWebScreen(
                 errorText = shownError,
                 onSettings = onSettings,
                 onDismissError = { dismissed = errorLine?.id },
+                onStand = onStand,
             )
         }
         error?.let { message ->
@@ -293,6 +296,8 @@ fun PhoneWebScreen(
                 onRetry = { loadPage() },
                 onSettings = onSettings,
                 onMic = { withMic(onMic) },
+                stand = standOn,
+                standFailures = recovery.failures,
             )
         }
     }

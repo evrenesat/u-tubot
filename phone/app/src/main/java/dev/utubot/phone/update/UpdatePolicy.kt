@@ -15,8 +15,8 @@ const val BACKGROUND_BEFORE_INSTALL_MS = 30_000L
 fun loopBusy(state: VoiceState): Boolean =
     state == VoiceState.Recording || state == VoiceState.Transcribing || state == VoiceState.Speaking
 
-/** The one gate for every path (automatic, Check now, notification tap, the confirm prompt). */
-fun mayInstallNow(state: VoiceState): Boolean = !loopBusy(state)
+/** The one gate for every path (automatic, Check now, notification tap, the confirm prompt); the stand holds every one. */
+fun mayInstallNow(state: VoiceState, standOn: Boolean = false): Boolean = !standOn && !loopBusy(state)
 
 /** Automatic installs also wait until the app has been in the background for [BACKGROUND_BEFORE_INSTALL_MS]; a manual one does not. */
 fun installAllowed(state: VoiceState, manual: Boolean, backgroundMs: Long): Boolean =

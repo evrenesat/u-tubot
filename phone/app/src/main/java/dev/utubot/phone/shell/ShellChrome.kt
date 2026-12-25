@@ -19,20 +19,52 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.utubot.phone.stand.StandSpot
+import dev.utubot.phone.stand.standErrorSpot
 import dev.utubot.phone.ui.MicButton
 import dev.utubot.phone.voice.VoiceState
 
+private const val CHROME_CHIP_SIZE_DP = 36
+private const val STAND_BUTTON_GAP_DP = 8
+private const val STAND_BUTTON_PADDING_H_DP = 12
+private const val STAND_BUTTON_PADDING_V_DP = 8
+private const val STAND_BUTTON_TEXT = "Stand"
+private const val STAND_RECONNECT_TEXT = "Reconnecting"
+private const val STAND_RECONNECT_PADDING_DP = 24
+private val STAND_RECONNECT_COLOR = Color.Gray
+
 /** The microphone chip and the gear over the page; the chip turns into the error line while there is one. */
 @Composable
-fun BoxScope.ShellChrome(micLabel: String, errorText: String?, onSettings: () -> Unit, onDismissError: () -> Unit) {
+fun BoxScope.ShellChrome(
+    micLabel: String,
+    errorText: String?,
+    onSettings: () -> Unit,
+    onDismissError: () -> Unit,
+    onStand: () -> Unit,
+) {
     Row(
         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(STAND_BUTTON_GAP_DP.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Surface(
+            shape = RoundedCornerShape(percent = 50),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+            modifier = Modifier.clip(RoundedCornerShape(percent = 50)).clickable(onClick = onStand),
+        ) {
+            Text(
+                STAND_BUTTON_TEXT,
+                modifier = Modifier.padding(horizontal = STAND_BUTTON_PADDING_H_DP.dp, vertical = STAND_BUTTON_PADDING_V_DP.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-            modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onSettings),
+            modifier = Modifier.size(CHROME_CHIP_SIZE_DP.dp).clip(CircleShape).clickable(onClick = onSettings),
         ) { Box(contentAlignment = Alignment.Center) { Text("⚙") } }
     }
     Surface(
@@ -50,9 +82,23 @@ fun BoxScope.ShellChrome(micLabel: String, errorText: String?, onSettings: () ->
     }
 }
 
-/** The page did not load: the reason, a line while the shell retries by itself, a Retry, Settings and the microphone. */
+/** The page did not load: the reason, a line while the shell retries by itself, a Retry, Settings and the microphone.
+ *  In the stand it is a black screen with one dim, moving "Reconnecting" line and no buttons. */
 @Composable
-fun ShellError(message: String, voiceState: VoiceState, retrying: Boolean, onRetry: () -> Unit, onSettings: () -> Unit, onMic: () -> Unit) {
+fun ShellError(
+    message: String,
+    voiceState: VoiceState,
+    retrying: Boolean,
+    onRetry: () -> Unit,
+    onSettings: () -> Unit,
+    onMic: () -> Unit,
+    stand: Boolean = false,
+    standFailures: Int = 0,
+) {
+    if (stand) {
+        ShellErrorStand(standFailures)
+        return
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier.padding(24.dp),
@@ -69,4 +115,26 @@ fun ShellError(message: String, voiceState: VoiceState, retrying: Boolean, onRet
             MicButton(voiceState) { onMic() }
         }
     }
+}
+
+/** The stand's failed page: black, and one dim line at the spot the retry count moves to, so it does not burn in. */
+@Composable
+private fun ShellErrorStand(failures: Int) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+        Box(Modifier.fillMaxSize()) {
+            Text(
+                STAND_RECONNECT_TEXT,
+                modifier = Modifier.align(standSpot(standErrorSpot(failures))).padding(STAND_RECONNECT_PADDING_DP.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = STAND_RECONNECT_COLOR,
+            )
+        }
+    }
+}
+
+private fun standSpot(spot: StandSpot): Alignment = when (spot) {
+    StandSpot.TopStart -> Alignment.TopStart
+    StandSpot.TopEnd -> Alignment.TopEnd
+    StandSpot.BottomStart -> Alignment.BottomStart
+    StandSpot.BottomEnd -> Alignment.BottomEnd
 }

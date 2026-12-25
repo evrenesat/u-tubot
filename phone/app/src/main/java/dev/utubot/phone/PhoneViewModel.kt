@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,10 @@ import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.enrollLink
 import dev.utubot.phone.net.serverOf
 import dev.utubot.phone.qr.readQrFromImage
+import dev.utubot.phone.stand.AndroidPowerSource
+import dev.utubot.phone.stand.PowerWatch
+import dev.utubot.phone.stand.StandController
+import dev.utubot.phone.stand.StandEvent
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.update.NO_CONNECTION_TEXT
 import dev.utubot.phone.update.NotificationAction
@@ -34,6 +39,8 @@ import dev.utubot.phone.voice.ServiceVoiceControl
 import dev.utubot.phone.voice.VoiceError
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceService
+import dev.utubot.phone.voice.effectiveScope
+import dev.utubot.phone.voice.effectiveWakeOn
 import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.VoiceSettingsStore
@@ -44,11 +51,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val STAND_LOG_TAG = "UtubotStand"
 
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
@@ -81,6 +94,13 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val listening = ListeningController(ServiceVoiceControl(application))
     private val micRequest = MutableStateFlow(false)
 
+    private val standController = StandController(viewModelScope, log = { Log.i(STAND_LOG_TAG, it) })
+    private val powerWatch = PowerWatch(AndroidPowerSource(application), standController::send)
+
+    /** Whether the stand is on now; the route, the window and the listening scope all follow it. */
+    val standOn: StateFlow<Boolean> =
+        standController.state.map { it.on }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     /** True while the screen should ask for the microphone (the wake word needs it); the answer comes back through [micAnswered]. */
     val askMic: StateFlow<Boolean> = micRequest.asStateFlow()
 
@@ -91,6 +111,13 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             UpdateScheduler.scheduleFirstCheck(getApplication())
         }
         viewModelScope.launch {
+            combine(settingsOpenFlow, paired, appSettings) { open, pairing, app -> BlockedDecision(open || pairing == null, app.standOnCharger) }
+                .collect { standController.send(StandEvent.Blocked(it.blocked)); standController.send(StandEvent.AutoSetting(it.autoOnCharger)) }
+        }
+        viewModelScope.launch {
+            standController.state.map { it.on }.distinctUntilChanged().drop(1).collect(::listeningForStand)
+        }
+        viewModelScope.launch {
             val saved = pairingStore.pairing.first()
             paired.value = saved
             // The page is drawn only once both stored settings arrived, so a cold start keeps one Activity and one theme.
@@ -99,6 +126,30 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             AppCompatDelegate.setDefaultNightMode(app.themeMode.nightMode)
             loaded.value = true
             openListening(ask = true)
+        }
+    }
+
+    private data class BlockedDecision(val blocked: Boolean, val autoOnCharger: Boolean)
+
+    /** The owner's Stand button, the back press that leaves the stand, and a touch of the screen. */
+    fun standButton() = standController.send(StandEvent.Button)
+
+    fun standExit() = standController.send(StandEvent.Back)
+
+    fun touched() = standController.send(StandEvent.Touch)
+
+    /** A change of the stand: the service is told the stand, then with the effective wake word on listening (re)starts while the
+     *  app is on screen (Android 12 and later refuse a service started from the background, and the next open re-syncs), and with
+     *  it off the wake word stops. */
+    private fun listeningForStand(on: Boolean) {
+        VoiceHub.standOn = on
+        viewModelScope.launch {
+            val wake = effectiveWakeOn(voiceStore.settings.first().wakeWordEnabled, on)
+            if (wake) {
+                if (VoiceHub.appVisible) openListening(ask = false)
+            } else {
+                listening.wakeToggled(false, paired.value != null, microphoneGranted(getApplication()))
+            }
         }
     }
 
@@ -191,12 +242,12 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     fun openListening(ask: Boolean) {
         viewModelScope.launch {
             val stored = voiceStore.settings.first()
-            val wake = stored.wakeWordEnabled
+            val wake = effectiveWakeOn(stored.wakeWordEnabled, standOn.value)
             val granted = microphoneGranted(getApplication())
             if (ask && wake && paired.value != null && !granted) {
                 micRequest.value = true
             } else {
-                listening.sync(paired.value != null, wake, granted, VoiceHub.appVisible, stored.listenScope)
+                listening.sync(paired.value != null, wake, granted, VoiceHub.appVisible, effectiveScope(stored.listenScope, standOn.value))
             }
         }
     }
@@ -283,18 +334,24 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         return action
     }
 
-    /** The app left the screen: with the scope "only on screen" the wake word stops, the page's pause ends, the update bookkeeping stays. */
+    /** The app left the screen: the stand leaves with it, then listening follows the owner's scope — the stand's own scope ends
+     *  with the stand, so "always" keeps the wake word with the screen off, as it did before the stand — then the power watch
+     *  ends, the page's pause ends and the update bookkeeping stays. */
     fun backgrounded() {
         VoiceHub.appVisible = false
-        listening.hidden(VoiceHub.appVisible, voiceSettings.value.listenScope)
+        standController.send(StandEvent.AppHidden)
+        listening.hidden(appVisible = false, scope = voiceSettings.value.listenScope)
+        powerWatch.stop()
         VoiceHub.pageLeft()
         UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
     }
 
-    /** The app came to the screen: listening starts as before, a stop the hide armed for a running capture is called off, and the
-     *  scope "only on screen" reads [VoiceHub.appVisible]. */
+    /** The app came to the screen: the power watch starts, the stand rule sees the app, listening starts as before, a stop the
+     *  hide armed for a running capture is called off, and the scope "only on screen" reads [VoiceHub.appVisible]. */
     fun foregrounded() {
         VoiceHub.appVisible = true
+        powerWatch.start()
+        standController.send(StandEvent.AppVisible)
         openListening(ask = false)
         UpdateHub.foregrounded(updatePrefs())
     }
@@ -308,11 +365,12 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun toggleListening(wake: Boolean) {
+        val effective = effectiveWakeOn(wake, standOn.value)
         val granted = microphoneGranted(getApplication())
-        if (wake && paired.value != null && !granted) {
+        if (effective && paired.value != null && !granted) {
             micRequest.value = true
         } else {
-            listening.wakeToggled(wake, paired.value != null, granted)
+            listening.wakeToggled(effective, paired.value != null, granted)
         }
     }
 

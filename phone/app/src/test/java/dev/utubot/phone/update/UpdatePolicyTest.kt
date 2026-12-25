@@ -35,6 +35,14 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun theStandHoldsTheInstallInEveryVoiceState() {
+        VoiceState.entries.forEach { state ->
+            assertFalse("$state", mayInstallNow(state, standOn = true))
+            assertEquals("$state", !loopBusy(state), mayInstallNow(state, standOn = false))
+        }
+    }
+
+    @Test
     fun backgroundTimeComesFromThePersistedLeaveTime() {
         assertEquals(0L, backgroundElapsedMs(NOT_IN_BACKGROUND, now = 1_000_000L))
         assertEquals(45_000L, backgroundElapsedMs(lastBackgroundMs = 955_000L, now = 1_000_000L))

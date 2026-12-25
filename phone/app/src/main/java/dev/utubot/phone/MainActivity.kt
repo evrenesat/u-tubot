@@ -1,16 +1,19 @@
 package dev.utubot.phone
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -37,6 +40,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.utubot.phone.shell.PhoneWebScreen
+import dev.utubot.phone.stand.applyWindowSpec
+import dev.utubot.phone.stand.windowSpec
 import dev.utubot.phone.ui.PairScreen
 import dev.utubot.phone.ui.Route
 import dev.utubot.phone.ui.SettingsScreen
@@ -57,8 +62,18 @@ import dev.utubot.phone.update.openNotificationSettings
 import dev.utubot.phone.update.tapShouldRun
 import dev.utubot.phone.voice.ListenScope
 import dev.utubot.phone.voice.VoiceStatus
+import dev.utubot.phone.voice.effectiveScope
+import dev.utubot.phone.voice.effectiveWakeOn
 
 class MainActivity : AppCompatActivity() {
+    private val vm: PhoneViewModel by viewModels()
+
+    /** Every touch on the screen reaches the stand rule, which wakes nothing and leaves a stand that is on. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) vm.touched()
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -94,9 +109,9 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
-/** Shows the installer's confirm screen only while the app is resumed and no voice turn is running; otherwise it waits for the notification. */
-private fun Context.showUpdatePrompt(lifecycle: Lifecycle, voice: VoiceStatus) {
-    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !mayInstallNow(voice.state)) return
+/** Shows the installer's confirm screen only while the app is resumed, no voice turn is running and the stand is off; otherwise it waits. */
+private fun Context.showUpdatePrompt(lifecycle: Lifecycle, voice: VoiceStatus, standOn: Boolean) {
+    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !mayInstallNow(voice.state, standOn)) return
     UpdateHub.takeConfirm()?.let { startActivity(it) }
 }
 
@@ -109,11 +124,13 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val voiceSettings by vm.voiceSettings.collectAsState()
     val appSettings by vm.appSettings.collectAsState()
     val settingsOpen by vm.settingsOpen.collectAsState()
+    val standOn by vm.standOn.collectAsState()
     val pairError by vm.pairErrorText.collectAsState()
     val askMic by vm.askMic.collectAsState()
     val confirm by UpdateHub.confirm.collectAsState()
     val tapAsk by vm.tapAsk.collectAsState()
     val context = LocalContext.current
+    val window = (context as? Activity)?.window
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.micAnswered() }
     LaunchedEffect(askMic) {
         if (askMic) micPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -122,18 +139,25 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val updatePrompt by vm.updatePrompt.collectAsState()
     val updateStatus by UpdateHub.status.collectAsState()
     val banner = bannerText(updateStatus.state, updateStatus.latest, voice.state, BuildConfig.VERSION_CODE)
-    val route = routeOf(loaded = loaded, paired = pairing != null, settingsOpen = settingsOpen, standOn = false)
+    val route = routeOf(loaded = loaded, paired = pairing != null, settingsOpen = settingsOpen, standOn = standOn)
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(confirm, voice.state) {
-        if (confirm != null) context.showUpdatePrompt(lifecycle, voice)
+    LaunchedEffect(confirm, voice.state, standOn) {
+        if (confirm != null) context.showUpdatePrompt(lifecycle, voice, standOn)
     }
+    LaunchedEffect(standOn, window) {
+        window?.let { applyWindowSpec(it, windowSpec(standOn)) }
+    }
+    DisposableEffect(window) {
+        onDispose { window?.let { applyWindowSpec(it, windowSpec(false)) } }
+    }
+    BackHandler(enabled = standOn) { vm.standExit() }
     DisposableEffect(lifecycle, pairing) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     vm.openListening(ask = false)
-                    context.showUpdatePrompt(lifecycle, vm.voice.value)
+                    context.showUpdatePrompt(lifecycle, vm.voice.value, standOn)
                     vm.continuePendingInstall()
                 }
                 Lifecycle.Event.ON_START -> vm.foregrounded()
@@ -166,12 +190,16 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 voiceError = voiceError,
                 spokenDetail = voiceSettings.spokenDetail,
                 sendAfterS = voiceSettings.sendAfterS,
-                listensInBackground = voiceSettings.wakeWordEnabled && voiceSettings.listenScope == ListenScope.Always,
+                listensInBackground = effectiveWakeOn(voiceSettings.wakeWordEnabled, standOn) &&
+                    effectiveScope(voiceSettings.listenScope, standOn) == ListenScope.Always,
                 themeMode = appSettings.themeMode,
                 onTranscript = vm::closeSettings,
                 onMic = vm::micTap,
                 onSettings = vm::openSettings,
                 chromeVisible = chromeVisible(route),
+                standOn = standOn,
+                onStandExit = vm::standExit,
+                onStand = vm::standButton,
             )
             if (chromeVisible(route)) banner?.let { text ->
                 UpdateBanner(

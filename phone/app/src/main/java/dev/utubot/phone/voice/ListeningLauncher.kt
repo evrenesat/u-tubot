@@ -9,6 +9,13 @@ import androidx.core.content.ContextCompat
 fun microphoneGranted(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+/** The scope listening runs with: the stand forces "only on screen" while it is on, else the setting. */
+fun effectiveScope(setting: ListenScope, standOn: Boolean): ListenScope =
+    if (standOn) ListenScope.ForegroundOnly else setting
+
+/** The wake word the app decides on: on while the stand is on, whatever the setting says; else the setting. */
+fun effectiveWakeOn(settingOn: Boolean, standOn: Boolean): Boolean = settingOn || standOn
+
 /** The pure rule for when the voice service should be started by the app. */
 object ListeningLauncher {
     fun shouldStart(

@@ -75,6 +75,9 @@ object VoiceHub {
     /** True while the app is on screen; the scope "only on screen" reads it, and the service refuses to listen when it is false. */
     @Volatile var appVisible = false
 
+    /** True while the stand is on: the app sets it and the service reads it, so the stand's wake word is not shut down by the setting. */
+    @Volatile var standOn = false
+
     /** The setting "release the microphone when another app records" (on by default); it gates the page's and the other apps' pauses. */
     @Volatile var releaseEnabled = true
         private set

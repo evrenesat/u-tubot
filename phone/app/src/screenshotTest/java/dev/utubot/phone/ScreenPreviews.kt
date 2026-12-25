@@ -113,6 +113,7 @@ private fun ShellChromeListeningPreview() {
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onStand = {},
             )
         }
     }
@@ -130,6 +131,7 @@ private fun ShellChromeOffPreview() {
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onStand = {},
             )
         }
     }
@@ -147,6 +149,7 @@ private fun ShellChromeReleasedPreview() {
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onStand = {},
             )
         }
     }
@@ -164,6 +167,7 @@ private fun ShellChromeUserPausedPreview() {
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onStand = {},
             )
         }
     }
@@ -181,6 +185,7 @@ private fun ShellChromeSilentPreview() {
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onStand = {},
             )
         }
     }
@@ -198,6 +203,7 @@ private fun ShellChromeErrorPreview() {
                 errorText = CHROME_ERROR,
                 onSettings = {},
                 onDismissError = {},
+                onStand = {},
             )
         }
     }
@@ -220,6 +226,25 @@ private fun ShellErrorPreview() {
 private fun ShellErrorRetryingPreview() {
     PreviewSurface {
         ShellError(message = SHELL_ERROR, voiceState = VoiceState.Idle, retrying = true, onRetry = {}, onSettings = {}, onMic = {})
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShellErrorStandPreview() {
+    PreviewSurface {
+        ShellError(
+            message = SHELL_ERROR,
+            voiceState = VoiceState.Idle,
+            retrying = false,
+            onRetry = {},
+            onSettings = {},
+            onMic = {},
+            stand = true,
+            standFailures = 1,
+        )
     }
 }
 

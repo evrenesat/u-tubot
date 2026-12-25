@@ -81,7 +81,7 @@ class VoiceService : Service() {
         inputs = {
             IdleInputs(
                 captureRunning = captureRunning(),
-                wakeEnabled = settings.wakeWordEnabled,
+                wakeEnabled = wakeRuns(),
                 stopWhenIdle = stopWhenIdle,
                 reopenWhenIdle = reopenWhenIdle,
                 silenced = VoiceHub.silenced(),
@@ -134,6 +134,9 @@ class VoiceService : Service() {
 
     private fun captureRunning(): Boolean = loop?.state?.value?.state?.let(::isCapture) == true
 
+    /** The wake word this service listens for now: the stored setting, or the stand forcing it on while the stand is on. */
+    private fun wakeRuns(): Boolean = effectiveWakeOn(settings.wakeWordEnabled, VoiceHub.standOn)
+
     private fun begin(reason: String) {
         try {
             notifier.begin {
@@ -181,7 +184,7 @@ class VoiceService : Service() {
         settings = store.settings.first()
         if (!current()) return
         store.dropLegacyKey()
-        if (!tapped && !settings.wakeWordEnabled) {
+        if (!tapped && !wakeRuns()) {
             shutdown()
             return
         }
@@ -190,7 +193,7 @@ class VoiceService : Service() {
             return
         }
         val levels = WakeMeter()
-        val loaded = if (settings.wakeWordEnabled) {
+        val loaded = if (wakeRuns()) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
                 .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
                 .onFailure {
@@ -351,12 +354,12 @@ class VoiceService : Service() {
         }
     }
 
-    /** Releases the microphone while in a call, or with the screen off and the wake word off; the release ends when neither holds. */
+    /** Releases the microphone while in a call, or with the screen off and no wake word listening; the release ends when neither holds. */
     private suspend fun courtesy() {
         val audio = getSystemService(AudioManager::class.java)
         val power = getSystemService(PowerManager::class.java)
         while (true) {
-            if (releaseForCourtesy(isCallMode(audio.mode), power.isInteractive, settings.wakeWordEnabled)) {
+            if (releaseForCourtesy(isCallMode(audio.mode), power.isInteractive, wakeRuns())) {
                 VoiceHub.pause(PAUSE_REASON_COURTESY)
             } else {
                 VoiceHub.resume(PAUSE_REASON_COURTESY)
@@ -451,7 +454,8 @@ class VoiceService : Service() {
     /** A running service whose loop is not listening for the wake word (a tap started it, wake was off) reopens it; a capture defers that. */
     private fun wakeOn() {
         scope.launch {
-            if (!VoiceSettingsStore(this@VoiceService).settings.first().wakeWordEnabled) return@launch
+            val stored = VoiceSettingsStore(this@VoiceService).settings.first()
+            if (!effectiveWakeOn(stored.wakeWordEnabled, VoiceHub.standOn)) return@launch
             when (wakeOnAction(machine.current, detector != null, captureRunning())) {
                 WakeAction.Nothing -> Unit
                 WakeAction.Defer -> reopenWhenIdle = true
