@@ -145,6 +145,16 @@
     <string name="utubot_films_subtitles_request_found">Found %d subtitles from the internet</string>
     <string name="utubot_films_subtitles_request_none">None found: the subtitle service has none for this release</string>
     <string name="utubot_films_subtitles_request_failed">Subtitle request failed. Try again later.</string>
+    <string name="utubot_films_subtitles_sync">Sync this subtitle</string>
+    <string name="utubot_films_subtitles_sync_undo">Undo sync (%s)</string>
+    <string name="utubot_films_subtitles_sync_started">Syncing this subtitle to the film...</string>
+    <string name="utubot_films_subtitles_sync_start_failed">Subtitle sync could not start. Try again later.</string>
+    <string name="utubot_films_subtitles_sync_failed">Subtitle sync failed.</string>
+    <string name="utubot_films_subtitles_sync_gave_up">Subtitle sync did not finish in time.</string>
+    <string name="utubot_films_subtitles_sync_unsupported">This server cannot sync subtitles.</string>
+    <string name="utubot_films_subtitles_sync_no_change">Subtitle sync changed nothing.</string>
+    <string name="utubot_films_subtitles_sync_applied">Subtitles synced.</string>
+    <string name="utubot_films_subtitles_sync_undone">Sync undone.</string>
     <string name="utubot_films_subtitles_image">image subtitles (not supported)</string>
     <string name="utubot_films_subtitles_embedded_group">In the stream</string>
     <string name="utubot_films_subtitles_internet_group">From the internet</string>

@@ -555,7 +555,7 @@ public class ExoPlayerController implements Player.EventListener {
             return null;
         }
 
-        File file = UtubotFilmSubtitles.file(mContext, video.film.videoId(), choice.id, choice.delayMs);
+        File file = UtubotFilmSubtitles.file(mContext, video.film.videoId(), choice);
 
         return file.isFile() ? FilmSubtitle.of(file, choice.id, choice.lang) : null;
     }

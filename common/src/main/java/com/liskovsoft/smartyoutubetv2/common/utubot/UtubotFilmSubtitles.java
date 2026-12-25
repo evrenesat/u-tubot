@@ -47,7 +47,11 @@ public final class UtubotFilmSubtitles {
         }
     }
 
-    /** What the viewer picked for a title: nothing, one of the file's tracks, or a subtitle from the internet, with its delay */
+    /**
+     * What the viewer picked for a title: nothing, one of the file's tracks, or a subtitle from the internet, with its delay and — when
+     * the server synced it to the film's audio — the offset and scale the sync gave (a synced choice is applied with
+     * {@link #retimeVtt}, every cue time = scale * time + offset).
+     */
     public static final class Choice {
         public static final String OFF = "off";
         public static final String EMBEDDED = "embedded";
@@ -56,20 +60,43 @@ public final class UtubotFilmSubtitles {
         public final String id;
         public final String lang;
         public final long delayMs;
+        /** The offset the server's sync gave, 0 when the choice was never synced */
+        public final long syncMs;
+        /** The scale the server's sync gave, 1 when the choice was never synced */
+        public final double syncScale;
 
         public Choice(String kind, @Nullable String id, @Nullable String lang, long delayMs) {
+            this(kind, id, lang, delayMs, 0, 1);
+        }
+
+        public Choice(String kind, @Nullable String id, @Nullable String lang, long delayMs, long syncMs, double syncScale) {
             this.kind = kind;
             this.id = id == null ? "" : id;
             this.lang = lang == null ? "" : lang;
             this.delayMs = Math.max(-DELAY_LIMIT_MS, Math.min(DELAY_LIMIT_MS, delayMs));
+            this.syncMs = syncMs;
+            this.syncScale = syncScale;
         }
 
         public Choice withDelay(long delayMs) {
-            return new Choice(kind, id, lang, delayMs);
+            return new Choice(kind, id, lang, delayMs, syncMs, syncScale);
+        }
+
+        public Choice withSync(long syncMs, double syncScale) {
+            return new Choice(kind, id, lang, delayMs, syncMs, syncScale);
+        }
+
+        public Choice withoutSync() {
+            return new Choice(kind, id, lang, delayMs, 0, 1);
+        }
+
+        /** Whether the sync gave this choice an offset or a scale to apply */
+        public boolean hasSync() {
+            return syncMs != 0 || syncScale != 1;
         }
 
         public String encode() {
-            return kind + "\t" + id + "\t" + lang + "\t" + delayMs;
+            return kind + "\t" + id + "\t" + lang + "\t" + delayMs + "\t" + syncMs + "\t" + syncScale;
         }
 
         @Nullable
@@ -80,12 +107,21 @@ public final class UtubotFilmSubtitles {
 
             String[] parts = text.split("\t", -1);
 
-            if (parts.length != 4 || !(OFF.equals(parts[0]) || EMBEDDED.equals(parts[0]) || EXTERNAL.equals(parts[0]))) {
+            if (parts.length != 4 && parts.length != 6) {
+                return null;
+            }
+
+            if (!(OFF.equals(parts[0]) || EMBEDDED.equals(parts[0]) || EXTERNAL.equals(parts[0]))) {
                 return null;
             }
 
             try {
-                return new Choice(parts[0], parts[1], parts[2], Long.parseLong(parts[3]));
+                if (parts.length == 4) { // stored before the sync: no sync
+                    return new Choice(parts[0], parts[1], parts[2], Long.parseLong(parts[3]));
+                }
+
+                return new Choice(parts[0], parts[1], parts[2], Long.parseLong(parts[3]), Long.parseLong(parts[4]),
+                        Double.parseDouble(parts[5]));
             } catch (NumberFormatException e) {
                 return null;
             }
@@ -109,16 +145,17 @@ public final class UtubotFilmSubtitles {
         return list;
     }
 
-    /** A WebVTT file with every cue moved by {@code delayMs} (positive: later); a cue that ends up before the start is moved to zero */
-    public static String shiftVtt(String vtt, long delayMs) {
-        if (delayMs == 0) {
+    /** A WebVTT file with every cue time rescaled and moved: new time = {@code scale * old + offsetMs} (positive offset: later); a cue
+     * that ends up before the start is moved to zero */
+    public static String retimeVtt(String vtt, long offsetMs, double scale) {
+        if (offsetMs == 0 && scale == 1) {
             return vtt;
         }
 
         StringBuilder out = new StringBuilder(vtt.length());
 
         for (String line : vtt.split("\n", -1)) {
-            out.append(line.contains("-->") ? shiftLine(line, delayMs) : line).append('\n');
+            out.append(line.contains("-->") ? retimeLine(line, offsetMs, scale) : line).append('\n');
         }
 
         out.setLength(Math.max(0, out.length() - 1));
@@ -126,14 +163,19 @@ public final class UtubotFilmSubtitles {
         return out.toString();
     }
 
-    private static String shiftLine(String line, long delayMs) {
+    /** A WebVTT file with every cue moved by {@code delayMs} (the scale 1 case of {@link #retimeVtt}) */
+    public static String shiftVtt(String vtt, long delayMs) {
+        return retimeVtt(vtt, delayMs, 1);
+    }
+
+    private static String retimeLine(String line, long offsetMs, double scale) {
         Matcher matcher = VTT_TIME.matcher(line);
         StringBuffer out = new StringBuffer();
 
         while (matcher.find()) {
             long hours = matcher.group(1) == null ? 0 : Long.parseLong(matcher.group(1));
             long ms = ((hours * 60 + Long.parseLong(matcher.group(2))) * 60 + Long.parseLong(matcher.group(3))) * 1000 + Long.parseLong(matcher.group(4));
-            matcher.appendReplacement(out, format(Math.max(0, ms + delayMs)));
+            matcher.appendReplacement(out, format(Math.max(0, Math.round(scale * ms) + offsetMs)));
         }
 
         matcher.appendTail(out);
@@ -208,7 +250,7 @@ public final class UtubotFilmSubtitles {
     }
 
     private static boolean onTelevision(Context context, UtubotFilmPlay film, Choice choice) {
-        return file(context, film.videoId(), choice.id, choice.delayMs).isFile();
+        return file(context, film.videoId(), choice).isFile();
     }
 
     /**
@@ -249,11 +291,35 @@ public final class UtubotFilmSubtitles {
         }
     }
 
-    /** Where a subtitle of a release is kept after it was downloaded, with its delay applied */
-    public static File file(Context context, String releaseId, String subtitleId, long delayMs) {
-        File dir = new File(new File(context.getCacheDir(), DIR), releaseId);
+    /**
+     * Where a subtitle of a release is kept after it was downloaded, with its delay and its sync applied: the name carries both, so a
+     * synced copy and the plain one are different files and each is found on its own.
+     */
+    public static File file(Context context, String releaseId, Choice choice) {
+        return file(context, releaseId, choice.id, choice.delayMs, choice.syncMs, choice.syncScale);
+    }
 
-        return new File(dir, safe(subtitleId) + (delayMs == 0 ? "" : "." + delayMs) + ".vtt");
+    public static File file(Context context, String releaseId, String subtitleId, long delayMs) {
+        return file(context, releaseId, subtitleId, delayMs, 0, 1);
+    }
+
+    private static File file(Context context, String releaseId, String subtitleId, long delayMs, long syncMs, double syncScale) {
+        File dir = new File(new File(context.getCacheDir(), DIR), releaseId);
+        StringBuilder name = new StringBuilder(safe(subtitleId));
+
+        if (delayMs != 0) {
+            name.append('.').append(delayMs);
+        }
+
+        if (syncMs != 0 || syncScale != 1) {
+            name.append(".sync").append(syncMs);
+
+            if (syncScale != 1) {
+                name.append('@').append(syncScale);
+            }
+        }
+
+        return new File(dir, name + ".vtt");
     }
 
     private static String safe(String text) {

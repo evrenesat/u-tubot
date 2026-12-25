@@ -565,6 +565,8 @@ contract is built for both. Exceptions, each with its reason:
 - Caption upload (`POST /v1/videos/{id}/captions/client`): TV only for now. The TV player is handed YouTube's caption tracks with
   the stream; the extension only draws HQ captions and reads no caption track of YouTube's page yet. Its row is in the plan's parity
   matrix; the extension sends the same body when it reads the page's own tracks.
+- The film subtitle sync (`POST`/`GET /v1/films/subtitles/{id}/sync`): TV only. The extension has no film player and no film subtitle
+  picker; its row `film-subtitle-sync` is in the plan's parity matrix.
 - The feed snapshot (`POST /v1/batch`, `GET /v1/batch`): the visible rows' video ids with the summary/answer/assess tasks to preload,
    queued at background priority so they never displace a viewer's interactive work, and filled into panels and marks as the results
    land (`GET /v1/batch`). It is also the feed snapshot that drives preloading (R6). TV first; the extension sends the visible cards of
@@ -3104,3 +3106,22 @@ is not a command reaches the intent gate and the model exactly as today.
 - Parity: TV only — the browser extension has no film player, so it neither picks a film's stream nor sizes a film's buffer. The row is `film-link` in `ai/BROWSER_EXTENSION_PLAN.md` (section 3): "Not applicable" on both desktops.
 
 #### Film buffer setting (UTB-1335-1)
+
+### Film subtitle sync (addendum, 2026-12-25, UTB-2467)
+
+- `POST /v1/films/subtitles/{id}/sync?source_key=&file_name=&size=` with the JSON body `{"stream_url", "duration_ms"?, "audio_lang"?}`
+  starts a sync job for one of the listed subtitles: the stream's address goes in the body (the TV never logs it) and the release facts
+  are the query parameters of the list and file routes. It answers the job's state. Signed-in users only.
+- `GET /v1/films/subtitles/{id}/sync` with the same facts answers the job's state:
+  `{"state","reason","message","verdict","offset_ms","scale","confidence"}`. `state` is `waiting` while the job runs, then `done` or
+  `failed`; `reason` is why it stopped (never an address), "" otherwise; `message` is the one line for the viewer, possibly ""; `verdict`
+  is `shift`, `in_sync`, `uncertain` or `different_cut` ("" while it runs); `offset_ms` and `scale` are the shift (a new cue time is
+  `scale` * the old time + `offset_ms`), 0 and 1 when there is none; `confidence` is `high` or `low`. 404 when the server has no sync
+  route (an older server): the TV shows one line and changes nothing.
+- TV (`UtubotFilmSubtitlesController`): the picker offers "Sync this subtitle" for an internet subtitle with an id. The TV starts the job
+  once and polls every 2 s up to 240 s while the film keeps playing. It applies the answer only when the job is `done`, the verdict is
+  `shift` and the confidence is `high`; the remembered choice keeps the sync (the next retime is `scale` * time + sync + delay) and the
+  shifted file is named by it, so the next play carries it. "Undo sync" drops the sync and keeps the delay. The server side of the route
+  is the owner's pipeline; this repo carries no backend change.
+- Clients: TV only — the browser extension has no film player and no film subtitle picker (row `film-subtitle-sync`
+  in the plan's parity matrix).

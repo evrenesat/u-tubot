@@ -30,6 +30,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.reactivex.Observable;
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -51,9 +52,17 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     private static final int TIMEOUT_MS = 20_000;
     private static final long[] LATE_TRACK_CHECKS_MS = {5_000, 20_000};
     private static final long[] DELAY_STEPS_MS = {-5_000, -2_000, -1_000, -500, -250, 0, 250, 500, 1_000, 2_000, 5_000};
+    /** How often the sync job is asked for its state while it runs */
+    static final long SYNC_POLL_MS = 2_000;
+    /** After this long without a finished answer the sync is given up on (the film keeps playing) */
+    static final long SYNC_GIVE_UP_MS = 240_000;
     private Disposable mAction;
+    /** The sync job's own request: {@code mAction} is disposed by other actions, the sync must survive them */
+    private Disposable mSync;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private boolean mChosenForVideo;
+    /** How many times the viewer picked a track for this video: a sync answer is dropped when it lands after a pick made during its job */
+    private int mPicksForVideo;
     private boolean mSubtitleSettled;
     private boolean mAskedInternet;
 
@@ -69,8 +78,10 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     @Override
     public void onNewVideo(Video item) {
         RxHelper.disposeActions(mAction);
+        RxHelper.disposeActions(mSync);
         mHandler.removeCallbacksAndMessages(null);
         mChosenForVideo = false;
+        mPicksForVideo = 0;
         mSubtitleSettled = false;
         mAskedInternet = false;
     }
@@ -78,6 +89,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     @Override
     public void onEngineReleased() {
         RxHelper.disposeActions(mAction);
+        RxHelper.disposeActions(mSync);
         mHandler.removeCallbacksAndMessages(null);
     }
 
@@ -336,6 +348,19 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         dialog.appendRadioCategory(getContext().getString(R.string.utubot_films_subtitles), options);
         dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_films_subtitles_request), option -> requestSubtitles(video)));
 
+        if (current != null && Choice.EXTERNAL.equals(current.kind) && !current.id.isEmpty()) {
+            String label = current.hasSync()
+                    ? getContext().getString(R.string.utubot_films_subtitles_sync_undo, syncLabel(current.syncMs))
+                    : getContext().getString(R.string.utubot_films_subtitles_sync);
+            dialog.appendSingleButton(UiOptionItem.from(label, option -> {
+                if (current.hasSync()) {
+                    undoSync(video, current);
+                } else {
+                    syncSubtitle(video, current);
+                }
+            }));
+        }
+
         long delay = current != null && Choice.EXTERNAL.equals(current.kind) ? current.delayMs : 0;
         List<OptionItem> delays = new ArrayList<>();
 
@@ -511,6 +536,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         UtubotFilmPlay film = video.film;
         mChosenForVideo = true;
+        mPicksForVideo++;
         mSubtitleSettled = !Choice.OFF.equals(entry.kind);
         rememberChoice(video, entry);
         long delay = current != null && Choice.EXTERNAL.equals(current.kind) ? current.delayMs : 0;
@@ -638,17 +664,145 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     }
 
     /**
-     * Downloads the subtitle if it is not on the TV yet, shifts it by the delay and gives the player the file
+     * "Sync this subtitle": the server listens to the film and works out the shift; the TV asks once (POST) and then every
+     * {@link #SYNC_POLL_MS} (GET) until the job is done or failed, at most {@link #SYNC_GIVE_UP_MS}. The film keeps playing the whole
+     * time — nothing of the player is touched while waiting. A finished answer that {@link UtubotFilmSubtitleSync#applies()} accepts is
+     * stored on the choice and applied at once; any other answer shows the server's line and changes nothing.
+     */
+    private void syncSubtitle(Video video, Choice choice) {
+        UtubotFilmPlay film = video.film;
+        UtubotSettings settings = UtubotSettings.instance(getContext());
+
+        if (!settings.isConfigured()) {
+            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_unavailable);
+            return;
+        }
+
+        MessageHelpers.showMessage(getContext(), R.string.utubot_films_subtitles_sync_started);
+        UtubotPlayerLog.event("subtitle.sync.start", choice.id);
+        long durationMs = getPlayer() != null ? getPlayer().getDurationMs() : 0;
+        String audioLang = audioLanguage();
+        AtomicBoolean started = new AtomicBoolean();
+        int picksAtStart = mPicksForVideo; // a pick made during the job wins over the answer (the review's r1, finding 1)
+        RxHelper.disposeActions(mSync);
+        mSync = UtubotRx.fromCallable(() -> {
+                    UtubotClient client = new UtubotClient(settings.getUrl(), settings.getToken()).quiet();
+                    client.filmSubtitleSyncStart(film, choice.id, durationMs, audioLang, TIMEOUT_MS);
+                    started.set(true);
+                    long deadline = System.currentTimeMillis() + syncGiveUpMs();
+
+                    while (System.currentTimeMillis() < deadline) {
+                        UtubotFilmSubtitleSync answer = UtubotFilmSubtitleSync.parse(client.filmSubtitleSync(film, choice.id, TIMEOUT_MS));
+
+                        if (answer.isFinished()) {
+                            return answer;
+                        }
+
+                        Thread.sleep(SYNC_POLL_MS);
+                    }
+
+                    return UtubotFilmSubtitleSync.gaveUp(); // the job never finished in time: the give-up line is shown
+                })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(answer -> onSynced(video, choice, answer, picksAtStart), error -> {
+                    Log.e(TAG, "Subtitle sync failed: %s", error.getMessage());
+                    UtubotPlayerLog.event("subtitle.sync.failed", started.get() ? "error after start" : "error");
+
+                    if (error instanceof UtubotClient.HttpException && ((UtubotClient.HttpException) error).code == 404) {
+                        MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_unsupported);
+                    } else if (started.get()) {
+                        MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_failed); // the job ran and the ask broke
+                    } else {
+                        MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_start_failed);
+                    }
+                });
+    }
+
+    /** How long the client waits for a finished answer before it gives up on the job (the film keeps playing) */
+    long syncGiveUpMs() {
+        return SYNC_GIVE_UP_MS;
+    }
+
+    /** The answer of the sync job landed: apply it when it says shift with high confidence, else show the server's line */
+    private void onSynced(Video video, Choice choice, UtubotFilmSubtitleSync answer, int picksAtStart) {
+        UtubotFilmPlay film = video.film;
+
+        if (getPlayer() == null || video != getVideo()) {
+            return; // the viewer left the film while the job ran: nothing to apply, nothing to show
+        }
+
+        if (picksAtStart != mPicksForVideo) {
+            return; // the viewer picked during the job: the pick wins and the answer is dropped (the review's r1, finding 1)
+        }
+
+        if (UtubotFilmSubtitleSync.STATE_TIMEOUT.equals(answer.state)) {
+            UtubotPlayerLog.event("subtitle.sync.failed", "timeout");
+            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_gave_up);
+            return;
+        }
+
+        if (!UtubotFilmSubtitleSync.STATE_DONE.equals(answer.state)) {
+            UtubotPlayerLog.event("subtitle.sync.failed", answer.reason.isEmpty() ? "failed" : answer.reason);
+            MessageHelpers.showLongMessage(getContext(), answer.message.isEmpty()
+                    ? getContext().getString(R.string.utubot_films_subtitles_sync_failed) : answer.message);
+            return;
+        }
+
+        UtubotPlayerLog.event("subtitle.sync.done", answer.verdict + " " + answer.offsetMs + " ms");
+
+        if (!answer.applies()) {
+            MessageHelpers.showLongMessage(getContext(), answer.message.isEmpty()
+                    ? getContext().getString(R.string.utubot_films_subtitles_sync_no_change) : answer.message);
+            return;
+        }
+
+        UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
+        Choice synced = choice.withSync(answer.offsetMs, answer.scale).withDelay(0);
+        remember(store, film, synced);
+        if (!answer.message.isEmpty()) {
+            MessageHelpers.showLongMessage(getContext(), answer.message);
+        }
+        MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_applied);
+        applyExternal(video, synced);
+    }
+
+    /** "Undo sync": the choice goes back to the plain subtitle (delay kept, sync dropped), stored and applied at once */
+    private void undoSync(Video video, Choice choice) {
+        UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
+        UtubotPlayerLog.event("subtitle.sync.undo", choice.id);
+        Choice plain = choice.withoutSync();
+        remember(store, video.film, plain);
+        MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_undone);
+        applyExternal(video, plain);
+    }
+
+    /** The language of the audio track the film plays in now, for the sync job; "" when the player has none */
+    @Nullable
+    private String audioLanguage() {
+        FormatItem audio = getPlayer() != null ? getPlayer().getAudioFormat() : null;
+        return audio != null ? audio.getLanguage() : null;
+    }
+
+    /** The sync offset as the undo button names it: "+2.4 s" (a scale-only sync has offset 0 and reads "+0.0 s") */
+    private String syncLabel(long ms) {
+        return (ms >= 0 ? "+" : "-") + String.format(java.util.Locale.US, "%.1f", Math.abs(ms) / 1000.0) + " s";
+    }
+
+    /**
+     * Downloads the subtitle if it is not on the TV yet, retimes it by the sync and the delay (every cue = scale * time + sync + delay)
+     * and gives the player the file
      */
     private void applyExternal(Video video, Choice choice) {
         mSubtitleSettled = true; // applied once: the late checks do not repeat the same track
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
         File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0);
-        File shifted = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, choice.delayMs);
+        File shifted = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice);
 
         if (UtubotPlayerLog.isEnabled()) {
-            UtubotPlayerLog.event("subtitle.external.load", choice.lang + " delay " + choice.delayMs + " ms");
+            UtubotPlayerLog.event("subtitle.external.load", choice.lang + " delay " + choice.delayMs + " ms"
+                    + (choice.hasSync() ? " sync " + choice.syncMs + " ms" : ""));
         }
 
         // Kept for this release in the language asked, so the next play of it carries this file in its first source and the source is
@@ -661,7 +815,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
                         String text = raw.isFile() ? new String(Files.readAllBytes(raw.toPath()), StandardCharsets.UTF_8)
                                 : new UtubotClient(settings.getUrl(), settings.getToken()).quiet().filmSubtitleFile(film, choice.id, TIMEOUT_MS);
                         write(raw, text);
-                        write(shifted, UtubotFilmSubtitles.shiftVtt(text, choice.delayMs));
+                        write(shifted, UtubotFilmSubtitles.retimeVtt(text, choice.syncMs + choice.delayMs, choice.syncScale));
                     }
 
                     return shifted;

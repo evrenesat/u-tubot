@@ -384,6 +384,41 @@ public class UtubotClient {
         return send(authorized(url), timeoutMs);
     }
 
+    /**
+     * Starts a sync job for one of the listed subtitles ({@code POST /films/subtitles/{id}/sync}): the body carries the stream's address,
+     * which is never logged, and the release facts go as query parameters like on the list and file routes. Answers the job's state.
+     */
+    public String filmSubtitleSyncStart(UtubotFilmPlay film, String subtitleId, long durationMs, @Nullable String audioLang,
+                                        int timeoutMs) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/subtitles/" + subtitleId + "/sync");
+        addFilmSubtitleFacts(url, film);
+        JSONObject body = new JSONObject();
+
+        try {
+            body.put("stream_url", film.streamUrl);
+
+            if (durationMs > 0) {
+                body.put("duration_ms", durationMs);
+            }
+
+            if (audioLang != null && !audioLang.isEmpty()) {
+                body.put("audio_lang", audioLang);
+            }
+        } catch (JSONException e) {
+            throw new IOException("bad sync body");
+        }
+
+        return send(authorized(url).post(json(body)), timeoutMs);
+    }
+
+    /** The state of the sync job ({@code GET /films/subtitles/{id}/sync}): {@link UtubotFilmSubtitleSync} reads the answer */
+    public String filmSubtitleSync(UtubotFilmPlay film, String subtitleId, int timeoutMs) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/subtitles/" + subtitleId + "/sync");
+        addFilmSubtitleFacts(url, film);
+
+        return send(authorized(url), timeoutMs);
+    }
+
     /** The name of one episode from the server (the meta add-on or its cache); "" when neither has one */
     public String filmEpisodeTitle(String imdb, int season, int episode, int timeoutMs) throws IOException {
         HttpUrl.Builder url = urlBuilder("/films/episode-title")
