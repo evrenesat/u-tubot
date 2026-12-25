@@ -21,7 +21,7 @@ from . import appchannel
 from .auth import Forbidden
 from .config import Config, UserConfig
 from .db import Database
-from .secretstore import DEVICE_SEP, NOT_SET_UP, RD_PROXY_URL, InvalidSecret, SecretsUnavailable
+from .secretstore import DEVICE_SEP, NOT_SET_UP, InvalidSecret, SecretsUnavailable
 from .settings import SettingsError, SettingsService, configured_models, resolved_fields
 from .settingsschema import SYNCED_PHASE, InvalidValue, Schema, check_value
 
@@ -634,7 +634,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         device_id = svc.auth.device_id_of(getattr(request.state, "principal", None))
         if device_id is None:
             # A TV with a config token can be given no proxy: it may go direct only while its user has none
-            proxied = ds.secrets is not None and RD_PROXY_URL in ds.secrets.names(user.name)
+            proxied = ds.secrets is not None and ds.secrets.has_rd_proxy(user.name)
             raise coded(400, NO_DEVICE, CODE_NO_DEVICE_PROXY if proxied else CODE_NO_DEVICE)
         return device_id
 

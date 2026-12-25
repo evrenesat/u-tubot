@@ -362,6 +362,16 @@ class SecretStore:
         )
         return int(row["n"]) if row else 0
 
+    def has_rd_proxy(self, user: str) -> bool:
+        """The user keeps an address for the account or for any one TV (a direct marker is none)."""
+        return (
+            self.db.one(
+                "SELECT 1 AS n FROM user_secrets WHERE user=? AND (key=? OR key LIKE ?) AND last4!=? LIMIT 1",
+                [user, RD_PROXY_URL, f"{RD_PROXY_URL}{DEVICE_SEP}%", RD_PROXY_DIRECT_HINT],
+            )
+            is not None
+        )
+
     def rd_proxy_required(self, user: str, device_id: str) -> bool:
         return RD_PROXY_URL in self.held(user, device_id)
 

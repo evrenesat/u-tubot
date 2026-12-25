@@ -356,3 +356,19 @@ async def test_a_config_token_is_told_whether_its_user_has_a_proxy(env):
         answer = await env.client.get(path)
         assert answer.status_code == 400 and answer.json()["code"] == "no_device_proxy"
         assert "user-level" not in answer.text
+
+
+async def test_a_proxy_kept_for_one_tv_counts_for_a_config_token_and_a_direct_marker_does_not(env):
+    tv_id, _ = await setup_tv(env, "Her TV")
+
+    async def code():
+        return (await env.client.get("/v1/device/settings")).json()["code"]
+
+    await assign(env, tv_id, "films_rd_proxy_url", "direct")
+    assert await code() == "no_device"
+    await assign(env, tv_id, "films_rd_proxy_url", PROXY)
+    assert await code() == "no_device_proxy"
+    env.svc.device_settings.secrets.delete_for_device(
+        "owner", tv_id, "films_rd_proxy_url", via="cli"
+    )
+    assert await code() == "no_device"
