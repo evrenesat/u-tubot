@@ -6,8 +6,11 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 
+import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUpdates;
+import com.liskovsoft.smartyoutubetv2.tv.launchers.HomeLauncherActivity;
 
 import org.junit.Assume;
 import org.junit.Test;
@@ -24,10 +27,12 @@ import java.lang.reflect.Modifier;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The app-wide hooks: the badge on every screen, and what the hooks keep of the screens they watch
+ * The app-wide hooks: the badge on every screen, what the hooks keep of the screens they watch, and what a screen that is not the
+ * player starts
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, application = Application.class)
@@ -82,6 +87,47 @@ public class UtubotAppHooksTest {
         controller.pause();
         org.robolectric.shadows.ShadowLooper.idleMainLooper(UtubotAppHooks.AWAY_DELAY_MS + 100, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertTrue(UtubotScreenShare.isAway());
+    }
+
+    /**
+     * The app opened as the TV's home screen has no splash screen, and the splash is the only other place that starts the automatic
+     * update check: a TV that never saw one was never offered an update (UTB-2627).
+     */
+    @Test
+    public void theHomeLauncherScreenStartsTheUpdateCheck() throws Exception {
+        Assume.assumeTrue(UtubotSettings.isBuiltIn());
+        setUpdateSchedule(null);
+        // The base screen asks its context for a display while the fullscreen mode is on, and Robolectric gives this screen none:
+        // off here, the screen resumes as it does on a TV
+        GeneralData.instance(RuntimeEnvironment.getApplication()).setFullscreenModeEnabled(false);
+        UtubotAppHooks.install(RuntimeEnvironment.getApplication());
+
+        org.robolectric.android.controller.ActivityController<HomeLauncherActivity> controller =
+                Robolectric.buildActivity(HomeLauncherActivity.class).setup();
+
+        try {
+            assertNotNull("the first screen starts the check", updateSchedule());
+        } finally {
+            // Left as the test found it: no screen resumed, the fullscreen mode of the base screen as it is by default, and no
+            // schedule of this run
+            controller.pause().stop().destroy();
+            GeneralData.instance(RuntimeEnvironment.getApplication()).setFullscreenModeEnabled(true);
+            setUpdateSchedule(null);
+        }
+    }
+
+    /** The schedule of this run, read by name: the seam that replaces it is package-private in the common module */
+    private static Object updateSchedule() throws Exception {
+        Field field = UtubotUpdates.class.getDeclaredField("sSchedule");
+        field.setAccessible(true);
+
+        return field.get(null);
+    }
+
+    private static void setUpdateSchedule(Object schedule) throws Exception {
+        Field field = UtubotUpdates.class.getDeclaredField("sSchedule");
+        field.setAccessible(true);
+        field.set(null, schedule);
     }
 
     public static final class ChannelsLauncherActivity extends Activity {

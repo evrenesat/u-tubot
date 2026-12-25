@@ -107,6 +107,9 @@ public final class UtubotAppHooks {
                     UtubotScreenShare.setScreen(screenKindOf(activity));
 
                     if (!(activity instanceof PlaybackActivity)) {
+                        // Started here and not only by the splash screen: the app opened as the TV's home screen has no splash, and
+                        // such a TV would never be offered an update
+                        UtubotUpdates.start(activity);
                         // The player closed or the app came back: an update that was found meanwhile is offered now
                         UtubotUpdates.onScreenAvailable();
                         // Started here and not only by the splash screen: the app opened as the TV's home screen has no splash, and a

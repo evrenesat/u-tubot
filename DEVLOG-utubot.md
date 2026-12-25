@@ -1,3 +1,19 @@
+## 2026-12-25 (UTB-2627: a TV opened as the home screen checks for updates)
+
+- Why: found in the review of PR 1008. `BootDialogPresenter.start` — the update check and the pairing prompt — runs only from
+  `SplashPresenter`, 10 s after the splash opened. `HomeLauncherActivity`, the screen the app opens through when it is the TV's home,
+  has no splash and finishes at once, so `UtubotUpdates.start` never ran there: such a TV was never offered an update.
+- `UtubotAppHooks.onActivityResumed` starts `UtubotUpdates` on every screen that is not the player, as PR 1008 does for the settings
+  sync. The schedule is made once and `UtubotUpdateSchedule.start()` changes nothing after the first call, so a TV that does see the
+  splash runs one check, 10 s earlier than before.
+- Tests: `UtubotAppHooksTest.theHomeLauncherScreenStartsTheUpdateCheck` opens the app through `HomeLauncherActivity` and reads the
+  schedule of the run (the seam that replaces it is package-private in the common module); it fails with the hook taken out, and the
+  screen is left as the test found it. `:smarttubetv:testStutubotDebugUnitTest` on that class: 7 green.
+- Not touched: `UtubotPairing.promptIfNeeded` has the same gap — a home-screen TV is never offered the pairing prompt either. This card
+  is the update check; the prompt belongs to the setup flow.
+- Parity: TV only — the browser extension updates itself from its own store and has no update check of this kind
+  (`ai/BROWSER_EXTENSION_PLAN.md`); no wire change, `ai/CONTRACT.md` unchanged. The hook is listed in `ai/APP_INTEGRATION.md`.
+
 ## 2026-12-25 (UTB-2555: a film that is already playing switches to the proxy too)
 
 - Why: found in the final review of PR 717, not a merge stop. `ExoMediaSourceFactory.fromProgressiveUrl` reads `UtubotRdProxy.current()`

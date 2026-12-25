@@ -21,6 +21,7 @@ so the other flavors behave as before.
 | `common/.../utubot/UtubotSecretOffer.java`, `UtubotSettingsSync` (secrets) | new: the one question before a token this TV holds is kept on the server; the server's Real-Debrid token and add-on address are written to the same `UtubotSettings` entries the films developer entry reads | decision D2 of `ai/WEB_SETTINGS_PLAN.md`: no silent upload, one set of storage |
 | `common/.../proxy/ProxyManager.java` | after it installs the web proxy's `Authenticator`, hands it to `UtubotRdProxy.onWebProxyAuthenticator` (gated by `BuildConfig.UTUBOT_ENABLED`) | the Real-Debrid SOCKS login chains to the web proxy's login instead of replacing it; Android has no `Authenticator.getDefault()`, so the utubot side cannot read the previous default itself (UTB-1320, PR 717) |
 | `tv/utubot/UtubotAppHooks.java` | `UtubotSettingsSyncRunner.requestNow` when a non-player screen resumes | the app came back to the front: look at the server now |
+| `tv/utubot/UtubotAppHooks.java` (auto-update) | `UtubotUpdates.start` when a non-player screen resumes | the check starts with the first screen, not only with the splash: the app opened as the TV's home screen has no splash and was never offered an update (UTB-2627) |
 | `tv/utubot/UtubotAppHooks.java` (screen at speech start) | `UtubotScreenShare.setAway` when the last resumed activity pauses, `setScreen(OTHER)` when a dialog resumes while away | the TV reports the `away` screen once, so an answer knows the app was not in front (F1a) |
 | `tv/ui/main/MainApplication.java` | `UtubotAppHooks.install` | busy badge on every screen but the player, which screen is up (video menu), the screen state of the cut-ready pop-up, and the cut watcher started |
 | `tv/utubot/UtubotAppHooks.java` (crash reports) | `UtubotPlayerLog.init`, `AnrWatchdog.start`, `ReportUploader.start`, lifecycle events and the screen name in the existing activity callbacks | crash reports and the player event log, sent to the backend while nothing plays (issue 301) |
@@ -253,7 +254,9 @@ so the other flavors behave as before.
   An update found while the player is open (or the app is in the background) is not dropped: `AppUpdatePresenter` tells
   `UtubotUpdates.onUpdateDeferred()`, the schedule checks again after 5 minutes, and `UtubotAppHooks` calls
   `UtubotUpdates.onScreenAvailable()` when a screen other than the player resumes, which brings that check forward to 5 seconds
-  later. The dialog never opens during playback (`AppUpdatePresenter.canShowUpdateDialog`).
+  later. The schedule starts with the first screen that is not the player (`UtubotAppHooks`) and not only with the splash
+  (`BootDialogPresenter`): the app opened as the TV's home screen has no splash (UTB-2627). The dialog never opens during playback
+  (`AppUpdatePresenter.canShowUpdateDialog`).
   `UtubotUpdateChecker` (a subclass of the shared `AppUpdateChecker`) decides whether the channel is newer by its `versionCode`
   (the backend publishes one per release; a version name can be shared while the code grew), falling back to the shared checker's
   version-name comparison when a manifest has no code, and filters the APK addresses of `update.json` before the shared
