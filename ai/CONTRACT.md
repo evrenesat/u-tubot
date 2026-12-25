@@ -576,6 +576,9 @@ contract is built for both. Exceptions, each with its reason:
   and until then its row `voice-control` in the parity matrix is the exception. The live server is the plan's `realtime/`.
 - What the TV shows (`POST /v1/device/screen`, `GET /v1/me/screen`, the frame and the asks): TV and phone only. The extension has no
   TV player to report and nothing on its page is a screen the owner asks about; its row `screen-state` is in the plan's parity matrix.
+- The screen state's `next` (what comes next): the TV app reports it for YouTube (its own checkpoint); the server derives it for a
+  series episode the TV has not reported one for. The browser extension does not report a screen state, so it has no `next` (its
+  row `screen-state` in the plan's parity matrix).
 - The phone app (`phone/`, the second screen; epic #189, part C): a client of the pairing and screen routes below, not of
   the TV's features. It pairs with a 6-digit code (`POST /v1/pair`) or from the QR of the web admin's "Link a TV" (`GET /enroll/<token>`,
   the device token in the reply), shows "Now on TV" (`GET /v1/me/screen?wait_ms=25000`, `GET /v1/me/screen/frame`) and asks
@@ -1723,7 +1726,9 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - `POST /v1/device/screen` (paired TV token only; a browser session or config token is refused with 400) with the screen as JSON:
   `screen` one of `browse|search|channel|player|film|settings|other|away` (required), `title`, `video_id`, `film` `{id,name,stream_url}` (optional release facts as in "Screen state" above),
   `position_s`, `duration_s`, `paused`, `focused` `{video_id,title,thumbnail}`, `query`, `visible` (at most 30 `{video_id,title}`),
-  `at`. Unknown keys are dropped; `section`, `row`, `rows`, `filter` and `detail` are described below; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
+  `at`, and `next` `{video_id,title}` (optional: what comes next; the TV app sets it. An object with neither field is dropped,
+  a value that is not an object is 400 like the other fields; a client shows nothing when it is missing). Unknown keys are dropped;
+  `section`, `row`, `rows`, `filter` and `detail` are described below; a bad value is 400. Above `[screens] max_state_bytes` (32 KiB) it is 413. Answers 204.
   The latest state per device is one row (overwritten). The history keeps full rows per device, bounded by age (`history_keep_s`, 2 h)
   and bytes (`history_keep_bytes`, 8 MiB), never by count (F1a, below).
 - `/v1/me/screen*` accept a user token, a browser session or the user's own paired device token (same user only: a device sees
@@ -1731,6 +1736,10 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
 - `GET /v1/me/screen?device=&have=<rev>&wait_ms=<=25000` (user token or browser session) -> `{"rev","device","age_s","state"}` for the
   user's most recent TV, or the named one of theirs (404 for a device that is not theirs). Long poll: held until `rev` differs from
   `have` or the wait ends (the answer is then the same rev). `{"state":null}` when nothing was reported. `no-store`.
+  When the stored `state` has no `next` and the screen is a film episode, the reply's `state` carries a derived `next`
+  `{"season","episode"}` of the episode after the one in `film`, from the kept episode list (`screen_next.py`, the same lookup as the
+  research context); it is added at read time, never stored, and `rev` and the long poll do not change. A stored `next` from the TV is
+  returned as it is. A client shows nothing when `next` is missing.
 - `GET /v1/me/screen/frame?device=` -> a JPEG of what is on screen, `Cache-Control: max-age=5`:
   - `player` with a `video_id`: the stream address through yt-dlp (`YoutubeGate.run`, class `media`, paced like every YouTube request),
     one frame at `position_s` rounded down to 5 s, scaled to `[screens] frame_width` (1280) px by ffmpeg.

@@ -82,6 +82,41 @@ def test_state_keeps_known_fields_and_refuses_bad_ones():
         validate_state({"screen": "player", "position_s": -1})
 
 
+def test_next_keeps_its_two_fields_and_drops_an_object_with_neither():
+    state = validate_state({"screen": "film", "next": {"video_id": "abcdefghijk", "title": "Next"}})
+    assert state["next"] == {"video_id": "abcdefghijk", "title": "Next"}
+    assert validate_state({"screen": "film", "next": {"title": "Next"}})["next"] == {
+        "title": "Next"
+    }
+    assert "next" not in validate_state({"screen": "film", "next": {}})
+    assert "next" not in validate_state({"screen": "film", "next": {"title": None}})
+
+
+def test_a_bad_next_is_refused_like_the_other_fields():
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "film", "next": "next"})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "film", "next": {"video_id": "short"}})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "film", "next": {"title": 5}})
+
+
+async def test_a_next_is_stored_and_read_back_as_it_was(env):
+    _, client = await tv(env)
+    resp = await client.post(
+        "/v1/device/screen",
+        json={"screen": "film", "next": {"video_id": "abcdefghijk", "title": "Next"}},
+    )
+    assert resp.status_code == 204
+    assert (await env.client.get("/v1/me/screen")).json()["state"]["next"] == {
+        "video_id": "abcdefghijk",
+        "title": "Next",
+    }
+    assert (
+        await client.post("/v1/device/screen", json={"screen": "film", "next": 5})
+    ).status_code == 400
+
+
 # ---- device state and auth ------------------------------------------------------------------
 
 

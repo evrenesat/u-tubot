@@ -35,6 +35,7 @@ from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
+from .screen_next import next_episode
 from .secretstore import SecretsUnavailable
 from .urlguard import UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
@@ -416,6 +417,17 @@ def validate_state(doc: Any) -> dict[str, Any]:
         near = _subtitle_lines(film.get("subtitles_near"))
         if near:
             out["film"]["subtitles_near"] = near
+    nxt = doc.get("next")
+    if nxt is not None:
+        if not isinstance(nxt, dict):
+            raise ScreenRefused(400, "next must be an object")
+        kept = {
+            "video_id": _video_id(nxt.get("video_id")),
+            "title": _text(nxt.get("title")),
+        }
+        kept = {k: v for k, v in kept.items() if v is not None}
+        if kept:
+            out["next"] = kept
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")
@@ -1580,6 +1592,10 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
         answer = await svc.screens.wait(
             user.name, chosen, have, wait_s, request.is_disconnected, have_device
         )
+        if answer is not None and "next" not in answer["state"]:
+            derived = next_episode(svc.db, answer["state"])
+            if derived is not None:
+                answer = {**answer, "state": {**answer["state"], "next": derived}}
         resp = JSONResponse(answer if answer is not None else {"state": None})
         resp.headers["Cache-Control"] = "no-store"
         return resp
