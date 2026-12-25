@@ -405,6 +405,7 @@ def build_services(
             gate,
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
+            ledger,
         ),
         episode_titles=EpisodeTitles(
             db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver

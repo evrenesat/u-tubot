@@ -19,7 +19,10 @@ from utubot.config import LLMTask
 from utubot.cuts import (
     CUT_MODEL,
     FORBIDDEN_CAPTIONS_MESSAGE,
+    LEDGER_COMPONENT_CUT,
+    LEDGER_OPERATION_CUT,
     SESSION_ID_HEX_CHARS,
+    CutEngine,
     CutService,
     cuts_task,
     transcript_hash,
@@ -1847,3 +1850,75 @@ class TestModelChoice:
         assert ok.status_code == 200, ok.text
         doc = await wait_ready(cuts_env, rid)
         assert doc["cut"]["model"] == "cloudmodel"
+
+
+class TestCutLedger:
+    def _cut_rows(self, env):
+        return env.svc.db.all(
+            "SELECT * FROM failures WHERE component=? ORDER BY ts", [LEDGER_COMPONENT_CUT]
+        )
+
+    async def test_a_refused_cut_is_recorded_in_the_ledger(self, cuts_env):
+        cuts_env.fetcher.segments = None
+        r = await post_cut(cuts_env, preset="cut-no-filler")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["component"] == LEDGER_COMPONENT_CUT
+        assert row["operation"] == LEDGER_OPERATION_CUT
+        assert row["video_id"] == VID
+        assert doc["error"] in row["message"]
+        job_id = cuts_env.svc.cuts._row(doc["id"])["job_id"]
+        assert row["detail"] == f"job_id={job_id}"
+
+    async def test_a_busy_model_is_recorded_as_a_model_error(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.llm.busy_first = 1000
+        cuts_env.cfg.llm.retry_base_s = 0.01
+        cuts_env.cfg.cuts.model_busy_retries = 1
+        cuts_env.cfg.cuts.model_busy_backoff_s = 0.01
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"], wait_ms=10000)
+        assert doc["state"] == "failed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["category"] == "model-error"
+
+    async def test_an_unexpected_error_is_recorded_and_flagged(self, cuts_env, monkeypatch):
+        set_transcript(cuts_env.fetcher)
+
+        async def boom(*a, **kw):
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(CutEngine, "pick_parts", boom)
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["flagged"] == 1
+
+    async def test_a_dismissed_cut_writes_no_row(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.llm.delay_s = 0.3
+        rid = (await post_cut(cuts_env, preset="cut-demo")).json()["request_id"]
+        await cuts_env.client.delete(f"/v1/cut-requests/{rid}")
+        doc = (await cuts_env.client.get(f"/v1/cuts/{rid}")).json()
+        assert doc["state"] == "dismissed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 0
+
+    async def test_a_ledger_fault_does_not_hide_the_cut_failure(self, cuts_env, monkeypatch):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.fetcher.segments = None
+
+        def bad_record(*a, **kw):
+            raise RuntimeError("ledger down")
+
+        monkeypatch.setattr(cuts_env.svc.cuts.ledger, "record", bad_record)
+        r = await post_cut(cuts_env, preset="cut-no-filler")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        assert doc["error"]

@@ -1,3 +1,12 @@
+## 2026-12-25 (UTB-407-1: a cut that fails shows up in the admin error ledger)
+
+- `cuts.py`: `CutService.__init__` takes `ledger: LedgerService | None`; `_fail` records one row in the
+  error ledger (component `cut`, operation `cut`, video id, the failure message, `job_id=<id>` detail).
+  A dismissed cut writes no row; a ledger fault is logged and swallowed so the cut failure is never hidden.
+- `app.py`: passes the `ledger` to the `CutService` constructor.
+- Tests: `tests/test_cuts_api.py` class `TestCutLedger` (five: refused cut, busy model, unexpected error
+  flagged for triage, dismissed cut writes no row, ledger fault does not hide the failure).
+
 ## 2026-12-25 (UTB-682-5: a spoken cue sets how much is read back)
 
 - `config.py`, `config.example.toml`, `ai/settings/server_schema.json`: `spoken_short_cues` (default
