@@ -20,6 +20,7 @@ from .stremio import (
     map_library,
 )
 from .stremio_sync import StremioStateSync
+from .urlguard import system_resolver
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,11 @@ class FilmsLibrary:
         if not auth_key:
             raise StremioError("Connect your Stremio account first.", reason="auth")
 
-        client = StremioClient(self.svc.cfg.films.stremio, transport=self.svc.stremio_transport)
+        client = StremioClient(
+            self.svc.cfg.films.stremio,
+            transport=self.svc.stremio_transport,
+            resolver=self.svc.stremio_resolver or system_resolver,
+        )
         raw = await client.library(auth_key)
         sync = StremioStateSync(self.svc)
 
@@ -129,6 +134,9 @@ class FilmsLibrary:
 
         payload = build_payload(raw)
         self.put(user, payload)
+        taste = getattr(self.svc, "taste", None)
+        if taste is not None:
+            taste.mark(user)
 
         return self.get(user) or payload
 
@@ -172,4 +180,10 @@ class FilmsLibrary:
                 await self.svc.film_episodes.refresh_due()
             except Exception:  # noqa: BLE001 - a failed episode pass must not stop the Stremio refresh
                 log.exception("episode list refresh pass failed")
+            taste = getattr(self.svc, "taste", None)
+            try:
+                if taste is not None:
+                    await taste.daily()
+            except Exception:  # noqa: BLE001 - a failed taste pass must not stop the Stremio refresh
+                log.exception("taste profile pass failed")
             await asyncio.sleep(check_s)

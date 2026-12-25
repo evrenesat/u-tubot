@@ -169,6 +169,20 @@
   does), `tests/test_transcript_flow.py` (the 403 test expects one call per player client),
   `tests/test_cuts_api.py` (its two forbidden-download polls move the gate's clock with the poll and
   wait for the captions message, not for the state alone: the job now takes three gate waits to fail).
+## 2026-12-25 (UTB-2325: the taste schedule's dedup and per-user exclusion, review r2 fixes)
+
+- `taste_profile.py`: `mark` now treats a *present* key as scheduled. `self._pending.get(user)` could not tell
+  "no key" from "the `None` placeholder a queued `_start` left", so two marks before the loop turned queued two
+  `_start`s and two recomputes. The new branch checks key membership under the lock: a running task marks the user
+  dirty, the `None` placeholder returns (one `_start` is already queued), a done task is popped and rescheduled.
+  Two marks in one loop step now schedule exactly one run, matching the DEVLOG invariant.
+- `taste_profile.py`: `recompute` is serialized per user. A daily-pass recompute and a debounced recompute can meet
+  for the same user (the import marks a user, then the episode pass lands on a due profile) and used to run at once,
+  last-write-wins plus a doubled LLM call. `recompute` now takes a per-user lock (`_compute_lock`) around the actual
+  `_recompute`, so only one runs at a time for any user.
+- Tests: `tests/test_taste_schedule.py`: the two-marks test now counts `recompute` calls (exactly one, not just
+  `stored`); a new mutual-exclusion test drives the daily pass and a debounced mark for the same user and asserts
+  they never overlap (max concurrency 1).
 
 ## 2026-12-25 (UTB-2258: shared caption tracks always proofread and translate on the server's own models)
 
@@ -305,6 +319,28 @@
 - Cost: a second preset on the same video by an own-upstream user describes the video again (the server default reuses the stored descriptions); it is the user's own spend.
 - Tests: `tests/test_own_upstream_cache_watched.py` (new, three): the owner's watched cut is stored under `owner` with no `scene_descriptions` and no `scene_labels` row while the partner's build of the same preset describes the video itself and stores `user` NULL; the partner builds first and the owner's second preset still describes on `Bearer pk-owner`; the watched cut key equals the server key unbound and differs while a caller is bound. `tests/test_cuts_watched.py` and `tests/test_cuts_api.py` stay green.
 - Parity: server only, the TV, the phone and the extension use the same cut routes (`user-provider` row of `ai/BROWSER_EXTENSION_PLAN.md`). Not in this slice: the admin cut studio views of `scene_descriptions` (they show nothing for an own-upstream build, which is the intent) and the quick cut path (UTB-423-4).
+## 2026-12-24 (UTB-1093-4: the taste profile is recomputed daily and after events)
+
+- `taste_profile.py`: `TasteService` gains the schedule. `daily(now)` runs `recompute_due` in a thread and returns how
+  many profiles were recomputed; `bind(loop)` stores the server's event loop; `mark(user)` schedules one debounced
+  recompute after `[taste] debounce_s`, safe from any thread, and marks the user dirty when an event arrives during a
+  wait or a run so one more run follows. `_start`, `_after_debounce` and `drain` manage the tasks; a failed run is
+  logged and picked up by the next daily pass. `recompute_due` wraps each user's compute so one failure does not stop
+  the others. The defect from the branch is fixed: `mark` treats a present key (task or `None`) as scheduled, so two
+  marks before the loop turns schedule one run, not two.
+- `stremio_library.py`: `FilmsLibrary.run` calls `taste.daily()` after the episode pass, inside its own `try`/`except`
+  so a failed taste pass does not stop the Stremio refresh; `refresh` calls `taste.mark(user)` after storing the payload.
+- `film_progress_routes.py`: after `StremioStateSync(svc).kick_progress(user.name)` in `PUT /v1/films/progress`, add
+  `svc.taste.mark(user.name)`.
+- `film_state_routes.py`: after `StremioStateSync(svc).kick(user.name)` in both `PUT /v1/films/states` and
+  `DELETE /v1/films/states/{title_id}`, add `svc.taste.mark(user.name)`.
+- `app.py`: the lifespan calls `svc.taste.bind(asyncio.get_running_loop())` after creating the library task, and
+  `await svc.taste.drain()` on shutdown after draining the assessor.
+- Tests: `tests/test_taste_schedule.py` (new, 14): the daily pass recomputes only due profiles and survives one failing
+  user; a significant event schedules one debounced recompute, safe from a worker thread, and says so when no loop is
+  bound; an event during a run reschedules it; two marks before the loop turns schedule one run; a failed run is not
+  repeated until the next event or day; no schedule when the feature is off; the progress, state and clear-state routes
+  mark the user; the Stremio refresh marks the user; the library loop survives a failing taste pass.
 
 ## 2026-12-24 (UTB-669: opening check)
 

@@ -527,6 +527,7 @@ def create_app(
         frame_prune = asyncio.create_task(svc.research.prune_frames_loop())
         voice_prune = asyncio.create_task(svc.voice.prune_loop())
         library_task = asyncio.create_task(FilmsLibrary(svc).run())
+        svc.taste.bind(asyncio.get_running_loop())
         if cfg.models.refresh_interval_s > 0:
             create_periodic_catalog_refresh(svc, cfg.models.refresh_interval_s)
         yield
@@ -543,6 +544,7 @@ def create_app(
         await svc.cuts.stop()
         await svc.jobs.stop()
         await svc.assessor.drain()
+        await svc.taste.drain()
         await svc.speech.aclose()
         await svc.llm.aclose()
         svc.db.close()

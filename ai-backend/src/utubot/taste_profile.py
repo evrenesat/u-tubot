@@ -15,9 +15,11 @@ The profile is personal data: it is logged only as counts, never in full.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -458,7 +460,7 @@ def wants_taste(
 
 
 class TasteService:
-    """Stores each user's taste profile, exclusions and on/off switch; nothing calls it on a schedule yet."""
+    """Stores the profiles, schedules their recompute (daily and debounced) and answers the brief to the writer."""
 
     def __init__(
         self, cfg: Config, db: Database, llm: Any, clock=time.time, meta: Any | None = None
@@ -468,6 +470,11 @@ class TasteService:
         self.llm = llm
         self.clock = clock
         self.meta = meta
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._pending: dict[str, asyncio.Task] = {}
+        self._dirty: set[str] = set()
+        self._lock = threading.Lock()
+        self._compute_locks: dict[str, threading.Lock] = {}
 
     @property
     def tcfg(self) -> TasteConfig:
@@ -547,6 +554,20 @@ class TasteService:
     # -- writing
 
     def recompute(self, user: str) -> dict[str, Any]:
+        """The profile compute for one user, serialized per user: the daily pass and a debounced recompute
+        can meet for the same user, and only one of them may run at a time."""
+        with self._compute_lock(user):
+            return self._recompute(user)
+
+    def _compute_lock(self, user: str) -> threading.Lock:
+        with self._lock:
+            lock = self._compute_locks.get(user)
+            if lock is None:
+                lock = threading.Lock()
+                self._compute_locks[user] = lock
+            return lock
+
+    def _recompute(self, user: str) -> dict[str, Any]:
         now = self._now_ms()
         inputs = self.inputs(user)
         profile = compute(inputs, self.tcfg, now, self.tcfg.utc_offset_min)
@@ -599,14 +620,88 @@ class TasteService:
         now = self.clock() if now is None else now
         return row is None or now - row["computed_at"] >= self.tcfg.max_age_s
 
+    async def daily(self, now: float | None = None) -> int:
+        """The daily pass: recompute every user whose profile is missing or older than ``max_age_s``.
+
+        Returns how many profiles were recomputed. A failed compute for one user is logged and the others still run.
+        """
+        return await asyncio.to_thread(self.recompute_due, now)
+
     def recompute_due(self, now: float | None = None) -> int:
         """Recompute every user whose profile is missing or older than ``max_age_s``. Returns how many."""
         done = 0
         for user in self.users():
             if self.due(user, now):
-                self.recompute(user)
-                done += 1
+                try:
+                    self.recompute(user)
+                    done += 1
+                except Exception:  # noqa: BLE001 - one user's failure must not stop the others
+                    log.exception("taste profile recompute failed for %s", user)
         return done
+
+    def bind(self, loop: asyncio.AbstractEventLoop) -> None:
+        """The server's event loop, where the debounced recomputes run. Called once the loop is running."""
+        self._loop = loop
+
+    def mark(self, user: str) -> bool:
+        """A significant event: recompute this user's profile after the debounce, off the request path.
+
+        Safe from any thread. An event while a recompute is already waiting or running marks the user dirty, so the
+        recompute runs again after it (the events are never lost). True when a recompute was scheduled or is already due.
+        """
+        if not self.tcfg.enabled:
+            return False
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return False
+        with self._lock:
+            task = self._pending.get(user)
+            if task is not None:
+                if not task.done():
+                    self._dirty.add(user)
+                    return True
+                self._pending.pop(user, None)
+            elif user in self._pending:
+                # The placeholder: a _start is already queued via call_soon_threadsafe, so this mark
+                # needs no second run.
+                return True
+            self._pending[user] = None
+        try:
+            loop.call_soon_threadsafe(self._start, user)
+        except RuntimeError:
+            with self._lock:
+                self._pending.pop(user, None)
+            return False
+        return True
+
+    def _start(self, user: str) -> None:
+        with self._lock:
+            self._pending[user] = asyncio.get_running_loop().create_task(self._after_debounce(user))
+
+    async def _after_debounce(self, user: str) -> None:
+        while True:
+            with self._lock:
+                self._dirty.discard(user)
+            await asyncio.sleep(self.tcfg.debounce_s)
+            try:
+                await asyncio.to_thread(self.recompute, user)
+            except Exception:  # noqa: BLE001 - a failed compute must not stop the server; the next pass retries
+                log.exception("taste profile recompute failed")
+            with self._lock:
+                if user not in self._dirty:
+                    self._pending.pop(user, None)
+                    return
+
+    async def drain(self) -> None:
+        await asyncio.sleep(0)
+        while True:
+            with self._lock:
+                pending = [
+                    task for task in self._pending.values() if task is not None and not task.done()
+                ]
+            if not pending:
+                return
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 log = logging.getLogger(__name__)

@@ -31,6 +31,14 @@ async def test_a_failed_episode_pass_does_not_stop_the_stremio_refresh(env, monk
     keeper = FilmsLibrary(env.svc)
     sleeps = []
 
+    # Neutralise taste so its debounced recompute and drain do not consume the patched asyncio.sleep.
+    monkeypatch.setattr(env.svc.taste, "mark", lambda user: False)
+
+    async def noop_drain():
+        pass
+
+    monkeypatch.setattr(env.svc.taste, "drain", noop_drain)
+
     def boom(*args, **kwargs):
         raise sqlite3.OperationalError("database or disk is full")
 

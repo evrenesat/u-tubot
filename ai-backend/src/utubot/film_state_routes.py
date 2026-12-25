@@ -90,6 +90,7 @@ def install_film_state_routes(app: FastAPI, d: Any) -> None:
 
         if result.changed:
             StremioStateSync(svc).kick(user.name)
+            svc.taste.mark(user.name)
 
         return {
             "ok": True,
@@ -112,6 +113,7 @@ def install_film_state_routes(app: FastAPI, d: Any) -> None:
 
         if count:
             StremioStateSync(svc).kick(user.name)
+            svc.taste.mark(user.name)
 
         return {"ok": True, "cleared": count}
 
