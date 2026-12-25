@@ -1107,14 +1107,14 @@ async def test_the_document_is_stored_returned_and_served_through_the_proxy(env,
     assert f"![The bridge]({research.proxied(IMG_URL)})" in doc["markdown"]
     assert IMG_URL not in doc["markdown"].replace(research.proxied(IMG_URL), "")
     assert "document" in world.last_messages[0]["content"]
-    assert "400 to 900 words" in world.last_messages[0]["content"]
+    assert research.ACCURATE_DOCUMENT_STYLE in world.last_messages[0]["content"]
 
 
 async def test_a_quick_document_asks_for_a_short_article_and_the_frame_hero_resolves(env, world):
     await with_tv(env)
     world.replies = [json.dumps({**GOOD, "document": {**DOC, "hero_image": "frame"}})]
     view = await finished(env, (await ask(env, "be quick, who is this?"))["id"])
-    assert "120 to 300 words" in world.last_messages[0]["content"]
+    assert research.QUICK_DOCUMENT_STYLE in world.last_messages[0]["content"]
     assert view["frame_url"]
     assert view["answer"]["document"]["hero_image"] == view["frame_url"]
 

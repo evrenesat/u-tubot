@@ -6,6 +6,28 @@
   `GET /v1/me/watch/settings`, which no page can change yet. A settings card is a later feature.
 - Tests: `tests/js/watchalong.test.mjs` gains one test (the constant reads "Server default"; `watchalong.js` no
   longer contains "Follow my setting"). `node --test tests/js/*.test.mjs` passes (283 tests).
+## 2026-12-24 (UTB-669: answer-first writer prompt)
+
+- `research.py`: `WRITE_SYSTEM` gains one paragraph before the block types — answer the question he asked, about the
+  moment he started speaking, in the first sentence; never open with what he is watching; never restate the title,
+  season, episode or position unless the question asks for them; no episode summary and no encyclopedia entry unless
+  the question asks for it. The document hint is now a short lead paragraph that holds the answer, then `##` sections
+  only where the question needs them (for example Key facts as a table or list, People or places involved); "What
+  you're seeing", "Background" and "Why it matters" are out. `SPOKEN_RULE` and every other pinned rule are untouched
+  (the spoken sentence belongs to UTB-682-2).
+- Styles: `ACCURATE_STYLE` is "Be compact: lead with the answer, then only the detail that helps it; never pad to reach
+  a length."; the document styles no longer ask for a range to fill — `QUICK_DOCUMENT_STYLE` and
+  `ACCURATE_DOCUMENT_STYLE` are built from `QUICK_DOCUMENT_WORDS_MAX = 300` and `ACCURATE_DOCUMENT_WORDS_MAX = 900` as
+  "As short as the answer allows, at most N words.". `QUICK_STYLE` stays.
+- `PROMPT_VERSION`: a 12-character sha256 computed once at import from the parts named in `PROMPT_PARTS`
+  (`WRITE_SYSTEM`, the four styles, `REPAIR_NOTE`), never a number to remember to bump, and the last element of the
+  list `cache_key` hashes. A prompt change now misses the cache instead of serving an answer written by the old prompt
+  for up to `cache_ttl_s`; UTB-669-2 and UTB-682-2 add their parts to `PROMPT_PARTS`.
+- Tests: `tests/test_research_prompt.py` — nine tests (the answer-first paragraph, no episode restatement, no stock
+  document sections, no length to reach in the document styles, the pinned rules still in the prompt, the version is
+  the hash of the parts and moves when a part moves, the cache key moves with the version, a patched version starts a
+  new run). The two `tests/test_research.py` assertions that pinned "400 to 900 words" and "120 to 300 words" now
+  check the new constants. The research suites, `ruff check` and `ruff format --check` pass.
 
 ## 2026-12-24 (UTB-1093-2: the taste brief and the question gate)
 

@@ -441,6 +441,10 @@ WRITE_SYSTEM = (
     " the film or the episode when the context names one; when the evidence is thin, give the most likely answer and"
     " say what is uncertain. Reply with JSON only, no prose:\n"
     '{"spoken":"...","blocks":[...],"document":{...}}\n' + SPOKEN_RULE + "\n"
+    "Answer the question he asked, about the moment he started speaking, in the first"
+    " sentence; never open with what he is watching; never restate the title, season,"
+    " episode or position unless the question asks for them; no episode summary and no"
+    " encyclopedia entry unless the question asks for it.\n"
     "Block types, in the order they should be shown (all optional):\n"
     '{"type":"text","markdown":"short paragraphs; **bold**, lists and [1] citations allowed"}\n'
     '{"type":"heading","text":"..."}\n'
@@ -456,8 +460,8 @@ WRITE_SYSTEM = (
     '{"type":"spoiler","warning":"one short line, no spoiler words","markdown":"..."}  (only what is after the position, see the rules)\n'
     'document: {"title":"...","subtitle":"one line","hero_image":"<one of the listed image urls, or the word frame>",'
     '"markdown":"..."} is the long-form article the viewer reads on a page. {document_style} Markdown only: a short lead'
-    " paragraph, then sections with ## headings (for example What you're seeing, Background, Key facts as a table or"
-    " list, People or places involved, Why it matters; use the ones that fit), [n] citations,"
+    " paragraph that holds the answer, then ## sections only where the question needs them (for example Key facts as"
+    " a table or list, People or places involved), [n] citations,"
     " pictures only as ![caption](<listed image url>), never HTML. Answer only what was asked: no suggestions of what"
     " to watch, read or do next, and no recommendation sections, unless the question asks for them.\n"
     "Rules: when the context names a person shown on screen, give his role in the title the context names, never one"
@@ -471,10 +475,30 @@ WRITE_SYSTEM = (
     " question asks about the screen. " + CHATTER_RULE + " {style}"
 )
 QUICK_STYLE = "Be brief: one short text block, at most one card or image."
-ACCURATE_STYLE = "Be thorough but compact: lead with the answer, then the useful detail."
-QUICK_DOCUMENT_STYLE = "Write 120 to 300 words."
-ACCURATE_DOCUMENT_STYLE = "Write 400 to 900 words."
+ACCURATE_STYLE = "Be compact: lead with the answer, then only the detail that helps it; never pad to reach a length."
+QUICK_DOCUMENT_WORDS_MAX = 300
+ACCURATE_DOCUMENT_WORDS_MAX = 900
+QUICK_DOCUMENT_STYLE = f"As short as the answer allows, at most {QUICK_DOCUMENT_WORDS_MAX} words."
+ACCURATE_DOCUMENT_STYLE = (
+    f"As short as the answer allows, at most {ACCURATE_DOCUMENT_WORDS_MAX} words."
+)
 REPAIR_NOTE = "Your reply broke the schema. Problems:\n{problems}\nReply again with the corrected JSON only, same content."
+PROMPT_PARTS = (
+    "WRITE_SYSTEM",
+    "QUICK_STYLE",
+    "ACCURATE_STYLE",
+    "QUICK_DOCUMENT_STYLE",
+    "ACCURATE_DOCUMENT_STYLE",
+    "REPAIR_NOTE",
+)
+
+
+def prompt_version() -> str:
+    raw = json.dumps([globals()[name] for name in PROMPT_PARTS])
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+
+PROMPT_VERSION = prompt_version()
 LANGUAGE_NAMES = {
     "en": "English",
     "tr": "Turkish",
@@ -924,7 +948,7 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
     """The screen is in the key whenever a screen exists: the resolver decides what the answer uses, and a question
     asked at another position may be about another part of what the TV shows."""
-    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode])
+    raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode, PROMPT_VERSION])
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
