@@ -33,6 +33,12 @@ public final class UtubotScreenReporter {
     /** The backend clamps an age to this; the TV never sends more, so an hour of idling cannot make a report look odd */
     public static final long AGO_MAX_MS = 600_000;
     private static final long MS_PER_S = 1_000;
+    private static final double IMDB_SCORE_MAX = 10;
+    private static final double RATING_SCALE = 10;
+    private static final double NO_RATING = -1;
+    private static final int NO_PROGRESS = -1;
+    private static final String SUBTITLE_SERIES = "Series";
+    private static final String SUBTITLE_FILM = "Film";
 
     /** The facts of the screen, read when a send runs */
     public interface Source {
@@ -57,6 +63,8 @@ public final class UtubotScreenReporter {
         public final UtubotScreenState.Playback playback;
         /** When the playback was read, on the monotonic clock of the reporter; negative when unknown */
         public final long sampledAtMs;
+        /** The browse context: the section, the rows, the search filter and a details screen */
+        public final UtubotScreenState.Extras extras;
 
         public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
                         List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback) {
@@ -65,12 +73,19 @@ public final class UtubotScreenReporter {
 
         public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
                         List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback, long sampledAtMs) {
+            this(screen, query, focused, visible, playback, sampledAtMs, UtubotScreenState.Extras.NONE);
+        }
+
+        public Snapshot(String screen, @Nullable String query, @Nullable UtubotScreenState.Card focused,
+                        List<UtubotScreenState.Card> visible, @Nullable UtubotScreenState.Playback playback, long sampledAtMs,
+                        UtubotScreenState.Extras extras) {
             this.sampledAtMs = sampledAtMs;
             this.screen = screen;
             this.query = query;
             this.focused = focused;
             this.visible = visible;
             this.playback = playback;
+            this.extras = extras;
         }
     }
 
@@ -236,19 +251,67 @@ public final class UtubotScreenReporter {
         long changedAgo = changedAt == NONE ? UtubotScreenState.NO_AGO : Math.min(AGO_MAX_MS, Math.max(0, now - changedAt));
         long sampledAgo = snapshot.sampledAtMs == NONE ? UtubotScreenState.NO_AGO : Math.min(AGO_MAX_MS, Math.max(0, now - snapshot.sampledAtMs));
         JSONObject doc = UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible,
-                snapshot.playback, System.currentTimeMillis() / (double) MS_PER_S, changedAgo, sampledAgo);
+                snapshot.playback, System.currentTimeMillis() / (double) MS_PER_S, changedAgo, sampledAgo, snapshot.extras);
         return doc.toString();
     }
 
     /**
-     * The card a video is shown as: id, title and its thumbnail
+     * The card a video is shown as: a film or series poster, a channel or a playlist tile, or a YouTube video
      */
     @Nullable
-    static UtubotScreenState.Card cardOf(@Nullable Video video) {
-        if (video == null || video.videoId == null || video.videoId.isEmpty()) {
+    public static UtubotScreenState.Card cardOf(@Nullable Video video) {
+        if (video == null) {
             return null;
         }
 
-        return new UtubotScreenState.Card(video.videoId, video.getTitle(), video.cardImageUrl);
+        if (video.filmCard != null) {
+            return filmCardOf(video);
+        }
+
+        if (video.videoId == null || video.videoId.isEmpty()) {
+            return channelCardOf(video);
+        }
+
+        return new UtubotScreenState.Card(UtubotScreenState.KIND_VIDEO, video.videoId, video.getTitle(), video.cardImageUrl,
+                video.getAuthor(), Math.round(video.percentWatched));
+    }
+
+    /** A film or series poster: its id, its name and its poster; the subtitle is the kind, the year and the score the catalogue gave */
+    @Nullable
+    private static UtubotScreenState.Card filmCardOf(Video video) {
+        UtubotFilmCard film = video.filmCard;
+
+        if (film.id == null || film.id.isEmpty() || film.type == null || film.type.isEmpty()) {
+            return null;
+        }
+
+        boolean series = UtubotStremioClient.TYPE_SERIES.equals(film.type);
+
+        return new UtubotScreenState.Card(series ? UtubotScreenState.KIND_SERIES : UtubotScreenState.KIND_MOVIE, film.id,
+                video.getTitle(), video.cardImageUrl, series ? SUBTITLE_SERIES : SUBTITLE_FILM, Math.round(video.percentWatched),
+                film.year, ratingOf(film));
+    }
+
+    /** The IMDb score of the poster on the backend's 0 to 100 scale; -1 when this TV knows none or it is out of range */
+    private static double ratingOf(UtubotFilmCard film) {
+        double imdb = film.imdb;
+
+        return imdb > 0 && imdb <= IMDB_SCORE_MAX ? Math.round(imdb * RATING_SCALE) : NO_RATING;
+    }
+
+    /** A channel or a playlist tile: its id and its title, with no video and no progress */
+    @Nullable
+    private static UtubotScreenState.Card channelCardOf(Video video) {
+        if (video.isChannel() && video.channelId != null && !video.channelId.isEmpty()) {
+            return new UtubotScreenState.Card(UtubotScreenState.KIND_CHANNEL, video.channelId, video.getTitle(), video.cardImageUrl,
+                    null, NO_PROGRESS);
+        }
+
+        if (video.playlistId != null && !video.playlistId.isEmpty()) {
+            return new UtubotScreenState.Card(UtubotScreenState.KIND_PLAYLIST, video.playlistId, video.getTitle(), video.cardImageUrl,
+                    video.getAuthor(), NO_PROGRESS);
+        }
+
+        return null;
     }
 }

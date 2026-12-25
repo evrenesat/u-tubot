@@ -10,6 +10,7 @@ import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -161,6 +162,105 @@ public class UtubotScreenShareTest {
 
         UtubotScreenShare.setScreen(UtubotScreenState.FILM);
         assertNotNull(UtubotScreenShare.snapshot().playback);
+    }
+
+    @Test
+    public void browsingFilmsThenThePlayerLeavesNoSectionInThePayload() throws Exception {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
+        UtubotScreenShare.setRows(Collections.singletonList(new UtubotScreenState.Row("Films", Collections.emptyList(), true)));
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.section.label);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertNull(snapshot.extras.section);
+        assertTrue(snapshot.extras.rows.isEmpty());
+        assertFalse(UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible, snapshot.playback,
+                1, -1, -1, snapshot.extras).has("section"));
+    }
+
+    @Test
+    public void aFilmCardIsNotInTheVisibleListButCanBeFocused() {
+        Video film = new Video();
+        film.filmCard = new UtubotFilmCard("movie", "tt0111161", "The Film", "https://img.example/p.jpg");
+        film.title = "The Film";
+
+        UtubotScreenShare.setFocus(film, Arrays.asList(film, video("abcdefghijk")));
+
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertEquals(UtubotScreenState.KIND_MOVIE, snapshot.focused.kind);
+        assertEquals("tt0111161", snapshot.focused.videoId);
+        assertEquals(1, snapshot.visible.size());
+        assertEquals("abcdefghijk", snapshot.visible.get(0).videoId);
+    }
+
+    @Test
+    public void theDetailSurvivesAScreenKindReportedAfterIt() throws Exception {
+        UtubotScreenShare.setScreen(UtubotScreenState.FILM);
+        UtubotScreenShare.setDetail(new UtubotScreenState.Detail("The Film", "1994", 0, 0));
+
+        UtubotScreenShare.setScreen(UtubotScreenState.OTHER);
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertNotNull(snapshot.extras.detail);
+        assertTrue(UtubotScreenState.build(snapshot.screen, snapshot.query, snapshot.focused, snapshot.visible, snapshot.playback,
+                1, -1, -1, snapshot.extras).has("detail"));
+    }
+
+    @Test
+    public void theDetailIsClearedWhenTheAppGoesAway() throws Exception {
+        UtubotScreenShare.setScreen(UtubotScreenState.FILM);
+        UtubotScreenShare.setDetail(new UtubotScreenState.Detail("The Film", "1994", 0, 0));
+
+        UtubotScreenShare.setAway();
+
+        assertNull(UtubotScreenShare.snapshot().extras.detail);
+    }
+
+    @Test
+    public void theSearchFilterSurvivesAPlayerRoundTripOnTheSearchScreen() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.PLAYER);
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSearchFilterSurvivesAChannelRoundTripOnTheSearchScreen() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.CHANNEL);
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+
+        assertEquals("Films", UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSearchFilterIsClearedWhenAnotherScreenComes() {
+        UtubotScreenShare.setScreen(UtubotScreenState.SEARCH);
+        UtubotScreenShare.setFilter("Films");
+
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+
+        assertNull(UtubotScreenShare.snapshot().extras.filter);
+    }
+
+    @Test
+    public void theSectionIsClearedWhenTheAppGoesAway() {
+        UtubotScreenShare.setScreen(UtubotScreenState.BROWSE);
+        UtubotScreenShare.setSection(new UtubotScreenState.Section(28, "Films"));
+
+        UtubotScreenShare.setAway();
+
+        assertNull(UtubotScreenShare.snapshot().extras.section);
     }
 
     @Test
