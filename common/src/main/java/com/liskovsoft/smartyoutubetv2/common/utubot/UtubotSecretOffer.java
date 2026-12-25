@@ -20,6 +20,10 @@ final class UtubotSecretOffer {
     }
 
     static int questionOf(String name) {
+        if (name.startsWith("films_rd_proxy")) {
+            return R.string.utubot_secret_offer_proxy;
+        }
+
         return name.equals("films_addon_url") ? R.string.utubot_secret_offer_addon : R.string.utubot_secret_offer_token;
     }
 

@@ -19,6 +19,8 @@ TV_SETTINGS = (
 # never synced: the TV's identity, the connection, local state and developer tools (plan section 2.4)
 DEVICE_ONLY = {
     "url",
+    "films_rd_proxy_required",
+    "rd_proxy_known",
     "token",
     "update_url",
     "pair_prompt_done",

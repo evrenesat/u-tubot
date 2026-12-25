@@ -211,7 +211,8 @@ public final class UtubotFilmCutOpen {
 
             @Override
             public void failed(Facts facts, Exception error) {
-                MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_film_streams_failed));
+                UtubotFilmLog.failed("cut streams", null, error);
+                MessageHelpers.showLongMessage(context, context.getString(UtubotFilmLog.messageFor(error, R.string.utubot_cut_film_streams_failed)));
             }
         }, progress);
     }
@@ -296,8 +297,9 @@ public final class UtubotFilmCutOpen {
 
                 AndroidSchedulers.mainThread().scheduleDirect(() -> UtubotMenu.requestRebuild(context, video, cut.presetId));
             } catch (Exception e) {
+                UtubotFilmLog.failed("cut rebuild streams", null, e);
                 AndroidSchedulers.mainThread().scheduleDirect(() ->
-                        MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_film_streams_failed)));
+                        MessageHelpers.showLongMessage(context, context.getString(UtubotFilmLog.messageFor(e, R.string.utubot_cut_film_streams_failed))));
             }
         });
     }

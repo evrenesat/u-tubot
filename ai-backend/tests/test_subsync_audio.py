@@ -158,7 +158,11 @@ class RangeFile:
 
 def watched(**extra):
     return SimpleNamespace(
-        film_stream_hosts=["127.0.0.1"], film_max_redirects=5, film_timeout_s=60.0, **extra
+        film_stream_hosts=["127.0.0.1"],
+        film_max_redirects=5,
+        film_timeout_s=60.0,
+        rd_proxy_url=lambda: None,
+        **extra,
     )
 
 

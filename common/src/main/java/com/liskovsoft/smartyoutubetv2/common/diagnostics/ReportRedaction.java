@@ -28,11 +28,27 @@ public final class ReportRedaction {
      * @param secrets values held by the app (Real-Debrid token, device token, add-on address) removed wherever they appear
      */
     public static String redact(@Nullable String text, String... secrets) {
+        return redactWithLogins(text, null, secrets);
+    }
+
+    /**
+     * As {@link #redact(String, String...)}, but `logins` (the Real-Debrid proxy user and password) are masked at any length: a proxy
+     * login is a secret however short it is, and the exact-value pass below only takes values of {@value #MIN_SECRET_CHARS} characters.
+     */
+    public static String redactWithLogins(@Nullable String text, @Nullable String[] logins, String... secrets) {
         if (text == null || text.isEmpty()) {
             return text == null ? "" : text;
         }
 
         String result = text;
+
+        if (logins != null) {
+            for (String login : logins) {
+                if (login != null && !login.isEmpty()) {
+                    result = result.replace(login, MASK);
+                }
+            }
+        }
 
         for (String secret : secrets) {
             if (secret != null && secret.length() >= MIN_SECRET_CHARS) {

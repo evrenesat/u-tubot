@@ -49,6 +49,16 @@ public class ReportRedactionTest {
     }
 
     @Test
+    public void shortProxyLoginsAreMaskedAtAnyLength() {
+        String result = ReportRedaction.redactWithLogins("the proxy user zq and the password 7xk failed", new String[]{"zq", "7xk"});
+
+        assertFalse(result, result.contains("zq"));
+        assertFalse(result, result.contains("7xk"));
+        // the same values are left alone when they are not named as logins (a short secret is no secret)
+        assertEquals("the proxy user zq and the password 7xk failed", ReportRedaction.redact("the proxy user zq and the password 7xk failed"));
+    }
+
+    @Test
     public void ordinaryTextIsLeftAlone() {
         String text = "player.state READY play at 1200 codec=H264 size=1920x1080 http://10.0.2.2:18791/media/film.mkv";
 

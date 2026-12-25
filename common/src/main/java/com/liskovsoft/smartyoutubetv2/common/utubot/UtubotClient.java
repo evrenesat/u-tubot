@@ -104,10 +104,17 @@ public class UtubotClient {
      */
     public static class HttpException extends IOException {
         public final int code;
+        /** The machine-readable {@code code} of the backend's own JSON error body ({@code {"error":"...","code":"..."}}), "" for any other answer (a gateway, a proxy) */
+        public final String serverCode;
 
         public HttpException(int code, String message) {
+            this(code, message, "");
+        }
+
+        public HttpException(int code, String message, String serverCode) {
             super(message);
             this.code = code;
+            this.serverCode = serverCode == null ? "" : serverCode;
         }
 
         public boolean isUnauthorized() {
@@ -1566,7 +1573,7 @@ public class UtubotClient {
                 String body = response.body() != null ? response.body().string() : "";
 
                 if (!response.isSuccessful()) {
-                    throw new HttpException(response.code(), "HTTP " + response.code() + ": " + abbreviate(body));
+                    throw new HttpException(response.code(), "HTTP " + response.code() + ": " + abbreviate(body), serverCodeOf(body));
                 }
 
                 return body;
@@ -1610,6 +1617,15 @@ public class UtubotClient {
 
     private static String stripTrailingSlash(String url) {
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+    }
+
+    /** The {@code code} of the backend's JSON error body, "" when the body is not one (an HTML page of a gateway, text of a proxy) */
+    static String serverCodeOf(String body) {
+        try {
+            return new JSONObject(body).optString("code", "");
+        } catch (org.json.JSONException e) {
+            return "";
+        }
     }
 
     private static String abbreviate(String text) {

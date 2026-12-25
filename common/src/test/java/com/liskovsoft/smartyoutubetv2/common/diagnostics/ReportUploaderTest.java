@@ -29,13 +29,25 @@ public class ReportUploaderTest {
         List<String> events = Arrays.asList("11-28 12:00:00.000 film.load codec=H264", "11-28 12:00:01.000 player.error " + RD_TOKEN + " seen");
 
         JSONObject report = ReportUploader.assemble(new JSONObject().put("version", "1"), new JSONObject(), Collections.singletonList(failure), events,
-                RD_TOKEN);
+                null, RD_TOKEN);
 
         String text = report.toString();
         assertFalse(text, text.contains(RD_TOKEN));
         assertFalse(text, text.contains("token=zz"));
         assertEquals("engine_error", report.getJSONArray("failures").getJSONObject(0).getString("kind"));
         assertEquals(2, report.getJSONArray("events").length());
+    }
+
+    @Test
+    public void aShortProxyLoginIsMaskedToo() throws Exception {
+        List<String> events = Collections.singletonList("11-28 12:00:00.000 rd.proxy the login zq:7xk was refused");
+
+        JSONObject report = ReportUploader.assemble(new JSONObject(), new JSONObject(), Collections.emptyList(), events,
+                new String[]{"zq", "7xk"});
+
+        String text = report.toString();
+        assertFalse(text, text.contains("zq"));
+        assertFalse(text, text.contains("7xk"));
     }
 
     @Test
@@ -51,7 +63,7 @@ public class ReportUploaderTest {
             events.add("event " + i + " " + filler);
         }
 
-        JSONObject report = ReportUploader.assemble(new JSONObject(), new JSONObject(), Collections.emptyList(), events);
+        JSONObject report = ReportUploader.assemble(new JSONObject(), new JSONObject(), Collections.emptyList(), events, null);
 
         JSONArray kept = report.getJSONArray("events");
         assertTrue(kept.length() < events.size());

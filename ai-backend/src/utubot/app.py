@@ -62,7 +62,12 @@ from .content import ContentService
 from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
-from .devicesettings import DeviceSettings, install_settings_routes
+from .devicesettings import (
+    CODE_SECRETS_NOT_SET_UP,
+    DeviceSettings,
+    coded,
+    install_settings_routes,
+)
 from .episode_titles import EpisodeTitles
 from .feature import feature_run
 from .film_continue_routes import install_film_continue_routes
@@ -129,10 +134,11 @@ from .prompts import (
     PromptStore,
     validate_prompt_set,
 )
+from .rdproxy_status import rd_proxy_status
 from .research import ResearchService
 from .research_routes import install_research_routes
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
-from .secretstore import SecretStore, SecretsUnavailable
+from .secretstore import NOT_SET_UP, InvalidSecret, SecretStore, SecretsUnavailable
 from .security import (
     CLIENT_HEADER,
     PROXY_SECRET_HEADER,
@@ -596,6 +602,8 @@ def create_app(
 
     @app.exception_handler(HTTPException)
     async def _http(_r: Request, exc: HTTPException):
+        if isinstance(exc.detail, dict) and "error" in exc.detail:
+            return JSONResponse(exc.detail, status_code=exc.status_code)
         return error(exc.status_code, str(exc.detail))
 
     @app.exception_handler(RequestValidationError)
@@ -1210,6 +1218,104 @@ def create_app(
         no reported version to compare with a release."""
         return {"browsers": svc.auth.browsers()}
 
+    def device_of_admin(device_id: str) -> dict:
+        row = next((d for d in svc.auth.list_devices() if d["id"] == device_id), None)
+        if row is None:
+            raise HTTPException(404, "unknown device")
+        return row
+
+    def device_secret_name(name: str) -> str:
+        if name not in {
+            k.split(".", 1)[1]
+            for k, v in svc.device_settings.schema.by_key.items()
+            if v["type"] == "secret" and v.get("deliver") == "tv"
+        }:
+            raise HTTPException(404, "unknown secret")
+        return name
+
+    @app.put("/v1/admin/devices/{device_id}/secrets/{name}")
+    async def admin_device_secret_put(
+        device_id: str, name: str, body: dict[str, Any], admin: UserConfig = Depends(admin_user)
+    ):
+        """Keep a secret (the Real-Debrid proxy address, user or password) for one TV only. The value goes in the
+        body and is never returned; the TV takes it with its next secrets fetch, without a prompt."""
+        device = device_of_admin(device_id)
+        if not svc.secrets.available:
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
+        try:
+            svc.secrets.set_for_device(
+                device["user"],
+                device_id,
+                device_secret_name(name),
+                body.get("value"),
+                via="admin",
+                by=admin.name,
+            )
+        except InvalidSecret as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"device": device_id, "key": name, "set": True}
+
+    @app.delete("/v1/admin/devices/{device_id}/secrets/{name}")
+    async def admin_device_secret_delete(
+        device_id: str, name: str, admin: UserConfig = Depends(admin_user)
+    ):
+        device = device_of_admin(device_id)
+        if not svc.secrets.available:
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
+        if not svc.secrets.delete_for_device(
+            device["user"], device_id, device_secret_name(name), via="admin", by=admin.name
+        ):
+            raise HTTPException(404, "not set")
+        return {"device": device_id, "key": name, "set": False}
+
+    @app.get("/v1/admin/devices/{device_id}/rd-proxy")
+    async def admin_device_rd_proxy(device_id: str, admin: UserConfig = Depends(admin_user)):
+        """Whether this TV is told to use the Real-Debrid proxy and what it reported back (never a value)."""
+        device = device_of_admin(device_id)
+        if not svc.secrets.available:
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
+        user = device["user"]
+        delivered = svc.secrets.delivered_to(user, {device_id: device["device"]})
+        state = svc.device_settings._state_view(svc.device_settings._state(device_id))
+        return {
+            "device": device_id,
+            "name": device["device"],
+            "assigned_to_device": svc.secrets.device_names(user, device_id),
+            "required": svc.secrets.rd_proxy_required(user, device_id),
+            **rd_proxy_device_row(device, state),
+            "delivered_at": delivered[0]["at"] if delivered else None,
+            "last_sync_at": state.get("last_sync_at"),
+            "app_version": state.get("app_version"),
+            "report": state.get("report", {}),
+        }
+
+    def rd_proxy_device_row(device: dict, state: dict) -> dict[str, Any]:
+        """Per TV: proxy or direct and why, and whether its app reported the setting yet (never a value)."""
+        route, why = svc.secrets.rd_proxy_route(device["user"], device["id"])
+        return {
+            "route": route,
+            "why": why,
+            "reported_support": "rd_proxy_required" in (state.get("report") or {}),
+        }
+
+    def rd_proxy_devices() -> list[dict[str, Any]]:
+        if not svc.secrets.available:
+            return []
+        rows = []
+        for device in svc.auth.list_devices():
+            state = svc.device_settings._state_view(svc.device_settings._state(device["id"]))
+            rows.append(
+                {
+                    "id": device["id"],
+                    "name": device["device"],
+                    "user": device["user"],
+                    **rd_proxy_device_row(device, state),
+                    "applied": (state.get("report") or {}).get("rd_proxy_applied"),
+                    "check": (state.get("report") or {}).get("rd_proxy_check"),
+                }
+            )
+        return rows
+
     @app.get("/v1/admin/status")
     async def admin_status(admin: UserConfig = Depends(admin_user)):
         return {
@@ -1217,6 +1323,13 @@ def create_app(
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
             "intent": svc.intent.counts(),
+            "rd_proxy": {
+                **await rd_proxy_status(svc.cfg.cuts.watched),
+                "tv_assignments": svc.secrets.rd_proxy_assignments()
+                if svc.secrets.available
+                else 0,
+                "devices": rd_proxy_devices(),
+            },
         }
 
     @app.get("/v1/admin/archive")
