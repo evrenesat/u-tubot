@@ -376,6 +376,21 @@ SPOKEN_RULE = (
     " not know, say so plainly in the first sentence. No lists, no markdown, no citation markers, no URLs, no"
     " spelled-out symbols; write numbers and years the way they are spoken."
 )
+# the opening of the spoken line (UTB-669-2): a small model opens with what is playing although SPOKEN_RULE forbids
+# it, so the first attempt is checked and asked once more. The two pattern sources are parts of the prompt version,
+# so a changed rule is a changed cache key and an answer of the old rules is never served.
+OPENING_RE_SOURCE = (
+    r"^(?:you(?:\s+are|['’]re)\s+watching|this\s+is\s+(?:the|an)\s+(?:episode|video|film))"
+)
+OPENING_RE = re.compile(OPENING_RE_SOURCE, re.IGNORECASE)
+OPENING_PROBLEM = (
+    "spoken must answer the question first and not name what is playing;"
+    " drop the title and 'you are watching'"
+)
+IDENTITY_RE_SOURCE = r"\b(?:title|called|name|named|identity)\b"
+IDENTITY_RE = re.compile(IDENTITY_RE_SOURCE, re.IGNORECASE)
+MIN_NAME_CHARS = 3
+OPENING_KEPT_LOG = "research opening kept: %s"
 
 PLAN_SYSTEM = (
     "You write web search queries that answer a viewer's question. Build each query from the resolved question: the"
@@ -493,6 +508,10 @@ PROMPT_PARTS = (
     "QUICK_DOCUMENT_STYLE",
     "ACCURATE_DOCUMENT_STYLE",
     "REPAIR_NOTE",
+    "OPENING_RE_SOURCE",
+    "OPENING_PROBLEM",
+    "MIN_NAME_CHARS",
+    "IDENTITY_RE_SOURCE",
 )
 
 
@@ -826,6 +845,59 @@ def consistency_problems(answer: dict[str, Any], found: Found, terms: list[str])
     if GIVEUP_RE.search(answer.get("spoken") or "") and any_mentions_subject(found, terms):
         problems.append(CONSISTENCY_HEDGE_PROBLEM)
     return problems
+
+
+def _whole_word(word: str, text: str, *, exact_case: bool = False) -> bool:
+    """True when `word` stands as a whole word in `text`: a name with an apostrophe or a dot matches, "her" does not
+    match inside "here"."""
+    flags = 0 if exact_case else re.IGNORECASE
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, flags) is not None
+
+
+def opening_problem(spoken: str, names: tuple[str, ...]) -> str | None:
+    """`OPENING_PROBLEM` when the spoken line opens with a stock "you are watching" or with the title of what is
+    playing, else None (UTB-669). Only the first sentence is read: the title later in the answer is the answer. A
+    name counts as a whole word and keeps its capitals, so a film called "Her" does not reject the pronoun "her"."""
+    line = spoken.strip()
+    first = re.split(SENTENCE_SPLIT_RE, line, maxsplit=1)[0]
+    if OPENING_RE.match(line) or any(
+        len(name) >= MIN_NAME_CHARS and _whole_word(name, first, exact_case=True) for name in names
+    ):
+        return OPENING_PROBLEM
+    return None
+
+
+def _names_for(state: dict[str, Any], raw_question: str) -> tuple[str, ...]:
+    """The names of what is playing that a spoken opening may not name (UTB-669-2): the title of a player screen, the
+    name of a film screen. No other screen carries one (a browse screen's title is its own, "Home"), and nothing is
+    guarded when the question asks for the title or already names it."""
+    if state.get("screen") == "player":
+        names = [state.get("title")]
+    elif state.get("screen") == "film":
+        film = state.get("film") or {}
+        names = [film.get("name"), state.get("title")]
+    else:
+        return ()
+    asked = normal_question(raw_question or "")
+    if IDENTITY_RE.search(asked):
+        return ()
+    out: list[str] = []
+    for name in names:
+        if not isinstance(name, str) or not name.strip() or name.strip() in out:
+            continue
+        if not _whole_word(normal_question(name), asked):
+            out.append(name.strip())
+    return tuple(out)
+
+
+def _opening_of(
+    answer: dict[str, Any] | None, names: tuple[str, ...], description: str | None
+) -> str | None:
+    """The opening problem of an answer, or None: a give-up and the fixed wording of a film with no picture are
+    never asked again for their opening, and a chatter line never reaches the writer (UTB-669-2)."""
+    if not names or answer is None or is_giveup(answer) or description == FILM_NO_PICTURE:
+        return None
+    return opening_problem(str(answer.get("spoken") or ""), names)
 
 
 def _word(text: str) -> str:
@@ -2572,6 +2644,9 @@ class ResearchService:
         # the viewer's own words: a spoiler run they already said in this turn or an earlier one is not a leak, a
         # run only the resolver's rewrite added is (UTB-1243 final review follow-up)
         known = self.known_words(row)
+        # the titles a spoken opening may not name, from the viewer's own words: the resolver's question may carry
+        # the title the viewer never said (UTB-669-2)
+        opening_names = _names_for(state, row["raw_question"] or question)
         CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
         if is_chatter(question, rc.chatter_phrases):
             self.step(
@@ -2698,6 +2773,7 @@ class ResearchService:
             row["answer_lang"],
             terms,
             known,
+            names=opening_names,
         )
         if not quick:
             # a give-up in front of a paused film and a question about it searches the film again even when the
@@ -2728,6 +2804,7 @@ class ResearchService:
                     row["answer_lang"],
                     terms,
                     known,
+                    names=opening_names,
                 )
         if sign_in:
             # a site the research browser met a sign-in wall on is never silent: the answer says so, in its language
@@ -3438,6 +3515,7 @@ class ResearchService:
         lang: str | None = None,
         terms: list[str] | None = None,
         known: str = "",
+        names: tuple[str, ...] = (),
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -3465,6 +3543,7 @@ class ResearchService:
         answer: dict[str, Any] | None = None
         parsed_ok = False
         shorter = False
+        opening_retry = False
         for attempt in range(2):
             try:
                 raw, truncated = await self._ask(task, model, messages, shorter)
@@ -3499,7 +3578,15 @@ class ResearchService:
                 if NO_PICTURE_SAID not in str(answer.get("spoken", "")).casefold():
                     answer, problems = None, ["say: I could not get the picture from the film"]
             note = REPAIR_NOTE
-            if answer is not None:
+            opening = _opening_of(answer, names, description) if attempt == 0 else None
+            if opening is not None:
+                # one repeat only, and the second answer is always kept: a wrong opening is better than no answer
+                opening_retry = True
+                problems = [opening]
+                self.step(task_id, STEP_WRITE, "Rewriting the answer")
+            elif answer is not None:
+                if opening_retry and _opening_of(answer, names, description):
+                    log.info(OPENING_KEPT_LOG, task_id)
                 language_issues = language_problems(answer, lang, languages)
                 if not language_issues:
                     consistency = consistency_problems(answer, found, terms)

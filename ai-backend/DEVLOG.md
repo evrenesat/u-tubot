@@ -1,3 +1,27 @@
+## 2026-12-24 (UTB-669: opening check)
+
+- `research.py`: the spoken line is checked for its opening and asked once more when it opens with what is
+  playing. `OPENING_RE` matches "you are watching", "you're watching" (straight or curly apostrophe), "this is
+  the/an episode, video or film" at the start of `spoken`; a name of at least `MIN_NAME_CHARS` characters counts
+  as a problem when it stands as a whole word of the first sentence with its capitals kept, so a film called "Her"
+  does not reject the pronoun "her". `_names_for` takes those names from the screen (the `title` of a player
+  screen, `film.name` then `title` of a film screen; no other screen carries one), drops them when the question
+  asks for the title (`IDENTITY_RE`) or already names one, and reads the viewer's own words
+  (`row["raw_question"]`), not the resolver's question, which may carry the title he never said.
+- `_write` gains `names`: on the first attempt only it reads the opening before the language and consistency
+  checks and asks again with `OPENING_PROBLEM` in the repair note (step "Rewriting the answer"); the second
+  answer is always kept, so a repeated opening goes out with one log line `research opening kept: <task id>` and
+  never a third call. A give-up, the fixed wording of a film with no picture and a chatter line (which the
+  pipeline answers before the writer) are never asked again for it. `_pipeline` computes the names once and
+  passes them to both write calls, the first answer and the round after a give-up.
+- `PROMPT_PARTS` gains the two pattern sources, `OPENING_PROBLEM` and `MIN_NAME_CHARS`, so a changed rule
+  changes `PROMPT_VERSION` and an answer checked by the old rules is not served from the cache.
+- Tests: `tests/test_research_opening.py` (new, 16): the stock openings and the title in the first sentence are
+  problems, the pronoun and a two-character name are not, a name with an apostrophe is matched; the names of a
+  browse screen, of a question that asks the title and of a name the question carries are none; the writer is
+  asked twice and the second answer is kept, a repeated opening is kept with its log line, a model error on the
+  repeat keeps the first answer, both write calls get the same names, and the rule moves `PROMPT_VERSION`.
+
 ## 2026-12-25 (UTB-2078: a cut built on a user's own upstream stays out of the shared cut menu)
 
 - `db.py`: `CUTS_COLUMNS` gains `"user": "TEXT"` — nullable and additive, so `test_db_migrations.py`
