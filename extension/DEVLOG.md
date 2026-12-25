@@ -1,5 +1,54 @@
 # u·tubot browser extension devlog
 
+## 2026-12-25 (preview 0.0.14: the video's own states are proved, and the updated panel says so)
+
+- `tests/e2e/test_transcript_states.py` (new) walks the mock backend's transcript states as the viewer walks them:
+  `needs_transcript` shows the server's message as written, Transcribe starts the job, the progress moves and the
+  summary arrives; the caption-limited message of the real server ("Captions are temporarily unavailable from YouTube;
+  transcribe the audio instead (~240 s)?") is shown as written; `auto_transcribe` follows the progress with nothing to
+  press; `delayed` with `retry_after=5` asks no summary inside the wait and one after it; `failed` with
+  `reason=private` offers nothing, and a failure without a reason retries through the backend's retry route (POST
+  `.../retry`, then GET); a summary the backend keeps computing ends in the pending line with Retry after six long
+  polls per block and makes no seventh; and with a transcription running for video A, navigating to B makes no
+  transcript request for A afterwards.
+- `tests/e2e/test_failure_walk.py` gains rows 9 to 15: no captions and cannot transcribe (the server's message, no
+  button), the summary job failed, the slow server (the working line, then the summary), navigation mid-request (the
+  second video keeps its idle line, nothing of the first is drawn when the held requests land), the extension reloaded
+  while the page is open (the updated line with its Reload button, no error in the page console, and the Reload
+  button brings the panel back), and the panel's place missing (`?bare=1`: the fixed box shows and works) with the
+  panel removed mid-request (it comes back with the request's result). Row 10 is not named by the plan and stays
+  unwalked.
+- The orphaned content script no longer takes the panel off the page: `ui/host.js` `handleOrphan` keeps the host
+  mounted (its watchers come down) and `main.js` `showUpdated` draws the view's `reloaded` problem — "u·tubot was
+  updated: reload this page" with the Reload button — so the locale line `utubot_error_reloaded` is drawn at last.
+  The orphan listeners in `main.js` and the mount's `onOrphaned` now spend `showUpdated`; `turnOff` (the thrown-error
+  path) still unmounts.
+- Firefox keeps an open page's content script connected across a reload of its temporary add-on (`runtime.reload()`)
+  and halts it outright on uninstall, so the gone-context state cannot be staged there for real: the conftest helper
+  `reload_extension` performs the real reload and the row proves no error reaches the page console across it, and the
+  test build's orphan switch (`data-utubot-orphan`, behind `__UTUBOT_TEST__` like the view and site hooks) spends the
+  same handler the orphan listeners spend.
+- The mock backend gains the controls the rows need, additively (defaults unchanged): `mode=pending` (a bare
+  `pending` every time, so the poll cap can be walked), `can_transcribe=0` on `/__mock/set` (the real server's "No
+  captions are available for this video." with no action) and `POST /v1/videos/ID/retry` (`{"ok":true,...}`, the
+  client ignores the outcome). `docs/development.md`'s control table names them;
+  `ai-backend/tests/test_emulator_mock.py` still passes.
+- Unit tests: `panelmodel.test.js` pins the release timings to the TV's (`MAX_POLLS` 6, `TRANSCRIPT_POLL_VIEW_MS`
+  4000, `DEFAULT_RETRY_MS` 10000); `controller.test.js` pins that navigating away during a transcription makes no
+  transcript request for the video left.
+- Version 0.0.14.
+- Evidence: `sh extension/scripts/check.sh` (`check: ok`), `npm test` (298 unit tests), `npm run lint`,
+  `sh extension/scripts/e2e.sh test_transcript_states.py test_failure_walk.py` (22 passed), the full e2e suite in the
+  pinned Firefox (76 passed, 23 shots skipped), `sh scripts/check.sh --base origin/main` (`check: pass`) and the
+  release dry run with `UTUBOT_EXT_UPDATE_URL` leaving a non-empty `u-tubot-0.0.14.xpi`. No test contacted YouTube or
+  any other service.
+- Assumptions: row 10 of e12 is not named by the plan and stays unwalked (the named rows are 9 and 11 to 15); the
+  updated line reuses the locale `utubot_error_reloaded` and the button `utubot_view_reload_page` (no new key, so
+  `_locales/en/messages.json` is unchanged); the orphan row's gone-context state is spent through the test build's
+  orphan switch because Firefox does not orphan a running content script on an add-on reload; `controller.js`,
+  `panelmodel.js` and `view.js` needed no change — the proof found the logic already there, and the one fix the proof
+  showed is the orphan handler; `test_shots.py` needed no change.
+
 ## 2026-12-25 (fix r2: the failure walk's eight rows, after review r1)
 
 - The test build's 2.5 s request ceiling is no longer global. `router.js` reads a ceiling a test stores in the session

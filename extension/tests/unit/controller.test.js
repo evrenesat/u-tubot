@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createController, WORKING_DELAY_MS } from "../../src/content/controller.js";
+import { TRANSCRIPT_POLL_VIEW_MS } from "../../src/shared/panelmodel.js";
 
 const A = "aaaaaaaaaaa";
 const B = "bbbbbbbbbbb";
@@ -542,4 +543,34 @@ test("a visibility refresh never disturbs a block that is running", async () => 
   release(ready("done", "panel"));
   await settle();
   assert.equal(h.last().short.phase, "ready");
+});
+
+test("with a transcription running for a video, navigating to another makes no transcript request for the first", async () => {
+  const clock = fakeClock();
+  const h = harness(
+    {
+      summary: () => ({ status: "needs_transcript", transcriptStatus: "none", canTranscribe: true, message: "No captions." }),
+      transcribe: () => ({ status: "queued", transcriptStatus: "transcribing", progressPercent: 0 }),
+      transcript: () => ({ status: "transcribing", transcriptStatus: "transcribing", progressPercent: 25 }),
+    },
+    { key: null },
+    { timer: clock },
+  );
+  h.controller.show(A);
+  h.controller.summarize();
+  await settle();
+  assert.equal(h.last().long.phase, "needs_transcript");
+
+  h.drawn.at(-1).handlers.onTranscribe();
+  await settle();
+  assert.equal(h.last().long.phase, "transcribing");
+
+  h.controller.show(B);
+  await settle();
+  const before = h.sent.filter((message) => message.type === "transcript").length;
+
+  clock.advance(TRANSCRIPT_POLL_VIEW_MS * 3);
+  await settle();
+
+  assert.equal(h.sent.filter((message) => message.type === "transcript").length, before, "the video left is not asked for again");
 });

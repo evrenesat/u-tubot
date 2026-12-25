@@ -3,8 +3,10 @@
  * The page cannot reach inside it. When the page removes the host, a MutationObserver puts it back, at most once
  * per 250 ms, resolving the anchor again through the site layer's resolver. The collapsed or expanded choice is
  * kept in the page's sessionStorage under one key that holds only a boolean. The DOM is built with textContent only.
- * Every timer and observer checks that the extension context is alive first, tears everything down when it is not,
- * then calls the onOrphaned listener.
+ * Every timer and observer checks that the extension context is alive first. When the context is gone the host is
+ * orphaned: its watchers come down, the host stays where it is, and the onOrphaned listener draws what the viewer
+ * must do (the "u·tubot was updated" line with its Reload button); `unmount()` is the caller's own decision to take
+ * the panel off the page.
  */
 import styles from "./styles.css";
 import { api } from "../../shared/api.js";
@@ -140,9 +142,10 @@ function handleOrphan() {
     return;
   }
 
-  const listener = orphanListener;
-  unmount();
   orphaned = true;
+
+  const listener = orphanListener;
+  stopWatchers();
 
   if (listener) {
     try {
@@ -150,6 +153,23 @@ function handleOrphan() {
     } catch (error) {
       // The caller's listener failure stays inside the content script.
     }
+  }
+}
+
+function stopWatchers() {
+  if (anchorObserver) {
+    anchorObserver.disconnect();
+    anchorObserver = null;
+  }
+
+  if (darkObserver) {
+    darkObserver.disconnect();
+    darkObserver = null;
+  }
+
+  if (restoreTimer !== null) {
+    clearTimeout(restoreTimer);
+    restoreTimer = null;
   }
 }
 
@@ -307,20 +327,7 @@ export function collapse() {
 }
 
 export function unmount() {
-  if (anchorObserver) {
-    anchorObserver.disconnect();
-    anchorObserver = null;
-  }
-
-  if (darkObserver) {
-    darkObserver.disconnect();
-    darkObserver = null;
-  }
-
-  if (restoreTimer !== null) {
-    clearTimeout(restoreTimer);
-    restoreTimer = null;
-  }
+  stopWatchers();
 
   if (host) {
     host.remove();

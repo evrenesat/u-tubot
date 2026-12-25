@@ -1,8 +1,9 @@
-"""The eight ways the connection can fail, walked as the viewer walks them (step e12, the eight rows of the devlog
-entry of preview 0.0.13): each row stages one failure on the mock backend, opens the fixture watch page from a paired
-or unpaired profile, presses Summarize with a real Tab and Enter, and asserts the exact line the panel shows, the one
-action it offers, and what the request log says did not happen. The mock backend and the fixture are on loopback
-behind the refusing proxy; no test contacts YouTube.
+"""The ways the connection and the video itself can fail, walked as the viewer walks them: rows 1 to 8 are the eight
+ways the connection can fail (step e12, the devlog entry of preview 0.0.13), rows 9 to 15 are the video's own states
+and the panel's own places (checkpoint s04, step e10). Each row stages one state on the mock backend, opens the
+fixture watch page from a paired or unpaired profile, presses Summarize with a real Tab and Enter, and asserts the
+exact line the panel shows, the one action it offers, and what the request log says did not happen. The mock backend
+and the fixture are on loopback behind the refusing proxy; no test contacts YouTube.
 """
 
 import json
@@ -16,6 +17,9 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
+
+from conftest import reload_extension
+from test_summary import drawn, start_recording
 
 HOST = "utubot-host"
 PAGE = "watch?v=fixturelive"
@@ -328,3 +332,165 @@ def test_every_way_the_connection_can_fail_says_its_line(suite, row):
 
     if row.get("after"):
         row["after"](suite)
+
+
+# ---- rows 9 to 15: the video's own states and the panel's own places (checkpoint s04) ----
+
+NO_CAPTIONS_MESSAGE = "No captions are available for this video."
+UPDATED_LINE = "u·tubot was updated: reload this page"
+# The page console's own record: an error the orphaned content script lets escape lands here
+ERROR_HOOK = """
+    window.__utubotErrors = [];
+    window.addEventListener("error", (event) => window.__utubotErrors.push(String(event.message ?? "error")));
+    window.addEventListener("unhandledrejection", (event) => window.__utubotErrors.push(String(event.reason)));
+"""
+
+
+def no_captions_unavailable(suite):
+    paired(suite)
+    mock_call(suite, "/__mock/set?mode=needs_transcript&can_transcribe=0&message=" + urllib.parse.quote(NO_CAPTIONS_MESSAGE))
+
+
+def failed_job(suite):
+    paired(suite)
+    mock_call(suite, "/__mock/set?mode=failed")
+
+
+def slow_server(suite):
+    paired(suite)
+    mock_call(suite, "/__mock/set?mode=ready&delay=4")
+
+
+def navigation_mid_request(suite):
+    paired(suite)
+    mock_call(suite, "/__mock/hold?path=/v1/videos/fixturelive/summary&seconds=5")
+
+
+def walk_slow(suite):
+    """A slow server: the working line shows while the request is up, then the summary arrives"""
+    driver = suite.driver
+    open_watch(suite)
+    mock_call(suite, "/__mock/requests?clear=1")
+    press(suite, "Summarize")
+    working = wait_live(driver, lambda s: (s["state"] or {}).get("working"), timeout=8)
+
+    assert working["state"]["text"] == "Summarizing…", working["state"]
+
+    state = wait_live(driver, lambda s: s["long"] and s["long"]["text"] and s["short"] and s["short"]["lead"], timeout=15)
+    assert state["short"]["lead"].startswith("→")
+    assert len(summary_requests(suite)) == 2, "each block asked once"
+
+
+def walk_navigation(suite):
+    """The viewer navigates while the request is up: the second video's page keeps its idle line, and nothing of the
+    first video is drawn when the held requests finally land"""
+    driver = suite.driver
+    open_watch(suite)
+    mock_call(suite, "/__mock/requests?clear=1")
+    start_recording(driver)
+    press(suite, "Summarize")
+    wait_live(driver, lambda s: (s["state"] or {}).get("working"), timeout=8)
+
+    driver.execute_script("window.fixtureNavigate()")
+    WebDriverWait(driver, 5).until(lambda d: "secondvideo" in d.current_url)
+    state = wait_live(driver, lambda s: s["hint"] is not None)
+    marker = len(drawn(driver))
+
+    time.sleep(6)
+
+    assert live(driver)["hint"] is not None, "the page of the second video still shows its idle line"
+    later = [json.loads(entry) for entry in drawn(driver)[marker:] if entry]
+    assert all(entry["short"] is None and entry["long"] is None for entry in later), "nothing of the first video was drawn"
+    assert len(summary_requests(suite)) == 2, "no request followed the navigation"
+
+
+def walk_reloaded(suite):
+    """The extension is reloaded while the page is open: the panel stays and says the updated line with its Reload
+    button, and no error reaches the page console; the Reload button reloads the page and the panel comes back.
+    Firefox keeps a page's content script connected across the reload of its temporary add-on, so the gone-context
+    state is spent through the test build's orphan switch (see `main.js`), after the real reload."""
+    driver = suite.driver
+    open_watch(suite)
+    driver.execute_script(ERROR_HOOK)
+    reload_extension(suite)
+    driver.execute_script("document.documentElement.setAttribute('data-utubot-orphan', '1')")
+
+    state = wait_live(driver, lambda s: s["long"] and s["long"]["words"] == UPDATED_LINE, timeout=15)
+    assert [a["label"] for a in state["actions"]] == ["Reload this page"], json.dumps(state)
+    assert driver.execute_script(f"return !!document.querySelector('{HOST}')"), "the panel stays on the page"
+    assert driver.execute_script("return window.__utubotErrors") == [], "an error reached the page console"
+
+    press(suite, "Reload this page")
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+
+
+def walk_panel_place(suite):
+    """The panel's place is missing (?bare=1): the fixed box shows after the wait and the summary works in it. Then
+    the page removes the panel while its request is up: the panel comes back and shows the request's result"""
+    driver = suite.driver
+
+    driver.get(suite.fixture("watch?v=secondvideo&bare=1"))
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script("return !!document.getElementById('utubot-fallback-anchor')"))
+    assert driver.execute_script(f"return document.querySelector('{HOST}').parentNode.id") == "utubot-fallback-anchor"
+    assert driver.execute_script(f"return getComputedStyle(document.querySelector('{HOST}').parentNode).position") == "fixed"
+    wait_live(driver, lambda s: s["hint"] is not None)
+
+    press(suite, "Summarize")
+    state = wait_live(driver, lambda s: s["long"] and s["long"]["text"], timeout=15)
+    assert state["long"]["text"], "the fixed box works: the summary shows in it"
+
+    mock_call(suite, "/__mock/requests?clear=1")
+    mock_call(suite, "/__mock/hold?path=/v1/videos/fixturelive/summary&seconds=4")
+    driver.get(suite.fixture(PAGE))
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+    wait_live(driver, lambda s: s["hint"] is not None)
+    press(suite, "Summarize")
+    wait_live(driver, lambda s: (s["state"] or {}).get("working"), timeout=8)
+
+    driver.execute_script(f"document.querySelector('{HOST}').remove()")
+    WebDriverWait(driver, 5).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+
+    state = wait_live(driver, lambda s: s["long"] and s["long"]["text"], timeout=10)
+    assert state["long"]["text"], "the panel came back with the request's result"
+
+
+VIDEO_ROWS = [
+    {
+        "id": "9-no-captions-no-transcription",
+        "prepare": no_captions_unavailable,
+        "line": NO_CAPTIONS_MESSAGE,
+        "actions": [],
+        "quiet": lambda suite: asks_once_and_stays(suite, 2),
+    },
+    {
+        "id": "11-summary-job-failed",
+        "prepare": failed_job,
+        "line": "Failed: the language model request failed, try again later",
+        "actions": ["Retry"],
+        "quiet": lambda suite: asks_once_and_stays(suite, 2),
+    },
+    {"id": "12-slow", "prepare": slow_server, "walk": walk_slow},
+    {"id": "13-navigation-mid-request", "prepare": navigation_mid_request, "walk": walk_navigation},
+    {"id": "14-extension-reloaded", "prepare": paired, "walk": walk_reloaded},
+    {"id": "15-panel-place-missing-and-removed", "prepare": paired, "walk": walk_panel_place},
+]
+
+
+@pytest.mark.parametrize("row", VIDEO_ROWS, ids=[row["id"] for row in VIDEO_ROWS])
+def test_the_video_s_own_states_are_walked_too(suite, row):
+    row["prepare"](suite)
+
+    if row.get("walk"):
+        row["walk"](suite)
+        return
+
+    driver = suite.driver
+    open_watch(suite)
+    mock_call(suite, "/__mock/requests?clear=1")
+    press(suite, "Summarize")
+    state = wait_settled(driver)
+
+    assert state["long"]["words"] == row["line"], state["long"]["words"]
+    assert [a["label"] for a in state["actions"]] == row["actions"], json.dumps(state)
+    assert state["short"] is None, "the same line is not said twice"
+    row["quiet"](suite)

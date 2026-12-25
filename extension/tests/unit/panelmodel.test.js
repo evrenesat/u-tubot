@@ -659,3 +659,9 @@ test("an unavailable or refused video can be retried, a private one cannot", asy
     assert.equal(last().canRetry, canRetry, reason);
   }
 });
+
+test("the release timings are the TV's: six long polls, a four-second transcript poll, a ten-second default wait", () => {
+  assert.equal(MAX_POLLS, 6);
+  assert.equal(TRANSCRIPT_POLL_VIEW_MS, 4000);
+  assert.equal(DEFAULT_RETRY_MS, 10000);
+});

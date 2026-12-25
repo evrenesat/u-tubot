@@ -9,16 +9,19 @@ The emulator reaches the host as 10.0.2.2. Point the app at it with Import setup
 
 The state of the summaries is changed while it runs:
 
-    GET /__mock/set?mode=ready|needs_transcript|delayed|failed|auto_transcribe&delay=SECONDS[&delayed=N][&message=TEXT]
-                   [&estimate=SECONDS][&retry_after=SECONDS][&progress=0.4]
+    GET /__mock/set?mode=ready|needs_transcript|delayed|failed|auto_transcribe|pending&delay=SECONDS[&delayed=N][&message=TEXT]
+                   [&estimate=SECONDS][&retry_after=SECONDS][&progress=0.4][&can_transcribe=0|1]
 
 `delay` holds every summary back that many seconds (to see the working indicator), `delayed` is how many answers of mode `delayed`
 come before a ready one. After `POST /v1/videos/ID/transcribe` the video reports `transcribing`, 25% more with each
 `GET /v1/videos/ID/transcript`, and then its summaries are ready. A video id that ends in 0 gets a summary without a "→ " first line.
 `message` is the text of a `needs_transcript` answer or the `error` of a `delayed` one (the caption-limited wording of the real server,
-for example), `estimate` is the `estimate_s` of a transcription, `retry_after` the `retry_after_s` of a `delayed` answer. Mode
-`auto_transcribe` is the server's automatic policy: the first summary or insight request of a video starts the transcription itself and
-answers `pending` + `transcribing` (at `progress`), without the app asking.
+for example), `estimate` is the `estimate_s` of a transcription, `retry_after` the `retry_after_s` of a `delayed` answer,
+`can_transcribe` whether a video without captions may be transcribed (0 answers the real server's "No captions are available for
+this video." with no action). Mode `auto_transcribe` is the server's automatic policy: the first summary or insight request of a video
+starts the transcription itself and answers `pending` + `transcribing` (at `progress`), without the app asking. Mode `pending` is a
+summary the backend keeps computing: every request answers a bare `pending` (no transcript state), so a client's poll cap can be walked.
+`POST /v1/videos/ID/retry` answers `{"ok": true, "cleared": ...}` like the real server (the client ignores the outcome).
 
 HQ captions have a state of their own, per video, so they can be tried while the video plays:
 
@@ -85,7 +88,7 @@ DEFAULT_DELAYED_ERROR = "YouTube is slowing us down, trying again shortly"
 DEFAULT_ESTIMATE_S = 240
 DEFAULT_RETRY_AFTER_S = 4
 STATE = {"mode": "ready", "delay": 1.0, "delayed_left": 2, "progress": {}, "transcribing": set(), "message": None,
-         "reason": None, "panel_status": None,
+         "reason": None, "panel_status": None, "can_transcribe": True,
          "estimate": DEFAULT_ESTIMATE_S, "retry_after": DEFAULT_RETRY_AFTER_S, "start_progress": 0.0}
 LOCK = threading.Lock()
 CAPTIONS = {}
@@ -224,13 +227,17 @@ def processed_items():
 def summary(video_id, prompt, hints):
     mode = STATE["mode"]
     base = {"video_id": video_id, "prompt": "builtin/glance" if prompt == "panel" else prompt, "source": "youtube_captions", "error": None, "text": None}
+    if mode == "pending":
+        # A summary the backend keeps computing: a bare pending, the state a client's poll cap is walked against
+        return {**base, "status": "pending"}
     if mode == "auto_transcribe" and video_id not in STATE["transcribing"]:
         with LOCK:
             STATE["transcribing"].add(video_id)
             STATE["progress"][video_id] = STATE["start_progress"]
     if mode == "needs_transcript" and video_id not in STATE["transcribing"]:
-        return {**base, "status": "needs_transcript", "transcript_status": "none", "can_transcribe": True,
-                "message": STATE["message"] or DEFAULT_MESSAGE, "estimate_s": STATE["estimate"]}
+        can = STATE["can_transcribe"]
+        return {**base, "status": "needs_transcript", "transcript_status": "none", "can_transcribe": can,
+                "message": STATE["message"] or DEFAULT_MESSAGE, "estimate_s": STATE["estimate"] if can else None}
     if mode == "delayed":
         with LOCK:
             if STATE["delayed_left"] > 0:
@@ -817,6 +824,10 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["progress"][vid] = 0.0
             return self.send_json({"video_id": vid, "status": "queued", "job_id": "job1", "transcript_status": "transcribing",
                                    "progress": 0.0, "estimate_s": STATE["estimate"]})
+        m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/retry$", url.path)
+        if m:
+            # The real server's retry route (ai/CONTRACT.md): it forgets the video's failures; the client ignores the outcome
+            return self.send_json({"ok": True, "cleared": {"fetch": 0, "tasks": 0, "analysis": 0}})
         m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/cuts$", url.path)
         if m:
             return self.post_cut(m.group(1), parse_qs(url.query), json.loads(body or b"{}"))
@@ -1044,6 +1055,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["delay"] = float(q["delay"][0])
                 STATE["message"] = q["message"][0] if "message" in q else None
                 STATE["reason"] = q["reason"][0] if "reason" in q else None
+                STATE["can_transcribe"] = q["can_transcribe"][0] != "0" if "can_transcribe" in q else True
                 STATE["estimate"] = int(q["estimate"][0]) if "estimate" in q else DEFAULT_ESTIMATE_S
                 STATE["retry_after"] = int(q["retry_after"][0]) if "retry_after" in q else DEFAULT_RETRY_AFTER_S
                 STATE["start_progress"] = float(q["progress"][0]) if "progress" in q else 0.0

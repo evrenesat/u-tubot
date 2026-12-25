@@ -22,6 +22,7 @@ from selenium import webdriver
 from selenium.webdriver.firefox.firefox_profile import FirefoxProfile
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from selenium.webdriver.firefox.service import Service
+from selenium.webdriver.support.ui import WebDriverWait
 
 HERE = Path(__file__).resolve().parent
 EXTENSION = HERE.parents[1]
@@ -131,7 +132,7 @@ class Suite:
         options.profile = self._profile()
         service = Service(executable_path=str(geckodriver))
         self.driver = webdriver.Firefox(options=options, service=service)
-        self.driver.install_web_extension(str(EXTENSION / "dist" / "firefox-test"), permanent=False)
+        self.web_extension = self.driver.install_web_extension(str(EXTENSION / "dist" / "firefox-test"), permanent=False)
         self.extension_id = "extension@utubot.dev"
         self.extension_base = self._extension_base()
 
@@ -193,3 +194,33 @@ def suite() -> Suite:
 def pytest_collection_modifyitems(config, items):
     final = [item for item in items if item.name.startswith("test_zz_the_refusing_proxy")]
     items[:] = [item for item in items if item not in final] + final
+
+
+def reload_extension(suite) -> None:
+    """Reload the temporary add-on the way a browser update does, from a second tab (`runtime.reload()` works for
+    temporary add-ons only). Firefox keeps an open page's content script connected across the reload, so this alone
+    proves no error reaches the page; the orphaned page is the test build's `data-utubot-orphan` switch (see
+    `main.js`). The reload tears the options tab down itself; any window it leaves behind is closed best effort."""
+    driver = suite.driver
+    first = driver.current_window_handle
+    driver.switch_to.new_window("tab")
+    driver.get(suite.page("pages/options.html"))
+    WebDriverWait(driver, 5).until(lambda d: d.execute_script("return !!document.querySelector('.utubot-options')"))
+    driver.execute_script(
+        "const api = globalThis.browser ?? globalThis.chrome;"
+        "setTimeout(() => { try { api.runtime.reload(); } catch (error) {} }, 100);"
+    )
+    time.sleep(1.0)
+    driver.switch_to.window(first)
+
+    for handle in list(driver.window_handles):
+        if handle == first:
+            continue
+
+        try:
+            driver.switch_to.window(handle)
+            driver.close()
+        except Exception:
+            pass
+        else:
+            driver.switch_to.window(first)

@@ -7,6 +7,7 @@
  * attribute. All test-only hooks are behind `__UTUBOT_TEST__`, false in a release build.
  */
 import { api, onMessage, sendMessage } from "../shared/api.js";
+import { Phase } from "../shared/panelmodel.js";
 import { mount, unmount, viewRoot, collapse, expand } from "./ui/host.js";
 import { render } from "./ui/view.js";
 import { createController } from "./controller.js";
@@ -91,6 +92,23 @@ function turnOff() {
   clearFallback();
 }
 
+/**
+ * The extension context is gone — the extension was updated or reloaded while the page was open. The panel does not
+ * come off: it stays where it is and says what the viewer must do, the updated line with its Reload button (the
+ * view's `reloaded` problem). The controller is disposed, so nothing of the old video is drawn again.
+ */
+function showUpdated() {
+  if (off) {
+    return;
+  }
+
+  off = true;
+  syncGeneration++;
+  controller.dispose();
+  expand();
+  drawPanel({ long: { phase: Phase.PROBLEM, code: "reloaded" } }, controller.handlers);
+}
+
 function reportDiagnostics() {
   if (off) {
     return;
@@ -161,7 +179,7 @@ async function syncPage({ resetCollapsed = false } = {}) {
 
       return next;
     },
-    onOrphaned: turnOff,
+    onOrphaned: showUpdated,
     onSummarize: () => controller.summarize(),
   });
 
@@ -196,7 +214,7 @@ function startInitial() {
   syncPage();
 }
 
-onOrphaned(turnOff);
+onOrphaned(showUpdated);
 onDisabled(turnOff);
 onDiagnostics(reportDiagnostics);
 
@@ -383,7 +401,7 @@ if (__UTUBOT_TEST__) {
     if (!isAlive()) {
       viewObserver.disconnect();
       stop();
-      turnOff();
+      showUpdated();
       return;
     }
 
@@ -395,7 +413,7 @@ if (__UTUBOT_TEST__) {
     if (!isAlive()) {
       siteObserver.disconnect();
       stop();
-      turnOff();
+      showUpdated();
       return;
     }
 
@@ -403,4 +421,18 @@ if (__UTUBOT_TEST__) {
     document.documentElement.setAttribute(SITE_DONE_ATTR, document.documentElement.getAttribute(SITE_QUERY_ATTR) ?? "");
   });
   siteObserver.observe(document.documentElement, { attributes: true, attributeFilter: [SITE_QUERY_ATTR] });
+
+  // The test build's orphan switch: Firefox keeps an open page's content script connected across a reload of its
+  // temporary add-on (and halts it outright on uninstall), so the gone-context state cannot be staged there for
+  // real; the test sets this attribute to spend the same handler the orphan listeners spend.
+  const ORPHAN_ATTR = "data-utubot-orphan";
+  const orphanObserver = new MutationObserver(() => {
+    if (document.documentElement.getAttribute(ORPHAN_ATTR) !== "1") {
+      return;
+    }
+
+    orphanObserver.disconnect();
+    showUpdated();
+  });
+  orphanObserver.observe(document.documentElement, { attributes: true, attributeFilter: [ORPHAN_ATTR] });
 }
