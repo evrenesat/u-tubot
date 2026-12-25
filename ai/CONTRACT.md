@@ -2077,6 +2077,9 @@ All routes take a user token or browser session (a state-changing call from a se
 - `window.utubotPhone.cancel()` and `setSendAfter()` called before the page is ready are kept and delivered by `ready()`.
 - Cancel drops a waiting question and cancels a running answer on the server, and says "Cancelled" only when the server
   agreed. Clients: phone page only; the extension row `phone-research` in the parity matrix covers it.
+- A spoken `cancel` or `stop` (the whole turn, any case, trailing punctuation allowed) is not sent as a question: it
+  cancels the held question or the running answer, stops audio that is playing, and says `Nothing to cancel` when there
+  is nothing.
 
 ### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)
 

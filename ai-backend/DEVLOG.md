@@ -11,6 +11,21 @@
   shared panel prompt carries no scoped question, Retry clears an own-upstream and a server analysis failure). All
   three fail on the previous revision. Full backend suite 4238 pass, `ruff check`/`ruff format --check` clean,
   `sh scripts/check.sh --base origin/main` ends `check: pass`.
+## 2026-12-24 (UTB-1078-7: a spoken cancel or stop)
+
+- `web/ui/js/phone/main.js`: `queueAsk` drops a spoken `cancel` or `stop` (the whole turn, `isCancelWord` from slice 4)
+  before `turnCheck`: it takes the onset the turn carries and calls the new `cancelByVoice`, which stops whatever there
+  is in order — `cancelAnswer` (a held question, a running answer, or a question on its way, slice 6), then `silenceAll`
+  while `playback.active()` (the voice of a finished answer that is playing stops too) — and says "Nothing to cancel"
+  when there was nothing to stop. A typed "cancel" and a longer spoken sentence ("stop the music") stay ordinary
+  questions. Slice 7 of 8 for UTB-1078.
+- `web/ui/js/phone/logic.js`: `NOTHING_TO_CANCEL_NOTICE = "Nothing to cancel"`.
+- `ai/CONTRACT.md`: one bullet under the cancel addendum (UTB-1078-1).
+- Tests: `tests/js/grace-page.test.mjs` gains five tests (a spoken cancel during the wait sends nothing and is not asked;
+  a spoken stop cancels the running answer once and posts no question; nothing to cancel says "Nothing to cancel"; a
+  spoken stop while the answer's audio plays stops the audio; a typed "cancel" and a spoken "stop the music" are ordinary
+  questions — the typed one typed in the ask field, since the bridge's ask is always a voice turn).
+  `node --test tests/js/*.test.mjs` passes (288 tests).
 
 ## 2026-12-25 (UTB-2022: "Follow my setting" is renamed to what it follows)
 

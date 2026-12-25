@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { Node } from "./dom-stub.mjs";
-import { CANCEL_FAILED_NOTICE, REPLACE_NOTICE } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { CANCEL_FAILED_NOTICE, NOTHING_TO_CANCEL_NOTICE, REPLACE_NOTICE } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { playback } from "../../src/utubot/web/ui/js/phone/bridge.js";
 
 const requests = [];
 const listeners = {};
@@ -441,4 +442,100 @@ test("the held question's heard text is set once, not on every countdown tick", 
   assert.equal(sets, 0, "the unchanged heard text is not re-assigned while the countdown ticks");
   phone.cancel();
   await settle();
+});
+
+test("a spoken cancel during the wait sends nothing and is not asked as a question", async () => {
+  phone.setSendAfter(3);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  phone.ask("who directed it", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.equal(posts().length, 0, "the question waits");
+  phone.ask("cancel", "auto", { source: "voice", onset_ago_ms: 100 });
+  await settle();
+  advance(5000);
+  await settle();
+  assert.equal(posts().length, 0, "neither the held question nor the cancel word is sent");
+  phone.setSendAfter(3);
+  requests.length = 0;
+  phone.ask("who directed it", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  phone.ask("Stop.", "auto", { source: "voice", onset_ago_ms: 100 });
+  await settle();
+  advance(5000);
+  await settle();
+  assert.equal(posts().length, 0, "\"Stop.\" also cancels and sends nothing");
+});
+
+test("a spoken stop cancels the running answer once and posts no question", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  phone.setSendAfter(3);
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  advance(3000);
+  await settle();
+  assert.equal(posts().length, 1, "the first question is running");
+  phone.ask("stop", "auto", { source: "voice", onset_ago_ms: 100 });
+  await settle();
+  advance(10000);
+  await settle();
+  assert.equal(cancels().length, 1, "the running answer is cancelled on the server");
+  assert.equal(posts().length, 1, "no question is posted for the cancel word");
+});
+
+test("a spoken stop with nothing to cancel says Nothing to cancel", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  playback.clear();
+  phone.ask("stop", "auto", { source: "voice", onset_ago_ms: 100 });
+  await settle();
+  assert.ok(toastText().includes(NOTHING_TO_CANCEL_NOTICE), "it says there is nothing to cancel: " + toastText());
+  assert.equal(posts().length, 0, "no question is posted");
+});
+
+test("a spoken stop while the answer's audio plays stops the audio", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  playback.start("answer");
+  assert.ok(playback.active(), "the audio is playing before the cancel word");
+  phone.ask("stop", "auto", { source: "voice", onset_ago_ms: 100 });
+  await settle();
+  assert.ok(!playback.active(), "the spoken stop stops the audio");
+});
+
+test("a typed \"cancel\" and a spoken \"stop the music\" are ordinary questions", async () => {
+  phone.setSendAfter(3);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  requests.length = 0;
+  const field = allIn(askbar()).find((n) => n.tagName === "TEXTAREA");
+  field.value = "cancel";
+  field.dispatch("keydown", { key: "Enter", shiftKey: false, preventDefault: () => {} });
+  await settle();
+  assert.equal(posts().length, 0, "the typed cancel waits like any question");
+  advance(3000);
+  await settle();
+  assert.equal(posts().length, 1, "the typed cancel is posted after the wait");
+  assert.equal(posts()[0].body.question, "cancel");
+  requests.length = 0;
+  phone.ask("stop the music", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.equal(posts().length, 0, "the longer sentence waits");
+  advance(3000);
+  await settle();
+  assert.equal(posts().length, 1, "the longer sentence is posted after the wait");
+  assert.equal(posts()[0].body.question, "stop the music");
 });

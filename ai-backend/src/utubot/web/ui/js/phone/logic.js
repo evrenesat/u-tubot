@@ -14,6 +14,8 @@ export const REPLACE_NOTICE = "The held question was replaced";
 export const CANCELLING_NOTICE = "Cancelling";
 // Shown when the server would not cancel the answer.
 export const CANCEL_FAILED_NOTICE = "Could not cancel";
+// Shown when a spoken cancel or stop finds nothing to cancel: no held question, no running answer, nothing playing.
+export const NOTHING_TO_CANCEL_NOTICE = "Nothing to cancel";
 // What the voice turn understood, shown before its answer arrives.
 export const HEARD_MAX_CHARS = 140;
 export function heardNotice(text) {
