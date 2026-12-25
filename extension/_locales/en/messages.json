@@ -186,13 +186,16 @@
     "message": "can't connect to the server"
   },
   "utubot_error_not_configured": {
-    "message": "no u·tubot server is set up yet"
+    "message": "Import your server's setup first"
   },
   "utubot_error_not_paired": {
-    "message": "pair with the u·tubot server first"
+    "message": "Pair with your server first"
+  },
+  "utubot_error_refused": {
+    "message": "Your server refused this browser. Pair again."
   },
   "utubot_error_rate_limited": {
-    "message": "the server is rate limiting us"
+    "message": "The server is limiting requests."
   },
   "utubot_error_server": {
     "message": "the server answered with an error"
@@ -270,8 +273,8 @@
       }
     }
   },
-  "utubot_error_permission": {
-    "message": "Permission was not given"
+  "utubot_error_server_permission": {
+    "message": "Allow access to your server in the settings"
   },
   "utubot_error_no_youtube_permission": {
     "message": "u·tubot is not allowed to run on YouTube"

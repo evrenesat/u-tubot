@@ -353,7 +353,7 @@ def test_no_server_set_up_says_so_in_one_line_with_a_button_to_the_settings(suit
     driver = suite.driver
     open_watch(suite)
     press(suite, "Summarize")
-    state = wait_live(driver, lambda s: s["long"] and "no u·tubot server is set up yet" in (s["long"]["words"] or ""))
+    state = wait_live(driver, lambda s: s["long"] and "Import your server's setup first" in (s["long"]["words"] or ""))
 
     assert state["short"] is None, "the same line is not said twice"
     assert [a["label"] for a in state["actions"]] == ["Open settings"]

@@ -1,5 +1,62 @@
 # u·tubot browser extension devlog
 
+## 2026-12-25 (fix r2: the failure walk's eight rows, after review r1)
+
+- The test build's 2.5 s request ceiling is no longer global. `router.js` reads a ceiling a test stores in the session
+  storage (`utubot.testTimeoutMs`) and applies it to the summary request only: the walk's timeout row still ends in a
+  timeout in a run, while every other request keeps its 15 s / 30 s. The stale-answer case of checkpoint 6 (a 4 s hold
+  released into an answer, `test_summary.py`) and the 20 s holds of the Android and Chromium gates (checkpoints 10 and
+  19) are answered as the plan names them. `tests/unit/router.test.js` pins both halves: the stored ceiling cuts a
+  summary and leaves a page `me` alone, and without it a summary keeps its own timeout.
+- Row 7 of the walk no longer races its own countdown: the staged `retry_after` is 5 s, clearly longer than the 1.5 s
+  settle window, so the row reads its request count and its line before the countdown's re-ask can land, and the
+  `COUNTDOWN` pattern allows 1 to 5 s.
+- `temp/pr-body-r1.md` is untracked again: it sat under the ignored `temp/` and travelled with the branch.
+- The orphan key `utubot_error_permission` is gone from `_locales/en/messages.json`: `view.js` moved the server's
+  permission line to `utubot_error_server_permission`, and the YouTube permission line is the options page's own
+  hardcoded string, not that key.
+- The comments that pointed at "the plan's section 4" now name step e12 and the 0.0.13 entry below, and the countdown
+  comment of `view.js` says only the rate-limit row counts down.
+- Evidence: `npm test` (296 unit tests), `npm run lint`, the e2e suite in the pinned Firefox (62 passed, 23 shots
+  skipped, `test_failure_walk.py` and `test_summary.py` among them) and `sh scripts/check.sh --base origin/main`
+  (`check: pass`, 13 steps, 1 heavy step skipped). No test contacted YouTube or any other service.
+
+## 2026-12-24 (preview 0.0.13: every way the connection can fail says its plain line)
+
+- `tests/e2e/test_failure_walk.py` walks the eight rows read off the task (step e12) as the viewer walks them: one
+  table-driven test, each row stages one failure on the mock backend, opens the fixture watch page, presses Summarize
+  with a real Tab and Enter, and asserts the exact line the panel shows, the one action it offers, and what the
+  request log says did not happen. Rows 4 to 6 (`can't connect to the server`, `the server did not answer in time`,
+  `the server answered with an error`) already said what the plan asks and keep their words; rows 1, 2, 3, 7 and 8 are
+  the plain sentences now — `Import your server's setup first`, `Pair with your server first`, `Your server refused
+  this browser. Pair again.`, `The server is limiting requests.` and `Allow access to your server in the settings`.
+- A 401 or 403 answered to a request that **carried** the token is a new code, `refused`: `client.js` marks the
+  `HttpError` with `carriedToken` and the router maps it to `refused` (Open settings, no automatic retry) instead of
+  `not_paired`. The pairing itself goes out without a token, so a wrong code stays `not_paired` with its 403 and the
+  options page still reads `status === 403` to say the code was wrong.
+- The rate-limit line carries the countdown behind it (`problemWords` appends `retryIn`, the way the delayed line
+  does) and offers nothing while it counts; the walk pins what the model already did — no request inside the wait,
+  exactly one more per block after it, and a second 429 leaving the viewer the Retry button and no further request.
+  The server's own permission is now worded by its own key (`utubot_error_server_permission`); the YouTube permission
+  line is the options page's own hardcoded string, not a locale key (fix r2 dropped the orphan
+  `utubot_error_permission` this entry once named).
+- The timeout row needs a timeout a test can wait for: `createClient` takes a `maxTimeoutMs` ceiling and the router
+  injects 2.5 s in the test build only (`isTest`, from `__UTUBOT_TEST__`), so a held request ends in `timeout` in a
+  run. A release build keeps its 15 s and 30 s.
+- The mock backend gains `GET /__mock/status?status=CODE[&retry_after=S][&count=N][&path=PREFIX]`: the next `N`
+  matching requests (default 1, default path `/v1/videos/`) are answered with that status and, when given, a
+  `Retry-After` header; `status=0` clears. `docs/development.md`'s control table names it, and
+  `ai-backend/tests/test_emulator_mock.py` pins that it answers the next matching requests and then clears.
+- Version 0.0.13.
+- Evidence: `npm test` (294 unit tests), `npm run lint`, the e2e suite in the pinned Firefox (62 passed, 23 shots
+  skipped) and `sh scripts/check.sh --base origin/main`. No test contacted YouTube or any other service.
+- Assumptions: the plan's section 4 is not in the tree, so the rows were read off the task and the row order is
+  1 no setup, 2 no pairing, 3 refused, 4 unreachable, 5 timeout, 6 server error, 7 rate limited, 8 no permission; the
+  countdown joins the rate-limit line with a space (the plan writes it as one line) rather than the newline
+  `delayedWithCountdown` uses; the test-build timeout was a ceiling on every request, not only on a summary — review r1
+  found that weakens the stale-answer case of checkpoint 6 and the 20 s holds of the Android and Chromium gates, and
+  fix r2 scopes it to the summary request the walk stores a ceiling for (the entry above).
+
 ## 2026-12-24 (fix r4: the popup e2e waited for the wrong paint)
 
 - `test_the_popup_shows_the_summary_the_page_already_made` failed on acceptance with `drawn["long"]["text"]` being

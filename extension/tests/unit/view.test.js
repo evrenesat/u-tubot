@@ -181,10 +181,15 @@ test("every state the model publishes is drawn, with its own words", () => {
     [{ phase: "delayed", retryInSec: 42 }, "YouTube is slowing us down, trying again shortly\nRetrying in 42 s", null],
     [{ phase: "failed", error: "HTTP 503", canRetry: true }, "Failed: HTTP 503", null],
     [{ phase: "failed", reason: "the video is private", canRetry: false }, "the video is private", null],
-    [{ phase: "problem", code: "not_paired" }, "pair with the u·tubot server first", null],
+    [{ phase: "problem", code: "not_configured" }, "Import your server's setup first", null],
+    [{ phase: "problem", code: "not_paired" }, "Pair with your server first", null],
     [{ phase: "problem", code: "not_paired", message: "Pair with the server first" }, "Pair with the server first", null],
+    [{ phase: "problem", code: "refused" }, "Your server refused this browser. Pair again.", null],
+    [{ phase: "problem", code: "no_permission" }, "Allow access to your server in the settings", null],
     [{ phase: "problem", code: "unreachable" }, "can't connect to the server", null],
-    [{ phase: "problem", code: "rate_limited", retryInSec: 30 }, "the server is rate limiting us", null],
+    [{ phase: "problem", code: "timeout" }, "the server did not answer in time", null],
+    [{ phase: "problem", code: "rate_limited", retryInSec: 30 }, "The server is limiting requests. Retrying in 30 s", null],
+    [{ phase: "problem", code: "rate_limited", retryInSec: 0 }, "The server is limiting requests.", null],
     [{ phase: "problem", code: "http", status: 503 }, "the server answered HTTP 503", null],
     [{ phase: "problem", code: "bad_request" }, "the request was refused", null],
   ];
@@ -279,6 +284,8 @@ test("the actions follow the state: the transcription wins, a reason offers noth
   assert.deepEqual(actionsFor({ phase: "problem", code: "rate_limited", retryInSec: 30 }), []);
   assert.deepEqual(actionsFor({ phase: "problem", code: "rate_limited", retryInSec: 0 }).map((action) => action.kind), ["retry"]);
   assert.deepEqual(actionsFor({ phase: "problem", code: "not_paired" }).map((action) => action.kind), ["settings"]);
+  assert.deepEqual(actionsFor({ phase: "problem", code: "refused" }).map((action) => action.kind), ["settings"]);
+  assert.deepEqual(actionsFor({ phase: "problem", code: "no_permission" }).map((action) => action.kind), ["settings"]);
   assert.deepEqual(actionsFor({ phase: "problem", code: "unreachable" }).map((action) => action.kind), ["retry"]);
   assert.deepEqual(actionsFor({ phase: "problem", code: "reloaded" }).map((action) => action.kind), ["reload"]);
   assert.deepEqual(actionsFor({ phase: "ready", text: "x" }), []);

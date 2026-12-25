@@ -33,11 +33,16 @@ const MAX_REPORTS_PER_WINDOW = 10;
 export const VERSION_HEADER = "X-Utubot-Extension-Version";
 
 export class HttpError extends Error {
-  constructor(code, message, retryAfterSec = null) {
+  /**
+   * `carriedToken` says the request went out with the bearer header: a 401 or 403 to a request that carried it is the
+   * server refusing this browser, not a browser that never paired (step e12, row 3 of the devlog entry of preview 0.0.13).
+   */
+  constructor(code, message, retryAfterSec = null, carriedToken = false) {
     super(message);
     this.name = "HttpError";
     this.code = code;
     this.retryAfterSec = retryAfterSec;
+    this.carriedToken = Boolean(carriedToken);
   }
 
   isUnauthorized() {
@@ -112,11 +117,13 @@ export function createFailureThrottle(now = () => Date.now()) {
   };
 }
 
-export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false, version = "" } = {}) {
+export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false, version = "", maxTimeoutMs = null } = {}) {
   const base = stripTrailingSlash(baseUrl);
   const bearer = (token ?? "").trim();
   const reported = String(version ?? "").trim();
   const shouldReport = createFailureThrottle();
+  /** A ceiling every request keeps under, so a test build can watch a timeout without waiting for the real one. */
+  const ceiling = Number.isFinite(maxTimeoutMs) && maxTimeoutMs > 0 ? maxTimeoutMs : null;
 
   /** Fire and forget: the ledger is best effort and the report call is never itself reported. */
   function reportFailure(url, method, error) {
@@ -167,7 +174,8 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
     }
 
     const controller = new AbortController();
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const wanted = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeoutMs = ceiling === null ? wanted : Math.min(wanted, ceiling);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
@@ -191,7 +199,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
           // keep the plain body
         }
 
-        throw new HttpError(response.status, `HTTP ${response.status}: ${abbreviate(String(detail))}`, retryAfterSeconds(response));
+        throw new HttpError(response.status, `HTTP ${response.status}: ${abbreviate(String(detail))}`, retryAfterSeconds(response), Boolean(authorization));
       }
 
       return response;

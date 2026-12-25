@@ -607,16 +607,26 @@ test("a call that needs a token without one is not_paired", async () => {
   await assert.rejects(() => router.handleMessage({ type: "me", payload: {} }, PAGE), (error) => error.code === "not_paired");
 });
 
-test("a 401 or 403 from the backend is not_paired", async () => {
+test("a 401 or 403 to a request that carried the token is refused", async () => {
   for (const status of [401, 403]) {
     const storage = memory();
     prepared(storage);
     const router = createRouter({ storage, fetchImpl: statusFetch(status).fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
     await assert.rejects(
       () => router.handleMessage({ type: "me", payload: {} }, PAGE),
-      (error) => error.code === "not_paired" && error.status === status,
+      (error) => error.code === "refused" && error.status === status,
     );
   }
+});
+
+test("a 403 to the pairing itself is not_paired, so the options page can read the wrong code", async () => {
+  const storage = memory();
+  storage.areas.local["utubot.backend"] = BASE;
+  const router = createRouter({ storage, fetchImpl: statusFetch(403).fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(
+    () => router.handleMessage({ type: "pair", payload: { code: "123456", device: "emu" } }, PAGE),
+    (error) => error.code === "not_paired" && error.status === 403,
+  );
 });
 
 test("a 429 is rate_limited with retry_after_s bounded to 1..600 and a default of 10", async () => {
@@ -727,4 +737,54 @@ test("a refused message is bad_request", async () => {
   await assert.rejects(() => router.handleMessage({ type: "no.such", payload: {} }, PAGE), (error) => error.code === "bad_request");
   await assert.rejects(() => router.handleMessage({ type: "health", payload: {} }, { url: "https://evil.example/" }), (error) => error.code === "bad_request");
   await assert.rejects(() => router.handleMessage({ type: "summary", payload: { video_id: "short" } }, CONTENT), (error) => error.code === "bad_request");
+});
+
+function lateFetch(delay, answer) {
+  const calls = [];
+  return {
+    calls,
+    fetchImpl: async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      const path = new URL(url).pathname;
+
+      if (path.endsWith("/ledger")) {
+        return { ok: true, status: 200, text: async () => "{}", arrayBuffer: async () => new TextEncoder().encode("{}") };
+      }
+
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, delay);
+        options.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+      });
+
+      const body = path.endsWith("/me") ? { user: "emu", features: {}, settings_version: 1 } : answer;
+      const payload = JSON.stringify(body);
+      return { ok: true, status: 200, text: async () => payload, arrayBuffer: async () => new TextEncoder().encode(payload) };
+    },
+  };
+}
+
+test("the stored test ceiling cuts the summary request and leaves every other request alone", async () => {
+  const storage = memory();
+  prepared(storage);
+  storage.areas.session["utubot.testTimeoutMs"] = 20;
+  const router = createRouter({ storage, fetchImpl: lateFetch(40, { status: "ready", text: "T" }).fetchImpl, extensionBase: "moz-extension://test/", isTest: true });
+
+  await assert.rejects(
+    () => router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT),
+    (error) => error.code === "timeout",
+  );
+
+  const me = await router.handleMessage({ type: "me", payload: {} }, PAGE);
+  assert.equal(me.user, "emu");
+});
+
+test("without the stored flag the test build's summary request keeps its own timeout", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: lateFetch(40, { status: "ready", text: "T" }).fetchImpl, extensionBase: "moz-extension://test/", isTest: true });
+  const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
+  assert.equal(answer.text, "T");
 });

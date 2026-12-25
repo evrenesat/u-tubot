@@ -155,6 +155,10 @@ export function renderOptions(target, helpers = {}) {
       return t("utubot_error_not_paired");
     }
 
+    if (error?.code === "refused") {
+      return t("utubot_error_refused");
+    }
+
     return errorText(error);
   }
 

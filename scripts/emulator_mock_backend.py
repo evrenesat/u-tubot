@@ -62,6 +62,13 @@ film in progress and one series on its next episode.
     GET  /v1/films/continue               the two cards above, with an ETag (a re-validation answers 304)
     GET  /v1/films/ratings?ids=tt..,tt..  {"enabled","items":[...]} for those titles, an error item for any other id
     GET  /__mock/ratings?on=1|0           the scores on or off; off is what a server without the service's key answers
+
+A failure can be staged for the next answers of one path, so a client's failure lines can be walked without a broken server:
+
+    GET /__mock/status?status=CODE[&retry_after=S][&count=N][&path=PREFIX]
+                                           the next N answers (default 1) of PREFIX (default /v1/videos/) get CODE, with a
+                                           Retry-After header when retry_after is given; the staging then clears (status=0
+                                           clears it at once). Any path can be named, so /v1/pair and /v1/me can be staged too.
 """
 import argparse
 import hashlib
@@ -115,6 +122,9 @@ REQUESTS = []
 REQUEST_LOCK = threading.Lock()
 HOLD = {"path": None, "until": 0.0}
 HOLD_LOCK = threading.Lock()
+# A failure staged for the next answers of one path: /__mock/status?status=CODE&retry_after=S&count=N&path=PREFIX.
+STAGED = {"status": None, "retry_after": None, "left": 0, "path": "/v1/videos/"}
+STAGED_LOCK = threading.Lock()
 ASSESS_CONFIG = {"verdicts": {}, "delay": 0.0, "fail": 0}
 DEFAULT_PROMPT_KEY = "builtin/tldr"
 IMPORTED_SETS = {}
@@ -692,6 +702,21 @@ def hold_request(path):
         time.sleep(0.02)
 
 
+def take_staged(path):
+    """One staged failure for this path, and one only: `(status, retry_after)` or None when nothing is staged for it."""
+    if path.startswith("/__mock/"):
+        return None
+    with STAGED_LOCK:
+        if not STAGED["status"] or STAGED["left"] <= 0 or not path.startswith(STAGED["path"]):
+            return None
+        STAGED["left"] -= 1
+        answer = (STAGED["status"], STAGED["retry_after"])
+        if STAGED["left"] <= 0:
+            STAGED["status"] = None
+            STAGED["retry_after"] = None
+        return answer
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "mock"
     protocol_version = "HTTP/1.1"
@@ -734,12 +759,32 @@ class Handler(BaseHTTPRequestHandler):
         record_request(self)
         return self.send_json({"error": "method not allowed"}, 405)
 
+    def send_staged(self, path):
+        """Answers a failure staged by `/__mock/status` for this path, when one is left; False otherwise."""
+        staged = take_staged(path)
+
+        if staged is None:
+            return False
+
+        status, retry_after = staged
+        body = json.dumps({"error": f"the server staged HTTP {status}"}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_POST(self):
         url = urlparse(self.path)
         record_request(self)
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        if self.send_staged(url.path):
+            return
         if films_route(self, "POST", url.path, body, parse_qs(url.query)):
             return
         if url.path == "/v1/pair":
@@ -849,6 +894,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
+        if self.send_staged(url.path):
+            return
         if films_route(self, "PUT", url.path, body, parse_qs(url.query)):
             return
         if voice_route(self, "PUT", url.path, body, parse_qs(url.query)):
@@ -903,6 +950,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         record_request(self)
         hold_request(url.path)
+        if self.send_staged(url.path):
+            return
         if voice_route(self, "DELETE", url.path, {}, parse_qs(url.query)):
             return
         m = re.match(r"/v1/cut-requests/([a-z0-9]+)$", url.path)
@@ -927,6 +976,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         q = parse_qs(url.query)
         path = url.path
+        if self.send_staged(path):
+            return
         if films_route(self, "GET", path, {}, q):
             return
         if path == "/__mock/requests":
@@ -943,6 +994,16 @@ class Handler(BaseHTTPRequestHandler):
                 HOLD["path"] = prefix or None
                 HOLD["until"] = time.time() + seconds if (prefix and seconds > 0) else 0.0
             return self.send_json({"path": HOLD["path"], "seconds": seconds})
+        if path == "/__mock/status":
+            with STAGED_LOCK:
+                if "status" in q:
+                    code = int(q["status"][0] or 0)
+                    STAGED["status"] = code or None
+                    STAGED["retry_after"] = int(q["retry_after"][0]) if "retry_after" in q else None
+                    STAGED["left"] = int(q.get("count", ["1"])[0]) if code else 0
+                    STAGED["path"] = q.get("path", ["/v1/videos/"])[0] or "/v1/videos/"
+                return self.send_json({"status": STAGED["status"], "retry_after": STAGED["retry_after"],
+                                       "left": STAGED["left"], "path": STAGED["path"]})
         if path == "/__mock/assess":
             with REQUEST_LOCK:
                 if "delay" in q:

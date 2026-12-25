@@ -211,6 +211,7 @@ extension's tests use these controls (all are local, no real service is contacte
 | `GET /__mock/requests[?clear=1]` | the logged requests: `method`, `path`, `query`, and whether `authorization`, `cookie` or `origin` was present (never a header value); `/__mock/*` calls are not logged |
 | `GET /__mock/setup?backend=URL` | `/setup.json` answers that `backend_url`; an empty value returns to the server's own base |
 | `GET /__mock/hold?path=PREFIX&seconds=S` | holds later requests whose path starts with `PREFIX` for `S` seconds (`seconds=0` clears); the stale-answer tests use it |
+| `GET /__mock/status?status=CODE[&retry_after=S][&count=N][&path=PREFIX]` | answers the next `N` matching requests (default `1`, default `PREFIX` `/v1/videos/`) with `CODE` and, when given, a `Retry-After` header; `status=0` clears. The failure walk uses it for the 403, 429 and 500 rows |
 | `GET /__mock/assess?video=ID&action=none\|mark\|hide[&label=TEXT][&status=ready\|pending][&answer=TEXT]` | one video's verdict; `?delay=S` delays every answer, `?fail=500` answers that status (`fail=0` clears) |
 | `GET /__mock/set?panel=ok\|400\|404` | the status of a `prompt=panel` summary; `?reason=private` adds that reason to a `failed` answer |
 | `POST /v1/prompts/import {"url"}`, `POST /v1/prompts/refresh`, `PUT /v1/prompts/default {"key"}` | an imported set (id = the URL's last path part), `{"ok":true}`, the changed default (`404` for an unknown key) |

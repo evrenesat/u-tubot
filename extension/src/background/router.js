@@ -23,6 +23,13 @@ const KEYS = {
 const SUMMARY_WAIT_MS = 20000;
 const CUT_WAIT_MS = 10000;
 const SETTINGS_CHECK_MS = 60000;
+/**
+ * The test build's short request ceiling, in the session storage of a test that needs to watch a timeout: the failure
+ * walk of step e12 (the devlog entry of preview 0.0.13) stores it for its timeout row, and the router reads it for
+ * the summary request only. Every other request keeps its 15 s / 30 s, so a held request of another test or of the
+ * Android and Chromium gates is still answered. A release build never reads the key.
+ */
+const TEST_TIMEOUT_KEY = "utubot.testTimeoutMs";
 const RETRY_AFTER_MIN_S = 1;
 const RETRY_AFTER_MAX_S = 600;
 const RETRY_AFTER_DEFAULT_S = 10;
@@ -118,7 +125,7 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
     }
   }
 
-  async function clientFor(connectionValues) {
+  async function clientFor(connectionValues, maxTimeoutMs = null) {
     if (!connectionValues.backend) {
       throw new RouterError("not_configured", "No backend address is stored");
     }
@@ -126,11 +133,28 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
     return createClient(connectionValues.backend, connectionValues.token, fetchImpl, {
       reportFailures: true,
       version: extensionVersion,
+      maxTimeoutMs,
     });
   }
 
   /**
-   * Every failure leaves the router as one Error with a code of the closed list (not_configured, not_paired,
+   * The ceiling a test stored for its summary request, in the test build only (the key of `TEST_TIMEOUT_KEY`): a
+   * positive number or null. The failure walk stores it so its held summary ends in `timeout` in a run; nothing else
+   * reads it, so no other request of any other test is cut short.
+   */
+  async function testTimeoutCeiling() {
+    if (!isTest) {
+      return null;
+    }
+
+    const stored = await storage.session.get([TEST_TIMEOUT_KEY]);
+    const value = stored?.[TEST_TIMEOUT_KEY];
+
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  /**
+   * Every failure leaves the router as one Error with a code of the closed list (not_configured, not_paired, refused,
    * no_permission, unreachable, timeout, rate_limited, server, http, bad_request); the background answers the page
    * with {error, code, status, retry_after_s}.
    */
@@ -141,7 +165,11 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
     if (error instanceof HttpError) {
       if (error.code === 401 || error.code === 403) {
-        return new RouterError("not_paired", error.message, { status: error.code });
+        // A request that carried the token and was refused is the server turning this browser away; one that carried
+        // no token (the pairing itself) is a browser that has not paired yet.
+        return error.carriedToken
+          ? new RouterError("refused", error.message, { status: error.code })
+          : new RouterError("not_paired", error.message, { status: error.code });
       }
 
       if (error.code === 429) {
@@ -341,7 +369,8 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       }
 
       case "summary": {
-        const client = await clientFor(await connection());
+        // The only request the test build's stored ceiling touches: the failure walk's timeout row holds this one
+        const client = await clientFor(await connection(), await testTimeoutCeiling());
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
         // No prompt in the payload: the server's default stands, and the answer is cached under the default key the
         // last prompts.list left in the session, so a cache-only read without a prompt finds it.

@@ -20,7 +20,7 @@
  * `textContent` only.
  */
 import { Phase } from "../../shared/panelmodel.js";
-import { delayedWithCountdown, noCaptionsLong, noCaptionsShort, transcribeAction, transcribing } from "../../shared/statetext.js";
+import { delayedWithCountdown, noCaptionsLong, noCaptionsShort, retryIn, transcribeAction, transcribing } from "../../shared/statetext.js";
 import { t } from "../../shared/strings.js";
 
 /** The mark of a first line that answers the question of the title, drawn stronger (the TV's `UtubotPanelText`) */
@@ -29,13 +29,14 @@ export const LEAD_MARK = "→ ";
 const WORKING_PHASES = [Phase.LOADING, Phase.PENDING, Phase.TRANSCRIBING];
 /** The problem codes the viewer can ask again after, the ones that need the settings, and the one that needs a reload */
 const RETRY_CODES = ["unreachable", "timeout", "server", "http", "rate_limited"];
-const SETTINGS_CODES = ["not_configured", "not_paired", "no_permission"];
+const SETTINGS_CODES = ["not_configured", "not_paired", "no_permission", "refused"];
 const RELOAD_CODES = ["reloaded"];
 /** The words of a typed error, by the code the background gave it */
 const PROBLEM_WORDS = {
   not_configured: "utubot_error_not_configured",
   not_paired: "utubot_error_not_paired",
-  no_permission: "utubot_error_permission",
+  no_permission: "utubot_error_server_permission",
+  refused: "utubot_error_refused",
   unreachable: "utubot_error_connect",
   timeout: "utubot_error_timeout",
   rate_limited: "utubot_error_rate_limited",
@@ -111,14 +112,18 @@ function serverWords(state) {
   return null;
 }
 
+/**
+ * The words of a typed error, with the countdown of a rate limit that is still running behind them. Only the rate
+ * limit counts down (step e12, row 7 of the devlog entry of preview 0.0.13); every other typed error shows its words alone.
+ */
 function problemWords(state) {
   const key = PROBLEM_WORDS[state?.code];
+  const words = !key
+    ? t("utubot_panel_failed", serverWords(state) ?? state?.code ?? NO_SOURCE)
+    : serverWords(state) ?? t(key, state?.status ?? NO_SOURCE);
+  const countdown = retryIn(state);
 
-  if (!key) {
-    return t("utubot_panel_failed", serverWords(state) ?? state?.code ?? NO_SOURCE);
-  }
-
-  return serverWords(state) ?? t(key, state?.status ?? NO_SOURCE);
+  return countdown ? `${words} ${countdown}` : words;
 }
 
 /**

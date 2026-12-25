@@ -69,9 +69,9 @@ def test_the_words_of_a_state_are_what_the_backend_said_or_what_the_code_words(s
     )
     assert open_view(driver, suite, SCENES["failed-with-reason"])["long"]["words"] == "This video is private, so it has no summary."
     assert "Retrying in 42 s" in open_view(driver, suite, SCENES["delayed-countdown"])["long"]["words"]
-    assert open_view(driver, suite, SCENES["not-paired"])["long"]["words"] == "pair with the u·tubot server first"
+    assert open_view(driver, suite, SCENES["not-paired"])["long"]["words"] == "Pair with your server first"
     assert open_view(driver, suite, SCENES["unreachable"])["long"]["words"] == "can't connect to the server"
-    assert open_view(driver, suite, SCENES["rate-limited"])["long"]["words"] == "the server is rate limiting us"
+    assert open_view(driver, suite, SCENES["rate-limited"])["long"]["words"] == "The server is limiting requests. Retrying in 30 s"
 
 
 def test_the_transcribe_button_carries_the_estimated_minutes(suite):

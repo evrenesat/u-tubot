@@ -218,6 +218,22 @@ test("an error status is an HttpError with the code", async () => {
   await assert.rejects(() => client.me(), (error) => error instanceof HttpError && error.code === 401 && error.isUnauthorized());
 });
 
+test("an HttpError says whether the request carried the token", async () => {
+  const { fetchImpl } = fake('{"error":"no"}', 403);
+  await assert.rejects(() => createClient(BASE, TOKEN, fetchImpl).me(), (error) => error.carriedToken === true);
+  await assert.rejects(() => createClient(BASE, "", fetchImpl).pair("123456", "emu"), (error) => error.carriedToken === false);
+});
+
+test("a ceiling shortens the timeout of a request that would wait", async () => {
+  const never = (url, options) =>
+    new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    });
+  const started = Date.now();
+  await assert.rejects(() => createClient(BASE, TOKEN, never, { maxTimeoutMs: 20 }).me(), (error) => error.message === "Timeout");
+  assert.ok(Date.now() - started < 5000, "the ceiling was honoured");
+});
+
 test("the retry call answers the backend's plain JSON", async () => {
   const { fetchImpl } = fake({ ok: true, cleared: { fetch: 2, tasks: 1, analysis: 0 } });
   const client = createClient(BASE, TOKEN, fetchImpl);
