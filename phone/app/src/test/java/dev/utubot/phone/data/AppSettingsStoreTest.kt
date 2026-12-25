@@ -39,6 +39,7 @@ class AppSettingsStoreTest {
         assertEquals(ThemeMode.Auto, settings.themeMode)
         assertTrue(settings.autoUpdate)
         assertTrue(settings.wifiOnly)
+        assertFalse(settings.standOnCharger)
     }
 
     @Test
@@ -48,6 +49,7 @@ class AppSettingsStoreTest {
             it[stringPreferencesKey("theme_mode")] = ThemeMode.Night.param
             it[booleanPreferencesKey("auto_update")] = false
             it[booleanPreferencesKey("update_wifi_only")] = false
+            it[booleanPreferencesKey("stand_on_charger")] = true
             it[stringPreferencesKey("wake_sensitivity")] = Sensitivity.High.name
             it[intPreferencesKey("max_record_s")] = 30
         }
@@ -56,6 +58,7 @@ class AppSettingsStoreTest {
         assertEquals(ThemeMode.Night, app.themeMode)
         assertFalse(app.autoUpdate)
         assertFalse(app.wifiOnly)
+        assertTrue(app.standOnCharger)
         assertEquals(Sensitivity.High, voice.sensitivity)
         assertEquals(30, voice.maxRecordS)
     }
@@ -66,11 +69,12 @@ class AppSettingsStoreTest {
         val voice = voiceStore(data)
         voice.save(VoiceSettings(sensitivity = Sensitivity.High, maxRecordS = 45, releaseMicForOtherApps = false))
         val before = voice.settings.first()
-        appStore(data).save(AppSettings(themeMode = ThemeMode.Day, autoUpdate = false, wifiOnly = false))
+        appStore(data).save(AppSettings(themeMode = ThemeMode.Day, autoUpdate = false, wifiOnly = false, standOnCharger = true))
         val app = appStore(data).settings.first()
         assertEquals(ThemeMode.Day, app.themeMode)
         assertFalse(app.autoUpdate)
         assertFalse(app.wifiOnly)
+        assertTrue(app.standOnCharger)
         assertEquals(before, voice.settings.first())
     }
 
@@ -78,12 +82,13 @@ class AppSettingsStoreTest {
     fun savingTheVoiceSettingsLeavesTheAppSettingsAsTheyWere() = runTest {
         val data = data("voice")
         val app = appStore(data)
-        app.save(AppSettings(themeMode = ThemeMode.Night, autoUpdate = false, wifiOnly = false))
+        app.save(AppSettings(themeMode = ThemeMode.Night, autoUpdate = false, wifiOnly = false, standOnCharger = true))
         voiceStore(data).save(VoiceSettings(sensitivity = Sensitivity.Low, spokenDetail = SpokenDetail.Off))
         val read = app.settings.first()
         assertEquals(ThemeMode.Night, read.themeMode)
         assertFalse(read.autoUpdate)
         assertFalse(read.wifiOnly)
+        assertTrue(read.standOnCharger)
     }
 
     @Test

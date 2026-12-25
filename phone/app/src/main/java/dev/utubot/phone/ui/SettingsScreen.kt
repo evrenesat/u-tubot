@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import dev.utubot.phone.data.AppSettings
+import dev.utubot.phone.stand.STAND_IDLE_MS
 import dev.utubot.phone.update.UpdateSettingsBlock
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -82,6 +83,13 @@ private const val SEND_AFTER_HELP =
     "A spoken or typed question waits this long, with a Cancel, before it is sent. At once sends without waiting."
 private const val WAKE_LISTENS_WHEN_RUNNING = "The wake word listens while the app is running. Open the app once after a restart."
 private const val WAKE_LISTENS_ON_SCREEN = "The wake word listens while the app is on screen. Open the app once after a restart."
+private const val MS_PER_SECOND = 1000L
+private const val STAND_TITLE = "Stand"
+private const val STAND_CHARGER_ROW = "Switch to stand when charging"
+
+/** The stand row's help line: the idle of [STAND_IDLE_MS] in the seconds the owner waits. */
+private fun standChargerHelp() =
+    "When the phone charges, u·tubot is open and nobody touched it for ${STAND_IDLE_MS / MS_PER_SECOND} seconds."
 
 /** The wake word's help line: where it listens depends on the scope. */
 private fun wakeWordHelp(scope: ListenScope): String =
@@ -160,6 +168,12 @@ fun SettingsScreen(
             TextButton(onClick = onForget) { Text("Unpair this phone") }
             Spacer(Modifier.height(8.dp))
             UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
+            Spacer(Modifier.height(8.dp))
+            Text(STAND_TITLE, style = MaterialTheme.typography.titleMedium)
+            ToggleRow(STAND_CHARGER_ROW, appSettings.standOnCharger) { standOn ->
+                onSaveApp(currentAppSettings.copy(standOnCharger = standOn))
+            }
+            Text(standChargerHelp(), style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             Text("Voice", style = MaterialTheme.typography.titleMedium)
             ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", settings.wakeWordEnabled) {
@@ -315,6 +329,7 @@ private fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow>
     SettingsRow("Server", "Server", ""),
     SettingsRow("Server", "Unpair this phone", ""),
     SettingsRow("App updates", "App updates", ""),
+    SettingsRow(STAND_TITLE, STAND_CHARGER_ROW, standChargerHelp()),
     SettingsRow("Voice", phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wakeWordHelp(scope)),
     SettingsRow("Voice", LISTEN_ON_SCREEN, LISTEN_ON_SCREEN_HELP),
     SettingsRow("Voice", "Release the microphone when another app records",
