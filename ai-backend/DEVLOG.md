@@ -50,6 +50,28 @@
 - Tests: `tests/js/grace-page.test.mjs` (the bar holds one live region, the hidden span is the countdown),
   `tests/js/bridge-ready.test.mjs` (the order), `tests/js/grace-view.test.mjs` (trailing newline). `node --test` passes 262 of 262.
 
+## 2026-12-24 (UTB-1906: taste profile arithmetic, slice 1)
+
+- Ported the taste profile arithmetic from UTB-1101 (lines 1–378): `taste_profile.py` with `Inputs`, `weight_of`,
+  `device_of`, `part_of`, `_events`, `compute`, `_title_ref`, `_stopped_early`, `_trends`. Counting and recency
+  weighting only: a title's weight halves every `half_life_days`; the profile shows genres, languages, series in
+  progress, finished titles, abandoned titles, liked/disliked shares, trends (what rose or fell), viewing time and
+  device. The result is a JSON document; storage, engine integration and routes are later slices.
+- Added `TasteConfig` to `config.py`: `enabled`, `half_life_days`, `window_days`, `trend_days`, `brief_max_chars`,
+  `abandon_days`, `max_age_s`, `debounce_s`, `top_n`, `list_n`, `share_min`, `abandon_min_frac`, `meta_per_run`,
+  `meta_retry_s`, `meta_retry_max_s`, `max_exclude`, `max_key_chars`, `utc_offset_min`, `cue_words`, `factual_cues`.
+- Added `taste: TasteConfig` field to `Config` (after `research`).
+- Config example: added `# [taste]` block after the `[research]` section with all defaults and comments.
+- Docs: `docs/server.md` carries a `**[taste]**` paragraph before `**[default_policy]**`, explaining the profile,
+  the window, trends, abandoned titles, background fetches of title facts, exclusions and the clock offset.
+- Tests: `tests/test_taste_profile.py` with fixtures (40 progress rows over 90 days, two movies finished, one
+  abandoned, a series in progress, Stremio imports) and tests for genres following recency, Stremio filling only
+  titles the server lacks, series in progress showing how far, abandoned titles, liked/disliked shares, device and
+  time of day, trends, languages from title facts, removed rows not counting, excluded titles left out, half-life
+  changing weights, empty inputs giving an empty profile, window_days limiting what counts, trend_days limiting the
+  trends window, device classes, part_of using the viewer offset, weight_of halving at the half life. The suite and
+  `ruff check` pass.
+
 ## 2026-12-24 (UTB-1814: the spoken line starts with the answer itself and is never cut mid-sentence)
 
 - `WRITE_SYSTEM` now carries `SPOKEN_RULE`: `spoken` is the answer itself, one or two natural sentences with the

@@ -174,6 +174,15 @@ Reading pages needs the optional extra: `uv sync --extra research` (trafilatura,
 `not installed`. Check the setup with `utubot research-probe "QUERY"` (below), which prints hosts, sizes, times and cache state and
 never page text.
 
+**`[taste]`**: taste profile — a compact summary of what the user has been watching, precomputed on the server for local models.
+The profile is personal data: it goes only to local model aliases and is never logged in full. `enabled` is the switch; `half_life_days`
+weights recent watching more than old watching (a title's weight halves every `half_life_days`). The window (`window_days`) limits which
+titles count towards genres, languages and trends; `trend_days` compares the last period with the one before to show what rose or fell.
+The brief (`brief_max_chars`) is a short plain-text summary cut on a sentence end. A title stopped between `abandon_min_frac` and the watched
+share, and not resumed in `abandon_days`, is abandoned. Title facts (genres, languages, cast) are fetched in the background: at most
+`meta_per_run` titles per pass, a failed fetch waits `meta_retry_s`, doubling up to `meta_retry_max_s`. The user may exclude titles or
+channels (`max_exclude`) and set their clock offset (`utc_offset_min`) for the time of day ("usually in the evening").
+
 **`[default_policy]`** and **`[[users]]`**: see [policy.md](policy.md). They also carry the defaults of the [per-user
 settings](#per-user-settings): `models`, `auto_transcribe`, `auto_transcribe_max_minutes`, `cut_mode`, `summary_delay_ms`, `update_checks`,
 `mark_only`, `summary_panel`, `auto_captions`, `auto_long`.

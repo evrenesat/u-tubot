@@ -417,6 +417,26 @@ max_tokens = 2000
 # tts_sentence_max_chars = 400
 # tts_max_chars = 2000
 
+# [taste]                        # taste profile: a compact summary of the user's watching, precomputed on the server for local models; personal data, never logged in full
+# enabled = true                 # the switch the owner or the user turns off
+# half_life_days = 30.0          # recent watching weighs more than old watching (a title's weight halves every half_life_days)
+# window_days = 90.0             # only titles touched in this window count towards genres, languages and trends
+# trend_days = 30.0              # what rose or fell: the last trend_days compared with the trend_days before
+# brief_max_chars = 600          # the plain-text brief is cut on a sentence end at this length
+# abandon_days = 14.0            # a title stopped between abandon_min_frac and the watched share, and not resumed in this many days, is abandoned
+# max_age_s = 86400.0            # the daily pass recomputes a profile older than this; a debounced recompute follows a finished film, a like or a Stremio import
+# debounce_s = 60.0              # ... and waits this long after the event before recomputing (0 = no wait)
+# top_n = 5                      # genres and languages named per list in the profile
+# list_n = 3                     # titles named per list in the profile and the brief; a share is named only when share_min titles share it
+# share_min = 2                  # ... at least this many titles to name a shared genre, language or kind
+# abandon_min_frac = 0.05        # a title stopped between this share of its length and the watched share, and not resumed, is abandoned
+# meta_per_run = 20              # the title facts (genres, languages, cast) are fetched in the background: at most this many titles per pass
+# meta_retry_s = 3600.0          # a failed fetch waits this long, doubling up to meta_retry_max_s
+# meta_retry_max_s = 604800.0    # ... and waits at most this long (7 days)
+# max_exclude = 500              # the user may exclude this many titles or channels from their profile
+# max_key_chars = 200            # an exclusion key (title id, channel id) is held to this length
+# utc_offset_min = 0             # the viewer's clock offset from UTC in minutes, for the time of day ("usually in the evening")
+
 # [researchmode]                 # research mode: answers about a video looked up on the open web, with sources (ai/RESEARCH_MODE_PLAN.md); off until enabled
 # enabled = false
 # [researchmode.search]
