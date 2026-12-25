@@ -14,6 +14,7 @@ import org.robolectric.annotation.Config;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ public class UtubotFilmsCatalogRowsTest {
     private static final class FakeSource implements UtubotFilmsCatalogRows.Source {
         final List<CatalogRow> rows = new ArrayList<>();
         final List<String> asked = new ArrayList<>();
+        final Map<String, CatalogPage> pages = new HashMap<>();
         String failing = "";
 
         @Override
@@ -48,6 +50,12 @@ public class UtubotFilmsCatalogRowsTest {
 
             if (key.equals(failing)) {
                 throw new IOException("down");
+            }
+
+            CatalogPage given = pages.get(key);
+
+            if (given != null) {
+                return given;
             }
 
             List<ImportedItem> items = new ArrayList<>();
@@ -119,6 +127,45 @@ public class UtubotFilmsCatalogRowsTest {
 
         assertEquals("IMDb 8.9 · RT 91%", first.cards.get(0).badge);
         assertNull("a title whose score is not known keeps its badge empty", first.cards.get(1).badge);
+    }
+
+    @Test
+    public void aCatalogItemsYearReachesTheCard() throws IOException {
+        FakeSource source = new FakeSource();
+        source.rows.add(new CatalogRow("0:movie:top", "Popular - Movies", "Cinemeta", true));
+        source.pages.put("0:movie:top", new CatalogPage(Arrays.asList(
+                new ImportedItem("tt0111161", "movie", "tt0111161", "The Shawshank Redemption", "http://p/a.jpg", "1994"),
+                new ImportedItem("tt0000001", "movie", "tt0000001", "Unrated", "http://p/b.jpg", "")), false));
+
+        List<Video> cards = UtubotFilmsCatalogRows.loadAll(source, row -> { }).get(0).cards;
+
+        assertEquals("1994", cards.get(0).filmCard.year);
+        assertEquals("a poster the add-on gives no year for keeps an empty one", "", cards.get(1).filmCard.year);
+    }
+
+    @Test
+    public void aScoreRestampedOnARowReachesTheFilmCard() throws IOException {
+        Loaded first = UtubotFilmsCatalogRows.loadAll(source(), row -> { }).get(0);
+        assertEquals(0, first.cards.get(0).filmCard.imdb, 0.0001);
+
+        Map<String, UtubotFilmRatings.Score> scores = new LinkedHashMap<>();
+        scores.put("tt0", new UtubotFilmRatings.Score(8.9, 91, 87, 0));
+
+        UtubotFilmsCatalogRows.restamp(first, scores);
+
+        assertEquals(8.9, first.cards.get(0).filmCard.imdb, 0.0001);
+    }
+
+    @Test
+    public void aRestampWithNoScoreClearsTheScore() throws IOException {
+        Map<String, UtubotFilmRatings.Score> scores = new LinkedHashMap<>();
+        scores.put("tt0", new UtubotFilmRatings.Score(8.9, 91, 87, 0));
+        Loaded first = UtubotFilmsCatalogRows.loadAll(source(), row -> { }, scores).get(0);
+        assertEquals(8.9, first.cards.get(0).filmCard.imdb, 0.0001);
+
+        UtubotFilmsCatalogRows.restamp(first, java.util.Collections.emptyMap());
+
+        assertEquals(0, first.cards.get(0).filmCard.imdb, 0.0001);
     }
 
     @Test

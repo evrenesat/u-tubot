@@ -96,6 +96,18 @@ public class UtubotStremioClientTest {
     }
 
     @Test
+    public void aCatalogItemCarriesItsYearFromTheServer() throws Exception {
+        mServer.on("/v1/films/catalog", request -> new TinyHttpServer.Response(200,
+                "{\"items\":[{\"id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Shawshank\",\"poster\":\"\",\"year\":\"1994\"},"
+                        + "{\"id\":\"tt0000001\",\"type\":\"movie\",\"name\":\"Plain\",\"poster\":\"\"}],\"has_more\":false}"));
+
+        UtubotStremioClient.CatalogPage page = client().catalogPage("0:movie:top", 0);
+
+        assertEquals("1994", page.items.get(0).year);
+        assertEquals("a poster the server gives no year for keeps an empty one", "", page.items.get(1).year);
+    }
+
+    @Test
     public void searchRowsKeepTheServersOrderAndTitles() throws Exception {
         AtomicReference<String> query = new AtomicReference<>();
         mServer.on("/v1/films/search", request -> {
