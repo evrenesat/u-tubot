@@ -511,7 +511,7 @@ public class VideoLoaderController extends BasePlayerController {
                         getPlayer().openProgressiveUrl(film.streamUrl);
                     } else {
                         UtubotPlayerLog.event("rd.proxy.unreachable", "film.load");
-                        MessageHelpers.showLongMessage(getContext(), R.string.utubot_rd_proxy_unreachable);
+                        MessageHelpers.showLongMessage(getContext(), UtubotFilmLog.blockedMessage());
                     }
                 }, error -> Log.e(TAG, "Real-Debrid proxy check failed: %s", error.getClass().getSimpleName()));
     }

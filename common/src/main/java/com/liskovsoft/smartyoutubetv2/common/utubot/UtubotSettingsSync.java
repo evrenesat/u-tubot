@@ -58,6 +58,8 @@ public final class UtubotSettingsSync {
      */
     static final String CODE_SECRETS_NOT_SET_UP = "secrets_not_set_up";
     static final String CODE_SETTINGS_OFF = "settings_off";
+    /** What a server from before the codes answers with web settings switched off */
+    private static final String OLD_SETTINGS_OFF_TEXT = "web settings are not switched on on this server";
     private static final long PROXY_CHECK_EVERY_MS = 10 * 60_000L;
     private static final long PROXY_REPORT_EVERY_MS = 60 * 60_000L;
     private static final String OUT_VALUE = "v";
@@ -236,8 +238,7 @@ public final class UtubotSettingsSync {
                 return mStatus = Status.SYNCED;
             } catch (UtubotClient.HttpException e) {
                 if (e.code == 404) {
-                    mIsOff = true;
-                    liftIfSettingsOff(e);
+                    noteNotFound(e);
                     return mStatus = Status.OFF;
                 }
 
@@ -348,8 +349,7 @@ public final class UtubotSettingsSync {
             return mClock.nowMs() - started >= waitMs / 2 ? Watch.HELD : Watch.ANSWERED_AT_ONCE;
         } catch (UtubotClient.HttpException e) {
             if (e.code == 404) {
-                mIsOff = true;
-                liftIfSettingsOff(e);
+                noteNotFound(e);
             }
 
             return Watch.FAILED;
@@ -360,10 +360,13 @@ public final class UtubotSettingsSync {
 
     /**
      * A server with web settings switched off answers every settings route with {@code 404 settings_off} and never reaches the
-     * secrets, so a paired TV would stay blocked for ever: that answer means the server requires nothing of it.
+     * secrets, so a paired TV would stay blocked for ever: that answer means the server requires nothing of it, and the sync rests
+     * until the connection changes. An older server says the same in words only. Any other 404 (a gateway's) proves nothing: the next
+     * round asks again.
      */
-    private void liftIfSettingsOff(UtubotClient.HttpException e) {
-        if (CODE_SETTINGS_OFF.equals(e.serverCode)) {
+    private void noteNotFound(UtubotClient.HttpException e) {
+        if (CODE_SETTINGS_OFF.equals(e.serverCode) || (e.getMessage() != null && e.getMessage().contains(OLD_SETTINGS_OFF_TEXT))) {
+            mIsOff = true;
             markSecretsKnown();
         }
     }

@@ -732,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
         "set", help="store a secret for a user; the value is read from stdin (one line)"
     )
     secret_set.add_argument("user")
-    secret_set.add_argument("name", help="films_rd_token or films_addon_url")
+    secret_set.add_argument("name", help="for example films_rd_token, films_addon_url or films_rd_proxy_url")
     secret_set.set_defaults(func=cmd_user_secret_set)
     device = sub.add_parser("device", help="one paired TV").add_subparsers(
         dest="device_sub", required=True

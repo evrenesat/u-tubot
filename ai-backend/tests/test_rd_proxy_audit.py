@@ -53,6 +53,7 @@ NOT_REAL_DEBRID = {
     ("screens.py", "ScreenFrames._thumbnail.fetch"): "YouTube thumbnail",
     ("speech.py", "SpeechService.__init__"): "speech engine",
     ("status.py", "UpdatesStatus._fetch"): "the update feed of this project",
+    ("taste_meta.py", "TasteMeta._get"): "title facts from the meta service",
     ("transcripts.py", "YoutubeFetcher._download_track"): "YouTube caption track",
     (
         "urlguard.py",

@@ -487,8 +487,9 @@ public class UtubotSettingsSyncTest {
     }
 
     @Test
-    public void a404SwitchesTheSyncOffUntilTheConnectionChanges() {
+    public void settingsSwitchedOffOnTheServerRestTheSyncUntilTheConnectionChanges() {
         mServer.status = 404;
+        mServer.statusCode = "settings_off";
 
         assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
         int calls = mServer.gets.get() + mServer.posts.size();
@@ -831,6 +832,11 @@ public class UtubotSettingsSyncTest {
         assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
         assertFalse("only the backend's own code lifts it", mSettings.isRdProxyKnown());
         assertTrue(UtubotRdProxy.current().isSet());
+
+        mServer.status = 0;
+
+        assertEquals("asked again without a restart", UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
+        assertTrue(mSettings.isRdProxyKnown());
     }
 
     @Test

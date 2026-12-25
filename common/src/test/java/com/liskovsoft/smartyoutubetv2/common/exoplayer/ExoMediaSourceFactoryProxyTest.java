@@ -115,6 +115,23 @@ public class ExoMediaSourceFactoryProxyTest {
         }
     }
 
+    /** The form the owner uses: the login inside the address, the two login fields empty */
+    @Test
+    public void aLoginInsideTheAddressIsSentToTheProxy() throws Exception {
+        TinyConnectProxy proxy = new TinyConnectProxy("owner", "pw");
+
+        try {
+            useProxy("http://owner:pw@127.0.0.1:" + proxy.getPort(), "", "");
+            open("https://4.download.real-debrid.com/d/film.mkv");
+
+            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(1, WAIT_MS));
+            assertEquals(Credentials.basic("owner", "pw"), proxy.attempts().get(0).authorization);
+            assertEquals("the proxy took the login", 200, proxy.attempts().get(0).answered);
+        } finally {
+            proxy.stop();
+        }
+    }
+
     /** One film stream opened the way the player opens it: the source is prepared, and a file's period is read */
     private void open(String url) {
         MediaSource source = mFactory.fromProgressiveUrl(url);
