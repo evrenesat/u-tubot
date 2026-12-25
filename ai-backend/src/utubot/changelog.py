@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -64,20 +65,71 @@ def record_deploy(db: Database, build: buildinfo.Build, now: float | None = None
     return added > 0
 
 
+def _correction_is_wellformed(entry: object) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    line = entry.get("line")
+    if line is not None and not (
+        isinstance(line, dict)
+        and isinstance(line.get("group"), str)
+        and isinstance(line.get("text"), str)
+    ):
+        return False
+    was = entry.get("was") or []
+    return isinstance(was, list) and all(isinstance(text, str) for text in was)
+
+
 def load_corrections(path: Path | None = None) -> dict[int, dict]:
-    """The committed corrections of app release lines, by pull request number; empty when the file is missing or broken."""
+    """The committed corrections of app release lines, by pull request number; empty when the file is missing or broken.
+
+    A malformed entry is skipped with a warning and the rest still load: one bad row never stops the history."""
+    log = logging.getLogger(__name__)
     try:
         data = json.loads((path or CORRECTIONS_PATH).read_text(encoding="utf-8"))
-        return {
-            int(pr): entry for pr, entry in data.get("prs", {}).items() if isinstance(entry, dict)
-        }
+        prs = data.get("prs")
     except (OSError, ValueError, AttributeError):
-        logging.getLogger(__name__).info("changelog corrections not loaded", exc_info=True)
+        log.info("changelog corrections not loaded", exc_info=True)
         return {}
+    if not isinstance(prs, dict):
+        log.info("changelog corrections not loaded: the file holds no prs object")
+        return {}
+    out: dict[int, dict] = {}
+    for pr, entry in prs.items():
+        try:
+            number = int(pr)
+        except ValueError:
+            log.warning("changelog correction %r is not a pull request number, skipped", pr)
+            continue
+        if not _correction_is_wellformed(entry):
+            log.warning("changelog correction %s is malformed, skipped", pr)
+            continue
+        out[number] = entry
+    return out
 
 
 def _correction_text(line: dict) -> str:
     return f"{line['group']}: {line['text']}"
+
+
+# The source suffix a stored line made from a release body carries: " (PR 886, UTB-2000)", the release page's
+# own form, a markdown link one too. The number inside is the line's pull request.
+BODY_SOURCE_RE = re.compile(r"\s*\((?P<inner>(?:\[[^\]]*\]\([^)]*\)|[^()])*)\)\s*$")
+BODY_PR_RE = re.compile(r"\bPR\s+(?P<pr>\d+)\b")
+
+
+def _change_source(change: dict) -> tuple[int | None, str]:
+    """(pull request, text) of a stored change: a line that never learned its pull request carries it as the
+    release body's source suffix, read here so a correction finds the line it corrects."""
+    text = str(change.get("text", ""))
+    pr = change.get("pr")
+    if isinstance(pr, int) and not isinstance(pr, bool):
+        return pr, text
+    match = BODY_SOURCE_RE.search(text)
+    if match:
+        found = BODY_PR_RE.search(match["inner"])
+        if found:
+            return int(found["pr"]), text
+    return None, text
 
 
 def apply_corrections(
@@ -85,10 +137,12 @@ def apply_corrections(
 ) -> list[dict]:
     """An app release's stored changes with the committed corrections applied; idempotent.
 
-    A change belongs to a correction by its pull request number, or, when the stored row never learned its pull request,
-    by the line the old title rule gave (`was`). A null line drops the change; a line replaces it. A correction that
-    names this version and matches no stored change adds its line, so a release that dropped the change learns it. The
-    corrected changes carry the source keys, so a later rebuild leaves them as they are."""
+    A change belongs to a correction by its pull request number — the release body's "(PR N, UTB-M)" source suffix
+    counts as one — or, when the stored row never learned its pull request, by the line the old title rule gave
+    (`was`), which only counts for the release the correction names: the same old line in two releases is each
+    release's own. A null line drops the change; a line replaces it. A correction that names this version and
+    matches no stored change adds its line, so a release that dropped the change learns it. The corrected changes
+    carry the source keys, so a later rebuild leaves them as they are."""
     corrections = load_corrections() if corrections is None else corrections
     if not corrections:
         return changes
@@ -96,15 +150,14 @@ def apply_corrections(
     for pr, entry in sorted(corrections.items()):
         line = entry.get("line")
         was = set(entry.get("was") or [])
-        hits = [
-            index
-            for index, change in enumerate(out)
-            if isinstance(change, dict)
-            and (
-                change.get("pr") == pr
-                or (change.get("pr") is None and str(change.get("text", "")) in was)
-            )
-        ]
+        own_version = entry.get("version") == version
+        hits = []
+        for index, change in enumerate(out):
+            if not isinstance(change, dict):
+                continue
+            change_pr, change_text = _change_source(change)
+            if change_pr == pr or (own_version and change_pr is None and change_text in was):
+                hits.append(index)
         if not isinstance(line, dict):
             out = [change for index, change in enumerate(out) if index not in hits]
             continue
@@ -155,17 +208,19 @@ def record_app_release(
     *,
     overwrite: bool,
     sources: list[dict | None] | None = None,
+    corrections: dict[int, dict] | None = None,
 ) -> None:
     """Keep an app release's notes and release time. A release already stored keeps its row unless `overwrite`.
 
     With `sources` (the release's own source links, parallel to the notes) the lines are the author's: kept as
     written (a safety clip only at TITLE_LINE_MAX), every line kept and no short form; without them the short form
-    (normalize) applies as before. The committed corrections are applied to either."""
+    (normalize) applies as before. The committed corrections are applied to either; `corrections` lets a caller
+    that records many releases (a sync) load the file once."""
     if sources is not None:
         changes = releasenotes.as_changes(_sourced_lines(notes), sources)
     else:
         changes = releasenotes.as_changes(releasenotes.normalize(notes))
-    changes = apply_corrections(version, changes)
+    changes = apply_corrections(version, changes, corrections)
     verb = "INSERT OR REPLACE" if overwrite else "INSERT OR IGNORE"
     db.execute(
         f"{verb} INTO changelog(kind, version, at, commit_sha, changes) VALUES('app', ?, ?, '', ?)",

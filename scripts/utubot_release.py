@@ -272,17 +272,30 @@ def commit_log(repo: str, previous_tag: str | None, sha: str) -> list[tuple[str,
     return [(message, found) for message, found in zip(messages, shas, strict=True) if message.strip()]
 
 
-def commit_files(repo: str, sha: str | None) -> list[str] | None:
-    """The files one commit changed; None when they cannot be listed (the commit is then judged by its message alone)."""
-    if not sha:
-        return None
-    try:
-        names = json.loads(gh_api(f"repos/{repo}/commits/{sha}", COMMIT_FILES_JQ))
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    if not isinstance(names, list) or len(names) >= COMMIT_FILES_LIMIT:
-        return None
+def _fetch_commit_files(repo: str, sha: str) -> list[str]:
+    """The files one commit changed; raises when the answer cannot be read."""
+    names = json.loads(gh_api(f"repos/{repo}/commits/{sha}", COMMIT_FILES_JQ))
+    if not isinstance(names, list):
+        raise ValueError("the files answer is not a list")
     return [str(name) for name in names]
+
+
+def commit_files_batch(repo: str, shas: list[str | None]) -> list[list[str] | None]:
+    """The files of every commit, in order; None where they cannot be listed (the commit is then judged by its
+    message alone). After the first failed fetch the remaining commits are not asked again: one failure means the
+    API is down or refusing, and asking per remaining commit only burns the rate limit."""
+    out: list[list[str] | None] = []
+    failed = False
+    for sha in shas:
+        files = None
+        if sha and not failed:
+            try:
+                names = _fetch_commit_files(repo, sha)
+                files = None if len(names) >= COMMIT_FILES_LIMIT else names
+            except (OSError, subprocess.SubprocessError, ValueError):
+                failed = True
+        out.append(files)
+    return out
 
 
 def _url_base(env_name: str) -> str:
@@ -346,7 +359,10 @@ def release_notes_with_lines(
     lines: list[RELEASENOTES.Line] = []
     try:
         log = commit_log(repo, previous_tag, sha)
-        lines = note_lines([message for message, _ in log], [commit_files(repo, found) for _, found in log])
+        lines = note_lines(
+            [message for message, _ in log],
+            commit_files_batch(repo, [found for _, found in log]),
+        )
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"::warning::commit log unavailable: {exc}")
     parts = ["\n".join(f"- {line_text(line)}" for line in lines) or NOTES_FALLBACK]

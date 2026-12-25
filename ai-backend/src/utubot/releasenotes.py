@@ -62,7 +62,7 @@ DENY_SCOPES = frozenset(
 )  # fmt: skip
 DENY_TEXT_RE = re.compile(
     r"\b(devlog|changelog|parity|contract|bump(?:s|ed)?|dependenc\w+|dependabot|refactor\w*|"
-    r"formatting|reformat\w*|lint\w*|ruff|plans?|workflows?|ci|unit tests?|tests?|pure|e2e)\b",
+    r"formatting|reformat\w*|lint\w*|ruff|plans?|workflows?|ci|unit tests?|tests?|e2e)\b",
     re.IGNORECASE,
 )
 # A change whose files are all under these is internal, whatever its title says.
@@ -79,8 +79,9 @@ TITLE_PREFIX_RE = re.compile(
 )
 HIDDEN_SCOPES = frozenset({"flow"})
 ELLIPSIS_RE = re.compile(r"\.{3}|\u2026")
+# Only the words a sentence cannot end with; a title that ends with any other word ("...can be turned on") is whole.
 DANGLING_END_RE = re.compile(
-    r"(?:[,;:(\-]|\b(?:and|or|but|the|a|an|to|of|with|for|in|on|at|by|from|that|when|so|than|as|is|are))$",
+    r"(?:[,;:(\-]|\b(?:and|or|but|the|a|an|of|than|as))$",
     re.IGNORECASE,
 )
 FIX_WORDS_RE = re.compile(r"\b(fix|fixes|fixed|no longer|stops?|crash\w*|fail\w*)\b", re.IGNORECASE)
@@ -319,29 +320,33 @@ def from_title(subject: str, paths: Iterable[str] | None = None) -> Line | None:
 def resolve(message: str, paths: Iterable[str] | None = None) -> Line | None:
     """One squash commit as a notes line: its `Changelog:` line when the body carries one, its title when it does not.
 
-    `Changelog: none`, a review round without a line of its own and a commit whose changed files (`paths`, when known)
-    are all internal give None, so the commit leaves the notes: a review round is merged into the line of the pull
-    request it reviews when that pull request is in the same release, and dropped when it is not, so a feature and its
-    review rounds stay one line. The pull request number comes from the body's `PR:` line or the subject's `(#N)`
-    suffix; the task key from the first one the message names."""
+    `Changelog: none`, a review round without a line of its own and a commit without a written line whose changed
+    files (`paths`, when known) are all internal give None, so the commit leaves the notes: a written `Changelog:`
+    line wins over the file list. A review round is merged into the line of the pull request it reviews when that
+    pull request is in the same release, and dropped when it is not, so a feature and its review rounds stay one
+    line. The pull request number comes from the body's `PR:` line or the subject's `(#N)` suffix; the task key from
+    the first one the message names."""
     return explain(message, paths)[0]
 
 
 def explain(message: str, paths: Iterable[str] | None = None) -> tuple[Line | None, str]:
-    """`resolve` with the reason a commit has no line: (line, "") or (None, reason)."""
+    """`resolve` with the reason a commit has no line: (line, "") or (None, reason).
+
+    A written `Changelog:` line wins over the file list: a commit that changed only internal files still gives its
+    line, while a commit without one is judged by its files and its title."""
     subject, _, body = message.partition("\n")
     pr = _pr_number(message)
     if pr is None:
         pr = strip_pr(subject)[1]
     task = _task_key(message)
-    if _paths_internal(paths):
-        return None, "only internal files changed"
     found = parse_changelog_lines(body)
     if found:
         line = found[0]
         if line is None:
             return None, "Changelog: none"
         return Line(line.group, line.text, pr, task), ""
+    if _paths_internal(paths):
+        return None, "only internal files changed"
     if fix_round(subject) is not None:
         return None, "review round of another pull request"
     line = from_title(subject, paths)

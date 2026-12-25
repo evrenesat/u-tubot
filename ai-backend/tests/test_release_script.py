@@ -614,3 +614,64 @@ def test_an_unreadable_file_list_judges_the_commit_by_its_message_alone(monkeypa
     monkeypatch.setattr(release, "gh_api", fake_gh)
     text = release.release_notes("o/r", "0.3.1", "sha", ["0.3.0"], None)
     assert "- Changed: The picker marks image tracks as not supported (PR 5" in text
+
+
+# UTB-2480: one failed file fetch means the API is down; the remaining commits are not asked one by one.
+def test_after_the_first_failed_file_fetch_the_remaining_commits_are_not_asked(monkeypatch):
+    asked = []
+
+    def fake_gh(path, jq):
+        asked.append(path)
+        if "/commits/" in path:
+            raise subprocess.CalledProcessError(1, "gh")
+        return json.dumps(
+            {
+                "total": 3,
+                "got": 3,
+                "messages": [
+                    "UTB-5: The picker marks image tracks as not supported (#5)",
+                    "UTB-6: Subtitles can be turned on (#6)",
+                    "UTB-7: The cut menu keeps its place (#7)",
+                ],
+                "shas": ["s5", "s6", "s7"],
+            }
+        )
+
+    monkeypatch.setattr(release, "gh_api", fake_gh)
+    text = release.release_notes("o/r", "0.3.1", "sha", ["0.3.0"], None)
+    assert sum("/commits/" in a for a in asked) == 1
+    assert "- Changed: The picker marks image tracks as not supported (PR 5" in text
+    assert "- Changed: Subtitles can be turned on (PR 6" in text
+    assert "- Changed: The cut menu keeps its place (PR 7" in text
+
+
+def test_the_file_fetch_stops_only_on_a_failure_and_the_later_commits_keep_their_lists(monkeypatch):
+    asked = []
+
+    def fake_gh(path, jq):
+        asked.append(path)
+        if "/commits/" in path:
+            sha = path.rsplit("/", 1)[1]
+            if sha == "s6":
+                raise subprocess.CalledProcessError(1, "gh")
+            return json.dumps(["scripts/utubot-preview"])
+        return json.dumps(
+            {
+                "total": 3,
+                "got": 3,
+                "messages": [
+                    "UTB-5: The picker marks image tracks as not supported (#5)",
+                    "UTB-6: Subtitles can be turned on (#6)",
+                    "UTB-7: The cut menu keeps its place (#7)",
+                ],
+                "shas": ["s5", "s6", "s7"],
+            }
+        )
+
+    monkeypatch.setattr(release, "gh_api", fake_gh)
+    text = release.release_notes("o/r", "0.3.1", "sha", ["0.3.0"], None)
+    # s5's list is internal (scripts/): no line; s6 failed and s7 was never asked: both judged by their message
+    assert "- Changed: Subtitles can be turned on (PR 6" in text
+    assert "- Changed: The cut menu keeps its place (PR 7" in text
+    assert "picker marks image tracks" not in text
+    assert sum("/commits/" in a for a in asked) == 2

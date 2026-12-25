@@ -138,6 +138,18 @@ public class UtubotChangelogTest {
     }
 
     @Test
+    public void isRecordable_onlyWhenTheServerHistoryHasTheVersion() throws JSONException {
+        // While the server has no entry for the installed version (the sync lags the release) the notes are
+        // offered again at the next check: the version must not be recorded as seen yet
+        List<Entry> entries = UtubotChangelog.parse(APP_ANSWER);
+
+        assertTrue(UtubotWhatsNew.isRecordable(entries, "0.3.241"));
+        assertFalse(UtubotWhatsNew.isRecordable(entries, "0.3.242"));
+        assertFalse(UtubotWhatsNew.isRecordable(null, "0.3.241"));
+        assertFalse(UtubotWhatsNew.isRecordable(entries, null));
+    }
+
+    @Test
     public void observeBoth_readsBothKindsOffTheMainThread() throws InterruptedException {
         // What's new failed on the TV with NetworkOnMainThreadException: the request ran on the subscribing (main) thread
         AtomicReference<Thread> requestThread = new AtomicReference<>();

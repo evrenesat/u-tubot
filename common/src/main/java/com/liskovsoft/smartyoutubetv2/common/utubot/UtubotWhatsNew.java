@@ -21,8 +21,9 @@ import io.reactivex.schedulers.Schedulers;
 /**
  * "What's new in X", once after the app was updated: everything new since the version last seen (every version in between, not
  * only the installed one), fetched from the backend and shown as text under New, Fixed and Changed. A fresh install shows
- * nothing (it has no previous version to compare with), and neither does an update with nothing the owner can notice; the
- * installed version is recorded as seen either way.
+ * nothing (it has no previous version to compare with), and neither does an update with nothing the owner can notice. The
+ * installed version is recorded as seen only once the server's history has an entry for it: while it has none (the sync
+ * lags the release), the notes are offered again at the next check instead of being lost.
  */
 public final class UtubotWhatsNew {
     private static final String TAG = UtubotWhatsNew.class.getSimpleName();
@@ -42,6 +43,14 @@ public final class UtubotWhatsNew {
      */
     static boolean isPending(@Nullable String seen, @Nullable String installed) {
         return seen != null && !seen.isEmpty() && installed != null && !installed.isEmpty() && !seen.equals(installed);
+    }
+
+    /**
+     * Whether the installed version may be recorded as seen: only once the server's history has an entry for it. While it
+     * has none the update is offered again at the next check, so a sync that lags the release cannot lose its notes.
+     */
+    static boolean isRecordable(@Nullable List<UtubotChangelog.Entry> entries, @Nullable String installed) {
+        return entries != null && installed != null && UtubotChangelog.find(entries, installed) != null;
     }
 
     /**
@@ -83,7 +92,9 @@ public final class UtubotWhatsNew {
 
     private static void show(Context context, String seen, String installed, List<UtubotChangelog.Entry> entries) {
         sIsLoading = false;
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SEEN_VERSION, installed).apply();
+        if (isRecordable(entries, installed)) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SEEN_VERSION, installed).apply();
+        }
         String text = UtubotChangelog.textSince(entries, seen, installed, context.getString(R.string.utubot_whats_new_since, seen));
 
         if (text == null) {

@@ -291,11 +291,18 @@ def test_the_0_3_239_case_gives_no_line():
     assert line is None and "internal" in reason
 
 
-def test_internal_files_override_even_a_written_changelog_line():
+def test_a_written_changelog_line_wins_over_internal_paths():
     message = "UTB-1: docs (#1)\n\nChangelog: Changed: Something for developers only.\n"
-    assert rn.resolve(message, ["docs/a.md", "scripts/x.py"]) is None
+    assert rn.resolve(message, ["docs/a.md", "scripts/x.py"]) is not None
     assert rn.resolve(message, ["docs/a.md", "smarttubetv/src/main/A.java"]) is not None
     assert rn.resolve(message, None) is not None
+
+
+def test_a_commit_with_only_internal_files_and_no_written_line_gives_no_line():
+    message = "UTB-9: Subtitles can be turned on (#1)"
+    assert rn.resolve(message, ["scripts/x.py"]) is None
+    assert rn.resolve(message, ["assets/brand/logo.svg", "ai/settings/schema.json"]) is None
+    assert rn.resolve(message, ["assets/brand/logo.svg", "common/src/main/java/A.java"]) is not None
 
 
 @pytest.mark.parametrize(
@@ -322,8 +329,12 @@ def test_internal_files_override_even_a_written_changelog_line():
         ("UTB-9: Two words (#7)", None),
         ("UTB-9: The title says it was cut… (#7)", None),
         (
+            "UTB-9: Subtitles can be turned on (#7)",
+            "Changed: Subtitles can be turned on",
+        ),
+        (
             'UTB-9: The rule for a temporary "x10" seek jump (pure logic in the player data) (#7)',
-            None,
+            'Changed: The rule for a temporary "x10" seek jump (pure logic in the player data)',
         ),
     ],
 )

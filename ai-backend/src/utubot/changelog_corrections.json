@@ -1,5 +1,5 @@
 {
- "about": "Owner-facing lines for pull requests merged without a Changelog line, keyed by pull request number. line is null when the owner cannot notice the change. version is the first release that holds the change (null: not released yet). was lists the line the old title rule gave, so a stored row that never learned its pull request is still found. Applied by changelog.rebuild and changelog.record_app_release.",
+ "about": "Owner-facing lines for pull requests merged without a Changelog line, keyed by pull request number. line is null when the owner cannot notice the change. version is the first release that holds the change (null: not released yet). was lists the line the old title rule gave, so a stored row that never learned its pull request is still found; a was text is unique within a version, and only counts for the release that names it. A stored row whose text ends with the release body's source suffix, like \" (PR 886, UTB-2000)\", is matched by the pull request number inside it. Applied by changelog.rebuild and changelog.record_app_release.",
  "prs": {
   "767": {
    "version": "0.3.173",
@@ -789,9 +789,7 @@
   "894": {
    "version": "0.3.203",
    "line": null,
-   "was": [
-    "Fixed: Find and fix"
-   ]
+   "was": []
   },
   "895": {
    "version": "0.3.201",
