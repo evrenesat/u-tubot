@@ -148,6 +148,10 @@ which collided with any SmartTube-family app on the device as well. The version 
 `<major>.<minor>.<patch>` (`utubotVersionCodeOf` derives the code from it, `UTUBOT_VERSION_CODE` sets it), and an `appIdSuffix` that is not a leading dot followed
 by letters, digits and dots stops the build.
 
+What a preview of a branch would get — its version name, its version code and the two APK names per ABI, without building anything — is
+`scripts/utubot-preview --plan <branch> [--pr N] [--installed-patch N]`; the version goes one above the newest release tag and, when
+`--installed-patch` names the patch a TV already carries, above that too. The build and install pipeline around it comes with UTB-1080-4.
+
 An end-to-end test (`UtubotBackendE2eTest`) runs against a real backend when `UTUBOT_E2E_URL` and `UTUBOT_E2E_CODE` are set. Run that
 backend in offline mode (above) so the E2E run cannot reach YouTube either; unknown videos then answer `offline` instead of a fetch.
 

@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""The rules a preview build of a branch follows: its version, its version code, its APK names and its test gate.
+
+    scripts/utubot-preview --plan BRANCH [--pr N] [--base main] [--installed-patch N]   print what a preview of BRANCH would get (no build, no device)
+
+A preview is the fast fix cycle that does not wait for a release: a branch built as debug APKs whose version name is
+`<series>.<patch+1>-<suffix>` (the patch above the newest release and the installed build, so Android takes the update),
+whose file names carry `_preview` (no release script accepts them) and whose application id is `dev.utubot.tv.preview`
+(`-PappIdSuffix=.preview`, UTB-1080-1). The preview installs only when the happy-path suite passed for that exact APK.
+
+This slice holds the pure rules and `--plan`; the build, test and install pipeline comes with UTB-1080-4.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+SERIES_FILE = REPO / "utubot.version"
+
+APP_ID = "dev.utubot.tv"
+PREVIEW_SUFFIX = ".preview"
+PREVIEW_APP_ID = APP_ID + PREVIEW_SUFFIX
+PREVIEW_TAG = "_preview"
+APP_ID_PROPERTY = "appIdSuffix"
+VERSION_MAJOR_STEP = 1000000
+VERSION_MINOR_STEP = 1000
+DEVICE_QUERY_TIMEOUT_S = 30
+HASH_CHUNK_BYTES = 1 << 20
+
+
+def preview_version(series: str, base_patch: int, suffix: str) -> str:
+    """`<series>.<patch+1>-<suffix>`: the patch is above the newest release and the installed build, so versionCode grows."""
+    return f"{series}.{base_patch + 1}-{suffix}"
+
+
+def version_code(series: str, patch: int) -> int:
+    """The versionCode `build.gradle` derives from `<series>.<patch>` (major * step + minor * step + patch)."""
+    major, minor = (int(part) for part in series.split("."))
+    return major * VERSION_MAJOR_STEP + minor * VERSION_MINOR_STEP + patch
+
+
+def preview_version_code(series: str, base_patch: int) -> int:
+    """The explicit UTUBOT_VERSION_CODE of a preview: one above the newest release or installed build, so Android takes the update.
+    The patch of each preview already rises past the last one installed, so no further counter is needed."""
+    return version_code(series, base_patch + 1)
+
+
+def apk_names(version: str, abi: str) -> tuple[str, str]:
+    """The release-app APK name and the `.preview` APK name of one ABI: the preview one carries `_preview` before the ABI, so the two
+    builds never overwrite each other in the outputs directory."""
+    return f"u-tubot_{version}_{abi}.apk", f"u-tubot_{version}{PREVIEW_TAG}_{abi}.apk"
+
+
+def git(*args: str) -> str:
+    try:
+        out = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"git {' '.join(args)}: timed out after 120s")
+    if out.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def series() -> str:
+    """The release series (`<major>.<minor>`) of `utubot.version`; a file that is not one stops the run."""
+    text = SERIES_FILE.read_text().strip()
+    if not re.fullmatch(r"\d+\.\d+", text):
+        raise SystemExit(fail(f"{SERIES_FILE.name}: expected <major>.<minor>, got {text!r}"))
+    return text
+
+
+def release_patch(series_name: str) -> int:
+    """The highest patch of a release tag in the series (0 when there is none)."""
+    tags = git("tag", "-l", f"utubot-v{series_name}.*").split()
+    patches = [
+        int(m.group(1))
+        for t in tags
+        if (m := re.fullmatch(rf"utubot-v{re.escape(series_name)}\.(\d+)", t))
+    ]
+    return max(patches, default=0)
+
+
+def installed_patch(series_name: str, adb: str, devices: list[str]) -> int:
+    """The highest patch of the app installed on a reachable device in the series (0 when none). An unreachable device counts
+    as nothing installed; it does not stop the run, and a timed-out query leaves the other app of that device to be read."""
+    best = 0
+    for device in devices:
+        for package in (APP_ID, PREVIEW_APP_ID):
+            try:
+                out = subprocess.run(
+                    [adb, "-s", device, "shell", "dumpsys", "package", package],
+                    capture_output=True,
+                    text=True,
+                    timeout=DEVICE_QUERY_TIMEOUT_S,
+                ).stdout
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                print(f"{device}: {package} not queried ({exc.__class__.__name__}), skipped", file=sys.stderr)
+                continue
+            m = re.search(r"versionName=(\d+)\.(\d+)\.(\d+)", out)
+            if m and f"{m.group(1)}.{m.group(2)}" == series_name:
+                best = max(best, int(m.group(3)))
+    return best
+
+
+def slug(branch: str) -> str:
+    """A directory name for the branch; a short hash of the full name keeps two branches from sharing one (feat/a-b, feat-a/b)."""
+    readable = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
+    return f"{readable}-{hashlib.sha256(branch.encode()).hexdigest()[:8]}"
+
+
+def happy_path_pass(results_dir: Path, version: str, apk_sha256: str) -> bool:
+    """True when the suite wrote `pass-<version>.json` for this exact APK (its `apk_sha256`). Missing, unreadable or failed is false."""
+    try:
+        record = json.loads((results_dir / f"pass-{version}.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return (
+        record.get("result") == "pass"
+        and record.get("version") == version
+        and record.get("apk_sha256") == apk_sha256
+    )
+
+
+def sha256_of(path: Path) -> str:
+    """The SHA-256 of a file, read in chunks (an APK is far too big for one read)."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fail(message: str) -> int:
+    """A visible failure with exit code 2 (a bad argument, an unknown branch, a bad series file)."""
+    print(f"utubot-preview: {message}", file=sys.stderr)
+    return 2
+
+
+def fetch_branch(branch: str) -> str:
+    """The commit at the head of the branch on `UTUBOT_PREVIEW_REMOTE` (default `origin`, the Forgejo remote), else the local
+    branch; a failed fetch says so on stderr so the sha is never mistaken for the remote head, and a branch nowhere exits 2."""
+    remote = os.environ.get("UTUBOT_PREVIEW_REMOTE", "origin")
+    try:
+        git("fetch", "-q", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
+        return git("rev-parse", f"refs/remotes/{remote}/{branch}^{{commit}}")
+    except RuntimeError as exc:
+        print(f"{remote}: fetch failed ({exc}); planning from the local branch {branch}", file=sys.stderr)
+    try:
+        return git("rev-parse", f"{branch}^{{commit}}")
+    except RuntimeError:
+        raise SystemExit(fail(f"branch {branch} not found"))
+
+
+def plan(argv: list[str]) -> int:
+    """Print what a preview of the branch would get: its head, version name, version code and APK names. No build, no device."""
+    parser = argparse.ArgumentParser(description="Plan a preview build of a branch (no build, no device)")
+    parser.add_argument("branch")
+    parser.add_argument("--pr", type=int, help="the pull request number of the branch; without it the suffix is sha<8>")
+    parser.add_argument("--base", default="main", help="accepted for the pipeline's shape; the plan does not read a diff")
+    parser.add_argument(
+        "--installed-patch",
+        type=int,
+        help="the patch a TV already carries (the versionName dumpsys shows); the plan then goes one above this and the newest release",
+    )
+    args = parser.parse_args(argv)
+    series_name = series()
+    sha = fetch_branch(args.branch)
+    suffix = f"pr{args.pr}" if args.pr is not None else f"sha{sha[:8]}"
+    release = release_patch(series_name)
+    if args.installed_patch is None:
+        base_patch = release
+        base = "the newest release; the installed build is not considered, pass --installed-patch N when a TV carries one"
+    else:
+        base_patch = max(release, args.installed_patch)
+        base = f"the newest release {release}, the installed build {args.installed_patch}"
+    version = preview_version(series_name, base_patch, suffix)
+    code = preview_version_code(series_name, base_patch)
+    print(f"branch {args.branch} at {sha}")
+    print(f"base patch {base_patch} ({base})")
+    print(f"version {version} (versionCode {code})")
+    for abi in ("x86", "armeabi-v7a", "arm64-v8a"):
+        release_apk, preview_apk = apk_names(version, abi)
+        print(f"apk {release_apk}")
+        print(f"apk {preview_apk}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if not argv or argv[0] != "--plan":
+        print(
+            "utubot-preview: only --plan BRANCH works in this slice; the build and install pipeline comes with UTB-1080-4",
+            file=sys.stderr,
+        )
+        return 2
+    return plan(argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
