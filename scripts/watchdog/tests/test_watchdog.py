@@ -73,6 +73,66 @@ def test_latest_release_sees_github_release_after_flip():
     assert watchdog.latest_release(facts) == ("0.3.150", "x")
 
 
+def test_latest_release_ignores_drafts():
+    """A draft release must not be seen by latest_release even if it is newer."""
+    facts = {"forge": {"releases": [
+        {"tag": "utubot-v0.3.165", "draft": True, "published_at": None},
+        {"tag": "utubot-v0.3.170", "published_at": "t"}
+    ]}}
+    assert watchdog.latest_release(facts) == ("0.3.170", "t")
+
+
+def test_latest_release_ignores_a_draft_with_a_higher_version():
+    """A draft with a higher version number must be ignored."""
+    facts = {"forge": {"releases": [
+        {"tag": "utubot-v0.3.171", "draft": True, "published_at": None},
+        {"tag": "utubot-v0.3.170", "published_at": "t"}
+    ]}}
+    assert watchdog.latest_release(facts) == ("0.3.170", "t")
+
+
+def test_release_commit_skips_the_draft_with_the_same_tag():
+    """When two releases have the same tag, skip the draft one."""
+    facts = {"forge": {"releases": [
+        {"tag": "utubot-v0.3.152", "draft": True, "commit": "aaa"},
+        {"tag": "utubot-v0.3.152", "draft": False, "commit": "bbb"}
+    ]}}
+    assert watchdog.release_commit(facts, "utubot-v0.3.152") == "bbb"
+
+
+def test_forge_facts_keeps_the_draft_flag(monkeypatch, gh):
+    """The draft flag must be passed through from GitHub API to facts."""
+    gh_releases_with_draft = [
+        {"tag_name": "utubot-v0.3.150", "published_at": "2026-12-06T23:00:00Z", "assets": [], "draft": False},
+        {"tag_name": "utubot-v0.3.151", "published_at": None, "assets": [], "draft": True},
+    ]
+
+    def fake_run(cmd, timeout=None, env=None):
+        calls.append(cmd)
+        if cmd[:2] == ["gh", "api"]:
+            return json.dumps(gh_releases_with_draft)
+        if cmd[:2] == ["gh", "pr"] or cmd[:2] == ["gh", "run"]:
+            return "[]"
+        raise AssertionError(f"unexpected command {cmd}")
+
+    calls = []
+    monkeypatch.setattr(probe, "run", fake_run)
+    monkeypatch.setattr(probe, "forgejo_get", lambda path: None)
+    facts = probe.forge_facts()
+    assert facts["source"].startswith("github-readonly-fallback")
+    assert facts["releases"][0]["tag"] == "utubot-v0.3.150"
+    assert facts["releases"][0]["draft"] is False
+    assert facts["releases"][1]["tag"] == "utubot-v0.3.151"
+    assert facts["releases"][1]["draft"] is True
+
+
+def test_forge_facts_asks_github_for_enough_releases(monkeypatch, gh):
+    """The gh api command must ask for 30 releases to handle drafts."""
+    monkeypatch.setattr(probe, "forgejo_get", lambda path: None)
+    probe.forge_facts()
+    assert any("per_page=30" in " ".join(c) for c in gh)
+
+
 def test_release_gate_fetches_tag_from_github_remote(monkeypatch):
     commands = []
     monkeypatch.setattr(watchdog, "DRY_RUN", False)

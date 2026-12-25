@@ -104,8 +104,14 @@ def trim_log(path, keep):
 
 # ---------- deterministic findings ----------
 
-def latest_release(facts):
+def published_releases(facts):
+    """Return releases list without entries where draft is true."""
     rel = ((facts.get("forge") or {}).get("releases") or [])
+    return [r for r in rel if not r.get("draft")]
+
+
+def latest_release(facts):
+    rel = published_releases(facts)
     tags = [r for r in rel if r["tag"].startswith("utubot-v")]
     if not tags:
         return None, None
@@ -114,7 +120,7 @@ def latest_release(facts):
 
 
 def release_commit(facts, tag):
-    rel = ((facts.get("forge") or {}).get("releases") or [])
+    rel = published_releases(facts)
     return next((r.get("commit") for r in rel if r["tag"] == tag), None)
 
 
