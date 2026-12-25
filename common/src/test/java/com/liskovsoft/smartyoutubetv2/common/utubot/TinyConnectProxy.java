@@ -8,6 +8,8 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import androidx.annotation.Nullable;
+
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -20,21 +22,23 @@ import okhttp3.Credentials;
  * never sends a CONNECT is caught too. Nothing leaves the machine: the target is only recorded.
  */
 public final class TinyConnectProxy {
-    /** One request the proxy saw: its line, and the login it carried ("" when none) */
+    /** One request the proxy saw: its line, the login it carried ("" when none), and the code the proxy answered */
     public static final class Attempt {
         public final String method;
         public final String target;
         public final String authorization;
+        public final int answered;
 
-        Attempt(String method, String target, String authorization) {
+        Attempt(String method, String target, String authorization, int answered) {
             this.method = method;
             this.target = target;
             this.authorization = authorization;
+            this.answered = answered;
         }
 
         @Override
         public String toString() {
-            return method + " " + target;
+            return method + " " + target + (authorization.isEmpty() ? " (no login)" : " (login)") + " answered " + answered;
         }
     }
 
@@ -74,6 +78,35 @@ public final class TinyConnectProxy {
         return mAttempts.size() >= count;
     }
 
+    /** Waits for a request that carried {@code authorization}, so a test never reads the list before the client has sent it */
+    public boolean awaitAuthorization(String authorization, long timeoutMs) throws InterruptedException {
+        long until = System.currentTimeMillis() + timeoutMs;
+
+        while (System.currentTimeMillis() < until) {
+            for (Attempt attempt : mAttempts) {
+                if (authorization.equals(attempt.authorization)) {
+                    return true;
+                }
+            }
+
+            Thread.sleep(20);
+        }
+
+        return false;
+    }
+
+    /** The request that carried {@code authorization}, or null when none did */
+    @Nullable
+    public Attempt withAuthorization(String authorization) {
+        for (Attempt attempt : mAttempts) {
+            if (authorization.equals(attempt.authorization)) {
+                return attempt;
+            }
+        }
+
+        return null;
+    }
+
     public void stop() {
         mStopped = true;
 
@@ -99,7 +132,15 @@ public final class TinyConnectProxy {
     private void serve(Socket socket) {
         try (Socket s = socket) {
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-            String[] first = in.readLine().split(" ");
+            String requestLine = in.readLine();
+
+            if (requestLine == null) {
+                mAttempts.add(new Attempt("(closed)", "", "", 0));
+
+                return;
+            }
+
+            String[] first = requestLine.split(" ");
             String authorization = "";
             String line;
 
@@ -111,20 +152,26 @@ public final class TinyConnectProxy {
                 }
             }
 
-            mAttempts.add(new Attempt(first[0], first.length > 1 ? first[1] : "", authorization));
             OutputStream out = s.getOutputStream();
+            int answered;
 
             if (!"CONNECT".equals(first[0])) {
+                answered = 405;
                 out.write("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
             } else if (!mLogin.equals(authorization)) {
+                answered = 407;
                 out.write(("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"rd\"\r\nContent-Length: 0\r\n"
                         + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             } else {
+                answered = 200;
                 out.write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.UTF_8));
             }
 
             out.flush();
+            mAttempts.add(new Attempt(first[0], first.length > 1 ? first[1] : "", authorization, answered));
         } catch (IOException ignored) {
+        } catch (RuntimeException e) {
+            System.err.println("tiny-connect-proxy: " + e);
         }
     }
 }

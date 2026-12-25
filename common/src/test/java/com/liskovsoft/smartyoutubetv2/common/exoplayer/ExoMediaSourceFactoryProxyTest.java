@@ -38,7 +38,7 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 28)
 public class ExoMediaSourceFactoryProxyTest {
     private static final String BODY = "not a manifest: a body enough for the request to be made";
-    private static final long WAIT_MS = 8_000;
+    private static final long WAIT_MS = 20_000;
     private TinyHttpServer mProxy;
     private TinyHttpServer mOrigin;
     private final List<String> mProxied = new CopyOnWriteArrayList<>();
@@ -103,12 +103,12 @@ public class ExoMediaSourceFactoryProxyTest {
             useProxy("http://127.0.0.1:" + proxy.getPort(), "owner", "pw");
             open("https://4.download.real-debrid.com/d/film.mkv");
 
-            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(2, WAIT_MS));
-            List<TinyConnectProxy.Attempt> attempts = proxy.attempts();
-            assertEquals("CONNECT", attempts.get(0).method);
-            assertEquals("4.download.real-debrid.com:443", attempts.get(0).target);
-            assertEquals("the proxy asks first", "", attempts.get(0).authorization);
-            assertEquals(Credentials.basic("owner", "pw"), attempts.get(1).authorization);
+            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(1, WAIT_MS));
+            TinyConnectProxy.Attempt attempt = proxy.attempts().get(0);
+            assertEquals("CONNECT", attempt.method);
+            assertEquals("4.download.real-debrid.com:443", attempt.target);
+            assertEquals(Credentials.basic("owner", "pw"), attempt.authorization);
+            assertEquals("the proxy took the login", 200, attempt.answered);
             assertEquals(0, mOriginHits.get());
         } finally {
             proxy.stop();

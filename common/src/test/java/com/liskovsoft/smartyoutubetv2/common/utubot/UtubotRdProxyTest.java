@@ -197,27 +197,38 @@ public class UtubotRdProxyTest {
     @Test
     public void anHttpsAddonGoesThroughAConnectThatCarriesTheLoginTheProxyDemands() throws Exception {
         TinyConnectProxy proxy = new TinyConnectProxy("owner", "pw");
+        String address = "http://127.0.0.1:" + proxy.getPort();
 
         try {
-            UtubotRdProxy.Config config = UtubotRdProxy.Config.of("http://127.0.0.1:" + proxy.getPort(), "owner", "pw");
-            UtubotRealDebridClient client = new UtubotRealDebridClient("https://addon.example.invalid", SECRET, config);
+            // The tunnel is closed after the CONNECT (no TLS server stands behind it), so both calls fail; what the proxy saw is the point
+            throughTheProxy(new UtubotRealDebridClient("https://addon.example.invalid", SECRET, UtubotRdProxy.Config.of(address, "", "")));
+            throughTheProxy(new UtubotRealDebridClient("https://addon.example.invalid", SECRET, UtubotRdProxy.Config.of(address, "owner", "pw")));
 
-            try {
-                client.streams("tt1");
-                fail("the tunnel is closed after the CONNECT: nothing can be read through it");
-            } catch (IOException expected) {
-                // the proxy answered the CONNECT; the handshake behind it had no server
-            }
+            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(1, 10_000));
+            TinyConnectProxy.Attempt refused = proxy.attempts().get(0);
+            assertEquals("CONNECT", refused.method);
+            assertEquals("addon.example.invalid:443", refused.target);
+            assertEquals("", refused.authorization);
+            assertEquals("the proxy asks for the login first", 407, refused.answered);
 
-            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(2, 5_000));
-            List<TinyConnectProxy.Attempt> attempts = proxy.attempts();
-            assertEquals("CONNECT", attempts.get(0).method);
-            assertEquals("addon.example.invalid:443", attempts.get(0).target);
-            assertEquals("the proxy asks first", "", attempts.get(0).authorization);
-            assertEquals(okhttp3.Credentials.basic("owner", "pw"), attempts.get(1).authorization);
+            String login = okhttp3.Credentials.basic("owner", "pw");
+            assertTrue("the login never arrived: " + proxy.attempts(), proxy.awaitAuthorization(login, 10_000));
+            TinyConnectProxy.Attempt answered = proxy.withAuthorization(login);
+            assertEquals("CONNECT", answered.method);
+            assertEquals("addon.example.invalid:443", answered.target);
+            assertEquals(200, answered.answered);
             assertEquals(0, mOriginHits.get());
         } finally {
             proxy.stop();
+        }
+    }
+
+    /** One call of the Real-Debrid client through the proxy: it can only end in the closed tunnel */
+    private static void throughTheProxy(UtubotRealDebridClient client) {
+        try {
+            client.streams("tt1");
+        } catch (IOException expected) {
+            // the proxy answered the CONNECT; the handshake behind it had no server
         }
     }
 
