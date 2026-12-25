@@ -133,7 +133,7 @@ from .rdproxy_status import rd_proxy_status
 from .research import ResearchService
 from .research_routes import install_research_routes
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
-from .secretstore import SecretStore, SecretsUnavailable
+from .secretstore import NOT_SET_UP, InvalidSecret, SecretStore, SecretsUnavailable
 from .security import (
     CLIENT_HEADER,
     PROXY_SECRET_HEADER,
@@ -1208,6 +1208,76 @@ def create_app(
         A TV, the phone and a browser that has not called since this revision are not in the list; they have
         no reported version to compare with a release."""
         return {"browsers": svc.auth.browsers()}
+
+    def device_of_admin(device_id: str) -> dict:
+        row = next((d for d in svc.auth.list_devices() if d["id"] == device_id), None)
+        if row is None:
+            raise HTTPException(404, "unknown device")
+        return row
+
+    def device_secret_name(name: str) -> str:
+        if name not in {
+            k.split(".", 1)[1]
+            for k, v in svc.device_settings.schema.by_key.items()
+            if v["type"] == "secret" and v.get("deliver") == "tv"
+        }:
+            raise HTTPException(404, "unknown secret")
+        return name
+
+    @app.put("/v1/admin/devices/{device_id}/secrets/{name}")
+    async def admin_device_secret_put(
+        device_id: str, name: str, body: dict[str, Any], admin: UserConfig = Depends(admin_user)
+    ):
+        """Keep a secret (the Real-Debrid proxy address, user or password) for one TV only. The value goes in the
+        body and is never returned; the TV takes it with its next secrets fetch, without a prompt."""
+        device = device_of_admin(device_id)
+        if not svc.secrets.available:
+            raise HTTPException(503, NOT_SET_UP)
+        try:
+            svc.secrets.set_for_device(
+                device["user"],
+                device_id,
+                device_secret_name(name),
+                body.get("value"),
+                via="admin",
+                by=admin.name,
+            )
+        except InvalidSecret as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"device": device_id, "key": name, "set": True}
+
+    @app.delete("/v1/admin/devices/{device_id}/secrets/{name}")
+    async def admin_device_secret_delete(
+        device_id: str, name: str, admin: UserConfig = Depends(admin_user)
+    ):
+        device = device_of_admin(device_id)
+        if not svc.secrets.available:
+            raise HTTPException(503, NOT_SET_UP)
+        if not svc.secrets.delete_for_device(
+            device["user"], device_id, device_secret_name(name), via="admin", by=admin.name
+        ):
+            raise HTTPException(404, "not set")
+        return {"device": device_id, "key": name, "set": False}
+
+    @app.get("/v1/admin/devices/{device_id}/rd-proxy")
+    async def admin_device_rd_proxy(device_id: str, admin: UserConfig = Depends(admin_user)):
+        """Whether this TV is told to use the Real-Debrid proxy and what it reported back (never a value)."""
+        device = device_of_admin(device_id)
+        if not svc.secrets.available:
+            raise HTTPException(503, NOT_SET_UP)
+        user = device["user"]
+        delivered = svc.secrets.delivered_to(user, {device_id: device["device"]})
+        state = svc.device_settings._state_view(svc.device_settings._state(device_id))
+        return {
+            "device": device_id,
+            "name": device["device"],
+            "assigned_to_device": svc.secrets.device_names(user, device_id),
+            "required": svc.secrets.rd_proxy_required(user, device_id),
+            "delivered_at": delivered[0]["at"] if delivered else None,
+            "last_sync_at": state.get("last_sync_at"),
+            "app_version": state.get("app_version"),
+            "report": state.get("report", {}),
+        }
 
     @app.get("/v1/admin/status")
     async def admin_status(admin: UserConfig = Depends(admin_user)):

@@ -38,6 +38,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -320,7 +321,8 @@ public class VideoLoaderController extends BasePlayerController {
                     getMainController().onNewVideo(Video.fromFilm(play));
                 }, error -> {
                     Log.e(TAG, "Episode navigation failed: %s", error.getMessage());
-                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
+                    UtubotFilmLog.failed("episode streams", null, error);
+                    MessageHelpers.showLongMessage(getContext(), UtubotFilmLog.messageFor(error, R.string.utubot_films_failed));
                 });
     }
 

@@ -754,7 +754,8 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         st = store()
         rev = st.rev(user.name)
         names = list(secret_names())
-        have_names = [n for n in names if n in st.names(user.name)]
+        held = set(st.names(user.name)) | set(st.device_names(user.name, device_id))
+        have_names = [n for n in names if n in held]
         if have is not None and have == rev:
             body: dict[str, Any] = {"rev": rev, "unchanged": True, "set": have_names}
         else:

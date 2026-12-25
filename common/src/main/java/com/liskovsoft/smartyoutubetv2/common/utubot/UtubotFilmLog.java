@@ -20,6 +20,18 @@ public final class UtubotFilmLog {
         }
     }
 
+    /** The text that names the proxy when the failure is the proxy's own (also when wrapped), else the generic one */
+    public static int messageFor(Throwable error, int generic) {
+        return UtubotRdProxy.isUnreachable(error) ? com.liskovsoft.smartyoutubetv2.common.R.string.utubot_rd_proxy_unreachable : generic;
+    }
+
+    /** Whether a proxy is set and does not answer now (a TCP connect: never on the main thread) */
+    public static boolean proxyDown() {
+        UtubotRdProxy.Config proxy = UtubotRdProxy.current();
+
+        return proxy.isSet() && !proxy.reachable();
+    }
+
     public static void skipped(String step, String reason) {
         Log.i(TAG, step + " skipped: " + reason);
     }

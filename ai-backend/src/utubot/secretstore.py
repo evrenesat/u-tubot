@@ -38,6 +38,10 @@ PROVIDER_KEY = "provider.api_key"
 RD_PROXY_URL = "films_rd_proxy_url"
 RD_PROXY_LOGIN = ("films_rd_proxy_user", "films_rd_proxy_password")
 RD_PROXY_SCHEMES = ("http", "socks5", "socks5h")
+# A secret kept for one TV only is stored as `<name>@<device id>`; it wins over the user's own value on that TV.
+DEVICE_SEP = "@"
+# Delivered with the values, never stored: "1" when this TV must use the proxy (an address is set for it), else "0".
+RD_PROXY_REQUIRED = "films_rd_proxy_required"
 PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".home", ".internal", ".ts.net")
 VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION = "web", "tv", "cli", "migration"
 
@@ -181,8 +185,9 @@ class SecretStore:
     ) -> dict[str, Any]:
         """Store a secret. `quiet` is for a secret no TV is given (the AI provider key): no revision change."""
         aes = self._need()
-        value = check_secret(name, value)
-        hint = hint_of(name, value)
+        base = name.partition(DEVICE_SEP)[0]
+        value = check_secret(base, value)
+        hint = hint_of(base, value)
         existed = self._row(user, name) is not None
         nonce = os.urandom(NONCE_BYTES)
         cipher = aes.encrypt(nonce, value.encode(), self._aad(user, name))
@@ -219,6 +224,21 @@ class SecretStore:
         if audit:
             self._audit(user, name, "set", "cleared", via, by, None)
         return True
+
+    def set_for_device(
+        self, user: str, device_id: str, name: str, value: str, *, via: str, by: str | None = None
+    ) -> dict[str, Any]:
+        """Keep a secret for one TV only (a TV of the same user keeps the user's own value or none)."""
+        return self.set(user, self.device_key(name, device_id), value, via=via, by=by)
+
+    def delete_for_device(
+        self, user: str, device_id: str, name: str, *, via: str, by: str | None = None
+    ) -> bool:
+        return self.delete(user, self.device_key(name, device_id), via=via, by=by)
+
+    @staticmethod
+    def device_key(name: str, device_id: str) -> str:
+        return f"{name}{DEVICE_SEP}{device_id}"
 
     def _bump(self, user: str) -> int:
         return self._touch(user) if self._touch else int(time.time() * 1000)
@@ -290,9 +310,29 @@ class SecretStore:
         return [
             r["key"]
             for r in self.db.all(
-                "SELECT key FROM user_secrets WHERE user=? AND key!=?", [user, PROVIDER_KEY]
+                "SELECT key FROM user_secrets WHERE user=? AND key!=? AND instr(key, ?)=0",
+                [user, PROVIDER_KEY, DEVICE_SEP],
             )
         ]
+
+    def device_names(self, user: str, device_id: str) -> list[str]:
+        """The names kept for this TV only."""
+        tail = f"{DEVICE_SEP}{device_id}"
+        return [
+            r["key"][: -len(tail)]
+            for r in self.db.all(
+                "SELECT key FROM user_secrets WHERE user=? AND substr(key, -?)=?",
+                [user, len(tail), tail],
+            )
+        ]
+
+    def effective(self, user: str, device_id: str, name: str) -> str | None:
+        """What this TV is given for `name`: its own value, else the user's."""
+        own = self.get(user, self.device_key(name, device_id))
+        return own if own is not None else self.get(user, name)
+
+    def rd_proxy_required(self, user: str, device_id: str) -> bool:
+        return self.effective(user, device_id, RD_PROXY_URL) is not None
 
     def delivered_to(self, user: str, devices: dict[str, str]) -> list[dict[str, Any]]:
         rows = self.db.all(
@@ -308,9 +348,10 @@ class SecretStore:
         """The values of `names` for one of the user's own paired TVs, and a note of the delivery."""
         values = {}
         for name in names:
-            value = self.get(user, name)
+            value = self.effective(user, device_id, name)
             if value is not None:
                 values[name] = value
+        values[RD_PROXY_REQUIRED] = "1" if RD_PROXY_URL in values else "0"
         self.db.execute(
             "INSERT INTO user_secret_deliveries(user,device_id,at) VALUES(?,?,?)"
             " ON CONFLICT(user,device_id) DO UPDATE SET at=excluded.at",
@@ -320,6 +361,10 @@ class SecretStore:
 
     def forget_device(self, device_id: str) -> None:
         self.db.execute("DELETE FROM user_secret_deliveries WHERE device_id=?", [device_id])
+        self.db.execute(
+            "DELETE FROM user_secrets WHERE substr(key, -?)=?",
+            [len(device_id) + 1, f"{DEVICE_SEP}{device_id}"],
+        )
 
     # ---- operations -------------------------------------------------------------------------
 
