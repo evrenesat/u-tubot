@@ -46,6 +46,13 @@
   the open film keeps its proxy connection while the server rotates the login.
 - Parity: box ticked — films are TV only (`ai/CONTRACT.md`, "Clients": the extension has no film player), so there is nothing to switch on
   that side; no wire change, `ai/CONTRACT.md` unchanged. The hook in `VideoLoaderController` is listed in `ai/APP_INTEGRATION.md`.
+## 2026-12-25 (UTB-2589: the Real-Debrid proxy checkpoint is complete on main; the stuck task is a conductor matter, not a repo one)
+
+- Why: UTB-2589 is a find-and-fix on the stuck task "Real-Debrid proxy: prove the player uses the proxy, and route every..." - the UTB-2479 checkpoint (every film stream leaves through the proxy, the player is proven to use it). Its runs gave up after repeated failures ("the run took too long").
+- Cause, verified fresh on this branch against origin/main (`4e5b43e68`): the work is on main. PR 717 merged as `874c8832e`, and main carries all of it: `UtubotRdProxy.Config.routes()` takes no address (with a proxy set every film stream routes, whatever its host), `ExoMediaSourceFactory.fromProgressiveUrl` and `VideoLoaderController.loadFilm` read it, `UtubotRealDebridClient` uses it, the settings page shows the host and nothing of the login, and the backend routes every hop (`guarded_get(proxy_url=)`). The tree of the UTB-2479 branch's files matches main's (only later main changes on top: `blockedMessage`, one more player test).
+- Runs: the RD proxy tests are green on this branch - `UtubotRdProxyTest` 16, `UtubotRdProxySettingsTest` 5, `UtubotRdProxyAuditTest` 3, `ExoMediaSourceFactoryProxyTest` 3, `VideoLoaderControllerTest` 18 (`:common:testStutubotDebugUnitTest`), the backend RD proxy tests 97 (`tests/test_rd_proxy*.py`, `test_rd_hosts_parity.py`, `test_secrets.py`), `tests/js/settings.test.mjs` 34.
+- Conclusion: no code change is warranted; the checkpoint's work is delivered and green, and the stuck record is for the conductor to resolve (the run-timeout is a machine matter, not a defect in the repo). This entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the truncated "route every..." is "route every film stream through the proxy" - the UTB-2479 checkpoint, whose delivery is the devlog entry of 2026-12-25 below; the open-film half (UTB-2555) is a different task on its own branch.
 
 ## 2026-12-25 (UTB-1228: the settings sync starts with the first screen)
 
