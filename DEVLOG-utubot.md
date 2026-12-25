@@ -61,6 +61,54 @@
 - Command: `./gradlew :common:testStutubotDebugUnitTest --tests '*UtubotFilmSubtitleTextTest' --tests '*UtubotSubtitleCaseTest'` then `sh scripts/check.sh --base origin/main`.
 - Parity: TV only; the extension has no film player (`ai/BROWSER_EXTENSION_PLAN.md`, row `film-captions`: not applicable).
 
+## 2026-12-24 (UTB-1818: the film read-ahead fix round — the hooks are listed, the zero branches and the release clear are tested)
+
+- Why: review r0 of PR #878 asked for changes: the three new hook points in `ExoPlayerController` were not listed in
+  `ai/APP_INTEGRATION.md` (a repo rule, and the sync guide re-applies hooks from it), `FilmBitsPerSTest` covered one of the three
+  zero branches, and the set/clear wiring was asserted nowhere.
+- `ai/APP_INTEGRATION.md`: one row for `ExoPlayerController.java` (film buffer) — the three hook points (`filmBitsPerS`, the set in
+  `openMediaSource`, the clear in `release`) and why (UTB-1120-3). It carries the review's clause: the viewer's "Video buffer"
+  setting applies to the other videos only, a film targets the plan's 30 s…10 min bounded by the byte cap.
+- `FilmBitsPerSTest`: the two missing zero branches — a film with no size (running time known) and a video that is not a film (the
+  YouTube path, and a null video); the class is 3 tests now.
+- `FilmPlanWiringTest` (new, `…exoplayer.other`): a released player clears the plan — `release` calls the public setter with 0, read
+  back through the package-private `FilmBufferPlan.filmBitsPerS()`. With it, every failure path the UTB-1120-3 entry lists is
+  visible in a test. The set line in `openMediaSource` itself stays a structural claim: it runs behind the `mPlayer == null` guard,
+  which no unit test can pass without a real player.
+- Wording: `filmBitsPerS`'s javadoc says the running time is the default (2 h, 45 min for an episode) until the length is learned —
+  the review's point that "its size over its running time" overstates it while `releaseDurationMs` is 0 (a 40-minute 3 GB film is
+  then read as 8.3 Mbit/s: a larger target under the same cap and the same 20 s start, no failure).
+- Kept as is (the review's note, not a defect): the plan is one process-wide static every `ExoPlayerController` writes; a card
+  preview and the playback screen are not up at once today, so the coupling is not reachable. A per-player field would remove it.
+- Tests: `:common:testStutubotDebugUnitTest` — `FilmBitsPerSTest` 3, new `FilmPlanWiringTest` 1, `TimedLoadControlTest` 7,
+  `FilmBufferPlanTest` 6, `LoadBudgetTest` 4, all green; `sh scripts/check.sh --base origin/main --gate` pass.
+
+## 2026-12-24 (UTB-1120-3: films read ahead by their bitrate)
+
+- Why: owner 8 Dec 22:40 (UTB-1120 triage) — the film keeps pausing and nothing shows as cached. A film now reads ahead by the seconds
+  its own bitrate and the byte cap allow (at most 10 minutes, never below the old 30 s), starts after 20 s of buffer (15 s after a
+  rebuffer) and stops loading at the target, resuming 5 s below it, so it does not flip loading on and off at the boundary. The wiring
+  is ported from `origin/conduktor/UTB-1334` (PR 673, the branch of UTB-1120), slice 3 of 7.
+- `TimedLoadControl`: a film path in `shouldContinueLoading` (the target from `FilmBufferPlan`, hysteresis with `mFilmLoading`, reset in
+  `onPrepared`) and in `shouldStartPlayback` (true when the byte cap holds the buffer, else the plan's start threshold). Any other video
+  keeps the player's own load control and its start rule, byte cap and time target as before.
+- `ExoPlayerController`: `filmBitsPerS` (a film's size in bytes times 8 over its running seconds, 0 for any other video, no size, or no
+  positive seconds — the division by zero the branch's review found) is set in the two-argument `openMediaSource` — the one funnel every
+  open goes through, so a subtitle switch that reopens the source keeps the plan — and cleared in `release()`. The
+  `UtubotLinkMeter`/`feedsLinkMeter` hunks of the same branch are not taken here: they are UTB-1120-4.
+- Failure paths, each visible in a test: unknown size or length keeps bitrate 0 and today's buffer and start rule; a film whose bitrate
+  makes the cap hold under 20 s still starts (held by cap), as does a mid-film 80 Mbit/s scene under a 30 Mbit/s average; a release
+  clears the plan so the next YouTube video is not sized as a film. `filmBitsPerS` is package-private static for the new
+  `FilmBitsPerSTest` (the running time under one second gives 0).
+- Assumption: the numbers 20 s (`MIN_BUFFER_MS`), 15 s (`AFTER_REBUFFER_MS`), 5 s (`HYSTERESIS_MS`) and the 90 percent cap margin
+  (`CAP_HOLD_SHARE_PERCENT`) come from the branch's `FilmBufferPlan`, unchanged.
+- Tests (no emulator run, nothing contacted YouTube): `:common:testStutubotDebugUnitTest` — `TimedLoadControlTest` 7 (the two old tests
+  pass with the same numbers, five new), `FilmBufferPlanTest` 6, `LoadBudgetTest` 4, `FilmSubtitleSwitchTest` 20,
+  `FilmSubtitleLiveSwitchTest` 4, new `FilmBitsPerSTest` 1, all green. Not checked without an Android build: the owner's TV behaviour
+  (the film waits ~20 s then reads further ahead; `player.memory` shows the buffer growing past 30 s for a low-bitrate film).
+- Parity: TV only, device-local, no wire; the `film-link` row comes in UTB-1120-7. Not applicable to the browser extension (no film
+  player).
+
 ## 2026-12-24 (UTB-1835: The player log lists every subtitle track of the film file, and says when there is none)
 
 - Why: owner could never find a film with embedded subtitles in u-tubot (7 Dec 2026). He asked to "find the truth with data and fix what hides them." This slice is the data: one log line per text track the player really exposes for the film file, whether the player can draw it, and one line saying "no text tracks" with the types the stream does carry. The next slices (UTB-1110-2, UTB-1110-3) add the picker side.
