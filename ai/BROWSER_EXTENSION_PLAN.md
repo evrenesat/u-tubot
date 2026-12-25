@@ -504,6 +504,12 @@ kept parts and a Rename action open from that row. No wire change: the rename is
 Cuts page already calls. The extension has no "Your cuts" list (no matrix row), so no `extension/` file changed; this note is the
 extension's side of the parity box for that pull request.
 
+The subtitle sync job (checkpoint a2 of the `subsync-autosync` plan: `subsync_service.py` listens to sampled windows of a film through the
+guarded proxy, stores the heard words per release and the verdict per subtitle file in two shared tables, and answers `start`/`status` with
+one body whose every failure is one line) is a backend-only change: no route reaches it yet and neither client has a piece that shows it, so
+no `extension/` file and no matrix row change were needed. The TV trigger and the extension side land with the route in the plan's a3/a4
+checkpoints; this note is the extension's side of the parity box for that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it
