@@ -382,7 +382,25 @@ CREATE TABLE IF NOT EXISTS research_pages(
 CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
 CREATE TABLE IF NOT EXISTS research_robots(
   host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS taste_profiles(
+  user TEXT PRIMARY KEY, computed_at REAL NOT NULL, version INTEGER NOT NULL, source_counts TEXT NOT NULL DEFAULT '{}',
+  profile TEXT NOT NULL, brief TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS taste_exclusions(
+  user TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(user, kind, key));
+CREATE TABLE IF NOT EXISTS taste_prefs(user TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS taste_title_meta(
+  title_id TEXT PRIMARY KEY, genres TEXT NOT NULL DEFAULT '[]', year INTEGER, runtime_min INTEGER,
+  updated_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS taste_meta_state(
+  title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0, next_ms INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 """
+
+TASTE_META_COLUMNS = {
+    "languages": "TEXT NOT NULL DEFAULT '[]'",
+    "cast_names": "TEXT NOT NULL DEFAULT '[]'",
+    "type": "TEXT NOT NULL DEFAULT 'movie'",
+}
 
 JOB_COLUMNS = {
     "kind": "TEXT NOT NULL DEFAULT 'captions'",
@@ -527,6 +545,7 @@ class Database:
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
+        self._add_missing_columns("taste_title_meta", TASTE_META_COLUMNS)
         self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)

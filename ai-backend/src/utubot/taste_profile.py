@@ -15,12 +15,16 @@ The profile is personal data: it is logged only as counts, never in full.
 
 from __future__ import annotations
 
+import json
+import logging
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from .config import TasteConfig
+from .config import Config, TasteConfig
+from .db import Database
 from .film_progress import STREMIO_DEVICE, WATCHED_SHARE
 from .film_states import DISLIKED, LIKED, WATCHED
 
@@ -451,3 +455,158 @@ def wants_taste(
     if _has_cue(text, cfg.factual_cues):
         return False
     return preset or question_class in TASTE_CLASSES
+
+
+class TasteService:
+    """Stores each user's taste profile, exclusions and on/off switch; nothing calls it on a schedule yet."""
+
+    def __init__(
+        self, cfg: Config, db: Database, llm: Any, clock=time.time, meta: Any | None = None
+    ) -> None:
+        self.cfg = cfg
+        self.db = db
+        self.llm = llm
+        self.clock = clock
+        self.meta = meta
+
+    @property
+    def tcfg(self) -> TasteConfig:
+        return self.cfg.taste
+
+    def _now_ms(self) -> int:
+        return int(self.clock() * MS_PER_S)
+
+    # -- reading
+
+    def inputs(self, user: str) -> Inputs:
+        progress = [
+            dict(row)
+            for row in self.db.all(
+                "SELECT id, title_id, type, name, season, episode, position_ms, duration_ms, updated_ms, device, removed"
+                " FROM film_progress WHERE user=?",
+                [user],
+            )
+        ]
+        states = [
+            dict(row)
+            for row in self.db.all(
+                "SELECT title_id, video_id, state, value, changed_ms FROM film_states WHERE user=?",
+                [user],
+            )
+        ]
+        titles = {
+            row["title_id"]: {"name": row["name"], "type": row["type"]}
+            for row in self.db.all(
+                "SELECT title_id, type, name FROM film_titles WHERE user=?", [user]
+            )
+        }
+        library = self.db.one("SELECT json FROM films_library WHERE user=?", [user])
+        stremio: list[dict[str, Any]] = []
+        if library is not None:
+            stremio = list(json.loads(library["json"]).get("items") or [])
+        genres: dict[str, list[str]] = {}
+        languages: dict[str, list[str]] = {}
+        for row in self.db.all("SELECT title_id, genres, languages FROM taste_title_meta"):
+            genres[row["title_id"]] = json.loads(row["genres"])
+            languages[row["title_id"]] = json.loads(row["languages"])
+        excluded = {
+            row["key"]
+            for row in self.db.all(
+                "SELECT key FROM taste_exclusions WHERE user=? AND kind=?", [user, EXCLUDE_TITLE]
+            )
+        }
+        return Inputs(progress, states, titles, genres, languages, stremio, excluded)
+
+    def stored(self, user: str) -> dict[str, Any] | None:
+        row = self.db.one(
+            "SELECT computed_at, version, source_counts, profile, brief FROM taste_profiles WHERE user=?",
+            [user],
+        )
+        if row is None:
+            return None
+        return {
+            "computed_at": row["computed_at"],
+            "version": row["version"],
+            "source_counts": json.loads(row["source_counts"]),
+            "profile": json.loads(row["profile"]),
+            "brief": row["brief"],
+        }
+
+    def enabled(self, user: str) -> bool:
+        row = self.db.one("SELECT enabled FROM taste_prefs WHERE user=?", [user])
+        return True if row is None else bool(row["enabled"]) and self.tcfg.enabled
+
+    def exclusions(self, user: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {EXCLUDE_TITLE: [], EXCLUDE_CHANNEL: []}
+        for row in self.db.all(
+            "SELECT kind, key FROM taste_exclusions WHERE user=? ORDER BY key", [user]
+        ):
+            out.setdefault(row["kind"], []).append(row["key"])
+        return out
+
+    # -- writing
+
+    def recompute(self, user: str) -> dict[str, Any]:
+        now = self._now_ms()
+        inputs = self.inputs(user)
+        profile = compute(inputs, self.tcfg, now, self.tcfg.utc_offset_min)
+        text = brief(profile, self.tcfg)
+        counts = json.dumps(profile["source_counts"], sort_keys=True)
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO taste_profiles(user,computed_at,version,source_counts,profile,brief)"
+                " VALUES(?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET computed_at=excluded.computed_at,"
+                " version=excluded.version, source_counts=excluded.source_counts, profile=excluded.profile,"
+                " brief=excluded.brief",
+                [
+                    user,
+                    now / MS_PER_S,
+                    TASTE_VERSION,
+                    counts,
+                    json.dumps(profile, sort_keys=True),
+                    text,
+                ],
+            )
+        log.info("taste profile recomputed: %s", profile["source_counts"])
+        return self.stored(user) or {}
+
+    def clear(self, user: str) -> None:
+        self.db.execute("DELETE FROM taste_profiles WHERE user=?", [user])
+
+    def set_enabled(self, user: str, on: bool) -> None:
+        self.db.execute(
+            "INSERT INTO taste_prefs(user,enabled) VALUES(?,?) ON CONFLICT(user) DO UPDATE SET enabled=excluded.enabled",
+            [user, int(on)],
+        )
+
+    def set_exclusions(self, user: str, kind: str, keys: list[str]) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM taste_exclusions WHERE user=? AND kind=?", [user, kind])
+            conn.executemany(
+                "INSERT INTO taste_exclusions(user,kind,key) VALUES(?,?,?)",
+                [(user, kind, key) for key in dict.fromkeys(keys)],
+            )
+
+    def users(self) -> list[str]:
+        rows = self.db.all(
+            "SELECT user FROM film_progress UNION SELECT user FROM film_states"
+            " UNION SELECT user FROM films_library UNION SELECT user FROM film_titles"
+        )
+        return sorted(row["user"] for row in rows)
+
+    def due(self, user: str, now: float | None = None) -> bool:
+        row = self.db.one("SELECT computed_at FROM taste_profiles WHERE user=?", [user])
+        now = self.clock() if now is None else now
+        return row is None or now - row["computed_at"] >= self.tcfg.max_age_s
+
+    def recompute_due(self, now: float | None = None) -> int:
+        """Recompute every user whose profile is missing or older than ``max_age_s``. Returns how many."""
+        done = 0
+        for user in self.users():
+            if self.due(user, now):
+                self.recompute(user)
+                done += 1
+        return done
+
+
+log = logging.getLogger(__name__)

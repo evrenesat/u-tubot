@@ -157,6 +157,7 @@ from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
+from .taste_profile import TasteService
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
@@ -311,6 +312,7 @@ class Services:
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    taste: Any = None
     intent: Any = None
     watchalong: Any = None
     autocuts: Any = None
@@ -2255,6 +2257,7 @@ def create_app(
         svc.transcripts,
     )
     svc.research.ledger = svc.ledger
+    svc.taste = TasteService(cfg, svc.db, svc.llm)
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,

@@ -21,6 +21,25 @@
   browse screen, of a question that asks the title and of a name the question carries are none; the writer is
   asked twice and the second answer is kept, a repeated opening is kept with its log line, a model error on the
   repeat keeps the first answer, both write calls get the same names, and the rule moves `PROMPT_VERSION`.
+## 2026-12-24 (UTB-1093-3: storage for the taste profile)
+
+- `db.py`: five tables added to `SCHEMA` (`taste_profiles`, `taste_exclusions`, `taste_prefs`,
+  `taste_title_meta`, `taste_meta_state`) and `TASTE_META_COLUMNS` (`languages`, `cast_names`, `type`)
+  added to `taste_title_meta` next to the `film_prefs` call — all additive, so an existing database
+  gains them on open without loss (`test_db_migrations.py` stays green).
+- `taste_profile.py`: `TasteService` — `inputs`/`stored`/`enabled`/`exclusions`/`recompute`/`clear`/
+  `set_enabled`/`set_exclusions`/`users`/`due`/`recompute_due`. `recompute` writes one row in one
+  transaction and logs only the source counts, never the profile; a user with no data gets a stored
+  empty profile; the switch off keeps the stored row but `enabled` is false. `llm` and `meta` are
+  stored for the later slices (the daily pass, the writer); nothing calls the service on a schedule
+  and no route exposes it yet.
+- `app.py`: `Services.taste` and `svc.taste = TasteService(cfg, svc.db, svc.llm)` after the research
+  service.
+- Tests: `tests/test_taste_store.py` (new, twelve): the recompute stores the profile and brief,
+  exclusions are per user and leave the stored profile, clear forgets it, the switch off keeps the
+  row but says disabled, a missing row is `None` and never raises, the profile is never logged in
+  full, an empty user still gets a stored profile, `due` and `recompute_due` follow `max_age_s`, an
+  old database gains the tables and columns, and the app wires `svc.taste`.
 
 ## 2026-12-25 (UTB-2078: a cut built on a user's own upstream stays out of the shared cut menu)
 
