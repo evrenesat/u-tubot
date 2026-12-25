@@ -94,6 +94,31 @@ class PromptTimeoutTest {
     }
 
     @Test
+    fun sendAfterDefaultsToThreeSecondsAndSurvivesASave() = runTest {
+        val s = store(raw())
+        assertEquals(DEFAULT_SEND_AFTER_S, s.settings.first().sendAfterS)
+        s.save(VoiceSettings(sendAfterS = MIN_SEND_AFTER_S))
+        assertEquals(MIN_SEND_AFTER_S, s.settings.first().sendAfterS)
+    }
+
+    @Test
+    fun aStoredSendAfterIsClampedToTheRange() = runTest {
+        val data = raw()
+        data.edit { it[intPreferencesKey("send_after_s")] = 99 }
+        assertEquals(MAX_SEND_AFTER_S, store(data).settings.first().sendAfterS)
+        val negative = raw()
+        negative.edit { it[intPreferencesKey("send_after_s")] = -4 }
+        assertEquals(MIN_SEND_AFTER_S, store(negative).settings.first().sendAfterS)
+    }
+
+    @Test
+    fun theSendAfterLabelIsAtOnceAtZeroAndSecondsOtherwise() {
+        assertEquals("At once", sendAfterLabel(0))
+        assertEquals("3 s", sendAfterLabel(DEFAULT_SEND_AFTER_S))
+        assertEquals("10 s", sendAfterLabel(MAX_SEND_AFTER_S))
+    }
+
+    @Test
     fun noSettingsMeansMediumAndSurvivesASave() = runTest {
         val s = store(raw())
         assertEquals(SpokenDetail.Medium, s.settings.first().spokenDetail)

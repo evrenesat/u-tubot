@@ -68,6 +68,10 @@ fun askScript(text: String, mode: String = "auto", language: String? = null): St
 fun spokenDetailScript(level: SpokenDetail): String =
     "window.utubotPhone && window.utubotPhone.setSpokenDetail && window.utubotPhone.setSpokenDetail(${jsString(level.param)})"
 
+/** Tells the page how long a spoken or typed question waits before it is sent; a page without the call ignores it. */
+fun sendAfterScript(seconds: Int): String =
+    "window.utubotPhone && window.utubotPhone.setSendAfter && window.utubotPhone.setSendAfter($seconds)"
+
 fun voiceStateScript(state: String): String =
     "window.utubotPhone && window.utubotPhone.setVoiceState(${jsString(state)})"
 
@@ -122,6 +126,8 @@ class PagePort(private val run: (String) -> Unit) {
     }
 
     fun spokenDetail(level: SpokenDetail) = run(spokenDetailScript(level))
+
+    fun sendAfter(seconds: Int) = run(sendAfterScript(seconds))
 
     /** After a page load the page has forgotten the state. */
     fun resend() {

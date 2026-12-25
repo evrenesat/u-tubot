@@ -32,7 +32,7 @@ import dev.utubot.phone.voice.VoiceState
 
 private const val PREVIEW_WIDTH_DP = 360
 private const val PREVIEW_HEIGHT_DP = 800
-private const val SETTINGS_HEIGHT_DP = 2708
+private const val SETTINGS_HEIGHT_DP = 2850
 private const val DIALOG_MIN_WIDTH_DP = 280
 private const val DIALOG_MAX_WIDTH_DP = 560
 private const val FIXED_SERVER = "utubot.example.com"

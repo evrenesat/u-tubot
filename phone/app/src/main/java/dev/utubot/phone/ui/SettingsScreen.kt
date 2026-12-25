@@ -56,6 +56,10 @@ import dev.utubot.phone.voice.Sensitivity
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.clampTimeout
 import dev.utubot.phone.voice.promptTimeoutLabel
+import dev.utubot.phone.voice.MAX_SEND_AFTER_S
+import dev.utubot.phone.voice.MIN_SEND_AFTER_S
+import dev.utubot.phone.voice.clampSendAfter
+import dev.utubot.phone.voice.sendAfterLabel
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
@@ -74,6 +78,8 @@ private const val MAX_RECORD_DIGITS = 3
 private const val LISTEN_ON_SCREEN = "Listen only while u·tubot is on screen"
 private const val LISTEN_ON_SCREEN_HELP =
     "Off: the wake word listens while the phone runs, also with the screen off. On: it stops when the app is not on screen."
+private const val SEND_AFTER_HELP =
+    "A spoken or typed question waits this long, with a Cancel, before it is sent. At once sends without waiting."
 private const val WAKE_LISTENS_WHEN_RUNNING = "The wake word listens while the app is running. Open the app once after a restart."
 private const val WAKE_LISTENS_ON_SCREEN = "The wake word listens while the app is on screen. Open the app once after a restart."
 
@@ -100,12 +106,14 @@ fun SettingsScreen(
     var sensitivityDrag by remember(settings.sensitivity) { mutableStateOf<Sensitivity?>(null) }
     var gainDrag by remember(settings.inputGain) { mutableStateOf<Float?>(null) }
     var timeoutDrag by remember(settings.promptTimeoutS) { mutableStateOf<Int?>(null) }
+    var sendAfterDrag by remember(settings.sendAfterS) { mutableStateOf<Int?>(null) }
     var maxRecordText by remember(settings.maxRecordS) { mutableStateOf<String?>(null) }
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
     var query by remember { mutableStateOf("") }
     val sensitivity = sensitivityDrag ?: settings.sensitivity
     val gain = gainDrag ?: settings.inputGain
     val timeout = timeoutDrag ?: settings.promptTimeoutS
+    val sendAfter = sendAfterDrag ?: settings.sendAfterS
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(settings.wakeWordEnabled, lifecycle) {
         if (!settings.wakeWordEnabled) return@LaunchedEffect
@@ -127,6 +135,7 @@ fun SettingsScreen(
     fun saveSensitivity() = onSave(currentSettings.copy(sensitivity = sensitivity))
     fun saveGain() = onSave(currentSettings.copy(inputGain = clampInputGain(gain)))
     fun saveTimeout() = onSave(currentSettings.copy(promptTimeoutS = clampTimeout(timeout)))
+    fun saveSendAfter() = onSave(currentSettings.copy(sendAfterS = clampSendAfter(sendAfter)))
     fun saveMaxRecord() {
         val text = maxRecordText ?: return
         val edited = maxRecordEdit(currentSettings, text)
@@ -250,6 +259,14 @@ fun SettingsScreen(
                 "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text("Send after: ${sendAfterLabel(sendAfter)}", style = MaterialTheme.typography.bodyLarge)
+            Slider(
+                value = sendAfter.toFloat(),
+                onValueChange = { sendAfterDrag = it.roundToInt().coerceIn(MIN_SEND_AFTER_S, MAX_SEND_AFTER_S) },
+                onValueChangeFinished = { saveSendAfter() },
+                valueRange = MIN_SEND_AFTER_S.toFloat()..MAX_SEND_AFTER_S.toFloat(),
+            )
+            Text(SEND_AFTER_HELP, style = MaterialTheme.typography.bodySmall)
             Text("Prompt timeout: ${promptTimeoutLabel(timeout)}", style = MaterialTheme.typography.bodyLarge)
             Slider(
                 value = timeout.toFloat(),
@@ -310,6 +327,7 @@ private fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow>
     SettingsRow("Voice", "Longest recording", ""),
     SettingsRow("Voice", "Spoken answers",
         "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer."),
+    SettingsRow("Voice", "Send after", SEND_AFTER_HELP),
     SettingsRow("Voice", "Prompt timeout",
         "Stop and send after this many seconds of recording. Off means you stop it yourself."),
     SettingsRow("Theme", "Theme", ""),

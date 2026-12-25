@@ -85,4 +85,13 @@ class AppSettingsStoreTest {
         assertFalse(read.autoUpdate)
         assertFalse(read.wifiOnly)
     }
+
+    @Test
+    fun savingTheVoiceSettingsKeepsTheSendAfterOfTheAppStore() = runTest {
+        val data = data("send-after")
+        val voice = voiceStore(data)
+        voice.save(VoiceSettings(sendAfterS = 7))
+        appStore(data).save(AppSettings(themeMode = ThemeMode.Day, autoUpdate = false))
+        assertEquals(7, voice.settings.first().sendAfterS)
+    }
 }

@@ -21,6 +21,30 @@
   browse screen, of a question that asks the title and of a name the question carries are none; the writer is
   asked twice and the second answer is kept, a repeated opening is kept with its log line, a model error on the
   repeat keeps the first answer, both write calls get the same names, and the rule moves `PROMPT_VERSION`.
+## 2026-12-24 (UTB-1078-8: Send after in the phone Settings)
+
+- `phone/.../voice/VoiceSettings.kt`: `sendAfterS` (default `DEFAULT_SEND_AFTER_S` 3, `MIN_SEND_AFTER_S` 0 sends at once,
+  `MAX_SEND_AFTER_S` 10 — the page's `SEND_AFTER_DEFAULT_S`, `SEND_AFTER_MIN_S` and `SEND_AFTER_MAX_S`), stored as
+  `send_after_s` and clamped on read, so a value outside the range from an older build cannot reach the page;
+  `clampSendAfter` and `sendAfterLabel` ("At once" at 0, else the seconds).
+- `phone/.../shell/Shell.kt`: `sendAfterScript(seconds)` and `PagePort.sendAfter`, guarded like the other calls, so a page
+  without `setSendAfter` ignores it.
+- `phone/.../shell/PhoneWebScreen.kt`, `phone/.../MainActivity.kt`: the value is a `PhoneWebScreen` parameter held by
+  `ShellHolder`, sent on every change (`LaunchedEffect(sendAfterS)`) and again in `onPageFinished`, because a reload makes
+  the page forget it; a page that never gets it keeps its own default of 3 s (UTB-1078-5).
+- `phone/.../ui/SettingsScreen.kt`: the "Send after" slider with its help line under Spoken answers, saved like the Prompt
+  timeout slider, and its row in the settings search (`SEND_AFTER_HELP`, the "Voice" section).
+- `phone/.../screenshotTest/ScreenPreviews.kt`: `SETTINGS_HEIGHT_DP` 2708 -> 2850, so the pinned Settings picture still shows the
+  whole screen (the new row is 141 dp); the two references were written by `screenshotUpdate` and the rest are untouched.
+- Not in `ai/settings/schema.json`: a setting of this phone app only, not a synced one. No server change, no contract change
+  (the wire is UTB-1078-4/-5, `ai/CONTRACT.md` "Send after").
+- Tests: `PromptTimeoutTest` (`sendAfterDefaultsToThreeSecondsAndSurvivesASave`, `aStoredSendAfterIsClampedToTheRange`,
+  `theSendAfterLabelIsAtOnceAtZeroAndSecondsOtherwise`), `ShellTest` (`sendAfterReachesThePageAsSeconds`),
+  `AppSettingsStoreTest` (`savingTheVoiceSettingsKeepsTheSendAfterOfTheAppStore`: the two stores read one file, so saving the
+  app settings keeps the send-after). The whole phone unit test suite passes.
+- Assumption: the slider saves when the drag ends (like the Prompt timeout slider on main) and needs no page reload, since a
+  later `setSendAfter` re-times the next question (`ai/CONTRACT.md`, UTB-1078-5).
+
 ## 2026-12-24 (UTB-1093-3: storage for the taste profile)
 
 - `db.py`: five tables added to `SCHEMA` (`taste_profiles`, `taste_exclusions`, `taste_prefs`,

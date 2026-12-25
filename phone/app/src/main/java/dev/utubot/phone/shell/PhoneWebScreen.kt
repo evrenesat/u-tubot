@@ -49,6 +49,7 @@ import dev.utubot.phone.ui.childCanScrollUp
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import dev.utubot.phone.voice.DEFAULT_SEND_AFTER_S
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
 import dev.utubot.phone.voice.MicStatus
 import dev.utubot.phone.voice.VoiceError
@@ -77,6 +78,7 @@ fun PhoneWebScreen(
     voice: VoiceStatus,
     voiceError: VoiceError?,
     spokenDetail: SpokenDetail,
+    sendAfterS: Int,
     listensInBackground: Boolean,
     onMic: () -> Unit,
     themeMode: ThemeMode,
@@ -97,6 +99,7 @@ fun PhoneWebScreen(
     val holder = remember(pairing) { ShellHolder() }
     holder.theme = themeMode
     holder.spokenDetail = spokenDetail
+    holder.sendAfterS = sendAfterS
     holder.standOn = standOn
     val currentVoice by rememberUpdatedStateOf(voice)
 
@@ -180,6 +183,7 @@ fun PhoneWebScreen(
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
     LaunchedEffect(spokenDetail) { holder.port.spokenDetail(spokenDetail) }
+    LaunchedEffect(sendAfterS) { holder.port.sendAfter(sendAfterS) }
     LaunchedEffect(standOn) { holder.port.stand(standOn) }
     LaunchedEffect(voice.elapsedS, voice.state) {
         if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
@@ -326,6 +330,7 @@ internal class ShellHolder {
     @Volatile var currentUrl: String? = null
     var theme: ThemeMode = ThemeMode.Auto
     var spokenDetail: SpokenDetail = SpokenDetail.DEFAULT
+    var sendAfterS: Int = DEFAULT_SEND_AFTER_S
     var standOn: Boolean = false
     private var loadedTheme: ThemeMode? = null
     private var loadedSpoken: SpokenDetail? = null
@@ -426,6 +431,7 @@ internal class ShellHolder {
             port.resend()
             port.voiceState(dev.utubot.phone.voice.VoiceHub.status.value.state)
             port.spokenDetail(spokenDetail)
+            port.sendAfter(sendAfterS)
             port.stand(standOn)
         }
 

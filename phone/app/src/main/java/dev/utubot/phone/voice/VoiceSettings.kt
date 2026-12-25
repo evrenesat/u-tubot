@@ -71,6 +71,17 @@ const val MIN_INPUT_GAIN = 0.5f
 const val MAX_INPUT_GAIN = 4f
 const val DEFAULT_INPUT_GAIN = 1f
 
+/**
+ * How long a spoken or typed question waits before it is sent; 0 sends at once. The three numbers are the page's
+ * `SEND_AFTER_DEFAULT_S`, `SEND_AFTER_MIN_S` and `SEND_AFTER_MAX_S` (`ai-backend/src/utubot/web/ui/js/phone/logic.js`):
+ * the shell only passes the value on, the page clamps it the same way.
+ */
+const val DEFAULT_SEND_AFTER_S = 3
+const val MIN_SEND_AFTER_S = 0
+const val MAX_SEND_AFTER_S = 10
+
+fun clampSendAfter(seconds: Int): Int = seconds.coerceIn(MIN_SEND_AFTER_S, MAX_SEND_AFTER_S)
+
 /** How much of a spoken answer the phone reads aloud; Off reads nothing. */
 enum class SpokenDetail(val label: String, val param: String) {
     Off("Off", "off"),
@@ -94,6 +105,7 @@ data class VoiceSettings(
     val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val spokenDetail: SpokenDetail = SpokenDetail.DEFAULT,
+    val sendAfterS: Int = DEFAULT_SEND_AFTER_S,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
     val releaseMicForOtherApps: Boolean = true,
@@ -107,6 +119,9 @@ fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX
 
 /** The Settings label of the prompt timeout: "Off" at 0, else the seconds. */
 fun promptTimeoutLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds s"
+
+/** The Settings label of the send-after wait: "At once" at 0, else the seconds. */
+fun sendAfterLabel(seconds: Int): String = if (seconds == 0) "At once" else "$seconds s"
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
 
@@ -128,6 +143,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val maxRecord = intPreferencesKey("max_record_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val spoken = stringPreferencesKey("spoken_detail")
+    private val sendAfter = intPreferencesKey("send_after_s")
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val timeoutSet = booleanPreferencesKey("prompt_timeout_set")
     private val sourceKey = stringPreferencesKey("mic_source")
@@ -146,6 +162,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             spokenDetail = prefs[spoken]?.let { SpokenDetail.fromParam(it) }
                 ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) }
                 ?: defaults.spokenDetail,
+            sendAfterS = clampSendAfter(prefs[sendAfter] ?: defaults.sendAfterS),
             micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
             releaseMicForOtherApps = prefs[micReleaseOff] != true,
@@ -175,6 +192,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[timeoutSet] = true
             it[spoken] = value.spokenDetail.param
+            it[sendAfter] = clampSendAfter(value.sendAfterS)
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
             if (value.releaseMicForOtherApps) it.remove(micReleaseOff) else it[micReleaseOff] = true
