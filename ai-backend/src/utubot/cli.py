@@ -131,6 +131,52 @@ def cmd_user_secret_set(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_device_secret_set(args: argparse.Namespace) -> int:
+    """Keep a secret for one TV only (by its device id); the value comes from stdin, never from the command line."""
+    from .secretstore import RD_PROXY_DIRECT, RD_PROXY_URL, InvalidSecret
+    from .settingsschema import default_schema
+
+    cfg, _db, auth, store = _secret_store(args)
+    device = next((d for d in auth.list_devices() if d["id"] == args.device_id), None)
+    if device is None:
+        print(f"error: unknown device {args.device_id!r}", file=sys.stderr)
+        return 1
+    names = {
+        k.split(".", 1)[1] for k, s in default_schema().by_key.items() if s["type"] == "secret"
+    }
+    name = args.name.removeprefix("secrets.")
+    if name not in names:
+        print(
+            f"error: unknown secret {args.name!r} (one of: {', '.join(sorted(names))})",
+            file=sys.stderr,
+        )
+        return 1
+    if not store.available:
+        print(
+            f"error: secret storage is not set up: set {cfg.security.secrets_key_env} to a base64 32-byte key",
+            file=sys.stderr,
+        )
+        return 1
+    if args.clear:
+        done = store.delete_for_device(device["user"], args.device_id, name, via="cli", by="cli")
+        print(f"{name} {'cleared' if done else 'was not set'} for device {args.device_id}")
+        return 0
+    if args.direct:
+        if name != RD_PROXY_URL:
+            print(f"error: --direct is for {RD_PROXY_URL} only", file=sys.stderr)
+            return 1
+        value = RD_PROXY_DIRECT
+    else:
+        value = sys.stdin.readline().rstrip("\r\n")
+    try:
+        store.set_for_device(device["user"], args.device_id, name, value, via="cli", by="cli")
+    except InvalidSecret as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"{name} stored for device {args.device_id} ({device['device']})")
+    return 0
+
+
 def cmd_secrets_check(args: argparse.Namespace) -> int:
     _cfg, _db, _auth, store = _secret_store(args)
     if not store.available:
@@ -688,6 +734,29 @@ def main(argv: list[str] | None = None) -> int:
     secret_set.add_argument("user")
     secret_set.add_argument("name", help="films_rd_token or films_addon_url")
     secret_set.set_defaults(func=cmd_user_secret_set)
+    device = sub.add_parser("device", help="one paired TV").add_subparsers(
+        dest="device_sub", required=True
+    )
+    device_secret = device.add_parser(
+        "secret", help="a secret kept for one TV only"
+    ).add_subparsers(dest="secret_sub", required=True)
+    device_secret_set = device_secret.add_parser(
+        "set",
+        help="store a secret for one TV; the value is read from stdin (one line); it wins over the user's own value on that TV",
+    )
+    device_secret_set.add_argument("device_id")
+    device_secret_set.add_argument(
+        "name", help="films_rd_proxy_url, films_rd_proxy_user or films_rd_proxy_password"
+    )
+    device_secret_set.add_argument(
+        "--clear", action="store_true", help="remove the value kept for this TV (no stdin)"
+    )
+    device_secret_set.add_argument(
+        "--direct",
+        action="store_true",
+        help="films_rd_proxy_url only: this TV goes direct although the user has a proxy (no stdin); --clear removes it",
+    )
+    device_secret_set.set_defaults(func=cmd_device_secret_set)
     secrets_cmd = sub.add_parser("secrets", help="secret storage").add_subparsers(
         dest="sub", required=True
     )

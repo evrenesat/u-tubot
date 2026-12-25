@@ -1,3 +1,22 @@
+## 2026-12-25 (UTB-1228: PR 717 finishing — every hop through the proxy, one TV by device id, admin status)
+
+- `guarded_get(proxy_url=)`: with a proxy set every hop leaves through it except a host in `film_stream_hosts` (the add-on's own host may hand the caller's address to Real-Debrid); `NO_PROXY` and friends cannot send a hop direct. `rdb.so` joined `RD_HOST_SUFFIXES`.
+- `FilmSeekProxy.read_range` records `rd_proxy_unreachable` / `rd_proxy_invalid` like `_forward`.
+- `GET /v1/admin/status` carries `rd_proxy.state` (`off`, `invalid`, `reachable`, `unreachable`; one TCP connect, never the address).
+- A secret can be kept for one TV: stored as `<name>@<device id>` in `user_secrets`, wins over the user's value on that TV, delivered with `films_rd_proxy_required`. `PUT|DELETE /v1/admin/devices/{id}/secrets/{name}`, `GET /v1/admin/devices/{id}/rd-proxy` and `utubot device secret set <device_id> <name>` (value from stdin).
+- Tests: `test_rd_proxy_callers.py`, `test_rd_proxy_audit.py` (every outgoing HTTP call is classified), `test_rd_hosts_parity.py`, `test_rd_proxy_status.py`, `test_rd_proxy_device.py`.
+
+## 2026-12-23 (UTB-1320: PR 717 review — a malformed Real-Debrid proxy setting is a plain error)
+
+- A malformed `UTUBOT_RD_PROXY_URL` (no scheme, `socks4`, no host) reached httpx, whose `ValueError` quotes the address (host and user). `urlguard.check_rd_proxy_url` now refuses it before the client is built, raising `RdProxyInvalid` with the fixed message "Real-Debrid proxy setting is invalid" (no address); `film.py` and the two `screens.py` film reads map it like `RdProxyUnreachable` (a `FilmDownloadError`, a refuse reason, an empty byte range).
+- Tests: `tests/test_rd_proxy.py` (28): the four malformed settings are refused with no address in the message and nothing sent, and a valid setting with a login is still used.
+
+## 2026-12-18 (UTB-1228: Real-Debrid proxy)
+
+- `urlguard.guarded_get(proxy_url=)`: a hop to a Real-Debrid host (`real-debrid.com`, `rdeb.io`, `debrid.it`, subdomains) goes through the proxy, the host is still validated, other hops are pinned and direct as before. A proxy that does not answer raises `RdProxyUnreachable`, never a direct call. `[cuts.watched] film_rd_proxy_env` names the environment variable with the address (default `UTUBOT_RD_PROXY_URL`); `film.py` and the two `screens.py` film reads pass it.
+- Secrets `films_rd_proxy_url` (http, socks5, socks5h with a port; hint is the host), `films_rd_proxy_user`, `films_rd_proxy_password` (no hint) in the schema and `secretstore`.
+- `httpx[socks]` (socksio) in `pyproject.toml` and `uv.lock`.
+- Tests: `tests/test_rd_proxy.py`.
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 
 - Why (issue 284, task UTB-407 slice 4): a voice recording that cannot be turned into text (the speech

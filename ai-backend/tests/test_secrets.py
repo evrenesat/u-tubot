@@ -80,7 +80,11 @@ async def test_a_tv_gets_the_secrets_of_its_own_user_only_and_the_page_shows_whe
     await put(env, "films_addon_url", ADDON)
     r = await tv.get("/v1/device/secrets", params={"have": 0})
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
-    assert r.json()["secrets"] == {"films_rd_token": CANARY, "films_addon_url": ADDON}
+    assert r.json()["secrets"] == {
+        "films_rd_token": CANARY,
+        "films_addon_url": ADDON,
+        "films_rd_proxy_required": "0",
+    }
     rev = r.json()["rev"]
     again = (await tv.get("/v1/device/secrets", params={"have": rev})).json()
     assert again["unchanged"] is True and "secrets" not in again
@@ -91,7 +95,9 @@ async def test_a_tv_gets_the_secrets_of_its_own_user_only_and_the_page_shows_whe
 
     _, other_token = await pair_device(env, "Partner TV", OTHER_TOKEN)
     other = as_device(env, other_token)
-    assert (await other.get("/v1/device/secrets")).json()["secrets"] == {}
+    assert (await other.get("/v1/device/secrets")).json()["secrets"] == {
+        "films_rd_proxy_required": "0"
+    }
     assert (await tv.get("/v1/me/secrets")).status_code == 403
     assert (
         await tv.put("/v1/me/secrets/films_rd_token", json={"value": CANARY})
@@ -117,7 +123,8 @@ async def test_removing_it_on_the_web_removes_it_from_the_next_delivery_and_rais
     first = (await tv.get("/v1/device/secrets")).json()["rev"]
     assert (await env.client.delete("/v1/me/secrets/films_rd_token")).status_code == 200
     after = (await tv.get("/v1/device/secrets", params={"have": first})).json()
-    assert after["rev"] > first and after["secrets"] == {} and after["set"] == []
+    assert after["rev"] > first and after["set"] == []
+    assert after["secrets"] == {"films_rd_proxy_required": "0"}
     doc = (await tv.get("/v1/device/settings")).json()
     assert doc["secrets_rev"] == after["rev"]
 

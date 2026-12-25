@@ -40,6 +40,15 @@ public class UtubotFilmsDeveloperPresenter extends BasePresenter<Void> {
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_token), setOrNot(mSettings.getFilmsRealDebridToken()),
                 option -> edit(R.string.utubot_films_token, R.string.utubot_films_token_hint, mSettings::getFilmsRealDebridToken,
                         mSettings::setFilmsRealDebridToken, true)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy), setOrNot(mSettings.getFilmsRdProxyUrl()),
+                option -> edit(R.string.utubot_films_rd_proxy, R.string.utubot_films_rd_proxy_hint, mSettings::getFilmsRdProxyUrl,
+                        mSettings::setFilmsRdProxyUrl, true)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy_user), setOrNot(mSettings.getFilmsRdProxyUser()),
+                option -> edit(R.string.utubot_films_rd_proxy_user, R.string.utubot_films_rd_proxy_user_hint, mSettings::getFilmsRdProxyUser,
+                        mSettings::setFilmsRdProxyUser, true)));
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_rd_proxy_password),
+                setOrNot(mSettings.getFilmsRdProxyPassword()), option -> edit(R.string.utubot_films_rd_proxy_password,
+                        R.string.utubot_films_rd_proxy_user_hint, mSettings::getFilmsRdProxyPassword, mSettings::setFilmsRdProxyPassword, true)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_imdb), dash(mSettings.getFilmsImdbId()),
                 option -> edit(R.string.utubot_films_imdb, R.string.utubot_films_imdb_hint, mSettings::getFilmsImdbId, mSettings::setFilmsImdbId, false)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_list), option -> openFilms()));

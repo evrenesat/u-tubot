@@ -35,6 +35,16 @@ MAX_PROVIDER_KEY_CHARS = 4096
 MIN_TOKEN_CHARS = 8
 NOT_SET_UP = "secret storage is not set up on this server"
 PROVIDER_KEY = "provider.api_key"
+RD_PROXY_URL = "films_rd_proxy_url"
+RD_PROXY_LOGIN = ("films_rd_proxy_user", "films_rd_proxy_password")
+RD_PROXY_SCHEMES = ("http", "socks5", "socks5h")
+# A secret kept for one TV only is stored as `<name>@<device id>`; it wins over the user's own value on that TV.
+DEVICE_SEP = "@"
+# Delivered with the values, never stored: "1" when this TV must use the proxy (an address is set for it), else "0".
+RD_PROXY_REQUIRED = "films_rd_proxy_required"
+# The reserved value of `films_rd_proxy_url` kept for ONE TV: that TV goes direct although the user has a proxy.
+RD_PROXY_DIRECT = "direct"
+RD_PROXY_DIRECT_HINT = "(direct)"
 PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".home", ".internal", ".ts.net")
 VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION = "web", "tv", "cli", "migration"
 
@@ -88,14 +98,32 @@ def check_addon_url(value: str) -> str:
     return host
 
 
+def check_rd_proxy_url(value: str) -> str:
+    """The Real-Debrid proxy address: http, socks5 or socks5h with a host and a port. Returns the host for display."""
+    try:
+        split = urlsplit(value.strip())
+        host, port = split.hostname or "", split.port
+    except ValueError:
+        raise InvalidSecret("must be http://host:port or socks5://host:port") from None
+    if split.scheme not in RD_PROXY_SCHEMES or not host or not port or split.path not in ("", "/"):
+        raise InvalidSecret("must be http://host:port or socks5://host:port")
+    return host
+
+
 def hint_of(name: str, value: str) -> str:
-    """What the page may show: the last 4 characters of a token, only the host of an address."""
+    """What the page may show: the last 4 characters of a token, only the host of an address, nothing of a login."""
+    if name == RD_PROXY_URL and value == RD_PROXY_DIRECT:
+        return RD_PROXY_DIRECT_HINT
+    if name == RD_PROXY_URL:
+        return check_rd_proxy_url(value)
+    if name in RD_PROXY_LOGIN:
+        return ""
     if name.endswith("addon_url"):
         return check_addon_url(value)
     return value[-HINT_CHARS:]
 
 
-def check_secret(name: str, value: Any) -> str:
+def check_secret(name: str, value: Any, *, device_level: bool = False) -> str:
     if not isinstance(value, str):
         raise InvalidSecret("must be text")
     if name == PROVIDER_KEY:  # kept exactly as given: its hash is shown to the user
@@ -105,7 +133,14 @@ def check_secret(name: str, value: Any) -> str:
     value = value.strip()
     if not value or len(value) > MAX_VALUE_CHARS or any(c.isspace() for c in value):
         raise InvalidSecret(f"must be one word of at most {MAX_VALUE_CHARS} characters")
-    if name.endswith("addon_url"):
+    if name == RD_PROXY_URL and value == RD_PROXY_DIRECT:
+        if not device_level:
+            raise InvalidSecret("direct can only be set for one TV, never for a user")
+    elif name == RD_PROXY_URL:
+        check_rd_proxy_url(value)
+    elif name in RD_PROXY_LOGIN:
+        return value  # a short proxy user or password is normal
+    elif name.endswith("addon_url"):
         check_addon_url(value)
     elif len(value) < MIN_TOKEN_CHARS:
         raise InvalidSecret("too short")
@@ -158,8 +193,9 @@ class SecretStore:
     ) -> dict[str, Any]:
         """Store a secret. `quiet` is for a secret no TV is given (the AI provider key): no revision change."""
         aes = self._need()
-        value = check_secret(name, value)
-        hint = hint_of(name, value)
+        base, sep, _ = name.partition(DEVICE_SEP)
+        value = check_secret(base, value, device_level=bool(sep))
+        hint = hint_of(base, value)
         existed = self._row(user, name) is not None
         nonce = os.urandom(NONCE_BYTES)
         cipher = aes.encrypt(nonce, value.encode(), self._aad(user, name))
@@ -196,6 +232,21 @@ class SecretStore:
         if audit:
             self._audit(user, name, "set", "cleared", via, by, None)
         return True
+
+    def set_for_device(
+        self, user: str, device_id: str, name: str, value: str, *, via: str, by: str | None = None
+    ) -> dict[str, Any]:
+        """Keep a secret for one TV only (a TV of the same user keeps the user's own value or none)."""
+        return self.set(user, self.device_key(name, device_id), value, via=via, by=by)
+
+    def delete_for_device(
+        self, user: str, device_id: str, name: str, *, via: str, by: str | None = None
+    ) -> bool:
+        return self.delete(user, self.device_key(name, device_id), via=via, by=by)
+
+    @staticmethod
+    def device_key(name: str, device_id: str) -> str:
+        return f"{name}{DEVICE_SEP}{device_id}"
 
     def _bump(self, user: str) -> int:
         return self._touch(user) if self._touch else int(time.time() * 1000)
@@ -267,9 +318,62 @@ class SecretStore:
         return [
             r["key"]
             for r in self.db.all(
-                "SELECT key FROM user_secrets WHERE user=? AND key!=?", [user, PROVIDER_KEY]
+                "SELECT key FROM user_secrets WHERE user=? AND key!=? AND instr(key, ?)=0",
+                [user, PROVIDER_KEY, DEVICE_SEP],
             )
         ]
+
+    def device_names(self, user: str, device_id: str) -> list[str]:
+        """The names kept for this TV only."""
+        tail = f"{DEVICE_SEP}{device_id}"
+        return [
+            r["key"][: -len(tail)]
+            for r in self.db.all(
+                "SELECT key FROM user_secrets WHERE user=? AND substr(key, -?)=?",
+                [user, len(tail), tail],
+            )
+        ]
+
+    def is_direct(self, user: str, device_id: str) -> bool:
+        """This TV was marked to go direct; read from the hint, so it needs no decryption."""
+        row = self._row(user, self.device_key(RD_PROXY_URL, device_id))
+        return row is not None and row["last4"] == RD_PROXY_DIRECT_HINT
+
+    def effective(self, user: str, device_id: str, name: str) -> str | None:
+        """What this TV is given for `name`: its own value, else the user's. A TV marked direct is given no
+        proxy address, user or password, whatever the user holds."""
+        if name in (RD_PROXY_URL, *RD_PROXY_LOGIN) and self.is_direct(user, device_id):
+            return None
+        own = self.get(user, self.device_key(name, device_id))
+        return own if own is not None else self.get(user, name)
+
+    def held(self, user: str, device_id: str) -> set[str]:
+        """The names this TV is given a value for (no decryption)."""
+        names = set(self.names(user)) | set(self.device_names(user, device_id))
+        if self.is_direct(user, device_id):
+            names -= {RD_PROXY_URL, *RD_PROXY_LOGIN}
+        return names
+
+    def rd_proxy_assignments(self) -> int:
+        """How many addresses are kept (for a user or for one TV, a direct marker is none): a count only."""
+        row = self.db.one(
+            "SELECT COUNT(*) AS n FROM user_secrets WHERE (key=? OR key LIKE ?) AND last4!=?",
+            [RD_PROXY_URL, f"{RD_PROXY_URL}{DEVICE_SEP}%", RD_PROXY_DIRECT_HINT],
+        )
+        return int(row["n"]) if row else 0
+
+    def rd_proxy_required(self, user: str, device_id: str) -> bool:
+        return RD_PROXY_URL in self.held(user, device_id)
+
+    def rd_proxy_route(self, user: str, device_id: str) -> tuple[str, str]:
+        """How this TV is told to reach Real-Debrid: ("proxy"|"direct", why), no value."""
+        if self.is_direct(user, device_id):
+            return "direct", "device marker"
+        if self._row(user, self.device_key(RD_PROXY_URL, device_id)) is not None:
+            return "proxy", "device value"
+        if self._row(user, RD_PROXY_URL) is not None:
+            return "proxy", "user value"
+        return "direct", "nothing set"
 
     def delivered_to(self, user: str, devices: dict[str, str]) -> list[dict[str, Any]]:
         rows = self.db.all(
@@ -285,9 +389,10 @@ class SecretStore:
         """The values of `names` for one of the user's own paired TVs, and a note of the delivery."""
         values = {}
         for name in names:
-            value = self.get(user, name)
+            value = self.effective(user, device_id, name)
             if value is not None:
                 values[name] = value
+        values[RD_PROXY_REQUIRED] = "1" if RD_PROXY_URL in values else "0"
         self.db.execute(
             "INSERT INTO user_secret_deliveries(user,device_id,at) VALUES(?,?,?)"
             " ON CONFLICT(user,device_id) DO UPDATE SET at=excluded.at",
@@ -297,6 +402,10 @@ class SecretStore:
 
     def forget_device(self, device_id: str) -> None:
         self.db.execute("DELETE FROM user_secret_deliveries WHERE device_id=?", [device_id])
+        self.db.execute(
+            "DELETE FROM user_secrets WHERE substr(key, -?)=?",
+            [len(device_id) + 1, f"{DEVICE_SEP}{device_id}"],
+        )
 
     # ---- operations -------------------------------------------------------------------------
 
