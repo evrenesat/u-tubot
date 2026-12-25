@@ -9,9 +9,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -109,7 +111,12 @@ class VoiceService : Service() {
             ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
             ACTION_WAKE_KEEP -> stopWhenIdle = false
             ACTION_PAUSE_USER -> pauseForUser()
+            ACTION_WAKE -> {
+                VoiceHub.setSleeping(false)
+                begin("wake")
+            }
             ACTION_TAP -> {
+                VoiceHub.setSleeping(false)
                 idle.tapStarted()
                 begin("tap")
                 scope.launch {
@@ -118,7 +125,7 @@ class VoiceService : Service() {
                     idle.tapDelivered()
                 }
             }
-            else -> begin("app")
+            else -> if (!VoiceHub.sleeping.value) begin("app")
         }
         return START_STICKY
     }
@@ -247,6 +254,7 @@ class VoiceService : Service() {
             store.settings.collect { releaseWatch(it.releaseMicForOtherApps) }
         }
         session { courtesy() }
+        session { sleepTicker() }
         session { VoiceHub.mic.collect { notifier.post() } }
         val speaker = TtsHolder.get(this)
         val cue = AndroidCue(this).also { this.cue = it }
@@ -365,6 +373,37 @@ class VoiceService : Service() {
                 VoiceHub.resume(PAUSE_REASON_COURTESY)
             }
             delay(COURTESY_POLL_MS)
+        }
+    }
+
+    /** Counts the idle time of the service once a minute, so a phone left alone closes the microphone and the wake word. */
+    private suspend fun sleepTicker() {
+        val battery = getSystemService(BatteryManager::class.java)
+        val watch = SleepWatch(
+            settings = { settings },
+            clock = SystemClock::elapsedRealtime,
+            busy = { captureRunning() || VoiceHub.playback.playing() },
+            appResumed = { VoiceHub.appResumed },
+            charging = { battery.isCharging },
+            onPhase = ::sleepPhaseChanged,
+        )
+        while (true) {
+            delay(SLEEP_TICK_MS)
+            watch.tick()
+        }
+    }
+
+    /** The last minute of idle warns in the notification; sleep closes the microphone and keeps the service in the foreground. */
+    private fun sleepPhaseChanged(phase: SleepPhase) {
+        when (phase) {
+            // A use ended the warning: the usual text returns (the watch reports a phase only when it changes).
+            SleepPhase.Active -> notifier.post()
+            SleepPhase.Warning -> notifyMessage(SLEEP_WARNING_TEXT, SLEEP_WARNING_MS)
+            SleepPhase.Sleeping -> {
+                VoiceHub.setSleeping(true)
+                machine.requestStop("sleep")
+                notifier.post()
+            }
         }
     }
 
@@ -490,6 +529,7 @@ class VoiceService : Service() {
         starting = null
         stopWhenIdle = false
         reopenWhenIdle = false
+        VoiceHub.setSleeping(false)
         VoiceHub.serviceRunning = false
         VoiceHub.startSent = false
         VoiceHub.publish(VoiceStatus())
@@ -542,12 +582,12 @@ class VoiceService : Service() {
         super.onDestroy()
     }
 
-    /** Shows a voice message in the notification for at least [MESSAGE_HOLD_MS], then goes back to the usual text. */
-    private fun notifyMessage(message: String) {
+    /** Shows a voice message in the notification for [holdMs], then goes back to the usual text. */
+    private fun notifyMessage(message: String, holdMs: Long = MESSAGE_HOLD_MS) {
         messageJob?.cancel()
         notifier.post(message)
         messageJob = scope.launch {
-            delay(MESSAGE_HOLD_MS)
+            delay(holdMs)
             notifier.post()
         }
     }
@@ -558,6 +598,18 @@ class VoiceService : Service() {
         val text = if (VoiceHub.mic.value == MicStatus.Silent) SILENT_TEXT else (message ?: "Microphone: ${VoiceHub.mic.value.label}")
         val open = PendingIntent.getActivity(this, VOICE_OPEN_REQUEST, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, intent(this, ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        if (VoiceHub.sleeping.value) {
+            val wake = PendingIntent.getService(this, 3, intent(this, ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE)
+            return NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("u·tubot is asleep")
+                .setContentText(SLEEP_TEXT)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentIntent(open)
+                .addAction(0, "Wake up", wake)
+                .addAction(0, "Stop", stop)
+                .setOngoing(true)
+                .build()
+        }
         val pause = PendingIntent.getService(this, 2, intent(this, ACTION_PAUSE_USER), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("u·tubot voice is ready")
@@ -574,6 +626,9 @@ class VoiceService : Service() {
     companion object {
         private const val MESSAGE_HOLD_MS = 5_000L
         private const val SILENT_TEXT = "Microphone in use by another app"
+        private const val SLEEP_TEXT = "Not listening. Tap Wake up."
+        private const val SLEEP_WARNING_TEXT = "Sleeps in 1 minute. Open the app or ask something to stay awake."
+        private const val SLEEP_TICK_MS = 60_000L
         private const val COUNT_INTERVAL_MS = 60_000L
         private const val LEVEL_LOG_INTERVAL_MS = 5_000L
         private const val REPORT_INTERVAL_MS = 6 * 60 * 60 * 1000L
@@ -584,6 +639,7 @@ class VoiceService : Service() {
         private const val ACTION_TAP = "dev.utubot.phone.voice.TAP"
         private const val ACTION_WAKE_OFF = "dev.utubot.phone.voice.WAKE_OFF"
         private const val ACTION_WAKE_KEEP = "dev.utubot.phone.voice.WAKE_KEEP"
+        private const val ACTION_WAKE = "dev.utubot.phone.voice.WAKE"
         private const val ACTION_PAUSE_USER = "dev.utubot.phone.voice.PAUSE_USER"
 
         private fun intent(context: Context, action: String) =
@@ -597,6 +653,12 @@ class VoiceService : Service() {
 
         fun wakeOff(context: Context) {
             context.startService(intent(context, ACTION_WAKE_OFF))
+        }
+
+        /** The Wake up action, from the notification's button or the Settings button while the service sleeps: the asleep service listens again, with the idle time starting from now. */
+        fun wake(context: Context) {
+            runCatching { context.startService(intent(context, ACTION_WAKE)) }
+                .onFailure { Log.w(LOG_TAG, "Wake up not sent: ${it.message}") }
         }
 
         /** The app is on screen again: a stop the hide armed for a capture that still runs is called off, so the wake word lives on. */

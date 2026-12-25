@@ -19,13 +19,15 @@ enum class MicStatus(val key: String, val label: String) {
     Released("released", "released for another app"),
     UserPaused("paused-by-you", "released (paused by you)"),
     Silent("silent", "silent (another app has priority)"),
+    Asleep("asleep", "asleep (tap to wake)"),
 }
 
 /**
- * The status the user sees. A pause that the owner asked for wins, so it shows while a silence is still on; a silenced microphone
- * wins over the other pauses; Stopped and Starting are off.
+ * The status the user sees. Sleeping wins over every other value, then a pause that the owner asked for (so it shows while a
+ * silence is still on), then a silenced microphone over the other pauses; Stopped and Starting are off.
  */
-fun micStatusOf(listen: ListenState, silent: Boolean, pauses: Set<String>): MicStatus = when {
+fun micStatusOf(listen: ListenState, silent: Boolean, pauses: Set<String>, asleep: Boolean = false): MicStatus = when {
+    asleep -> MicStatus.Asleep
     listen == ListenState.Stopped || listen == ListenState.Starting -> MicStatus.Off
     PAUSE_REASON_USER in pauses -> MicStatus.UserPaused
     silent -> MicStatus.Silent

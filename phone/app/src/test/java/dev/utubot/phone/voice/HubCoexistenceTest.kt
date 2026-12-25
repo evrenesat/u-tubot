@@ -11,6 +11,8 @@ class HubCoexistenceTest {
     @Before
     fun clean() {
         VoiceHub.setReleaseEnabled(true)
+        VoiceHub.setSleeping(false)
+        VoiceHub.silentChanged(false, "test")
         VoiceHub.clearServicePauses()
         VoiceHub.resume(PAUSE_REASON_PAGE)
         VoiceHub.resume(PAUSE_REASON_OTHER_APP)
@@ -20,6 +22,8 @@ class HubCoexistenceTest {
     @After
     fun restore() {
         VoiceHub.setReleaseEnabled(true)
+        VoiceHub.setSleeping(false)
+        VoiceHub.silentChanged(false, "test")
         VoiceHub.clearServicePauses()
         VoiceHub.listenChanged(ListenState.Stopped, "test")
     }
@@ -82,5 +86,34 @@ class HubCoexistenceTest {
         VoiceHub.pageLeft()
         assertTrue(VoiceHub.isPaused(PAUSE_REASON_USER))
         assertEquals(MicStatus.UserPaused, VoiceHub.mic.value)
+    }
+
+    @Test
+    fun aServiceThatSleptShowsAsleepUntilItWakes() {
+        VoiceHub.setSleeping(true)
+        assertTrue(VoiceHub.sleeping.value)
+        assertEquals(MicStatus.Asleep, VoiceHub.mic.value)
+        VoiceHub.setSleeping(false)
+        assertFalse(VoiceHub.sleeping.value)
+        assertEquals(MicStatus.Listening, VoiceHub.mic.value)
+    }
+
+    /** The wake both ACTION_WAKE and ACTION_TAP perform before begin: the refusal a tap can get must stop claiming asleep. */
+    @Test
+    fun aWakeEndsTheAsleepClaimInARefusal() {
+        VoiceHub.setSleeping(true)
+        assertTrue(VoiceHub.pausedText().startsWith("Microphone asleep"))
+        VoiceHub.setSleeping(false)
+        assertFalse(VoiceHub.pausedText().contains("asleep"))
+    }
+
+    /** The shutdown's order on the hub: the machine stops first, then the sleeping flag clears; a stopped service shows off, never asleep. */
+    @Test
+    fun aShutdownOfASleepingServiceEndsOff() {
+        VoiceHub.setSleeping(true)
+        VoiceHub.listenChanged(ListenState.Stopped, "shutdown")
+        VoiceHub.setSleeping(false)
+        assertFalse(VoiceHub.sleeping.value)
+        assertEquals(MicStatus.Off, VoiceHub.mic.value)
     }
 }

@@ -43,6 +43,16 @@ class MicStatusTest {
     }
 
     @Test
+    fun asleepWinsOverEveryOtherStatus() {
+        assertEquals(MicStatus.Asleep, micStatusOf(ListenState.Stopped, silent = false, pauses = emptySet(), asleep = true))
+        assertEquals(MicStatus.Asleep, micStatusOf(ListenState.Listening, silent = false, pauses = emptySet(), asleep = true))
+        assertEquals(MicStatus.Asleep, micStatusOf(ListenState.Paused, silent = true, pauses = setOf(PAUSE_REASON_USER), asleep = true))
+        assertEquals(MicStatus.Listening, micStatusOf(ListenState.Listening, silent = false, pauses = emptySet()))
+        assertEquals("asleep", MicStatus.Asleep.key)
+        assertEquals("asleep (tap to wake)", MicStatus.Asleep.label)
+    }
+
+    @Test
     fun aChangeIsLoggedOnceWithItsReason() {
         val logs = mutableListOf<String>()
         val tracker = MicStatusTracker { logs += it }

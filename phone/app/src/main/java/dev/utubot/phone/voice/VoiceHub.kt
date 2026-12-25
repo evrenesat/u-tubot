@@ -78,6 +78,9 @@ object VoiceHub {
     /** True while the stand is on: the app sets it and the service reads it, so the stand's wake word is not shut down by the setting. */
     @Volatile var standOn = false
 
+    /** True while the app is resumed; the idle count of the service reads it, so an app on screen never sleeps. */
+    @Volatile var appResumed = false
+
     /** The setting "release the microphone when another app records" (on by default); it gates the page's and the other apps' pauses. */
     @Volatile var releaseEnabled = true
         private set
@@ -99,6 +102,7 @@ object VoiceHub {
 
     private val micTracker = MicStatusTracker { micLog(it) }
     private val micFlow = MutableStateFlow(MicStatus.Off)
+    private val sleepingFlow = MutableStateFlow(false)
     private var listenNow = ListenState.Stopped
     private var silentNow = false
 
@@ -107,6 +111,16 @@ object VoiceHub {
 
     /** The microphone status the Settings screen, the main page and the notification show; each change is logged once. */
     val mic: StateFlow<MicStatus> = micFlow.asStateFlow()
+
+    /** True from the moment the service slept until a wake; the notification and the service's own actions read it. */
+    val sleeping: StateFlow<Boolean> = sleepingFlow.asStateFlow()
+
+    /** Marks the service asleep or awake again; the microphone shows [MicStatus.Asleep] while it is asleep. */
+    @Synchronized
+    fun setSleeping(on: Boolean) {
+        sleepingFlow.value = on
+        refreshMic("sleep")
+    }
 
     /** Gives the microphone up for [reason]; the loop rests in Idle until every reason is [resume]d. */
     @Synchronized
@@ -158,7 +172,7 @@ object VoiceHub {
 
     @Synchronized
     private fun refreshMic(reason: String) {
-        micFlow.value = micTracker.update(micStatusOf(listenNow, silentNow, pauseReasons.toSet()), reason)
+        micFlow.value = micTracker.update(micStatusOf(listenNow, silentNow, pauseReasons.toSet(), asleep = sleepingFlow.value), reason)
     }
 
     fun setLevel(value: Int) {

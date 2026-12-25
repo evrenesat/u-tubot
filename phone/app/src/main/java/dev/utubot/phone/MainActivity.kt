@@ -61,6 +61,7 @@ import dev.utubot.phone.update.openInstallSettings
 import dev.utubot.phone.update.openNotificationSettings
 import dev.utubot.phone.update.tapShouldRun
 import dev.utubot.phone.voice.ListenScope
+import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceStatus
 import dev.utubot.phone.voice.effectiveScope
 import dev.utubot.phone.voice.effectiveWakeOn
@@ -156,11 +157,13 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
+                    VoiceHub.appResumed = true
                     vm.openListening(ask = false)
                     context.showUpdatePrompt(lifecycle, vm.voice.value, standOn)
                     vm.continuePendingInstall()
                 }
                 Lifecycle.Event.ON_START -> vm.foregrounded()
+                Lifecycle.Event.ON_PAUSE -> VoiceHub.appResumed = false
                 Lifecycle.Event.ON_STOP -> vm.backgrounded()
                 else -> Unit
             }

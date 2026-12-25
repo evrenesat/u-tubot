@@ -196,7 +196,12 @@ fun SettingsScreen(
             )
             val mic by VoiceHub.mic.collectAsState()
             Text("Microphone: ${mic.label}", style = MaterialTheme.typography.bodyLarge)
-            if (mic != MicStatus.Off) {
+            if (mic == MicStatus.Asleep) {
+                OutlinedButton(
+                    onClick = { VoiceService.wake(context) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Wake up") }
+            } else if (mic != MicStatus.Off) {
                 OutlinedButton(
                     onClick = { VoiceService.pauseForTenMinutes(context) },
                     modifier = Modifier.fillMaxWidth(),
