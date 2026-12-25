@@ -337,3 +337,73 @@ def test_gate_facts_reports_a_held_android_lock(monkeypatch, tmp_path):
         holder.wait()
     assert facts["android_lock"] == "held", facts
     assert any(line.startswith(f"android lock {android}") for line in facts["gate_or_install_running"]), facts
+
+
+def test_two_recent_tries_raise_gate_failing():
+    """Two gate attempts within 12 hours trigger escalation."""
+    import datetime as dt
+    one_hour_ago = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": []},
+    }
+    state = {"gate_attempts": {"9.9.9": [one_hour_ago, one_hour_ago]}}
+    found = watchdog.findings(facts, state)
+    assert any(f["id"] == "gate_failing:9.9.9" and f["kind"] == "escalate" for f in found)
+
+
+def test_old_tries_expire():
+    """Gate attempts older than 12 hours do not count."""
+    import datetime as dt
+    thirteen_hours_ago = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=13)).isoformat()
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": []},
+    }
+    state = {"gate_attempts": {"9.9.9": [thirteen_hours_ago, thirteen_hours_ago]}}
+    found = watchdog.findings(facts, state)
+    assert any(f["id"] == "gate_missing:9.9.9" and f["kind"] == "act" for f in found)
+    assert not any(f["id"] == "gate_failing:9.9.9" for f in found)
+
+
+def test_old_int_state_is_dropped():
+    """An old integer gate_attempts value is treated as 0 tries."""
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": []},
+    }
+    state = {"gate_attempts": {"9.9.9": 2}}
+    found = watchdog.findings(facts, state)
+    assert any(f["id"] == "gate_missing:9.9.9" for f in found)
+    assert not any(f["id"] == "gate_failing:9.9.9" for f in found)
+
+
+def test_pass_clears_the_count():
+    """When a version passes, its gate_attempts entry is removed."""
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": ["9.9.9"]},
+    }
+    state = {"gate_attempts": {"9.9.9": ["2026-12-01T10:00:00", "2026-12-01T11:00:00"]}}
+    watchdog.findings(facts, state)
+    assert "9.9.9" not in state.get("gate_attempts", {})
+
+
+def test_release_gate_stores_timestamps(monkeypatch):
+    """The act function stores ISO timestamps, not integers."""
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    state = {}
+    result = watchdog.act({"action": "run_release_gate", "version": "9.9.9"}, facts, [], state)
+    assert result == "started gate for 9.9.9"
+    attempts = state.get("gate_attempts", {}).get("9.9.9")
+    assert isinstance(attempts, list)
+    assert len(attempts) == 1
+    assert "T" in attempts[0] and ":" in attempts[0]

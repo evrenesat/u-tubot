@@ -40,8 +40,8 @@ anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
 
    Long actions start as transient systemd units (`utubot-gate-*`, `utubot-tv-install-*`), so a
    run never blocks. After it starts one, the next run calls the model again, so a failed action
-   is seen within 30 minutes. The gate runs at most twice per release; after that the finding
-   becomes `gate_failing:VERSION` and is escalated.
+   is seen within 30 minutes. The gate runs at most twice per release within 12 hours; after that the finding
+   becomes `gate_failing:VERSION` and is escalated. Old attempts expire so one busy night does not block a release for ever.
 5. Every executed action other than `comment` adds a comment to the held record
    "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
    pipeline should do by itself; fix the pipeline, then close the record.

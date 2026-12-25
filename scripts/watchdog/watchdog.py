@@ -40,6 +40,7 @@ UNIT_PATH = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 MIN_FREE_GIB = 25
 GATE_GRACE_MIN = 25
 GATE_MAX_ATTEMPTS = 2
+GATE_ATTEMPT_WINDOW_H = 12
 FLOW_STALL_MIN = 120
 BACKEND_FAILS_TO_ESCALATE = 2
 SOURCE_FAILS_TO_ESCALATE = 2
@@ -65,6 +66,15 @@ def parse_ts(s):
 def minutes_since(s):
     t = parse_ts(s)
     return (now() - t).total_seconds() / 60 if t else None
+
+
+def gate_tries(state, ver):
+    """Count gate attempts within the window; returns 0 for old int-based state."""
+    stored = state.get("gate_attempts", {}).get(ver)
+    if not isinstance(stored, list):
+        return 0
+    cutoff_min = GATE_ATTEMPT_WINDOW_H * 60
+    return sum(1 for ts in stored if (minutes_since(ts) or 999) < cutoff_min)
 
 
 def vkey(v):
@@ -138,9 +148,11 @@ def findings(facts, state):
     running = gate.get("gate_or_install_running") or []
     passes = gate.get("pass_versions") or []
     ver, published = latest_release(facts)
+    if ver in passes:
+        state.get("gate_attempts", {}).pop(ver, None)
     if ver and ver not in passes and not running:
         age = minutes_since(published) or 0
-        tried = state.get("gate_attempts", {}).get(ver, 0)
+        tried = gate_tries(state, ver)
         if tried >= GATE_MAX_ATTEMPTS:
             add(f"gate_failing:{ver}", "escalate", f"the gate for release {ver} ran {tried} times without a pass; see {GATE_LOG} "
                                                    f"and /tmp/utubot-happy-path/release-{ver}")
@@ -253,9 +265,14 @@ def act(a, facts, found, state):
         tag = f"utubot-v{ver}"
         script = f"{GATE_SCRIPT_DIR}/happy_path_release.{ver}.sh"
         attempts = state.setdefault("gate_attempts", {})
-        if attempts.get(ver, 0) >= GATE_MAX_ATTEMPTS:
-            return f"refused: gate for {ver} already tried {attempts[ver]} times"
-        attempts[ver] = attempts.get(ver, 0) + 1
+        tried = gate_tries(state, ver)
+        if tried >= GATE_MAX_ATTEMPTS:
+            return f"refused: gate for {ver} already tried {tried} times in the window"
+        stored = attempts.get(ver)
+        if not isinstance(stored, list):
+            stored = []
+        stored.append(now().isoformat(timespec="seconds"))
+        attempts[ver] = stored
         sha = release_commit(facts, tag)
         if sha and re.fullmatch(r"[0-9a-f]{40}", sha):
             fetch = f"{{ git fetch -q github tag {tag} || {{ git fetch -q github {sha} && git tag -f {tag} {sha}; }}; }} && "
