@@ -1702,11 +1702,16 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   asked with (`off` reads as medium), and the levels themselves are never sent. `GET /v1/me/research` (history) and the session tree
   keep the short line; an answer stored before the levels read as their short line.
 - Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
-  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
-  `off`, and the phone's own text-to-speech fallback is silent too. The server reads the level too: `off` makes no voice at all, for a fresh
+  level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change); a level that arrives before the page
+  is ready is kept and delivered when it is, and one that is not a level keeps the last known one, so the page never falls back to
+  `medium` on a garbled or late message. The page reads `?spoken=<level>` of its own address on load too, so it knows the level from
+  the first moment (UTB-1121-5 is the shell that puts it there). With `off` the page speaks nothing: the answer shows as text under
+  a "Listen to the answer" button that reads it in the phone's own voice once, on the owner's tap, and the phone's own
+  text-to-speech fallback is silent too. The server reads the level too: `off` makes no voice at all, for a fresh
   answer and for a cached one ("Phone research", Server speech); a level it does not know is 400, and a body without the field is `medium`.
 - Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
   and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge),
+  `ai-backend/tests/js/phone-off.test.mjs` (the manual player of a finished answer with the level off),
   `ai-backend/tests/test_research_reply.py` (the level off makes no voice, a cached answer with it off, an unknown level is 400).
 
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)

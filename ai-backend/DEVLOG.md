@@ -40,6 +40,28 @@
   leaving the answer and one warning line); one assertion in `tests/test_research_spoiler.py` updated to the view
   showing the medium text. Slice 3 of 8 of UTB-682; the server voice reads the level in UTB-682-4.
 
+## 2026-12-25 (UTB-1962: the phone answer page starts with the spoken-answer level and stays silent when it is Off)
+
+- `web/ui/js/phone/logic.js`: `SPOKEN_DETAIL_KEY`, `spokenDetailOf(value, last)` (an unknown value keeps the level the page
+  knew, never the default), `spokenFromSearch(search)` (`?spoken=` of the page address), `startSpokenDetail(search, storage)`
+  (the address wins, else the saved level, else the default; a storage that throws counts as nothing saved) and
+  `rememberSpokenDetail(storage, level)` (saves a valid level, survives a storage that refuses).
+- `web/ui/js/phone/bridge.js`: `setSpokenDetail` keeps the last level on an unknown value and records that one was received;
+  `ready()` replays it to the page only then, so a level sent before the page was ready is not lost and the default is never
+  sent as if the shell had named a level (the page's own start value from the address survives).
+- `web/ui/js/phone/main.js`: the page starts at `startSpokenDetail(location.search, browserStorage())`; `SPEECH_OFF` marks an
+  answer no voice will play; with the level off `speakAnswer` makes no sound, `renderDocument` shows the player for a finished
+  answer, `updatePlayers` enables its button with "Listen to the answer", and the new `listen` reads `answer.spoken` in the
+  phone's own voice once per tap (nothing when the answer has no spoken line). `setSpokenDetail` remembers the level and stops
+  what is playing when it turns off; it replaces the inline handler in the `install({...})` call.
+- Port of the page part of `conduktor/UTB-1313` (PR 672) onto today's main, by hunks; the shell side that puts `?spoken=` in
+  the page address is UTB-1121-5, the server side UTB-1121-3. Watch-along remarks keep their own path (`watchalong.js`), unchanged.
+- Tests: `tests/js/phone.test.mjs` (the level and the last known level, a level sent before `ready()`, a bridge that was never
+  told a level sends none, a page started with `?spoken=off` stays off, the question carries `spoken_detail` off, a storage that
+  throws on read and on write) and `tests/js/phone-off.test.mjs` (the real page with `?spoken=off`: the manual player, its text
+  and button, one read per tap in the phone's own voice, no audio source from the server, an answer with no spoken line says
+  nothing). `node --test tests/js/*.mjs` passes 283 of 283.
+
 ## 2026-12-24 (UTB-1085-1: the server accepts the browse context)
 
 - `screens.py`: new named constants next to `VISIBLE_MAX` — `BROWSE_ROWS_MAX` 12, `BROWSE_CARDS_MAX` 30 per row,

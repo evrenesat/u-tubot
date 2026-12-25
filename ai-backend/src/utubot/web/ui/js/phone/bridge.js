@@ -211,6 +211,7 @@ export function currentVoiceState() {
 export function install(handlers) {
   const waiting = [];
   let live = null;
+  let receivedSpoken = false;
   const api = {
     // `meta` ({ onset_ago_ms, source }) is the shell's onset of the turn; an older page ignores it, an older shell omits it.
     ask(question, mode, meta) {
@@ -235,7 +236,8 @@ export function install(handlers) {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     setSpokenDetail(level) {
-      api.spokenDetail = spokenDetailOf(level);
+      api.spokenDetail = spokenDetailOf(level, api.spokenDetail);
+      receivedSpoken = true;
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
     setSendAfter(seconds) {
@@ -255,6 +257,9 @@ export function install(handlers) {
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
       if (live.sendAfter) live.sendAfter(api.sendAfter);
+      // A level the shell sent before the page was ready reaches it now, before the waiting questions; the default is never
+      // sent as if it were a message, so the level of the page's own address is not overwritten.
+      if (receivedSpoken && live.spokenDetail) live.spokenDetail(api.spokenDetail);
       for (const step of waiting.splice(0)) step();
     },
   };

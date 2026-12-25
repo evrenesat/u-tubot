@@ -13,7 +13,7 @@ import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDev
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, DEFAULT_SPOKEN_DETAIL, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -40,7 +40,7 @@ function browserStorage() {
 const app = {
   tv: null,
   toggle: createAnswerModeStore(browserStorage()).load(),
-  spokenDetail: DEFAULT_SPOKEN_DETAIL,
+  spokenDetail: startSpokenDetail(location.search, browserStorage()),
   current: null,
   sessions: [],
   sessionsNext: null,
@@ -73,6 +73,8 @@ const app = {
 
 const SPEECH_POLL_MS = 1_000;
 const SPEECH_POLLS = 45;
+// The reason a player is manual: the spoken-answer level is off, so the phone's own voice reads the answer on a tap.
+const SPEECH_OFF = "off";
 const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
 playback.track(audio, "answer");
@@ -656,7 +658,12 @@ function recordSpoken(text) {
 }
 
 async function speakAnswer(id, spoken, state, reason) {
-  if (!speaksAnswers(app.spokenDetail)) return;
+  if (!speaksAnswers(app.spokenDetail)) {
+    app.speech[id] = "none";
+    app.speechReason[id] = SPEECH_OFF;
+    updatePlayers();
+    return;
+  }
   if (reason) {
     app.speech[id] = "none";
     app.speechReason[id] = reason;
@@ -718,22 +725,35 @@ function updatePlayers() {
     const active = app.audioId === id;
     const playing = active && !audio.paused && !audio.ended;
     node.classList.toggle("pending", state === "pending");
+    const manual = app.speechReason[id] === SPEECH_OFF;
     node.hidden = !(state === "pending" || state === "ready" || app.speechReason[id]);
     const button = node.querySelector("button");
-    button.disabled = state !== "ready";
+    button.disabled = !manual && state !== "ready";
     button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
     button.replaceChildren(icon(playing ? "pause" : "play"));
     const reason = app.speechReason[id];
-    node.querySelector(".player-text").textContent = reason ? reason : state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
+    node.querySelector(".player-text").textContent = manual ? "Listen to the answer" : reason ? reason : state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
     node.querySelector(".fill").style.setProperty("--p", String(playerFraction(audio, active)));
   }
+}
+
+// A tap on the player: with the spoken answer off the phone's own voice reads it, once, on the user's word.
+function listen(cur) {
+  if (userHasTurn(currentView())) return;
+  if (app.speechReason[cur.id] === SPEECH_OFF) {
+    speak(cur.answer && cur.answer.spoken);
+    recordSpoken(cur.answer && cur.answer.spoken);
+    return;
+  }
+  if (app.audioId === cur.id && !audio.paused) audio.pause();
+  else playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {});
 }
 
 function renderPlayer(cur) {
   const node = h(
     "div",
     { class: "player", dataset: { id: cur.id } },
-    h("button", { type: "button", class: "play-btn", onclick: () => (userHasTurn(currentView()) ? null : app.audioId === cur.id && !audio.paused ? audio.pause() : playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {})) }),
+    h("button", { type: "button", class: "play-btn", onclick: () => listen(cur) }),
     h("div", { class: "player-body" }, h("span", { class: "player-text" }), h("span", { class: "bar" }, h("span", { class: "fill" }))),
   );
   if (cur.speech && !(cur.id in app.speech)) app.speech[cur.id] = cur.speech;
@@ -950,7 +970,9 @@ function renderDocument(cur) {
     body.push(h("div", { class: "blocks" }, renderBlocks(answer.blocks, { links })));
   }
   if (cur.speech_reason) app.speechReason[cur.id] = cur.speech_reason;
-  const player = cur.status === "done" && cur.speech && (cur.speech !== "none" || cur.speech_reason) ? renderPlayer(cur) : null;
+  const off = cur.status === "done" && !speaksAnswers(app.spokenDetail);
+  if (off) app.speechReason[cur.id] = SPEECH_OFF;
+  const player = cur.status === "done" && (off || (cur.speech && (cur.speech !== "none" || cur.speech_reason))) ? renderPlayer(cur) : null;
   const out = h("article", { class: "doc" }, bar, cur.thread ? renderThread(cur.thread) : null, heroBox, docMeta(cur), player, heldSection(), body, cur.status === "done" ? renderFollowUp(cur) : null);
   if (player) setTimeout(updatePlayers, 0);
   return out;
@@ -1125,6 +1147,13 @@ function silenceAll() {
   playback.clear();
 }
 
+// The spoken-answer level the shell sends or the stored setting gives; off silences what is playing.
+function setSpokenDetail(level) {
+  app.spokenDetail = level;
+  rememberSpokenDetail(browserStorage(), level);
+  if (!speaksAnswers(level)) stopAudio();
+}
+
 // The user has the turn: sound stops now; an answer or remark that is waiting stays waiting and plays after the turn.
 // The shell lowers (about 0.7) or restores (1) the page's audio while it listens for a barge-in.
 function setDuck(level) {
@@ -1204,7 +1233,7 @@ async function start() {
   textFocus = trackTextFocus(document);
   renderStrip();
   renderStage();
-  const bridge = install({ ask: (text, mode, meta) => queueAsk(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: (level) => { app.spokenDetail = level; }, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer });
+  const bridge = install({ ask: (text, mode, meta) => queueAsk(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: setSpokenDetail, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer });
   if (hasVoice()) setVoice(currentVoiceState());
   let signedIn = false;
   try {
