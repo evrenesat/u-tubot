@@ -1,14 +1,31 @@
 #!/usr/bin/env python3
-"""The rules a preview build of a branch follows: its version, its version code, its APK names and its test gate.
+"""A preview build of a branch: build it, walk the happy path on it and put it on the TV in minutes.
 
-    scripts/utubot-preview --plan BRANCH [--pr N] [--base main] [--installed-patch N]   print what a preview of BRANCH would get (no build, no device)
+    scripts/utubot-preview BRANCH                build, happy path (x86), install (armeabi-v7a) on every TV of adb-devices
+    scripts/utubot-preview BRANCH --no-install   stop after the suite and say where the APKs are
+    scripts/utubot-preview BRANCH --skip-happy   no suite; the install is then refused (exit 4)
+    scripts/utubot-preview BRANCH --pr 657       the version suffix is pr657 instead of sha<8>
+    scripts/utubot-preview BRANCH --devices F --adb PATH
+    scripts/utubot-preview --plan BRANCH         what a preview of BRANCH would get (no build, no device)
 
-A preview is the fast fix cycle that does not wait for a release: a branch built as debug APKs whose version name is
-`<series>.<patch+1>-<suffix>` (the patch above the newest release and the installed build, so Android takes the update),
-whose file names carry `_preview` (no release script accepts them) and whose application id is `dev.utubot.tv.preview`
-(`-PappIdSuffix=.preview`, UTB-1080-1). The preview installs only when the happy-path suite passed for that exact APK.
+The stages, each timed: `checkout`, `build_x86`, `happy_path`, `build_arm`, `install`. One JSON line per run is appended to
+`<home>/timings.jsonl` (`UTUBOT_PREVIEW_HOME`, default `<repo>/temp/preview`, gitignored), also when a stage fails, so a cycle is
+read from the log instead of remembered.
 
-This slice holds the pure rules and `--plan`; the build, test and install pipeline comes with UTB-1080-4.
+The x86 build carries the release application id (`dev.utubot.tv`): it is the one the happy-path suite drives and signs off
+(`scripts/happy_path/droid.py` names that package). The TV build carries `.preview` (`-PappIdSuffix=.preview`,
+`dev.utubot.tv.preview`) and installs next to the real app, which `tv-install` never launches. The pass file binds the two: it
+names the version and the SHA-256 of the x86 APK the suite ran, and `tv-install --preview` accepts only that.
+
+Both Gradle runs hold the `android-build` host lease (`conduktor-lease`, as `scripts/check.py` does) at `nice 10`; the suite
+takes its own locks and is never started under one held here, so it cannot wait on its parent. A busy lease is a visible stop
+with no verdict (exit 75) and nothing is retried.
+
+Environment: `JAVA_HOME` (default `/opt/jdk-25`), `ANDROID_HOME` (default `/opt/android-sdk`), `CHECK_LEASE_WAIT_S` (default 300),
+`UTUBOT_PREVIEW_HOME`, `UTUBOT_PREVIEW_WORKTREES` (where the worktree is made; default the repo's parent, because
+`settings.gradle` reads `SharedModules` and `MediaServiceCore` from the siblings), `UTUBOT_PREVIEW_REMOTE` (default `origin`).
+The devices are the gitignored `adb-devices` list, TV addresses only. Outside the repository: `scripts/devices/install.sh` puts
+`tv-install` on the host and the TV addresses go into `adb-devices`.
 """
 from __future__ import annotations
 
@@ -17,13 +34,23 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
+from collections import deque
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+
+import dev_install  # noqa: E402  (the device list, shared with the owner's tool)
+
 SERIES_FILE = REPO / "utubot.version"
+TV_INSTALL_SCRIPT = SCRIPTS / "devices" / "tv-install"
+DEVICES_FILE = REPO / "adb-devices"
+APK_OUTPUT = Path("smarttubetv") / "build" / "outputs" / "apk" / "stutubot" / "debug"
 
 APP_ID = "dev.utubot.tv"
 PREVIEW_SUFFIX = ".preview"
@@ -34,6 +61,30 @@ VERSION_MAJOR_STEP = 1000000
 VERSION_MINOR_STEP = 1000
 DEVICE_QUERY_TIMEOUT_S = 30
 HASH_CHUNK_BYTES = 1 << 20
+
+GRADLE_TASK = ":smarttubetv:assembleStutubotDebug"
+GRADLE_ARGS = ("--console=plain", "--build-cache", "-Dorg.gradle.caching=true")
+X86_ABI = "x86"
+TV_ABI = "armeabi-v7a"
+GRADLE_TIMEOUT_S = 3600
+HAPPY_TIMEOUT_S = 7200
+TV_INSTALL_TIMEOUT_S = 11000
+LEASE_PROGRAM = "conduktor-lease"
+LEASE_NAME = "android-build"
+LEASE_WAIT_ENV = "CHECK_LEASE_WAIT_S"
+DEFAULT_LEASE_WAIT_S = 300
+DEFAULT_JAVA_HOME = "/opt/jdk-25"
+DEFAULT_ANDROID_HOME = "/opt/android-sdk"
+NICE_LEVEL = 10
+EXIT_FAIL = 1
+EXIT_USAGE = 2
+EXIT_REFUSED = 4
+EXIT_LEASE_BUSY = 75
+OUTPUT_TAIL_LINES = 40
+HAPPY_TAIL_LINES = 200
+STEP_FAIL_LINE = re.compile(r"^step (\S+) FAIL: (.*)$")
+STEP_SKIPPED_LINE = re.compile(r"^step (\S+) SKIPPED")
+STAGES = ("checkout", "build_x86", "happy_path", "build_arm", "install")
 
 
 def preview_version(series: str, base_patch: int, suffix: str) -> str:
@@ -139,9 +190,9 @@ def sha256_of(path: Path) -> str:
 
 
 def fail(message: str) -> int:
-    """A visible failure with exit code 2 (a bad argument, an unknown branch, a bad series file)."""
+    """A visible failure with exit code 2 (a bad argument, an unknown branch, a bad series file, a refused worktree)."""
     print(f"utubot-preview: {message}", file=sys.stderr)
-    return 2
+    return EXIT_USAGE
 
 
 def fetch_branch(branch: str) -> str:
@@ -157,6 +208,188 @@ def fetch_branch(branch: str) -> str:
         return git("rev-parse", f"{branch}^{{commit}}")
     except RuntimeError:
         raise SystemExit(fail(f"branch {branch} not found"))
+
+
+def preview_home() -> Path:
+    """Where a run keeps its APKs, its pass files and its timings (`UTUBOT_PREVIEW_HOME`, default `<repo>/temp/preview`)."""
+    return Path(os.environ.get("UTUBOT_PREVIEW_HOME", str(REPO / "temp" / "preview")))
+
+
+def preview_worktrees() -> Path:
+    """The directory the preview worktree is made in (`UTUBOT_PREVIEW_WORKTREES`, default the repo's parent: `settings.gradle`
+    reads `SharedModules` and `MediaServiceCore` from the siblings, so the worktree has to sit beside them)."""
+    return Path(os.environ.get("UTUBOT_PREVIEW_WORKTREES", str(REPO.parent)))
+
+
+def worktree_entries() -> list[Path]:
+    """The worktrees git lists, in order (`git worktree list --porcelain`)."""
+    return [Path(line[len("worktree "):]) for line in git("worktree", "list", "--porcelain").splitlines()
+            if line.startswith("worktree ")]
+
+
+def removable_worktree(entry: Path, root: Path) -> bool:
+    """True when `entry` is a preview worktree of this repository: directly inside `root`, named `preview-*`, not the repo itself."""
+    resolved = entry.resolve()
+    return (
+        entry.name.startswith("preview-")
+        and resolved.parent == root.resolve()
+        and resolved != REPO.resolve()
+    )
+
+
+def prepare_worktree(root: Path, path: Path) -> None:
+    """Clear the way for `path`: a worktree git lists under that name is removed, and only one that is directly inside `root`
+    and named `preview-*`. A listed worktree of the same name anywhere else, or a directory that is no worktree of this
+    repository, is refused with exit 2 and left alone: nothing outside the preview directory is ever removed."""
+    for entry in worktree_entries():
+        if entry.name != path.name:
+            continue
+        if not removable_worktree(entry, root):
+            raise SystemExit(
+                fail(f"refusing to remove {entry}: a preview worktree must be directly inside {root} and named preview-*")
+            )
+        git("worktree", "remove", "--force", str(entry))
+    if path.exists():
+        raise SystemExit(
+            fail(f"{path} is in the way and git does not list it as a worktree; remove it by hand or set UTUBOT_PREVIEW_WORKTREES elsewhere")
+        )
+    git("worktree", "prune")
+
+
+def checkout(branch: str, root: Path) -> tuple[Path, str]:
+    """The branch's head in a detached worktree of its own (`preview-<slug>`), the way `settings.gradle` expects to find its
+    siblings. The worktree is left in place: the next run of the same branch removes it first."""
+    sha = fetch_branch(branch)
+    path = root / f"preview-{slug(branch)}"
+    prepare_worktree(root, path)
+    git("worktree", "add", "-q", "--detach", str(path), sha)
+    return path, sha
+
+
+def read_devices(path: Path) -> list[str]:
+    """The addresses of the device list (`scripts/dev_install.py` reads it): a list that is not there is no device, a bad
+    line is exit 2. TV addresses only: every one of them gets `tv-install --preview`."""
+    if not path.is_file():
+        return []
+    try:
+        return dev_install.parse_devices(path.read_text())
+    except ValueError as exc:
+        raise SystemExit(fail(f"{path}: {exc}"))
+
+
+def lower_priority(nice=os.nice) -> None:
+    """A preview runs on a shared host beside the check gate: it and every process it starts run at `nice 10`."""
+    try:
+        nice(NICE_LEVEL)
+    except OSError:
+        pass
+
+
+def lease_wait_seconds() -> int:
+    raw = os.environ.get(LEASE_WAIT_ENV, "")
+    return int(raw) if raw.isdigit() else DEFAULT_LEASE_WAIT_S
+
+
+def leased_argv(argv: list[str]) -> list[str]:
+    """`argv` run while holding the `android-build` lease, as `scripts/check.py` does; unchanged on a host that has no lease
+    program. The happy-path suite is never wrapped in it: it takes the Android and emulator locks itself."""
+    if shutil.which(LEASE_PROGRAM) is None:
+        return argv
+    return [LEASE_PROGRAM, "--wait", str(lease_wait_seconds()), LEASE_NAME, "--", *argv]
+
+
+def build_env(version: str, code: int) -> dict[str, str]:
+    """The environment of a Gradle run: the JDK and the SDK as `scripts/check.py` gives them, and the preview's own version
+    name and code, so the APKs are named and numbered for this preview and not for the series' next release."""
+    env = dict(os.environ)
+    for key, default in (("JAVA_HOME", DEFAULT_JAVA_HOME), ("ANDROID_HOME", DEFAULT_ANDROID_HOME)):
+        if key not in env and Path(default).exists():
+            env[key] = default
+    env["UTUBOT_VERSION_NAME"] = version
+    env["UTUBOT_VERSION_CODE"] = str(code)
+    return env
+
+
+def gradle_argv(worktree: Path, properties: tuple[str, ...] = ()) -> list[str]:
+    return [str(worktree / "gradlew"), *GRADLE_ARGS, *(f"-P{p}" for p in properties), GRADLE_TASK]
+
+
+def run(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None = None, timeout: int | None = None) -> int:
+    """Run a command with its output on this one and return its exit code (124 on a timeout, 127 when it cannot start)."""
+    print("$ " + " ".join(argv), flush=True)
+    try:
+        return subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        print(f"preview: {argv[0]} timed out after {timeout}s", file=sys.stderr)
+        return 124
+    except OSError as exc:
+        print(f"preview: cannot start {argv[0]}: {exc}", file=sys.stderr)
+        return 127
+
+
+def run_stream(
+    argv: list[str],
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    timeout: int | None = None,
+    keep: int = OUTPUT_TAIL_LINES,
+) -> tuple[int, list[str]]:
+    """Run a command with its output on this one as it comes (a build takes minutes and must not look hung) and keep the last
+    `keep` lines: those are what a failure prints, and what a failed step of the suite is read from."""
+    print("$ " + " ".join(argv), flush=True)
+    try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(cwd) if cwd else None,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as exc:
+        print(f"preview: cannot start {argv[0]}: {exc}", file=sys.stderr)
+        return 127, [str(exc)]
+    lines: deque[str] = deque(maxlen=keep)
+    deadline = time.monotonic() + timeout if timeout else None
+    if proc.stdout is None:
+        return proc.wait(), []
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        lines.append(line.rstrip("\n"))
+        if deadline and time.monotonic() > deadline:
+            proc.kill()
+            print(f"preview: {argv[0]} timed out after {timeout}s", file=sys.stderr)
+            return 124, list(lines)
+    return proc.wait(), list(lines)
+
+
+def find_apk(worktree: Path, version: str, abi: str, preview: bool) -> Path | None:
+    """The APK Gradle wrote for this version and ABI, from the names `apk_names` gives: the `.preview` build's carries
+    `_preview`, the plain one (the release application id the suite drives) does not."""
+    wanted = apk_names(version, abi)[1 if preview else 0]
+    found = sorted((worktree / APK_OUTPUT).glob(wanted))
+    return found[0] if found else None
+
+
+def failed_steps(output: list[str]) -> list[str]:
+    """The failed and the skipped steps of a suite run, from its own output (`step 4 FAIL: reason`)."""
+    found: list[str] = []
+    for line in output:
+        line = line.strip()
+        if match := STEP_FAIL_LINE.match(line):
+            found.append(f"step {match.group(1)} failed: {match.group(2)}")
+        elif match := STEP_SKIPPED_LINE.match(line):
+            found.append(f"step {match.group(1)} skipped")
+    return found
+
+
+def install_on(device: str, arm_apk: Path, tested_apk: Path, pass_dir: Path) -> int:
+    """One TV through `tv-install --preview`: the APK for its ABI, the x86 APK the suite signed off, and the directory the
+    suite wrote its pass file in (`TV` is the address, `PASS_DIR` the pass directory). The app is never launched."""
+    env = dict(os.environ, TV=device, PASS_DIR=str(pass_dir))
+    return run([str(TV_INSTALL_SCRIPT), "--preview", str(arm_apk), "--tested-apk", str(tested_apk)], env=env, timeout=TV_INSTALL_TIMEOUT_S)
 
 
 def plan(argv: list[str]) -> int:
@@ -186,11 +419,169 @@ def plan(argv: list[str]) -> int:
     print(f"branch {args.branch} at {sha}")
     print(f"base patch {base_patch} ({base})")
     print(f"version {version} (versionCode {code})")
-    for abi in ("x86", "armeabi-v7a", "arm64-v8a"):
+    for abi in (X86_ABI, TV_ABI, "arm64-v8a"):
         release_apk, preview_apk = apk_names(version, abi)
         print(f"apk {release_apk}")
         print(f"apk {preview_apk}")
     return 0
+
+
+def build_apk(worktree: Path, version: str, abi: str, preview: bool, env: dict[str, str]) -> tuple[int, Path | None, list[str]]:
+    """One Gradle run of the assemble task under the `android-build` lease, and the APK it wrote: the `.preview` build
+    (`-PappIdSuffix=.preview`) for the TV, the plain one for the x86 the suite drives. Returns the exit code, the APK and the
+    tail of the output; a busy lease is exit 75 and judges nothing."""
+    properties = (f"{APP_ID_PROPERTY}={PREVIEW_SUFFIX}",) if preview else ()
+    rc, tail = run_stream(leased_argv(gradle_argv(worktree, properties)), cwd=worktree, env=env, timeout=GRADLE_TIMEOUT_S)
+    return rc, (find_apk(worktree, version, abi, preview) if rc == 0 else None), tail
+
+
+def with_tail(message: str, tail: list[str]) -> str:
+    """A failure as one message: what happened, then the lines of the output that failed."""
+    return "\n".join([message] + list(tail))
+
+
+def pipeline(argv: list[str]) -> int:
+    """The whole cycle: build the branch, walk the happy path on its x86 APK, build the TV's ABI and install it on the TVs.
+    A run that installs nothing (`--no-install`, `--skip-happy`, no device) stops after the suite: the TV build is not made."""
+    parser = argparse.ArgumentParser(prog="utubot-preview", description="Build a branch, run the happy path on it, put it on the TV")
+    parser.add_argument("branch")
+    parser.add_argument("--pr", type=int, help="the pull request number: the version suffix is pr<N> instead of sha<8>")
+    parser.add_argument("--base", default="main", help="accepted; the preview builds the branch head, so no diff is read")
+    parser.add_argument("--no-install", action="store_true", help="stop after the suite and say where the APK is")
+    parser.add_argument("--skip-happy", action="store_true", help="no happy-path run; the install is then refused")
+    parser.add_argument("--devices", default=str(DEVICES_FILE), help=f"the device list, TV addresses only (default {DEVICES_FILE})")
+    parser.add_argument("--adb", default="adb", help="the adb binary, to read the patch a TV already carries")
+    args = parser.parse_args(argv)
+
+    home = preview_home()
+    pass_dir = home / "happy-path"
+    out = home / "apks" / slug(args.branch)
+    timings = home / "timings.jsonl"
+    started = time.monotonic()
+    clock = [started]
+    stages: dict[str, float] = {}
+    results: dict[str, str] = {}
+    facts = {"sha": "", "version": ""}
+    per_device: dict[str, str] = {}
+
+    def mark(stage: str) -> None:
+        stages[stage] = round(time.monotonic() - clock[0], 1)
+        clock[0] = time.monotonic()
+
+    def where() -> str:
+        made = ", ".join(sorted(path.name for path in out.glob("*.apk"))) if out.is_dir() else "nothing"
+        return f"preview: the APKs are in {out} ({made})"
+
+    def finish(exit_code: int, final: str) -> int:
+        """One JSON line per run, also when a stage failed: a cycle is read from `timings.jsonl`, not remembered."""
+        record = {
+            "branch": args.branch,
+            "sha": facts["sha"],
+            "version": facts["version"],
+            "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "total_s": round(time.monotonic() - started, 1),
+            "stages_s": stages,
+            "results": results,
+            "devices": per_device,
+            "exit": exit_code,
+            "final": final,
+        }
+        try:
+            timings.parent.mkdir(parents=True, exist_ok=True)
+            with timings.open("a") as log:
+                log.write(json.dumps(record) + "\n")
+        except OSError as exc:
+            print(f"preview: cannot write {timings}: {exc}", file=sys.stderr)
+        print(f"preview: {final}")
+        return exit_code
+
+    def stopped(stage: str, message: str) -> int:
+        print(message, file=sys.stderr)
+        return finish(EXIT_FAIL, f"failed at {stage}")
+
+    lower_priority()
+    series_name = series()
+    devices = read_devices(Path(args.devices))
+    base_patch = max(release_patch(series_name), installed_patch(series_name, args.adb, devices))
+    try:
+        worktree, sha = checkout(args.branch, preview_worktrees())
+    except RuntimeError as exc:
+        return stopped("checkout", f"preview: git failed: {exc}")
+    facts["sha"] = sha
+    mark("checkout")
+    suffix = f"pr{args.pr}" if args.pr is not None else f"sha{sha[:8]}"
+    version = preview_version(series_name, base_patch, suffix)
+    code = preview_version_code(series_name, base_patch)
+    facts["version"] = version
+    env = build_env(version, code)
+    print(f"branch {args.branch} at {sha[:10]} in {worktree}")
+    print(f"version {version} (versionCode {code}), base patch {base_patch}; the APKs go to {out}")
+
+    rc, built, tail = build_apk(worktree, version, X86_ABI, preview=False, env=env)
+    mark("build_x86")
+    if rc == EXIT_LEASE_BUSY:
+        print("preview: no verdict (build lease busy)")
+        return finish(EXIT_LEASE_BUSY, "failed at build_x86")
+    results["build_x86"] = "pass" if rc == 0 else "fail"
+    if rc != 0:
+        return stopped("build_x86", with_tail(f"preview: the x86 build failed (exit {rc}), its last lines:", [f"  | {line}" for line in tail]))
+    if built is None:
+        return stopped("build_x86", f"preview: no {apk_names(version, X86_ABI)[0]} was written; the build did not take UTUBOT_VERSION_NAME")
+    out.mkdir(parents=True, exist_ok=True)
+    tested = Path(shutil.copy2(built, out / built.name))
+
+    if args.skip_happy:
+        results["happy_path"] = "skipped"
+    else:
+        # HP_WORK is left alone on purpose: the suite keeps its emulator and its film fixture between runs (/tmp/utubot-happy-path)
+        # and takes the emulator lock itself, so a preview cycle reuses them instead of building a new AVD every time.
+        happy_env = dict(os.environ, HP_RESULTS=str(pass_dir))
+        rc, output = run_stream(
+            [str(worktree / "scripts" / "happy_path.sh"), str(tested)],
+            cwd=worktree,
+            env=happy_env,
+            timeout=HAPPY_TIMEOUT_S,
+            keep=HAPPY_TAIL_LINES,
+        )
+        mark("happy_path")
+        results["happy_path"] = "pass" if rc == 0 and happy_path_pass(pass_dir, version, sha256_of(tested)) else "fail"
+        if results["happy_path"] != "pass":
+            steps = failed_steps(output)
+            lines = [f"  {line}" for line in steps] or [f"  | {line}" for line in output[-OUTPUT_TAIL_LINES:]]
+            return stopped("happy_path", with_tail(f"preview: no happy-path pass for {version} on {tested.name} (exit {rc}); nothing is installed", lines))
+
+    if args.no_install:
+        print(where())
+        return finish(0, "built, not installed (--no-install)")
+    if args.skip_happy:
+        print("preview: not installed, the happy path did not run", file=sys.stderr)
+        return finish(EXIT_REFUSED, "built, not installed (the happy path did not run)")
+    if not devices:
+        print(where())
+        return finish(0, f"built, not installed (no devices in {args.devices})")
+
+    rc, built, tail = build_apk(worktree, version, TV_ABI, preview=True, env=env)
+    mark("build_arm")
+    if rc == EXIT_LEASE_BUSY:
+        print("preview: no verdict (build lease busy)")
+        return finish(EXIT_LEASE_BUSY, "failed at build_arm")
+    results["build_arm"] = "pass" if rc == 0 else "fail"
+    if rc != 0:
+        return stopped("build_arm", with_tail(f"preview: the TV build failed (exit {rc}), its last lines:", [f"  | {line}" for line in tail]))
+    if built is None:
+        return stopped("build_arm", f"preview: no {apk_names(version, TV_ABI)[1]} was written; the TV build did not take -P{APP_ID_PROPERTY}")
+    preview_apk = Path(shutil.copy2(built, out / built.name))
+
+    for device in devices:
+        rc_device = install_on(device, preview_apk, tested, pass_dir)
+        per_device[device] = "installed" if rc_device == 0 else f"failed (exit {rc_device})"
+        print(f"{device}: {per_device[device]}")
+    mark("install")
+    installed = [device for device, state in per_device.items() if state == "installed"]
+    results["install"] = "pass" if len(installed) == len(devices) else "partial" if installed else "fail"
+    if not installed:
+        return stopped("install", "preview: no TV took the build")
+    return finish(0, f"installed on {len(installed)} device(s)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,13 +589,12 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
-    if not argv or argv[0] != "--plan":
-        print(
-            "utubot-preview: only --plan BRANCH works in this slice; the build and install pipeline comes with UTB-1080-4",
-            file=sys.stderr,
-        )
-        return 2
-    return plan(argv[1:])
+    if not argv:
+        print(__doc__.strip(), file=sys.stderr)
+        return EXIT_USAGE
+    if argv[0] == "--plan":
+        return plan(argv[1:])
+    return pipeline(argv)
 
 
 if __name__ == "__main__":

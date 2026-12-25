@@ -150,7 +150,8 @@ by letters, digits and dots stops the build.
 
 What a preview of a branch would get — its version name, its version code and the two APK names per ABI, without building anything — is
 `scripts/utubot-preview --plan <branch> [--pr N] [--installed-patch N]`; the version goes one above the newest release tag and, when
-`--installed-patch` names the patch a TV already carries, above that too. The build and install pipeline around it comes with UTB-1080-4.
+`--installed-patch` names the patch a TV already carries, above that too. The build and install pipeline around it is
+"Preview build of a branch" below.
 
 An end-to-end test (`UtubotBackendE2eTest`) runs against a real backend when `UTUBOT_E2E_URL` and `UTUBOT_E2E_CODE` are set. Run that
 backend in offline mode (above) so the E2E run cannot reach YouTube either; unknown videos then answer `offline` instead of a fetch.
@@ -398,6 +399,51 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
   exit 75 only when nothing failed and the lease was busy; exit 3 and 1 as for `--heavy`. Conduktor's gate on the worker runs this command
   (`[gate.repos."evrenesat/u-tubot"] ci = false`), so a pull request waits for no Forgejo run.
 - Which file needs which step: `scripts/utubot_ci_changes.py` (shared with the GitHub workflow) and `scripts/check_plan.py`.
+
+### Preview build of a branch (a fix reaches the owner's TV without a release)
+
+`scripts/utubot-preview BRANCH` is the fast fix cycle: it builds the branch as it is, walks the happy-path suite on that build and puts
+it on the owner's TVs, so a fix can be tried on the TV minutes after it is written instead of after review, merge and release. The release
+train below still covers merged builds; this never publishes anything and never touches the real app's data.
+
+```sh
+scripts/utubot-preview conduktor/UTB-1145                    # build, suite, install on every TV of adb-devices
+scripts/utubot-preview conduktor/UTB-1145 --no-install       # stop after the suite, say where the APK is
+scripts/utubot-preview conduktor/UTB-1145 --pr 657           # the version suffix is pr657 instead of sha<8>
+scripts/utubot-preview conduktor/UTB-1145 --skip-happy       # no suite; the install is then refused (exit 4)
+scripts/utubot-preview --plan conduktor/UTB-1145             # what it would get: no build, no device
+```
+
+- Options: `--pr N` (the suffix of the version name), `--base REF` (accepted, no diff is read), `--no-install`, `--skip-happy`,
+  `--devices FILE` (default the gitignored `adb-devices`), `--adb PATH` (to read the patch a TV already carries).
+- Stages, each timed: `checkout` (the branch head in a detached worktree `preview-<slug>` under `UTUBOT_PREVIEW_WORKTREES`, default the
+  repo's parent, because `settings.gradle` reads `SharedModules` and `MediaServiceCore` from the siblings), `build_x86`, `happy_path`,
+  `build_arm` and `install`. A run that installs nothing (`--no-install`, `--skip-happy`, no device list) stops after the suite, so the
+  TV build is not made. A stale worktree of that name is removed first, and only when git lists it directly inside that directory and it
+  is named `preview-*`; anything else refuses the run with exit 2 and is left alone.
+- Version: `<series>.<patch+1>-<suffix>`, the patch one above the newest release tag and above the patch a listed TV already carries, and
+  `UTUBOT_VERSION_NAME` / `UTUBOT_VERSION_CODE` are passed to Gradle, so Android takes the preview as an update of the second app.
+- Both Gradle runs hold the `android-build` host lease (`conduktor-lease --wait CHECK_LEASE_WAIT_S`, default 300) at `nice 10`, exactly as
+  the check gate does, and never `flock /tmp/utubot-android.lock`: that lock belongs to the happy-path suite, which takes it and the
+  emulator lock itself and is never started under one held here. A busy lease prints `preview: no verdict (build lease busy)` and exits 75
+  without retrying; a failed build exits 1 with its last 40 lines.
+- The x86 build carries the release application id (`dev.utubot.tv`) because that is the package the suite drives and signs off
+  (`scripts/happy_path/droid.py`); the TV build carries `.preview` (`-PappIdSuffix=.preview`, `dev.utubot.tv.preview`) and installs beside
+  the real app. The suite's pass file must name this version and the SHA-256 of that exact x86 APK (`HP_RESULTS=<home>/happy-path`), or
+  nothing is built for the TV and nothing is installed.
+- Install: `tv-install --preview <armeabi-v7a apk> --tested-apk <x86 apk>` per address of the device list, with `TV` the address and
+  `PASS_DIR` the suite's results directory. One TV that fails does not stop the others; each prints `<address>: installed | failed (exit N)`.
+  The app is never launched (`tv-install`'s rule, and the TCL is never opened at all).
+- `<home>` is `UTUBOT_PREVIEW_HOME` (default `<repo>/temp/preview`, gitignored): `apks/<branch slug>/` keeps the two APKs, `happy-path/`
+  the pass files and `timings.jsonl` one JSON line per run (branch, sha, version, the seconds of every stage, the result of every stage,
+  every device, the exit code and the last line) — also when a stage failed, so a cycle is read from the log instead of remembered.
+- The last line of every run is `preview: installed on N device(s)`, `preview: built, not installed (<reason>)` or `preview: failed at
+  <stage>`. Exit codes: 0 done, 1 a stage failed, 2 a bad argument or a refused worktree, 4 an install asked for without a suite,
+  75 the build lease was busy.
+- Outside the repository, once per host: `scripts/devices/install.sh` puts `tv-install` on it, and the TV addresses go into the gitignored
+  `adb-devices` (TV addresses only; a phone is installed by hand with `phone-install`, which has no preview mode).
+- Not here: the impact-based test selection (the check gate's `sh scripts/check.sh --base origin/main` does that), the phone app and the
+  Firefox extension, and any wiring that starts this from a push — it is run by hand, or by whoever decides to run it.
 
 ### Release train (a release reaches the owner's devices without a model)
 
