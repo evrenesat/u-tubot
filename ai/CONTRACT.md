@@ -3043,3 +3043,9 @@ is not a command reaches the intent gate and the model exactly as today.
   checkpoint (no route reads the grammar yet): not applicable. The extension's side stays the
   `voice-control` row of the plan's parity matrix until a voice client checkpoint gives it a Talk
   button of its own.
+
+### Analysis speed (addendum, 2026-12-03, UTB-714)
+
+One user setting, `analysis_speed` (`fast` | `balanced` default | `accurate`), in the user policy (`analysis.analysis_speed`
+in `ai/settings/schema.json`, web only, `since` 3). `GET/PUT /v1/me/settings` section `analysis`. Unknown values fall back to
+`balanced` (`src/utubot/speed.py`).

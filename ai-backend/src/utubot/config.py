@@ -1742,6 +1742,7 @@ class UserPolicy(BaseModel):
     cut_mode: Literal["quick", "watched"] | None = None
     cuts_model: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
     speech_alias: str | None = Field(None, max_length=MAX_SPEECH_ALIAS_CHARS)
+    analysis_speed: Literal["fast", "balanced", "accurate"] = "balanced"
 
     @field_validator("speech_alias")
     @classmethod
