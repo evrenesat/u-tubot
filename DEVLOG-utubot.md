@@ -1,3 +1,35 @@
+## 2026-12-25 (UTB-2478: the settings-sync half of the safe-by-default proxy; a gateway error no longer sends a TV direct)
+
+- Why: two homes share one Real-Debrid account and the next warning can be a permanent ban, so the TV in the other home must send every
+  Real-Debrid request through the owner home proxy and never fall back to direct. PR 717's head (`conduktor/UTB-1228-rd-proxy`) carried the
+  server half untested and the TV did not read its codes yet; this branch merges it (the PR takes that branch as its base, PR 717 stays
+  unmerged to main until the local-engine review) and finishes the TV half.
+- `UtubotSettingsSync.syncSecrets()` lifted the block on any `503`/`404` from the secrets GET, so a gateway's page or an undecryptable
+  secret sent an updated TV direct for good. It now lifts on the backend's own codes only (`secrets_not_set_up`, `settings_off`) or on a
+  settings document without `secrets_rev`; every other error keeps the TV blocked and is asked again at the next round (the TV has not
+  heard the server, so the secrets are fetched in full every round until it has).
+- `syncOnce()` and `watch()` mark the secrets known on `404 settings_off`: a paired TV on a server with `[settings_sync] enabled = false`
+  (the default) never reaches the secrets and stayed blocked for ever. A `404` that is not the backend's own says nothing and keeps it blocked.
+- Safe by default (server half, now tested): the user's address is what every TV of the user gets, a TV paired again under a new id
+  included; only `films_rd_proxy_url` = `direct` kept for one device id makes that TV direct, the admin route and
+  `utubot device secret set <id> films_rd_proxy_url --direct` set it, `--clear`, the admin `DELETE` and forgetting the device remove it,
+  and `direct` for a user is refused (`400`). `GET /v1/admin/status` lists one row per TV (`route`, `why`, `reported_support`, `applied`,
+  `check`), never a value.
+- While a TV waits for its first server answer the message is "Waiting for the u·tubot server before playing films"
+  (`UtubotSettings.isAwaitingServer()`, `UtubotFilmLog.blockedMessage()`, `utubot_rd_proxy_waiting`); "Real-Debrid proxy unreachable" is
+  only for a proxy that is set and does not answer.
+- The History title of a secret kept for one TV reads as its schema title and the TV's name (`Real-Debrid proxy address (Her TV)`) instead
+  of the bare device id (`DeviceSettings.history`). `ai/CONTRACT.md` carries the three codes, the marker, the four Real-Debrid host
+  suffixes (`rdb.so` included) and the waiting text.
+- Tests: `UtubotSettingsSyncTest` 6 new (gateway `503` keeps the block and recovers, `secrets_unreadable` keeps it, `settings_off` lifts
+  it on the round and on the long poll, a foreign `404` lifts nothing, the waiting text) and 2 corrected (`aServerWithoutSecretsRequiresNothing`,
+  `aServerWithoutSecretsOrWithoutAMasterKeyLeavesTheTvAsItWas` read a bare `503` as "no secrets"; the fake now carries the answer's `code`).
+  `tests/test_rd_proxy_device.py` 2 new (the unreadable secret's code, the History title). `:common:testStutubotDebugUnitTest` 3243 green;
+  the backend secrets, settings, auth and errors tests 247 green; `ruff check` and `ruff format --check` clean.
+- Assumption: "retried at the next sync without waiting for a settings change" needs no new code - an unanswered TV fetches the secrets in
+  full every round (`UtubotSettingsSync` since UTB-1228), so a blocked TV asks again on its own.
+- Not touched (another task owns them): `ExoMediaSourceFactory`, `VideoLoaderController`, `UtubotRdProxy`, `ReportUploader`, `settings.js`.
+
 ## 2026-12-25 (UTB-2415: the grace period and the cancel are complete on main; the stuck flow item is a conductor matter, not a repo one)
 
 - Why: UTB-2415 was a find-and-fix on a stuck flow item (PR #636) whose title names the phone's "Send after" grace period. The flow looped on a repeated transient forge error in the conductor's merge stage, not on a code defect.
