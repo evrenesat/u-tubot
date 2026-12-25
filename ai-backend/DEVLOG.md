@@ -15,6 +15,21 @@
   factual questions never do, parametrised; whole-word cues only; a recommendation wins over a factual cue; a factual
   cue alone is not taste; a preset question counts; the switch turns the gate off; a blank cue never matches). The
   suite (45 tests), `ruff check` and `ruff format --check` pass.
+## 2026-12-25 (UTB-1097-1: the whole-captions block of a title)
+
+- `research_context.py`: new pure builder for the stable context block — the whole captions of the playing title before
+  and after the viewer's position, plus other episodes of the series, sized to the answering alias's window. The fill
+  order is the lines before the position (oldest dropped first with `CUT_NOTE` when lines are left out), then the lines
+  after the position inside a spoiler fence headed `AFTER_HEAD`, then other episodes (previous first, each group nearest
+  first) at most `max_other`. The whole text never passes `budget`; a budget too small for any line gives the empty
+  string. The same inputs give the same text (a stable prefix the provider's prompt cache can reuse). Sizes are
+  estimated with the project's `chars_per_token`, as `content.py` does. Dataclasses `CaptionLine` and `Episode`;
+  functions `budget_chars`, `row`, `before_block`, `after_block`, `episode_block`, `stable_context`. No network, no
+  database, no model; nothing imports it yet (UTB-1097-2 connects it to the writer). First of five slices for UTB-1097.
+- Tests: `tests/test_research_context.py` — thirteen pure tests (budget maths, three-hour transcript in a million-token
+  window, small window drops oldest, fill order, spoiler zone never read into before text, other episodes capped and
+  ordered, cut note only when lines are left out, quick vs accurate budget, cap keeps nearest episode) plus three new
+  ones (nothing gives empty string, `max_other` zero adds no episode, an episode without lines adds no heading).
 
 ## 2026-12-24 (UTB-1078-6: Cancel a running answer, the Cancelled state)
 
