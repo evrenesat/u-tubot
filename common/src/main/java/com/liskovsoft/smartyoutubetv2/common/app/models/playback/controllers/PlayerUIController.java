@@ -130,6 +130,7 @@ public class PlayerUIController extends BasePlayerController {
 
         if (shown) {
             enableUiAutoHideTimeout();
+            applySeekBoostButtonState(); // the fast seek may have expired while the controls were away
         }
     }
 
@@ -369,6 +370,7 @@ public class PlayerUIController extends BasePlayerController {
         // Maybe dialog just closed. Reset timeout just in case.
         enableUiAutoHideTimeout();
         applySoundOffButtonState();
+        applySeekBoostButtonState();
     }
 
     @Override
@@ -398,6 +400,7 @@ public class PlayerUIController extends BasePlayerController {
         getPlayer().setButtonState(R.id.action_playlist_add, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.lb_control_closed_captioning, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_video_speed, PlayerUI.BUTTON_OFF);
+        getPlayer().setButtonState(R.id.action_seek_boost, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_chat, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_subscribe, PlayerUI.BUTTON_OFF);
     }
@@ -442,6 +445,7 @@ public class PlayerUIController extends BasePlayerController {
         getPlayer().setButtonState(R.id.action_rotate, getPlayerData().getRotationAngle() == 0 ? PlayerUI.BUTTON_OFF : PlayerUI.BUTTON_ON);
         getPlayer().setButtonState(R.id.action_subscribe, metadata.isSubscribed() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_afr, getPlayerData().isAfrEnabled() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
+        applySeekBoostButtonState();
     }
 
     @Override
@@ -667,6 +671,9 @@ public class PlayerUIController extends BasePlayerController {
             onVideoZoom();
         } else if (buttonId == R.id.action_seek_interval) {
             onSeekInterval();
+        } else if (buttonId == R.id.action_seek_boost) {
+            // The state is the one before the click, like the sound off and the AFR buttons: an off button turns it on
+            toggleSeekBoost(buttonState == PlayerUI.BUTTON_OFF);
         } else if (buttonId == R.id.action_next_frame) {
             getPlayer().nextFrame();
         } else if (buttonId == R.id.action_share) {
@@ -866,8 +873,20 @@ public class PlayerUIController extends BasePlayerController {
 
     private void toggleSeekBoost(boolean enabled) {
         getPlayerData().setSeekBoostEnabled(enabled);
+        applySeekBoostButtonState();
 
         MessageHelpers.showMessage(getContext(), enabled ? R.string.seek_boost_on_msg : R.string.seek_boost_off_msg);
+    }
+
+    /**
+     * The button follows the toggle: it goes back off when the fast seek expired on its own.
+     */
+    private void applySeekBoostButtonState() {
+        if (getPlayer() == null) {
+            return;
+        }
+
+        getPlayer().setButtonState(R.id.action_seek_boost, getPlayerData().isSeekBoostEnabled() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
     }
 
     private boolean handleNextFrameKey(int keyCode) {

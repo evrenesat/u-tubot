@@ -8246,6 +8246,26 @@
       ]
     },
     {
+      "title": "Fast seek x10",
+      "help": "",
+      "path": "Player > General",
+      "dialog": "Button options",
+      "steps": [
+        [
+          5,
+          12
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          1,
+          17
+        ]
+      ]
+    },
+    {
       "title": "Next frame",
       "help": "",
       "path": "Player > General",
