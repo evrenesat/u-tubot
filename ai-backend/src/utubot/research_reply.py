@@ -118,7 +118,8 @@ def is_json_text(text: str | None) -> bool:
     if not value:
         return False
     try:
-        return isinstance(json.loads(value), dict)
+        if isinstance(json.loads(value), dict):
+            return True
     except ValueError:
         pass
     return bool(JSON_OBJECT_START_RE.match(value)) and bool(JSON_KEY_RE.search(value))

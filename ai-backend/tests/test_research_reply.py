@@ -17,6 +17,7 @@ from utubot.research_reply import (
     REPAIR_FAILED,
     clean_text,
     extract_text,
+    is_json_text,
     looks_like_json,
     parse_reply,
     sanitise_spoken,
@@ -194,6 +195,123 @@ def test_a_fallback_keeps_its_quality_after_the_language_fix():
     answer = fallback_answer("The bridge opened in 1932.", found, cfg, "q")
     out = research.conform_language(answer, "en", ("en",), cfg, found, "q")
     assert out["answer_quality"] == "fallback" and out["fallback"] is True
+
+
+# ---- a reply that parses, but whose words are the JSON of the reply ----------------------------------------------
+
+WORDS = "The sources here [1] say the Marnukh scene is at the start of the episode."
+OBJECT = '{"type": "text", "markdown": "The sources here say the Marnukh scene."}'
+
+
+def _reply(**changes):
+    doc = {
+        "spoken": WORDS,
+        "blocks": [
+            {"type": "text", "markdown": WORDS},
+            {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
+        ],
+        "document": {
+            "title": "The Marnukh scene",
+            "subtitle": "",
+            "hero_image": None,
+            "markdown": WORDS,
+        },
+    }
+    doc.update(changes)
+    return doc
+
+
+def test_is_json_text_reads_the_object_and_neither_a_link_nor_a_citation():
+    assert is_json_text(OBJECT)
+    assert is_json_text('[{"type": "text"}]')
+    assert is_json_text('{"type": "text", "markdown": "the reply was cut off he')
+    for prose in (
+        "[See the story](" + PAGE_URL + ")",
+        "[1] The sources here say the Marnukh scene.",
+        WORDS,
+        "Blood type: O. See the blocks: A and B.",
+        "1932",
+        None,
+        "   ",
+    ):
+        assert not is_json_text(prose), prose
+
+
+def test_a_spoken_line_that_is_json_reads_as_the_words_of_the_text_block():
+    answer, problems = research.validate_answer(
+        _reply(spoken=OBJECT), ResearchConfig(), _found(), "q"
+    )
+    assert problems == []
+    assert "{" not in answer["spoken"] and "markdown" not in answer["spoken"]
+    assert (
+        answer["spoken"] == "The sources here say the Marnukh scene is at the start of the episode."
+    )
+
+
+def test_a_block_whose_words_are_json_is_a_problem_and_no_block_of_it_is_published():
+    doc = _reply()
+    doc["blocks"][0]["markdown"] = OBJECT
+    answer, problems = research.validate_answer(doc, ResearchConfig(), _found(), "q")
+    assert answer is None
+    assert problems == ["block 1: markdown must be the words of the answer, not JSON"]
+
+
+def test_a_reply_of_nothing_but_json_blocks_is_a_problem():
+    doc = _reply()
+    doc["blocks"] = [{"type": "text", "markdown": OBJECT}, {"type": "heading", "text": OBJECT}]
+    answer, problems = research.validate_answer(doc, ResearchConfig(), _found(), "q")
+    assert answer is None
+    assert "the reply had no block that could be read" in problems
+
+
+def test_a_document_whose_words_are_json_is_a_problem():
+    cfg, found = ResearchConfig(), _found()
+    document, problems = research.validate_document(
+        _reply()["document"] | {"markdown": OBJECT}, cfg, found, 1
+    )
+    assert document is None
+    assert "document.markdown must be the words of the answer, not JSON" in problems
+    document, problems = research.validate_document(
+        _reply()["document"] | {"title": OBJECT}, cfg, found, 1
+    )
+    assert document is None
+    assert "document.title must be the words of the answer, not JSON" in problems
+
+
+async def test_a_reply_that_answers_with_its_own_json_is_asked_again_and_never_publishes_it(
+    env, world
+):
+    world.replies = [
+        json.dumps(
+            _reply(
+                blocks=[
+                    {"type": "text", "markdown": OBJECT},
+                    {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
+                ]
+            )
+        )
+    ]
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert view["status"] == "done" and view["answer"]["answer_quality"] == "fallback"
+    shown = (
+        view["answer"]["spoken"]
+        + " "
+        + " ".join(b.get("markdown", "") for b in view["answer"]["blocks"])
+    )
+    assert view["answer"]["spoken"] and "{" not in shown and '"markdown"' not in shown
+    assert "Marnukh scene" in shown
+
+
+async def test_a_document_of_json_is_replaced_by_the_article_of_the_blocks(env, world):
+    document = _reply()["document"] | {"markdown": OBJECT}
+    world.replies = [json.dumps(_reply(document=document))]
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    answer = view["answer"]
+    assert view["status"] == "done" and research.QUALITY_KEY not in answer
+    assert (
+        "{" not in answer["document"]["markdown"]
+        and "Marnukh scene" in answer["document"]["markdown"]
+    )
 
 
 # ---- the writer's calls ------------------------------------------------------------------------------------

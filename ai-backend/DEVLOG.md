@@ -10,6 +10,27 @@
   an upstream; moving the cost back would need a per-user caption track, which nobody asked for.
 - Tests: `tests/test_own_upstream_captions.py` (four: proofread on server models, translation on server
   models, block restores provider and keeps user, block restores after exception).
+## 2026-12-25 (UTB-2265: a reply that parses no longer shows or speaks its own JSON)
+
+The claim of UTB-1121 ("never show or speak raw JSON") held for a reply that could not be parsed
+(`fallback_answer`, UTB-1648) but not for one that parsed: a `spoken` field holding JSON, a text block
+whose markdown was JSON, or a `document.markdown` of JSON went to the page and to the voice as is.
+
+- `research_reply.py`: `is_json_text(text)` — a field is the writer's JSON when it reads back as a JSON
+  object, or when it opens as `{`/`[` and carries a JSON key (so a cut object counts). A markdown link, a
+  citation, a number and prose that names a JSON key are not this.
+- `research.py` `validate_answer`: a `spoken` that is JSON is not used, the short line is built from the
+  first text block as when the writer gave none; a block field that is JSON is a problem
+  (`need()`), so the block is dropped, and a reply with no block left is a problem of its own.
+- `research.py` `validate_document`: `document.markdown` and `document.title` that are JSON are problems,
+  so the second attempt builds the article from the blocks (`document_from_blocks`) instead.
+- The writer is asked again on any of these (the existing repair round) and the fallback stands in when
+  the second reply is still JSON, so no JSON is shown or spoken. `ai/CONTRACT.md`, "Phone research:
+  reply handling (UTB-1121)".
+- Tests: `tests/test_research_reply.py` (seven: what `is_json_text` reads and does not, the spoken line
+  of a JSON `spoken`, a JSON block, a reply of nothing but JSON blocks, a JSON document field, and two
+  end to end — the reply asked twice and published as a fallback with the words of the answer, and the
+  JSON document replaced by the article of the blocks).
 
 ## 2026-12-25 (UTB-2234: the gate retries a refused download with the next player client, each try paced)
 
