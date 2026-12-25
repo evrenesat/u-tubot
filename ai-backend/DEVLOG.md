@@ -125,6 +125,11 @@
   `uv run ruff format --check`, and the acceptance line
   `uv run python -c "...print(p('hey jarvis, search films for Dune'))"` printing
   `Command(action='search', args={'query': 'dune', 'scope': 'films'}, confirm=False)`.
+## 2026-12-25 (UTB-714-1: one analysis_speed setting for transcription and picture analysis, web settings only)
+
+- `analysis_speed` (`fast` | `balanced` | `accurate`, default `balanced`) in `UserPolicy` and the schema (`analysis.analysis_speed`, web only).
+  `src/utubot/speed.py` holds the rules; no behaviour changes yet (the effects land in UTB-714-2 and UTB-714-3).
+- Tests: `tests/test_analysis_speed.py` (pure rules, policy validation); schema and settings tests updated.
 
 ## 2026-12-25 (UTB-2391: the Continue watching rule is checked on 300 random mixes of rows, not only on the table)
 
