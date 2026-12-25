@@ -18,5 +18,6 @@ Changelog: none
       (`127.0.0.1`); `tests/conftest.py` `block_youtube()` fails any real YouTube contact, and
       `scripts/check_no_secrets.py` passes over every changed file.
 - [x] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).
-      Reason: it ends `check: pass` with 6 steps (backend sync, lint, format, the full backend test suite, the JS tests and
-      the secrets check); no heavy step was needed because the change touches no app or phone file.
+      Reason: it ends `check: pass` with the six light steps (backend sync, lint, format, the full backend
+      test suite, the JS tests and the secrets check); the two heavy app steps were skipped on this host
+      (no Android SDK) and nothing in the change touches app or phone code.
