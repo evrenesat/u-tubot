@@ -1,3 +1,33 @@
+## 2026-12-25 (UTB-2459: the phone's own voice reads a long answer to its end, in pieces)
+
+- Why (UTB-761, slice 8 of 8 of UTB-682): with the server voice off, the phone page reads the answer with the
+  phone's own voice, and `AndroidSpeaker.speak` handed the whole text to one `tts.speak`. Android's text to speech
+  refuses a text over its input length (`TextToSpeech.getMaxSpeechInputLength()`, 4000 characters) and a Full answer
+  can be 6000 (`spoken_full_max_chars`), so the call ended at once and the owner heard nothing, with no message.
+- `../phone/app/src/main/java/dev/utubot/phone/voice/AndroidSpeaker.kt`: `SPEECH_CHUNK_MAX_CHARS = 3500` (the margin
+  under the engine's limit) and `speechChunks(text, max)`, pure: whole sentences (split after `.`, `!`, `?` followed
+  by a space) are packed into pieces of at most `max`, a longer sentence is cut at its last space before `max` (at
+  `max` when it has no space), and the pieces joined by single spaces say the same words in order. `speak` queues the
+  pieces (the first `QUEUE_FLUSH`, the rest `QUEUE_ADD`, each with its own utterance id) and resumes when the last
+  piece is done, stopped or in error (a counter), so `NativeBridge.speak` and the playback gate still end exactly
+  once; `stop()` and a cancelled coroutine drop the queued pieces as before. A piece the engine refuses ends only
+  that piece and writes one `Log.w` line with the piece number and the result code, never the text; the rest are
+  still spoken, and when every piece is refused the call ends at once as it did.
+- Port of the chunking hunk of UTB-840 (PR 548, `origin/conduktor/UTB-882`), re-applied by hand on today's main. Not
+  taken from that diff: its `onStart` callback and the `spokeStarted` page call — main records the spoken text when
+  the call starts (`Shell.kt`, `NativeBridge.speak` → `onSpoke`), so the phone's own-voice check is unchanged.
+- Parity: the phone app only. The TV has no spoken research answers, and the browser tab reads with the browser's own
+  voice, which has no such limit, so the `phone-research` row of `ai/BROWSER_EXTENSION_PLAN.md` stays "Same" and needs
+  no code. Not in this slice: the native echo filter for a long speech (UTB-682-7, item 6) and the server voice
+  (UTB-682-4).
+- Tests: `../phone/app/src/test/java/dev/utubot/phone/voice/SpeechChunksTest.kt` (six, pure: one piece for a short
+  text, 400 sentences under the limit at sentence ends with the words in order, a long sentence cut at a space, one
+  with no space cut at the limit, a text over 4000 characters in several pieces, blank text no pieces). No Android
+  stub: the `Log` call stayed out of `speechChunks`.
+- Verified: `./gradlew :app:testDebugUnitTest --tests '*SpeechChunksTest' --tests '*SpokenEchoTest' --tests '*BridgeTest'
+  --tests '*WebLoginTest' --tests '*PageHandOffTest' --tests '*VoiceLoopTest' :app:assembleDebug` from `phone/`
+  (101 pass), then `sh scripts/check.sh --base origin/main --heavy`: `check: pass` (phone-unit-tests, 422 s).
+
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 
 - Why (issue 284, task UTB-407 slice 4): a voice recording that cannot be turned into text (the speech
