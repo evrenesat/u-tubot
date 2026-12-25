@@ -324,7 +324,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         Choice current = stored != null ? stored : currentEmbedded();
         List<Entry> entries = UtubotSubtitlePicker.build(embedded, external, film.subtitleLanguage(), current,
                 getContext().getString(R.string.utubot_films_subtitles_off), getContext().getString(R.string.utubot_films_subtitles_file) + " ",
-                getContext().getString(R.string.utubot_films_subtitles_internet) + " ", getContext().getString(R.string.utubot_films_subtitles_best));
+                getContext().getString(R.string.utubot_films_subtitles_internet) + " ", getContext().getString(R.string.utubot_films_subtitles_best),
+                getContext().getString(R.string.utubot_films_subtitles_image_note));
         List<OptionItem> options = new ArrayList<>();
 
         for (Entry entry : entries) {
@@ -388,12 +389,12 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         }
     }
 
-    /** What the picker offers, as the log names it: the count and each track's id and language (UTB-1110-3 adds the image mark) */
+    /** What the picker offers, as the log names it: the count and each track's id, language and whether it is an image or a text track */
     private static String describeEmbedded(List<Embedded> tracks) {
         List<String> parts = new ArrayList<>();
 
         for (Embedded track : tracks) {
-            parts.add(track.id + " lang=" + track.language);
+            parts.add(track.id + " lang=" + track.language + (track.image ? " image" : " text"));
         }
 
         return tracks.size() + " " + (parts.isEmpty() ? "none" : String.join(", ", parts));
@@ -473,7 +474,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
             }
 
             CharSequence title = format.getTitle();
-            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format));
+            Format raw = format.getTrack() != null ? format.getTrack().format : null;
+            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format, UtubotFilmTracks.isImageFormat(raw)));
         }
 
         return tracks;
@@ -498,6 +500,12 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
     /** The viewer's pick in the picker: kept for this release, for its series and for the account, and put on the player */
     void choose(Video video, Entry entry, @Nullable Choice current) {
+        if (entry.image) {
+            UtubotPlayerLog.event("subtitle.image.refused", entry.lang);
+            MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_image_unsupported);
+            return;
+        }
+
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
         UtubotFilmPlay film = video.film;
         mChosenForVideo = true;

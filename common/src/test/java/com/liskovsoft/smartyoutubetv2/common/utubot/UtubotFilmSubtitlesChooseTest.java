@@ -23,6 +23,8 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * The picker's picks of a track of the file and of off reach the player in one order: the track is selected first, then the internet
@@ -77,6 +79,15 @@ public class UtubotFilmSubtitlesChooseTest {
         choose(new Entry(Choice.OFF, "", "", "Off", false, false, null), null);
 
         assertEquals(Arrays.asList("setFormat(off)", "setFilmSubtitle(null)"), mCalls);
+    }
+
+    /** An image track (PGS, VobSub): the pick is refused, so nothing reaches the player and nothing is stored; the earlier choice stands */
+    @Test
+    public void anImageTrackIsRefusedAndChangesNothing() throws Exception {
+        choose(new Entry(Choice.EMBEDDED, "p1", "eng", "English: image subtitles (not supported)", false, false, true, mFileTrack), null);
+
+        assertTrue(mCalls.isEmpty());
+        assertNull(new UtubotFilmSubtitles.Store(mContext).get("tt0111161"));
     }
 
     private void choose(Entry entry, Choice current) throws Exception {

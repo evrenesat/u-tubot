@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import androidx.annotation.Nullable;
 
+import com.google.android.exoplayer2.Format;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -56,6 +58,10 @@ public final class UtubotFilmTracks {
             this.id = id;
             this.language = language;
         }
+    }
+
+    public static boolean isImageFormat(@Nullable Format format) {
+        return format != null && isImage(format.sampleMimeType);
     }
 
     public static boolean isImage(@Nullable String mime) {
