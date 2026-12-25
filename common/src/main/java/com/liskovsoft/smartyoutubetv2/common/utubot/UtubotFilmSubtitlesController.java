@@ -44,6 +44,10 @@ import io.reactivex.schedulers.Schedulers;
  */
 public class UtubotFilmSubtitlesController extends BasePlayerController {
     private static final String TAG = UtubotFilmSubtitlesController.class.getSimpleName();
+    private static final String SKIP_AUTO_ENTRY = "auto entry";
+    private static final String SKIP_NO_ID = "no id";
+    private static final String SKIP_INTERNET = "internet subtitle";
+    private static final String SKIP_HQ_CAPTIONS = "hq captions";
     private static final int TIMEOUT_MS = 20_000;
     private static final long[] LATE_TRACK_CHECKS_MS = {5_000, 20_000};
     private static final long[] DELAY_STEPS_MS = {-5_000, -2_000, -1_000, -500, -250, 0, 250, 500, 1_000, 2_000, 5_000};
@@ -366,14 +370,72 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         return categories;
     }
 
-    /** The debug log's count of the tracks per source, so a miss is visible (no address in it) */
+    /** The debug log's count of the tracks per source, so a miss is visible (no address in it), and what the picker offers and leaves out */
     private void logTracks(Video video, String when) {
         List<UtubotFilmTracks.Track> tracks = readTextTracks();
-        Log.d(TAG, "Film subtitle tracks (%s): %s", when, UtubotFilmTracks.summary(tracks));
+        String summary = UtubotFilmTracks.summary(tracks);
+        String offered = getPlayer() == null ? "no player" : describeEmbedded(embeddedTracks());
+        Log.d(TAG, "Film subtitle tracks (%s): %s", when, summary);
+        Log.d(TAG, "Film embedded subtitles (%s): %s", when, offered);
 
         if (UtubotPlayerLog.isEnabled()) {
-            UtubotPlayerLog.event("subtitle.tracks", when + " " + UtubotFilmTracks.summary(tracks));
+            UtubotPlayerLog.event("subtitle.tracks", when + " " + summary);
+            UtubotPlayerLog.event("subtitle.embedded", when + " " + offered);
+
+            for (String line : skippedFormats()) {
+                UtubotPlayerLog.event("subtitle.skipped", when + " " + line);
+            }
         }
+    }
+
+    /** What the picker offers, as the log names it: the count and each track's id and language (UTB-1110-3 adds the image mark) */
+    private static String describeEmbedded(List<Embedded> tracks) {
+        List<String> parts = new ArrayList<>();
+
+        for (Embedded track : tracks) {
+            parts.add(track.id + " lang=" + track.language);
+        }
+
+        return tracks.size() + " " + (parts.isEmpty() ? "none" : String.join(", ", parts));
+    }
+
+    /** One line per subtitle format of the player that the picker leaves out, with the reason (the file's own tracks only) */
+    List<String> skippedFormats() {
+        List<String> lines = new ArrayList<>();
+        List<FormatItem> formats = getPlayer() == null ? null : getPlayer().getSubtitleFormats();
+
+        for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
+            String id = format.getFormatId();
+            String reason = skipReason(format.isDefault(), id);
+
+            if (reason != null) {
+                lines.add(reason + " id=" + id + " lang=" + format.getLanguage());
+            }
+        }
+
+        return lines;
+    }
+
+    /** Why the picker leaves a format out: the auto entry, a format with no id, the internet subtitles and the HQ captions have their own lines */
+    @Nullable
+    static String skipReason(boolean isDefault, @Nullable String id) {
+        if (isDefault) {
+            return SKIP_AUTO_ENTRY;
+        }
+
+        if (id == null) {
+            return SKIP_NO_ID;
+        }
+
+        if (id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX)) {
+            return SKIP_INTERNET;
+        }
+
+        if (UtubotCaptions.isCaptionTrackId(id)) {
+            return SKIP_HQ_CAPTIONS;
+        }
+
+        return null; // the file's own track: the picker offers it
     }
 
     /** The stream's own subtitle tracks as the player announced them, image ones included (named unsupported, not hidden) */
@@ -384,7 +446,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
             String id = format.getFormatId();
 
-            if (format.isDefault() || id == null || id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX) || UtubotCaptions.isCaptionTrackId(id)) {
+            if (skipReason(format.isDefault(), id) != null) {
                 continue;
             }
 
@@ -406,7 +468,7 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         for (FormatItem format : formats == null ? Collections.<FormatItem>emptyList() : formats) {
             String id = format.getFormatId();
 
-            if (format.isDefault() || id == null || id.startsWith(UtubotFilmSubtitles.TRACK_PREFIX) || UtubotCaptions.isCaptionTrackId(id)) {
+            if (skipReason(format.isDefault(), id) != null) {
                 continue;
             }
 
