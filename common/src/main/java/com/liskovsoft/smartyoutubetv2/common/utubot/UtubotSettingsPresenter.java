@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
+import android.view.KeyEvent;
 
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.rx.RxHelper;
@@ -24,6 +25,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.SimpleEditDialog;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 
@@ -109,7 +111,7 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
 
     /**
      * The AI features, always in this order: the switches, Summary delay, Auto captions, Auto cuts, Cut indicator, Cut jump,
-     * Prompts, Caption storage
+     * Prompts, Caption storage, Remote
      */
     List<OptionCategory> buildCategories() {
         Context context = getContext();
@@ -156,6 +158,8 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 option -> showPrompts())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_caption_storage),
                 formatCaptionStorage(context, UtubotCaptionStore.instance(context).usage()), option -> showCaptionStorage())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_remote),
+                formatContextKeys(context, mSettings.getContextMenuKeys()), option -> showRemote(false))));
 
         if (UtubotSettings.isBuiltIn()) {
             categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_film_cache),
@@ -299,6 +303,99 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
         }
 
         return String.format(Locale.ROOT, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    /**
+     * Settings → u·tubot → Remote: the keys that open the context menu, the always-on ones, what the keys do in the player and
+     * the keys learned from the remote
+     *
+     * @param replace the list takes the place of the list shown (a learned key was removed, so the list comes back)
+     */
+    void showRemote(boolean replace) {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        List<OptionItem> keys = new ArrayList<>();
+        Set<Integer> enabled = mSettings.getContextMenuKeys();
+
+        for (int keyCode : ContextKeys.CHOICES) {
+            keys.add(UiOptionItem.from(contextKeyName(context, keyCode), option -> updateContextKey(keyCode, option.isSelected()),
+                    enabled.contains(keyCode)));
+        }
+
+        dialog.enableReplace(replace);
+        dialog.appendCategory(OptionCategory.checkedList(context.getString(R.string.utubot_context_keys), keys));
+        dialog.appendLongTextCategory(context.getString(R.string.utubot_context_keys_always), UiOptionItem.from(
+                String.join("\n", alwaysOnNames(context))), false);
+        dialog.appendLongTextCategory(context.getString(R.string.utubot_context_keys_player), UiOptionItem.from(
+                context.getString(R.string.utubot_context_keys_player_desc)), false);
+
+        List<Integer> learned = ContextKeys.learned(enabled);
+
+        if (learned.isEmpty()) {
+            dialog.appendLongTextCategory(context.getString(R.string.utubot_remote_learned), UiOptionItem.from(
+                    context.getString(R.string.utubot_remote_learned_none)), false);
+        }
+
+        for (int keyCode : learned) {
+            dialog.appendSingleButton(UiOptionItem.from(contextKeyName(context, keyCode) + " — "
+                    + context.getString(R.string.utubot_remote_learned_remove), option -> removeContextKey(keyCode)));
+        }
+
+        dialog.showDialog(context.getString(R.string.utubot_remote));
+    }
+
+    private void updateContextKey(int keyCode, boolean isEnabled) {
+        Set<Integer> keys = mSettings.getContextMenuKeys();
+
+        if (isEnabled) {
+            keys.add(keyCode);
+        } else {
+            keys.remove(keyCode);
+        }
+
+        mSettings.setContextMenuKeys(keys);
+    }
+
+    private void removeContextKey(int keyCode) {
+        Set<Integer> keys = mSettings.getContextMenuKeys();
+        keys.remove(keyCode);
+        mSettings.setContextMenuKeys(keys);
+        showRemote(false);
+    }
+
+    private static List<String> alwaysOnNames(Context context) {
+        List<String> names = new ArrayList<>();
+
+        for (int keyCode : ContextKeys.ALWAYS_ON) {
+            names.add(contextKeyName(context, keyCode));
+        }
+
+        return names;
+    }
+
+    static String contextKeyName(Context context, int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_TV_CONTENTS_MENU:
+                return context.getString(R.string.utubot_context_key_list);
+            case KeyEvent.KEYCODE_MENU:
+                return context.getString(R.string.utubot_context_key_menu);
+            case KeyEvent.KEYCODE_PROG_YELLOW:
+                return context.getString(R.string.utubot_context_key_yellow);
+            case KeyEvent.KEYCODE_PROG_GREEN:
+                return context.getString(R.string.utubot_context_key_green);
+            case KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU:
+                return context.getString(R.string.utubot_context_key_tv_menu);
+            case KeyEvent.KEYCODE_INFO:
+                return context.getString(R.string.utubot_context_key_info);
+            default:
+                return KeyEvent.keyCodeToString(keyCode) + " (" + keyCode + ")";
+        }
+    }
+
+    /** "6 on": the toggled and learned keys plus the always-on ones */
+    static String formatContextKeys(Context context, Set<Integer> enabled) {
+        int on = ContextKeys.ordered(enabled).size() + ContextKeys.learned(enabled).size() + ContextKeys.ALWAYS_ON.size();
+        return context.getString(R.string.utubot_context_keys_on, on);
     }
 
     private void showPanelDelays() {

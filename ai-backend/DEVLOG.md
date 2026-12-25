@@ -76,6 +76,10 @@
   it first; is cut at the limit and empty without rows; survives a row list with no usable card; the writer gets the rows when
   the question is about the screen; the context step shows the row count; the screen key changes with the rows; an old client
   without rows gets the same context; browse_text includes filter, detail and focused row. Slice 2 of 10 for UTB-1085.
+## 2026-12-25 (UTB-1980: a device-only settings key)
+
+- `tests/test_settings_schema.py`: `context_menu_keys` (which colour keys open the menu on this TV) joins `DEVICE_ONLY`, so it stays out of
+  `ai/settings/schema.json` and the server's list agrees with the TV's. No schema, endpoint or sync change.
 
 ## 2026-12-24 (UTB-1078-6: Cancel a running answer, the Cancelled state)
 

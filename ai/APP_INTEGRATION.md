@@ -158,7 +158,9 @@ so the other flavors behave as before.
   mark only, answer in menu, Summary panel, Summary delay, Reading pace (the self-scroll of the long answer and Summary text, 30, 45 or 60 px/s),
   auto-select HQ captions, apply ready cuts automatically, Cut indicator (the "Cut: name" chip over the video shows only with the
   controls; the switch hides it completely, on by default), Cut jump, Prompts (list, choose default, Import from URL, Refresh all), Caption storage
-   (size, videos and tracks; a warning past 200 MiB; delete older than 30, 90 or 365 days, or all, after a confirmation). "Films"
+   (size, videos and tracks; a warning past 200 MiB; delete older than 30, 90 or 365 days, or all, after a confirmation), Remote (the
+   keys that open the menu of the focused card outside the player: yellow and green by default, LIST, Menu, TV menu and INFO always, and
+   the keys learned from the remote; in the player yellow opens the menu of the focused card in the suggestion row). "Films"
    (`UtubotFilmsSettingsPresenter.buildCategories`, built-in flavor only), in this order: show disliked titles, clock on films (the corner
    clock and the remaining-time line over a film; a YouTube video keeps its own clock), few-streams fallback (1, 2, 3, 5 or 10 cached
    streams), stream add-on note (opens the developer entry), Stremio sync status. Browse refresh is in System,
