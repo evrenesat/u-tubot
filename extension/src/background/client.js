@@ -27,6 +27,9 @@ const LONG_POLL_SLACK_MS = 10000;
 const IMPORT_TIMEOUT_MS = 30000;
 const MAX_ERROR_CHARS = 120;
 const LEDGER_PATH = "/ledger";
+const VIDEO_ID_LENGTH = 11;
+const REQUEST_ID_LENGTH = 12;
+const ROUTE_WORDS = new Set(["cut-presets", "transcripts"]);
 const REPORT_WINDOW_MS = 60000;
 const MAX_REPORTS_PER_WINDOW = 10;
 /** How the server learns which extension version this browser runs (ai/CONTRACT.md, "Extension version"). */
@@ -117,6 +120,28 @@ export function createFailureThrottle(now = () => Date.now()) {
   };
 }
 
+/**
+ * The path of a ledger report with the ids it may carry hidden: a whole segment that is a video id (11 characters) or a
+ * request id (12 lowercase hex characters) becomes `{id}`, and a route word stays as it is, so the admin page can tell one
+ * route from another. A word that only looks like an id is masked as well, which is the safe side: no id reaches the ledger.
+ * Only whole segments are masked, never a run inside a longer token. It never throws: an empty path gives an empty string.
+ */
+export function maskPath(path) {
+  return path
+    .split("/")
+    .map((segment) => {
+      if (ROUTE_WORDS.has(segment)) {
+        return segment;
+      }
+
+      const videoId = segment.length === VIDEO_ID_LENGTH && /^[0-9A-Za-z_-]+$/.test(segment);
+      const requestId = segment.length === REQUEST_ID_LENGTH && /^[0-9a-f]+$/.test(segment);
+
+      return videoId || requestId ? "{id}" : segment;
+    })
+    .join("/");
+}
+
 export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false, version = "", maxTimeoutMs = null } = {}) {
   const base = stripTrailingSlash(baseUrl);
   const bearer = (token ?? "").trim();
@@ -134,7 +159,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       return;
     }
 
-    const operation = `${method} ${path.replace(/[0-9A-Za-z_-]{11}/g, "{id}")}`;
+    const operation = `${method} ${maskPath(path)}`;
     const message = abbreviate(String(error?.message ?? error?.name ?? "error"));
 
     if (!shouldReport(operation, message)) {

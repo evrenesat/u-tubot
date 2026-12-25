@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createClient, HttpError, VERSION_HEADER } from "../../src/background/client.js";
+import { createClient, HttpError, maskPath, VERSION_HEADER } from "../../src/background/client.js";
 
 const BASE = "http://127.0.0.2:8790";
 const TOKEN = "secret-token";
@@ -325,6 +325,26 @@ test("a caption file over the size cap is refused", async () => {
   const big = "x".repeat(4 * 1024 * 1024 + 1);
   const { fetchImpl } = fake(big);
   await assert.rejects(() => createClient(BASE, TOKEN, fetchImpl).captionFile("/v1/videos/abcdefghijk/captions/en.vtt"));
+});
+
+test("ledger operations mask ids and keep route words", () => {
+  // This vector must stay in step with the TV's ledgerOperationsMaskIdsAndKeepRouteWords.
+  const vectors = [
+    ["/videos/abcdefghijk/cuts", "/videos/{id}/cuts"],
+    ["/cuts/a1b2c3d4e5f6", "/cuts/{id}"],
+    ["/cut-presets", "/cut-presets"],
+    ["/cut-requests", "/cut-requests"],
+    ["/videos/abcdefghijk/transcripts", "/videos/{id}/transcripts"],
+    ["/videos/abcdefghijk/transcript", "/videos/{id}/transcript"],
+    ["/films/progress", "/films/progress"],
+    ["/videos/abcdefghijkl", "/videos/abcdefghijkl"],
+  ];
+
+  for (const [path, masked] of vectors) {
+    assert.equal(maskPath(path), masked, path);
+  }
+
+  assert.equal(maskPath(""), "");
 });
 
 test("a failed call is reported to the ledger once, a rejected one is not", async () => {

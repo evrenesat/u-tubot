@@ -84,6 +84,9 @@ public class UtubotClient {
     private static final String REPORTS_PATH = "/device/reports";
     private static final String SCREEN_PATH = "/device/screen";
     public static final int MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+    private static final int VIDEO_ID_LENGTH = 11;
+    private static final int REQUEST_ID_LENGTH = 12;
+    private static final Set<String> ROUTE_WORDS = Set.of("cut-presets", "transcripts");
     private static final UtubotFailureThrottle sThrottle = new UtubotFailureThrottle();
     private static final int HTTP_BAD_REQUEST = 400;
     private static final int HTTP_NOT_FOUND = 404;
@@ -1494,7 +1497,7 @@ public class UtubotClient {
             return;
         }
 
-        String operation = request.method() + " " + path.replaceFirst("^" + API_PREFIX, "").replaceAll("[0-9A-Za-z_-]{11}", "{id}");
+        String operation = request.method() + " " + maskIds(path.replaceFirst("^" + API_PREFIX, ""));
         String message = abbreviate(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
 
         if (!sThrottle.shouldReport(operation, message, System.currentTimeMillis())) {
@@ -1630,6 +1633,31 @@ public class UtubotClient {
 
     private static String abbreviate(String text) {
         return text.length() > MAX_ERROR_CHARS ? text.substring(0, MAX_ERROR_CHARS) : text;
+    }
+
+    /**
+     * The path of a ledger report with the ids it may carry hidden: a whole segment that is a video id (11 characters) or a
+     * request id (12 lowercase hex characters) becomes `{id}`, and a route word stays as it is, so the admin page can tell one
+     * route from another. A word that only looks like an id is masked as well, which is the safe side: no id reaches the ledger.
+     * Only whole segments are masked, never a run inside a longer token. It never throws: an empty path gives an empty string.
+     */
+    static String maskIds(String path) {
+        String[] segments = path.split("/", -1);
+        StringBuilder masked = new StringBuilder();
+
+        for (int i = 0; i < segments.length; i++) {
+            if (i > 0) {
+                masked.append('/');
+            }
+
+            String segment = segments[i];
+            boolean videoId = segment.length() == VIDEO_ID_LENGTH && segment.matches("[0-9A-Za-z_-]+");
+            boolean requestId = segment.length() == REQUEST_ID_LENGTH && segment.matches("[0-9a-f]+");
+
+            masked.append(!ROUTE_WORDS.contains(segment) && (videoId || requestId) ? "{id}" : segment);
+        }
+
+        return masked.toString();
     }
 
     /**

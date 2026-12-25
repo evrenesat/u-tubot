@@ -507,4 +507,25 @@ public class UtubotClientTest {
         assertNull(client.authorizationFor("file:///data/x.vtt"));
         assertNull(new UtubotClient("", TOKEN).authorizationFor("https://u.example.com/x.vtt"));
     }
+
+    @Test
+    public void ledgerOperationsMaskIdsAndKeepRouteWords() {
+        // This vector must stay in step with the extension's "ledger operations mask ids and keep route words".
+        String[][] vectors = {
+                {"/videos/abcdefghijk/cuts", "/videos/{id}/cuts"},
+                {"/cuts/a1b2c3d4e5f6", "/cuts/{id}"},
+                {"/cut-presets", "/cut-presets"},
+                {"/cut-requests", "/cut-requests"},
+                {"/videos/abcdefghijk/transcripts", "/videos/{id}/transcripts"},
+                {"/videos/abcdefghijk/transcript", "/videos/{id}/transcript"},
+                {"/films/progress", "/films/progress"},
+                {"/videos/abcdefghijkl", "/videos/abcdefghijkl"},
+        };
+
+        for (String[] vector : vectors) {
+            assertEquals("masking " + vector[0], vector[1], UtubotClient.maskIds(vector[0]));
+        }
+
+        assertEquals("", UtubotClient.maskIds(""));
+    }
 }
