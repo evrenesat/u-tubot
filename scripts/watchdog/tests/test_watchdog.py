@@ -407,3 +407,104 @@ def test_release_gate_stores_timestamps(monkeypatch):
     assert isinstance(attempts, list)
     assert len(attempts) == 1
     assert "T" in attempts[0] and ":" in attempts[0]
+
+
+GATE_FACTS = {
+    "forge": {"releases": [{"tag": "utubot-v0.3.150", "published_at": "x"}]},
+    "gate": {"gate_or_install_running": [], "pass_versions": []},
+    "host": {"p100_free_gib": 100},
+}
+
+
+def _no_model(monkeypatch):
+    def boom(*args, **kw):
+        raise AssertionError("ask_model must not be called")
+
+    monkeypatch.setattr(watchdog, "ask_model", boom)
+
+
+def test_rule_actions_table():
+    """Each act finding names one rule action, in the order the findings came; escalate findings are the model's and the human's."""
+    found = [
+        {"id": "gate_missing:0.3.170", "kind": "act", "text": "no pass"},
+        {"id": "tv_behind:0.3.170", "kind": "act", "text": "TV behind"},
+        {"id": "disk_low", "kind": "act", "text": "disk"},
+        {"id": "ci_red:x", "kind": "escalate", "text": "CI red"},
+    ]
+    assert watchdog.rule_actions(found) == [
+        {"action": "run_release_gate", "version": "0.3.170"},
+        {"action": "tv_install", "version": "0.3.170"},
+        {"action": "storage_cleanup"},
+    ]
+
+
+def test_run_rules_starts_the_gate_without_a_model(monkeypatch):
+    """A release is gated by rule, so an unreachable model no longer leaves it ungated (UTB-1337)."""
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    _no_model(monkeypatch)
+    found = [{"id": "gate_missing:0.3.150", "kind": "act", "text": "no pass"}]
+    assert watchdog.run_rules(found, dict(GATE_FACTS), {}) == ["started gate for 0.3.150"]
+    assert len(commands) == 1
+
+
+def test_model_may_not_start_a_gate(monkeypatch):
+    """The executor refuses a rule action from the model, so the two never mix."""
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    result = watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, dict(GATE_FACTS), [], {},
+                          allowed=watchdog.MODEL_ACTIONS)
+    assert result.startswith("refused")
+    assert commands == []
+
+
+def test_a_failed_rule_action_is_escalated(monkeypatch):
+    """A rule action that raises is escalated under its own key, exactly like a model action that fails."""
+    keys = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+
+    def boom(unit, cmd):
+        raise RuntimeError("systemd-run failed")
+
+    monkeypatch.setattr(watchdog, "systemd_run", boom)
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    monkeypatch.setattr(watchdog, "escalate", lambda state, esc, source: keys.append(esc["key"]))
+    found = [{"id": "gate_missing:0.3.150", "kind": "act", "text": "no pass"}]
+    assert watchdog.run_rules(found, dict(GATE_FACTS), {}) == ["failed run_release_gate: systemd-run failed"]
+    assert keys == ["action_failed:run_release_gate"]
+
+
+def test_a_run_gates_the_release_and_needs_no_model(monkeypatch, tmp_path, capsys):
+    """With the model unreachable the gate still starts and the gate_missing finding is not escalated (UTB-2384)."""
+    import datetime as dt
+    commands, esc_keys = [], []
+    published = (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=60)).isoformat(timespec="seconds")
+    facts = {"forge": {"releases": [{"tag": "utubot-v0.3.150", "published_at": published}]},
+             "gate": {"gate_or_install_running": [], "pass_versions": []}, "host": {"p100_free_gib": 100}}
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(watchdog, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(watchdog, "RUN_LOG", str(tmp_path / "runs.jsonl"))
+    monkeypatch.setattr(watchdog, "ESCALATIONS", str(tmp_path / "escalations.jsonl"))
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    monkeypatch.setattr(probe, "collect", lambda: facts)
+
+    def unreachable(*args, **kw):
+        raise RuntimeError("modelgate is down")
+
+    def fake_escalate(state, esc, source):
+        esc_keys.append(esc["key"])
+        return f"escalated {esc['key']}"
+
+    monkeypatch.setattr(watchdog, "ask_model", unreachable)
+    monkeypatch.setattr(watchdog, "escalate", fake_escalate)
+    watchdog.save_state({"model_fails": watchdog.MODEL_FAILS_TO_ESCALATE - 1})
+    watchdog.main()
+    rec = json.loads(capsys.readouterr().out)
+    assert "started gate for 0.3.150" in rec["results"]
+    assert len(commands) == 1
+    assert esc_keys == ["model_unreachable"], "a gate that started is not escalated"
