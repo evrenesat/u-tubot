@@ -3,6 +3,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.liskovsoft.smartyoutubetv2.common.R;
+
 import org.robolectric.RuntimeEnvironment;
 
 import org.json.JSONArray;
@@ -829,6 +831,18 @@ public class UtubotSettingsSyncTest {
         assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
         assertFalse("only the backend's own code lifts it", mSettings.isRdProxyKnown());
         assertTrue(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void aTvWaitingForItsFirstServerAnswerSaysItWaitsAndNotThatTheProxyIsDown() {
+        mSettings.setRdProxyKnown(false);
+        assertTrue(UtubotSettings.isAwaitingServer());
+        assertEquals(R.string.utubot_rd_proxy_waiting, UtubotFilmLog.blockedMessage());
+
+        syncFirst();
+
+        assertFalse(UtubotSettings.isAwaitingServer());
+        assertEquals(R.string.utubot_rd_proxy_unreachable, UtubotFilmLog.blockedMessage());
     }
 
     @Test

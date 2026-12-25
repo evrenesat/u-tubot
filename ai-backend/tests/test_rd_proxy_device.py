@@ -323,6 +323,25 @@ async def test_own_server_errors_carry_a_code_a_gateway_page_does_not(env):
     off = await tv.get("/v1/device/secrets")
     assert off.status_code == 404 and off.json()["code"] == "settings_off"
     env.cfg.settings_sync.enabled = True
-    env.svc.device_settings.secrets._aes = None
+    store = env.svc.device_settings.secrets
+    aes = store._aes
+    store._aes = None
     unset = await tv.get("/v1/device/secrets")
     assert unset.status_code == 503 and unset.json()["code"] == "secrets_not_set_up"
+    store._aes = aes
+    store.set("owner", "films_rd_token", "rd-token-1234", via="cli")
+    env.svc.db.execute(
+        "UPDATE user_secrets SET ciphertext=? WHERE user='owner' AND key='films_rd_token'",
+        [b"\x00" * 12],
+    )
+    unreadable = await tv.get("/v1/device/secrets")
+    assert unreadable.status_code == 503 and unreadable.json()["code"] == "secrets_unreadable"
+
+
+async def test_the_history_names_the_tv_a_key_kept_for_one_tv_belongs_to(env):
+    home_id, _ = await setup_tv(env, "Her TV")
+    await assign(env, home_id, "films_rd_proxy_url", "direct")
+    entries = (await env.client.get("/v1/me/settings/history")).json()["entries"]
+    assert entries[0]["key"] == f"secrets.films_rd_proxy_url@{home_id}"
+    assert entries[0]["title"] == "Real-Debrid proxy address (Her TV)"
+    assert "direct" not in str(entries[0])
