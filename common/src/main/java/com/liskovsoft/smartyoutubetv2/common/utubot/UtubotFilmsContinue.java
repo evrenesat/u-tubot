@@ -12,15 +12,19 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * The server's "Continue watching" list (`GET /v1/films/continue`, ai/CONTRACT.md "Continue watching on the server"),
  * brought to this TV after each watch progress round and kept as its copy, and drawn by the Films row
  * ({@link UtubotFilmsBrowse#libraryRows}). One refresh asks with the stored ETag: a 304 only moves the time, a
- * failure keeps the copy. A TV that never fetched an answer has no copy and its row draws the local rule
- * ({@link UtubotFilmsProgress#continueRow}), the offline fallback.
+ * failure keeps the copy. A TV that never fetched an answer has no copy, and a copy older than {@link #FRESH_MS} is
+ * not drawn; both leave the row to the local rule ({@link UtubotFilmsProgress#continueRow}), the offline fallback.
  */
 public final class UtubotFilmsContinue {
     private static final String PREFS = "utubot_films_continue";
@@ -28,6 +32,12 @@ public final class UtubotFilmsContinue {
     private static final String KEY_ETAG = "etag";
     private static final String KEY_FETCHED_AT = "fetched_at";
     private static final String PATH = "/films/continue";
+    private static final long MINUTE_MS = 60_000L;
+    /**
+     * How long a copy is drawn: older than this the Films row goes back to the local rule and Stremio's own resume rows until the
+     * next fetch answers, so a TV that has not reached the server for a day never shows a row it cannot confirm.
+     */
+    public static final long FRESH_MS = 6 * 60 * MINUTE_MS;
     /** The kinds of a card the row words differently, as the server names them; any other kind reads as an episode in progress */
     public static final String KIND_NEXT = "next";
     public static final String KIND_FINISHED_UNKNOWN = "finished_unknown";
@@ -181,6 +191,77 @@ public final class UtubotFilmsContinue {
     /** When the copy was last fetched or confirmed by the server (epoch ms), 0 when never */
     public long fetchedAtMs() {
         return mPrefs.getLong(KEY_FETCHED_AT, 0);
+    }
+
+    /** This TV's copy to draw, or null when it holds none: the Films row then draws the local rule, and draws this one only while {@link #isFresh} */
+    @Nullable
+    public static UtubotFilmsContinue load(Context context) {
+        UtubotFilmsContinue loaded = new UtubotFilmsContinue(context);
+
+        return loaded.stored() == null ? null : loaded;
+    }
+
+    /** Whether the copy this TV holds is recent enough to draw ({@link #FRESH_MS}) */
+    public boolean isFresh(long now) {
+        return stored() != null && now - fetchedAtMs() <= FRESH_MS;
+    }
+
+    /**
+     * The cards as the row's cards ({@link UtubotFilmsProgress.Row}), in the server's order, so the line under a poster is worded by
+     * the same rule as the local one ("Next: S02E13 …", "S02E12 finished", a time left). A title this TV changed and has not sent yet
+     * ({@link UtubotFilmsProgress#pending}) is taken from the local rule instead of the card, and left out when the local rule has no
+     * row for it: a just-watched episode stays visible before the next sync, and a just-removed one stays out.
+     */
+    public List<UtubotFilmsProgress.Row> rows(UtubotFilmsProgress progress) {
+        Parsed parsed = stored();
+        List<UtubotFilmsProgress.Row> rows = new ArrayList<>();
+
+        if (parsed == null) {
+            return rows;
+        }
+
+        Set<String> queued = new HashSet<>();
+
+        for (UtubotFilmsProgress.Entry entry : progress.pending()) {
+            queued.add(entry.titleId);
+        }
+
+        Map<String, UtubotFilmsProgress.Row> local = new HashMap<>();
+
+        if (!queued.isEmpty()) {
+            for (UtubotFilmsProgress.Row row : progress.continueRow(System.currentTimeMillis())) {
+                local.put(row.titleId, row);
+            }
+        }
+
+        for (Card card : parsed.items) {
+            if (queued.contains(card.titleId)) {
+                UtubotFilmsProgress.Row own = local.get(card.titleId);
+
+                if (own != null) {
+                    rows.add(own);
+                }
+
+                continue;
+            }
+
+            UtubotFilmsProgress.Entry entry = new UtubotFilmsProgress.Entry(card.id, card.type, card.titleId, card.name, card.poster,
+                    card.season, card.episode, card.positionMs, card.durationMs, card.updatedMs, card.device, false, 0);
+
+            rows.add(new UtubotFilmsProgress.Row(entry, card.season, card.episode,
+                    card.episodeTitle == null ? "" : card.episodeTitle, kindOf(card.kind)));
+        }
+
+        return rows;
+    }
+
+    /** The card's kind as the row's: a kind this TV does not know reads as an episode in progress, as {@link Card#subtitle()} does */
+    private static UtubotFilmsProgress.RowKind kindOf(String kind) {
+        if (KIND_NEXT.equals(kind)) {
+            return UtubotFilmsProgress.RowKind.NEXT;
+        }
+
+        return KIND_FINISHED_UNKNOWN.equals(kind) ? UtubotFilmsProgress.RowKind.FINISHED_UNKNOWN : UtubotFilmsProgress.RowKind.RESUME;
     }
 
     /**

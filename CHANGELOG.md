@@ -20,6 +20,7 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
   matching settings show (clearing it brings the screen back). The web Settings search matches the help text too, and the
   film and stream cache settings are findable from the TV settings search ("cache", "USB stick", "stream").
 - Fixed: a series you watched on another TV or in Stremio now shows in Continue watching on this TV, on the episode you left, and the row opens it.
+- Fixed: Continue watching shows a title you just watched or removed on this TV as you left it, and a TV that has not reached your server for six hours keeps its own list instead of an old one.
 - Phone builds reach the phones: every release now carries a signed phone build and installs it on the phones that are on, so a
   phone fix no longer waits for a hand-built APK. The devices page shows the build each device runs next to the newest phone
   build, so a phone that is behind is plain to see.

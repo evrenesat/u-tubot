@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 
@@ -81,31 +82,31 @@ public final class UtubotFilmsBrowse {
 
     /**
      * The same, with the server's Continue watching list ({@link UtubotFilmsContinue}, this TV's copy of
-     * {@code GET /v1/films/continue}) as the Continue watching row. A null {@code serverContinue} (this TV never
-     * fetched an answer) leaves the row to the local rule and Stremio's own resume rows, the offline fallback.
+     * {@code GET /v1/films/continue}) as the Continue watching row while the copy is fresh
+     * ({@link UtubotFilmsContinue#isFresh}): its cards in the server's order, and Stremio's own resume list left out because
+     * the server already holds those rows. A null {@code server} (this TV never fetched an answer) or a copy older than
+     * {@link UtubotFilmsContinue#FRESH_MS} leaves the row to the local rule and Stremio's resume rows, the offline fallback.
+     * Every build logs one line in tag {@code UtubotFilms}: {@code continue: source=server|local cards=N}.
      */
     public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs,
                                             Map<String, UtubotFilmRatings.Score> scores,
-                                            @Nullable UtubotFilmsContinue.Parsed serverContinue) {
+                                            @Nullable UtubotFilmsContinue server) {
         List<RowData> rows = new ArrayList<>();
         List<Video> continueCards = new ArrayList<>();
-
         UtubotProgressConflicts conflicts = progress.conflicts();
+        boolean fromServer = server != null && server.isFresh(nowMs);
 
-        if (serverContinue != null) {
-            for (UtubotFilmsContinue.Card card : serverContinue.items) {
-                String subtitle = conflicts.get(card.id) != null
-                        ? UtubotProgressConflicts.BADGE + " " + card.subtitle() : card.subtitle();
-                continueCards.add(card(card.type, card.titleId, card.name, card.poster, subtitle, card.share(),
-                        scores.get(card.titleId), card.season, card.episode));
+        if (fromServer) {
+            for (Row row : server.rows(progress)) {
+                continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle(conflicts, row), row.share(),
+                        scores.get(row.titleId), row.season, row.episode));
             }
         } else {
             List<String> seen = new ArrayList<>();
 
             for (Row row : progress.continueRow(nowMs)) {
-                String subtitle = conflicts.get(row.entry.id) != null ? UtubotProgressConflicts.BADGE + " " + row.subtitle() : row.subtitle();
-                continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle, row.share(), scores.get(row.titleId),
-                        row.season, row.episode));
+                continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle(conflicts, row), row.share(),
+                        scores.get(row.titleId), row.season, row.episode));
                 seen.add(row.titleId);
             }
 
@@ -118,6 +119,8 @@ public final class UtubotFilmsBrowse {
                 }
             }
         }
+
+        Log.i(UtubotFilmLog.TAG, "continue: source=" + (fromServer ? "server" : "local") + " cards=" + continueCards.size());
 
         add(rows, ROW_CONTINUE, continueCards);
 
@@ -140,6 +143,13 @@ public final class UtubotFilmsBrowse {
         add(rows, ROW_SERIES, series);
 
         return rows;
+    }
+
+    /** The line under a poster, with the badge of a change the server parked for this id ({@link UtubotProgressConflicts}) */
+    private static String subtitle(UtubotProgressConflicts conflicts, Row row) {
+        String text = row.subtitle();
+
+        return conflicts.get(row.entry.id) == null ? text : UtubotProgressConflicts.BADGE + " " + text;
     }
 
     private static List<Video> stateCards(List<UtubotFilmStates.Title> titles, Map<String, UtubotFilmRatings.Score> scores) {

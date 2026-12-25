@@ -1900,7 +1900,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         for (UtubotFilmsBrowse.RowData row : UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
                 new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
-                Collections.emptyMap(), new UtubotFilmsContinue(appContext).stored())) {
+                Collections.emptyMap(), UtubotFilmsContinue.load(appContext))) {
             cards.addAll(row.cards);
         }
 
@@ -2123,7 +2123,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             List<VideoGroup> groups = new ArrayList<>();
             List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
                     new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
-                    scores, new UtubotFilmsContinue(appContext).stored());
+                    scores, UtubotFilmsContinue.load(appContext));
 
             for (UtubotFilmsBrowse.RowData data : rows) {
                 VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);

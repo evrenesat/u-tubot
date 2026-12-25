@@ -77,10 +77,11 @@ public class UtubotFilmsContinueTest {
         Context context = RuntimeEnvironment.application;
         context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
         context.getSharedPreferences("utubot_films_watchlist", Context.MODE_PRIVATE).edit().clear().commit();
+        mContinue.refresh(source(BODY, ETAG));
 
         List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(context),
-                new UtubotFilmsWatchlist(context), null, 0, java.util.Collections.emptyMap(),
-                UtubotFilmsContinue.parse(BODY));
+                new UtubotFilmsWatchlist(context), null, System.currentTimeMillis(), java.util.Collections.emptyMap(),
+                UtubotFilmsContinue.load(context));
 
         assertEquals(1, rows.size());
         assertEquals(UtubotFilmsBrowse.ROW_CONTINUE, rows.get(0).title);
