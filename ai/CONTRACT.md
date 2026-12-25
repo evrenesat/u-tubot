@@ -2082,6 +2082,23 @@ All routes take a user token or browser session (a state-changing call from a se
   renews the follow-up mark when transcription starts). Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
 
+### Phone research: a spoken cue sets how much is read back (addendum, 2026-12-25, UTB-682-5)
+
+- A question may carry a spoken cue at its start or end that sets how much is read back for that question only, whatever
+  the phone's setting says: `[research] spoken_short_cues` (default `briefly`, `in short`, `quickly`, `kısaca`) ask for the
+  short level, `spoken_full_cues` (default `in detail`, `tell me everything`, `read it all`) for the full level. The cue is
+  compared ignoring case and extra spaces, the longest cue of both lists wins, and a cue in the middle of a question is no
+  cue ("what does in detail mean here" has none). `research_spoken.spoken_cue` reads it from the words as they were asked:
+  the speed cues (`be quick`, `briefly`, ...) still choose Quick mode first (UTB-840), then this step removes a spoken cue
+  the speed step left in the text ("in detail") and stores its level with the task. The cache key uses the text without
+  either cue, so one question asked with and without a cue shares one answer (the level is not part of the research).
+- `off` is never overridden: a phone set to Off stays silent when the question says "in detail" (the owner's Off must
+  really be off); the cue still removes the words from the question. A question that is only a cue keeps today's behaviour
+  for the text (the default question) and still sets the level. `raw_question` keeps the owner's exact words. An empty cue
+  list means no cues; nothing retries.
+- Server only: the phone app and the browser tab send the same question and the server decides; the page does not copy the
+  cue list. The TV has no research page. Not in this slice: the selector in the browser tab (UTB-682-6).
+
 ### Phone research: cancel (addendum, 2026-12-24, UTB-1078-1)
 
 - Status `cancelled` (`research_tasks.status`, a finished state like `done` and `failed`, `error` "the research was

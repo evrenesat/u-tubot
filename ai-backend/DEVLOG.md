@@ -1,3 +1,20 @@
+## 2026-12-25 (UTB-682-5: a spoken cue sets how much is read back)
+
+- `config.py`, `config.example.toml`, `ai/settings/server_schema.json`: `spoken_short_cues` (default
+  `["briefly", "in short", "quickly", "kısaca"]`) and `spoken_full_cues` (default `["in detail", "tell me
+  everything", "read it all"]`), both lists, live settings like `chatter_phrases`.
+- `research_spoken.py`: `spoken_cue(text, rc)` — `(level, rest)` when the text starts or ends with a cue of either
+  list (ignoring case and extra spaces, longest cue wins, a cue in the middle is no cue); `_cue_in` does the matching.
+- `research.py` `submit`: after `resolve_mode`, the cue is read from the cleaned words as asked (never from the text
+  the speed step already cleaned, so "briefly" still chooses Quick mode); when one is found and the request's level is
+  not `off`, that level is stored with the task; the text also loses a spoken cue the speed step left ("in detail").
+  The cache key still uses the text without cues. `off` is never overridden; a cue-only question keeps the default
+  question and still sets the level; `raw_question` keeps the owner's exact words.
+- Tests: `tests/test_research_spoken.py` (nine: start/end cues found and removed, full cues, longest wins, middle is
+  no cue, case and spaces, none, empty lists), `tests/test_research_levels.py` (five end to end: the view reads the
+  full text and the next question is back at the request's level, a short cue still chooses Quick mode and the short
+  text, off is never overridden, a cue-only question keeps the default question, `raw_question` keeps the cue words).
+
 ## 2026-12-24 (UTB-669: opening check)
 
 - `research.py`: the spoken line is checked for its opening and asked once more when it opens with what is

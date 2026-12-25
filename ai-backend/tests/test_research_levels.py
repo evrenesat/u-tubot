@@ -260,3 +260,58 @@ def test_tts_max_chars_is_not_below_spoken_full_max_chars():
 
     rc = ResearchConfig()
     assert rc.tts_max_chars >= rc.spoken_full_max_chars
+
+
+# ---- spoken cues in the question (UTB-682-5): a cue sets how much is read back for that question only --
+
+
+async def test_a_full_cue_makes_the_view_read_the_full_text_and_leaves_the_setting_alone(
+    env, world
+):
+    task = (await ask(env, "tell me about this film in detail"))["id"]
+    view = await finished(env, task)
+    stored = env.svc.db.one(
+        "SELECT spoken_detail FROM research_tasks WHERE id=?", [int(view["id"])]
+    )
+    assert stored["spoken_detail"] == "full"
+    assert view["answer"]["spoken"] == _stored(env, view)[LEVELS_KEY]["full"]
+    again = await finished(env, (await ask(env, "who built this bridge"))["id"])
+    back = env.svc.db.one("SELECT spoken_detail FROM research_tasks WHERE id=?", [int(again["id"])])
+    assert back["spoken_detail"] == "medium"
+
+
+async def test_a_short_cue_still_chooses_quick_mode_and_the_short_text(env, world):
+    task = (await ask(env, "who built this bridge briefly"))["id"]
+    view = await finished(env, task)
+    assert view["mode"] == "quick"
+    assert view["mode_reason"].startswith("cue:")
+    stored = _stored(env, view)
+    assert view["answer"]["spoken"] == stored[LEVELS_KEY]["short"]
+
+
+async def test_off_is_never_overridden_by_a_cue(env, world):
+    task = (await ask(env, "who built this bridge in detail", spoken_detail="off"))["id"]
+    view = await finished(env, task)
+    stored = env.svc.db.one(
+        "SELECT spoken_detail FROM research_tasks WHERE id=?", [int(view["id"])]
+    )
+    assert stored["spoken_detail"] == "off"
+    assert world.speech == []
+    assert view["speech_reason"] == "off"
+
+
+async def test_a_cue_only_question_keeps_the_default_question(env, world):
+    task = (await ask(env, "briefly"))["id"]
+    view = await finished(env, task)
+    assert view["question"] == research.DEFAULT_QUESTION
+    stored = env.svc.db.one(
+        "SELECT spoken_detail FROM research_tasks WHERE id=?", [int(view["id"])]
+    )
+    assert stored["spoken_detail"] == "short"
+
+
+async def test_the_stored_raw_question_keeps_the_cue_words(env, world):
+    task = (await ask(env, "who built this bridge, in detail"))["id"]
+    view = await finished(env, task)
+    row = env.svc.db.one("SELECT raw_question FROM research_tasks WHERE id=?", [int(view["id"])])
+    assert row["raw_question"] == "who built this bridge, in detail"

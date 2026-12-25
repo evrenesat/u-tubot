@@ -38,11 +38,38 @@ MARKUP_RE = re.compile(r"[*_`#>|~]+")
 SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:!?])")
 WORD_RE = re.compile(r"\w+")
 SYMBOLS = (("&", " and "), ("%", " percent"), ("+", " plus "), ("@", " at "))
+CUE_EDGE = r"[\s,.;:!?-]*"
 
 
 def level_of(detail: str | None) -> str:
     """The level a stored or requested value stands for; an unknown value is the default level."""
     return detail if detail in LEVELS else DEFAULT_LEVEL
+
+
+def spoken_cue(text: str, rc: ResearchConfig) -> tuple[str, str] | None:
+    """`(level, rest)` when the text starts or ends with a spoken cue ("briefly", "in detail"): the level the question
+    asks for (`short` or `full`) and the text without the cue. The longest cue of both lists wins; a cue in the middle
+    of the question is no cue. Without one, None."""
+    found = _cue_in(" ".join(text.split()), [*rc.spoken_short_cues, *rc.spoken_full_cues])
+    if found is None:
+        return None
+    phrase, rest = found
+    folded = " ".join(phrase.split()).casefold()
+    full = {" ".join(p.split()).casefold() for p in rc.spoken_full_cues}
+    return (LEVEL_FULL if folded in full else LEVEL_SHORT), " ".join(rest.split()).strip(" ,.;:!?-")
+
+
+def _cue_in(text: str, phrases: list[str]) -> tuple[str, str] | None:
+    """`(phrase, rest)` when the text starts or ends with one of the phrases; the longest phrase wins."""
+    for phrase in sorted(phrases, key=len, reverse=True):
+        body = r"\s+".join(re.escape(word) for word in phrase.split())
+        head = re.match(rf"{body}(?!\w){CUE_EDGE}", text, re.IGNORECASE)
+        if head:
+            return phrase, text[head.end() :]
+        tail = re.search(rf"{CUE_EDGE}(?<!\w){body}[\s.!?]*$", text, re.IGNORECASE)
+        if tail:
+            return phrase, text[: tail.start()]
+    return None
 
 
 def clean(markdown: str) -> str:

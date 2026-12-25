@@ -922,6 +922,13 @@ class ResearchConfig(BaseModel):
     # the short answer is `spoken_max_chars`; medium and full are built from the answer's blocks and cut at a sentence end at these lengths
     spoken_medium_max_chars: int = Field(700, ge=50)
     spoken_full_max_chars: int = Field(6000, ge=100)
+    # words at the start or end of a question that set how much is read back for that question only
+    spoken_short_cues: list[str] = Field(
+        default_factory=lambda: ["briefly", "in short", "quickly", "kısaca"]
+    )
+    spoken_full_cues: list[str] = Field(
+        default_factory=lambda: ["in detail", "tell me everything", "read it all"]
+    )
     text_max_chars: int = Field(3000, ge=100)
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)

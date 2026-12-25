@@ -64,7 +64,14 @@ from .research_reply import (
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
-from .research_spoken import DEFAULT_LEVEL, attach_levels, cut_short, level_of, spoken_for
+from .research_spoken import (
+    DEFAULT_LEVEL,
+    attach_levels,
+    cut_short,
+    level_of,
+    spoken_cue,
+    spoken_for,
+)
 from .researchmode.urls import host_matches
 from .screens import (
     AWAY,
@@ -2047,6 +2054,13 @@ class ResearchService:
         cleaned = clean_question(question)
         looped = is_asr_loop(question)
         resolved, text, reason = resolve_mode(cleaned, mode)
+        cue = spoken_cue(cleaned, rc)
+        if cue is not None:
+            again = spoken_cue(text, rc)
+            if again is not None:
+                text = again[1]
+            if spoken_detail != SPOKEN_OFF:
+                spoken_detail = cue[0]
         text = text or DEFAULT_QUESTION
         latest = self.screens.latest(user, device)
         state = self._fresh_screen((latest or {}).get("state"), (latest or {}).get("age_s"))

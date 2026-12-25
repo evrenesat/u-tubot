@@ -3,6 +3,8 @@ Pure functions with fixture answers; no network, no model."""
 
 from __future__ import annotations
 
+import pytest
+
 from utubot import research_spoken as spoken
 from utubot.config import ResearchConfig
 
@@ -204,3 +206,58 @@ def test_cut_short_of_one_long_sentence_cuts_at_a_space():
 def test_cut_short_is_never_empty_for_a_non_empty_text():
     assert spoken.cut_short("", 10) == ""
     assert spoken.cut_short("supercalifragilistic", 5) == "supercalifragilistic"
+
+
+# ---- spoken cues (UTB-682-5): a cue at the start or the end sets how much is read back ----------------
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("briefly, who built this bridge", ("short", "who built this bridge")),
+        ("who built this bridge in short", ("short", "who built this bridge")),
+        ("Who built this bridge? Quickly.", ("short", "Who built this bridge")),
+    ],
+)
+def test_a_short_cue_at_the_start_or_the_end_is_found_and_removed(question, expected):
+    assert spoken.spoken_cue(question, RC) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("tell me everything about this film", ("full", "about this film")),
+        ("who is he, in detail", ("full", "who is he")),
+    ],
+)
+def test_a_full_cue_is_found(question, expected):
+    assert spoken.spoken_cue(question, RC) == expected
+
+
+def test_the_longest_cue_wins():
+    rc = ResearchConfig(spoken_short_cues=["in detail"], spoken_full_cues=["in"])
+    assert spoken.spoken_cue("in detail who built this", rc) == ("short", "who built this")
+
+
+def test_a_cue_in_the_middle_is_not_a_cue():
+    assert spoken.spoken_cue("what does in detail mean here", RC) is None
+    assert spoken.spoken_cue("a Quickly Band review", RC) is None
+
+
+def test_a_cue_is_found_ignoring_case_and_extra_spaces():
+    assert spoken.spoken_cue("  BRIEFLY   who built it ", RC) == ("short", "who built it")
+    assert spoken.spoken_cue("Tell   Me Everything about this film", RC) == (
+        "full",
+        "about this film",
+    )
+
+
+def test_no_cue_gives_none():
+    assert spoken.spoken_cue("who built this bridge", RC) is None
+    assert spoken.spoken_cue("", RC) is None
+
+
+def test_empty_cue_lists_find_nothing():
+    rc = ResearchConfig(spoken_short_cues=[], spoken_full_cues=[])
+    assert spoken.spoken_cue("briefly, who built this bridge", rc) is None
+    assert spoken.spoken_cue("who is he, in detail", rc) is None
