@@ -3,6 +3,12 @@
 - The settings routes answer a caller that is no paired device with `400` and `no_device`, or `no_device_proxy` when its user keeps a
   proxy address for the account or for any one TV (`SecretStore.has_rd_proxy`). The TV lifts its film block on `no_device` only.
 
+## 2026-12-25 (UTB-2610: the no-paired-device tests, rebased onto UTB-1228's codes)
+
+- This PR's own `not_a_device` code was superseded by UTB-1228's `no_device`/`no_device_proxy` (the entry above); the rebase keeps
+  main's behaviour. What remains is the test coverage main lacked: `tests/test_device_settings.py` asserts the code on `GET`/`POST
+  /v1/device/settings` and `GET /v1/device/secrets` for a browser session or config token.
+
 ## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
 
 - `research.py`: new patterns `RECOMMEND_RE` and `JUDGE_RE` (English and Turkish: "what should I watch", "recommend",

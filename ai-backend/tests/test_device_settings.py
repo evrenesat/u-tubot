@@ -79,8 +79,14 @@ async def test_schema_route_has_an_etag(env):
 
 
 async def test_a_browser_or_config_token_has_no_device(env):
-    assert (await env.client.get("/v1/device/settings")).status_code == 400
-    assert (await env.client.post("/v1/device/settings", json={})).status_code == 400
+    for r in (
+        await env.client.get("/v1/device/settings"),
+        await env.client.post("/v1/device/settings", json={}),
+        await env.client.get("/v1/device/secrets"),
+    ):
+        assert r.status_code == 400
+        # the TV tells this from a gateway's answer by the code: it is no paired device, so the server gives it nothing
+        assert r.json()["code"] == "no_device"
 
 
 async def test_resolution_order_for_each_level(env):

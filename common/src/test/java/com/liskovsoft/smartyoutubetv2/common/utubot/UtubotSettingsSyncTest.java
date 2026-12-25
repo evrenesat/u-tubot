@@ -916,6 +916,17 @@ public class UtubotSettingsSyncTest {
     }
 
     @Test
+    public void theSecretsRouteSayingNoPairedDeviceLiftsTheBlock() {
+        mSettings.setRdProxyKnown(false);
+        mServer.secretStatus = 400;
+        mServer.secretCode = "no_device";
+
+        assertEquals(UtubotSettingsSync.Status.FAILED, mSync.syncOnce());
+        assertTrue("the server answered: it gives this TV nothing", mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
     public void aForeignNotFoundSaysNothingAboutTheSecrets() {
         mSettings.setRdProxyKnown(false);
         mServer.status = 404;

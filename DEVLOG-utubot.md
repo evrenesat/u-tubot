@@ -12,6 +12,16 @@
   an app opened as the home screen asks its server. It asserts the runner's instance through reflection and resets it afterwards: the status
   alone cannot tell "not started" from "started, its round ran, no server configured" (both report `NOT_PAIRED`), and the resumed activity
   is destroyed so the next test's away-check is not polluted by it.
+## 2026-12-25 (UTB-2610: the no-paired-device lift, rebased onto UTB-1228's codes)
+
+- Why: this branch lifted the TV's Real-Debrid block on a `not_a_device` answer, but main landed the same fix first with more nuance
+  (UTB-1228, #1008: the routes answer `no_device`, which lifts the block, or `no_device_proxy` when the user keeps a proxy, which keeps the
+  TV blocked until it is paired). The rebase keeps main's behaviour; what this PR adds is the test coverage main lacked.
+- Tests: `UtubotSettingsSyncTest` +1 — the secrets route answering `no_device` lifts the block (through `syncOnce`'s `noteNoDevice`; the
+  round still ends FAILED, as it always did for such a TV). `test_device_settings.py` asserts the code on `GET`/`POST /v1/device/settings`
+  and `GET /v1/device/secrets` for a browser session or config token (the POST route and the secrets route were not covered there).
+- Parity: box ticked — the block is TV only (the extension has no Real-Debrid traffic); `ai/CONTRACT.md` already carries the codes and the
+  rule they lift (UTB-1228), so it is unchanged here.
 
 ## 2026-12-25 (UTB-2555: a film that is already playing switches to the proxy too)
 
