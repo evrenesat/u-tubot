@@ -1,4 +1,4 @@
-"""The taste profile: compute, trends, abandoned titles, the relevance gate and exclusions."""
+"""The taste profile: compute, trends, abandoned titles, the brief, the relevance gate and exclusions."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ from utubot.taste_profile import (
     DEVICE_STREMIO,
     DEVICE_TV,
     Inputs,
+    brief,
     compute,
     device_of,
     part_of,
+    wants_taste,
 )
 
 DAY_MS = 24 * 3600 * 1000
@@ -352,3 +354,76 @@ class TestHelpers:
         assert weight_of(0, 30.0) == 1.0
         assert weight_of(30 * DAY_MS, 30.0) == pytest.approx(0.5, abs=0.01)
         assert weight_of(60 * DAY_MS, 30.0) == pytest.approx(0.25, abs=0.01)
+
+
+class TestBrief:
+    def test_brief_fits_the_limit_and_is_plain_sentences(self, fixture):
+        profile = compute(fixture, CFG, NOW)
+        text = brief(profile, CFG)
+        assert 0 < len(text) <= CFG.brief_max_chars
+        assert text.endswith(".")
+        assert "{" not in text and "}" not in text
+
+    def test_brief_is_cut_on_a_sentence_boundary(self, fixture):
+        profile = compute(fixture, CFG, NOW)
+        text = brief(profile, TasteConfig(brief_max_chars=120))
+        assert len(text) <= 120
+        assert text.endswith(".")
+
+    def test_an_empty_profile_gives_an_empty_brief(self):
+        assert brief(compute(Inputs(), CFG, NOW), CFG) == ""
+
+
+class TestRelevanceGate:
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "what should I watch tonight?",
+            "Wat zal ik kijken vanavond?",
+            "Empfiehl mir einen Film",
+            "something like Dune",
+            "is this for me?",
+            "will I like this series",
+            "which one should I pick, A or B",
+            "what's new for me",
+        ],
+    )
+    def test_taste_questions_use_the_brief(self, question):
+        assert wants_taste(question, CFG)
+
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "who is the actor in this scene?",
+            "what does the sign say",
+            "what year was this film released",
+            "explain the ending",
+        ],
+    )
+    def test_factual_questions_never_use_it(self, question):
+        assert not wants_taste(question, CFG, question_class="scene")
+        assert not wants_taste(question, CFG, question_class="factual")
+
+    def test_a_cue_matches_whole_words_only(self):
+        assert not wants_taste(
+            "wanna know what is up", TasteConfig(cue_words=["wann"], factual_cues=[])
+        )
+        assert wants_taste("wann kommt das", TasteConfig(cue_words=["wann"], factual_cues=[]))
+
+    def test_a_recommendation_wins_over_a_factual_cue(self):
+        assert wants_taste("recommend me a film, who is the lead?", CFG)
+        assert wants_taste("what should I watch, who plays the lead?", CFG)
+
+    def test_a_factual_cue_alone_is_not_taste(self):
+        assert not wants_taste("who is the lead in this film?", CFG)
+
+    def test_a_preset_question_counts(self):
+        assert wants_taste("a preset", CFG, preset=True)
+
+    def test_the_switch_turns_the_gate_off(self):
+        assert not wants_taste("what should I watch?", TasteConfig(enabled=False))
+
+    def test_a_blank_cue_never_matches(self):
+        assert not wants_taste(
+            "wanna know what is up", TasteConfig(cue_words=["", "  ", "\t"], factual_cues=[])
+        )

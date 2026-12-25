@@ -1,3 +1,21 @@
+## 2026-12-24 (UTB-1093-2: the taste brief and the question gate)
+
+- Ported from UTB-1101 into `taste_profile.py`: `brief(profile, cfg)` builds a short plain-text brief for the model —
+  kinds, genres and languages; usual part of the day and device; series in progress with their share; finished
+  recently; abandoned; liked and disliked; rising and falling titles — cut on a sentence boundary, at most
+  `brief_max_chars`, never mid-word; an empty profile gives `""`. `_has_cue` matches a cue as whole words only
+  (`wann` does not match inside `wanna`), case-folded with spaces collapsed, blank cues skipped. `wants_taste(question,
+  cfg, question_class=None, preset=False)` is the gate: off when `cfg.enabled` is false, never for a scene, factual or
+  visual class, true on a taste cue from `cfg.cue_words` (any language), false on a factual cue alone, else the preset
+  flag or a class in `TASTE_CLASSES`. `TASTE_CLASSES` and `SCENE_CLASSES` added as module constants. The question text
+  is lowercased once, so a very long question costs linear work. Slice 2 of 10 for UTB-1093; the gate is not used by
+  an answer yet (slice 6).
+- Tests: `tests/test_taste_profile.py` gains `TestBrief` (fits the limit and is plain sentences, cut on a sentence
+  boundary, empty profile gives an empty brief) and `TestRelevanceGate` (taste questions use the brief, parametrised;
+  factual questions never do, parametrised; whole-word cues only; a recommendation wins over a factual cue; a factual
+  cue alone is not taste; a preset question counts; the switch turns the gate off; a blank cue never matches). The
+  suite (45 tests), `ruff check` and `ruff format --check` pass.
+
 ## 2026-12-24 (UTB-1078-6: Cancel a running answer, the Cancelled state)
 
 - `web/ui/js/phone/main.js`: `cancelAnswer` now stops a running answer as well as a held question — it ends the long poll

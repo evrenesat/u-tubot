@@ -15,6 +15,7 @@ The profile is personal data: it is logged only as counts, never in full.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +37,9 @@ HOUR_PARTS = (
 DEVICE_TV, DEVICE_PHONE, DEVICE_STREMIO = "tv", "phone", "stremio"
 PHONE_HINTS = ("phone", "web", "browser", "mobile", "tablet")
 MOVIE, SERIES = "movie", "series"
+# Classes from the planner that say whether a question is about taste (the rule checks cue words first).
+TASTE_CLASSES = frozenset({"recommendation", "taste", "choice"})
+SCENE_CLASSES = frozenset({"scene", "factual", "visual"})
 EXCLUDE_TITLE, EXCLUDE_CHANNEL = "title", "channel"
 EXCLUDE_KINDS = (EXCLUDE_TITLE, EXCLUDE_CHANNEL)
 
@@ -359,3 +363,91 @@ def _trends(
     rose.sort(key=lambda row: (-row["change"], row["name"]))
     fell.sort(key=lambda row: (row["change"], row["name"]))
     return {"rose": rose[: cfg.list_n], "fell": fell[: cfg.list_n]}
+
+
+def brief(profile: dict[str, Any], cfg: TasteConfig) -> str:
+    """A short plain-text brief for the model, at most ``brief_max_chars``, cut on a sentence boundary."""
+    sentences: list[str] = []
+    kinds = [row["name"] for row in profile.get("kinds") or []]
+    genres = [row["name"] for row in profile.get("genres") or []][:3]
+    languages = [row["name"] for row in profile.get("languages") or []][:3]
+    if kinds or genres:
+        head = "Mostly " + " and ".join(kinds) if kinds else "Watches"
+        if genres:
+            head += ", genres " + ", ".join(genres)
+        if languages:
+            head += ", languages " + ", ".join(languages)
+        sentences.append(head + ".")
+    viewing = profile.get("viewing") or {}
+    if viewing.get("part") or viewing.get("device"):
+        bits = []
+        if viewing.get("part"):
+            bits.append(f"usually in the {viewing['part']}")
+        if viewing.get("device"):
+            bits.append(f"mostly on the {viewing['device']}")
+        sentences.append("Watches " + " and ".join(bits) + ".")
+    progress = [
+        f"{row['name']} ({round(row['share'] * 100)}%)"
+        for row in profile.get("series_in_progress") or []
+    ]
+    if progress:
+        sentences.append("In progress: " + ", ".join(progress[: cfg.list_n]) + ".")
+    if profile.get("finished_recent_count"):
+        names = [row["name"] for row in profile.get("finished_recent") or []]
+        sentences.append(
+            f"Finished {profile['finished_recent_count']} recently: "
+            + ", ".join(names[: cfg.list_n])
+            + "."
+        )
+    if profile.get("abandoned_count"):
+        names = [row["name"] for row in profile.get("abandoned") or []]
+        sentences.append("Stopped early and not resumed: " + ", ".join(names[: cfg.list_n]) + ".")
+    if profile.get("liked"):
+        sentences.append(
+            "Liked: " + ", ".join(row["name"] for row in profile["liked"][: cfg.list_n]) + "."
+        )
+    if profile.get("disliked"):
+        sentences.append(
+            "Disliked: " + ", ".join(row["name"] for row in profile["disliked"][: cfg.list_n]) + "."
+        )
+    trends = profile.get("trends") or {}
+    if trends.get("rose"):
+        sentences.append("Rising lately: " + ", ".join(row["name"] for row in trends["rose"]) + ".")
+    if trends.get("fell"):
+        sentences.append("Falling off: " + ", ".join(row["name"] for row in trends["fell"]) + ".")
+    text = ""
+    for sentence in sentences:
+        candidate = (text + " " + sentence).strip()
+        if len(candidate) > cfg.brief_max_chars:
+            break
+        text = candidate
+    return text
+
+
+def _has_cue(text: str, cues: list[str]) -> bool:
+    """A cue as whole words: `wann` does not match inside `wanna`."""
+    return any(
+        re.search(r"(?<!\w)" + re.escape(cue.casefold()) + r"(?!\w)", text)
+        for cue in cues
+        if cue.strip()
+    )
+
+
+def wants_taste(
+    question: str, cfg: TasteConfig, question_class: str | None = None, preset: bool = False
+) -> bool:
+    """True when the answer should use the user's taste: a recommendation, a 'will I like it', a choice between titles.
+
+    A scene or factual class never gets it. Recommendation cues (any language, whole words) win over factual cues,
+    so "recommend me a film, who is the lead?" is taste; with no cue the planner's class and the preset flag decide.
+    """
+    if not cfg.enabled:
+        return False
+    if question_class in SCENE_CLASSES:
+        return False
+    text = " ".join((question or "").casefold().split())
+    if _has_cue(text, cfg.cue_words):
+        return True
+    if _has_cue(text, cfg.factual_cues):
+        return False
+    return preset or question_class in TASTE_CLASSES
