@@ -72,6 +72,10 @@ fun voiceLevelScript(level: Float, elapsedS: Int): String =
 fun duckScript(on: Boolean): String =
     "window.utubotPhone && window.utubotPhone.setDuck && window.utubotPhone.setDuck($on)"
 
+/** Asks the page to enter (true) or leave (false) stand mode; a page without the call ignores it. */
+fun standScript(on: Boolean): String =
+    "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand($on)"
+
 const val STOP_PLAYBACK_SCRIPT = "window.utubotPhone && window.utubotPhone.stopPlayback && window.utubotPhone.stopPlayback()"
 
 fun voiceStateName(state: VoiceState): String = state.name.lowercase()
@@ -80,6 +84,7 @@ fun voiceStateName(state: VoiceState): String = state.name.lowercase()
 class PagePort(private val run: (String) -> Unit) {
     private var lastState: String? = null
     private var lastLevel = -1 to -1
+    private var lastStand: Boolean? = null
 
     /** A finished question and the language it was heard in; the page asks with both. */
     fun transcript(text: String, language: String? = null) {
@@ -104,12 +109,19 @@ class PagePort(private val run: (String) -> Unit) {
 
     fun duck(on: Boolean) = run(duckScript(on))
 
+    fun stand(on: Boolean) {
+        if (lastStand == on) return
+        lastStand = on
+        run(standScript(on))
+    }
+
     fun spokenDetail(level: SpokenDetail) = run(spokenDetailScript(level))
 
     /** After a page load the page has forgotten the state. */
     fun resend() {
         lastState = null
         lastLevel = -1 to -1
+        lastStand = null
     }
 }
 
@@ -125,6 +137,7 @@ class NativeBridge(
     private val phrase: () -> String = { "" },
     private val onSpoke: (String) -> Unit = { },
     private val onCancelVoice: () -> Unit = { },
+    private val onStandExit: () -> Unit = { },
 ) {
     @Volatile private var speaking: Job? = null
     private val generation = java.util.concurrent.atomic.AtomicInteger()
@@ -200,5 +213,10 @@ class NativeBridge(
     @android.webkit.JavascriptInterface
     fun micResume() {
         if (trusted()) VoiceHub.resume(PAUSE_REASON_PAGE)
+    }
+
+    @android.webkit.JavascriptInterface
+    fun standExit() {
+        if (trusted()) onStandExit()
     }
 }

@@ -2186,6 +2186,15 @@ All routes take a user token or browser session (a state-changing call from a se
   from boot or the background, so the Settings help reads "The wake word listens while the app is running. Open the app once after a restart."
 - Clients: phone only (the TV has no microphone loop; the extension has no phone app); not an AI feature of either.
 
+### Phone stand mode (addendum, 2026-12-25, UTB-2061)
+
+- The app sends `setStand(true|false)` to the page through `window.utubotPhone`; the page calls the handler's `stand(on)` when it is ready, or keeps the
+  value for `ready()` when it is not (like `pendingVoice`). A page without `setStand` ignores the call.
+- The page calls `UtubotNative.standExit()` when the user taps the page's own exit control; the shell checks the origin (the same `trusted()` check as every
+  other bridge call) and then calls its `onStandExit` callback. A shell without `standExit` is detected: the page simply does not call it.
+- Clients: stand mode is the phone app and its page only; the TV app and the browser extension have no stand (the extension has no always-on screen), which
+  is the parity exception.
+
 ### Where the wake word listens (addendum, 2026-12-24, UTB-1790)
 
 - The phone's Settings toggle "Listen only while u·tubot is on screen" (`listen_scope`, `always` or `foreground`, default `always`, the old behaviour) says

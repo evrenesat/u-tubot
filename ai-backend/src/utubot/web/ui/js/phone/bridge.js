@@ -1,6 +1,7 @@
 // The native shell's side of the page, all optional: `window.UtubotNative` (speak, stopSpeaking, startVoice, cancelVoice,
-// voiceState, playbackStarted, playbackEnded, micPause, micResume) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
-// `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
+// voiceState, playbackStarted, playbackEnded, micPause, micResume, standExit) is feature-detected; the shell calls
+// `window.utubotPhone.ask(text, mode)`, `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)`, `.setDuck(level)` and
+// `.setStand(on)` (enter or leave stand mode). Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
 // `setSendAfter(seconds)` (how long a question waits before it is sent) and `cancel()` (drop the question that is waiting) reach the page too.
@@ -70,6 +71,11 @@ export function spoke(text) {
 export function cancelVoice() {
   const n = native();
   if (n && typeof n.cancelVoice === "function") n.cancelVoice();
+}
+
+export function standExit() {
+  const n = native();
+  if (n && typeof n.standExit === "function") n.standExit();
 }
 
 // The microphone is released while a text field has focus (keyboard dictation needs it) and given back this long after focus leaves.
@@ -244,6 +250,11 @@ export function install(handlers) {
       api.sendAfter = sendAfterOf(seconds);
       if (live && live.sendAfter) live.sendAfter(api.sendAfter);
     },
+    setStand(on) {
+      const value = !!on;
+      if (live && live.stand) live.stand(value);
+      else api.pendingStand = value;
+    },
     cancel() {
       if (!live) waiting.push(() => live.cancel && live.cancel());
       else if (live.cancel) live.cancel();
@@ -252,10 +263,12 @@ export function install(handlers) {
     sendAfter: SEND_AFTER_DEFAULT_S,
     pendingVoice: null,
     pendingDuck: null,
+    pendingStand: null,
     ready() {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
+      if (api.pendingStand !== null && live.stand) live.stand(api.pendingStand);
       if (live.sendAfter) live.sendAfter(api.sendAfter);
       // A level the shell sent before the page was ready reaches it now, before the waiting questions; the default is never
       // sent as if it were a message, so the level of the page's own address is not overwritten.

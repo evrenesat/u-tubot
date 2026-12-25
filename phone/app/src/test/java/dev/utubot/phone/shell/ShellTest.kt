@@ -149,7 +149,7 @@ class BridgeTest {
         val gate = PlaybackGate { told += it }
         val cancels = mutableListOf<Int>()
         val speaker = RecordingSpeaker()
-        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate) { cancels += 1 }
+        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate, onCancelVoice = { cancels += 1 })
         b.playbackStarted()
         b.playbackEnded()
         b.speak("hello")
@@ -161,7 +161,7 @@ class BridgeTest {
 
         val foreign = mutableListOf<Boolean>()
         val g2 = PlaybackGate { foreign += it }
-        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2) { cancels += 1 }
+        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2, onCancelVoice = { cancels += 1 })
         f.playbackStarted()
         f.cancelVoice()
         assertTrue(foreign.isEmpty())
@@ -191,6 +191,12 @@ class BridgeTest {
     }
 
     @Test
+    fun standScriptIsFeatureDetected() {
+        assertEquals("window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(true)", standScript(true))
+        assertEquals("window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(false)", standScript(false))
+    }
+
+    @Test
     fun foreignPageGetsNothing() = runTest {
         val speaker = RecordingSpeaker()
         val started = mutableListOf<Int>()
@@ -211,6 +217,17 @@ class BridgeTest {
         bridge(true, speaker, this, mutableListOf(), canSpeak = false).speak("hello")
         advanceUntilIdle()
         assertTrue(speaker.spoken.isEmpty())
+    }
+
+    @Test
+    fun standExitCallsTheCallbackOnlyFromTheServerOrigin() = runTest {
+        val exits = mutableListOf<Int>()
+        val trusted = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "" }, {}, {}, { exits += 1 })
+        trusted.standExit()
+        assertEquals(1, exits.size)
+        val foreign = NativeBridge({ false }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "" }, {}, {}, { exits += 1 })
+        foreign.standExit()
+        assertEquals(1, exits.size)
     }
 }
 
@@ -276,6 +293,25 @@ class PageHandOffTest {
         assertEquals(
             "window.utubotPhone && window.utubotPhone.ask(\"who?\", \"auto\", {\"language\":" + jsString(evil) + "})",
             askScript("who?", "auto", evil),
+        )
+    }
+
+    @Test
+    fun standReachesThePageOnlyWhenItChangesAndAgainAfterResend() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.stand(true)
+        port.stand(true)
+        port.stand(false)
+        port.resend()
+        port.stand(false)
+        assertEquals(
+            listOf(
+                "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(true)",
+                "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(false)",
+                "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(false)",
+            ),
+            scripts,
         )
     }
 

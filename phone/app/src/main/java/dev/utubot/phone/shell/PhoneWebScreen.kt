@@ -83,6 +83,8 @@ fun PhoneWebScreen(
     onTranscript: () -> Unit,
     onSettings: () -> Unit,
     chromeVisible: Boolean,
+    standOn: Boolean = false,
+    onStandExit: () -> Unit = { },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -95,6 +97,7 @@ fun PhoneWebScreen(
     val holder = remember(pairing) { ShellHolder() }
     holder.theme = themeMode
     holder.spokenDetail = spokenDetail
+    holder.standOn = standOn
     val currentVoice by rememberUpdatedStateOf(voice)
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -177,6 +180,7 @@ fun PhoneWebScreen(
 
     LaunchedEffect(voice.state) { holder.port.voiceState(voice.state) }
     LaunchedEffect(spokenDetail) { holder.port.spokenDetail(spokenDetail) }
+    LaunchedEffect(standOn) { holder.port.stand(standOn) }
     LaunchedEffect(voice.elapsedS, voice.state) {
         if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
     }
@@ -243,6 +247,7 @@ fun PhoneWebScreen(
                             onCancelVoice = { VoiceHub.loop?.cancelPrompt() },
                             phrase = { VoiceHub.status.value.wakePhrase },
                             onSpoke = { VoiceHub.loop?.spoke(it) },
+                            onStandExit = onStandExit,
                         ),
                         BRIDGE_NAME,
                     )
@@ -320,6 +325,7 @@ internal class ShellHolder {
     @Volatile var currentUrl: String? = null
     var theme: ThemeMode = ThemeMode.Auto
     var spokenDetail: SpokenDetail = SpokenDetail.DEFAULT
+    var standOn: Boolean = false
     private var loadedTheme: ThemeMode? = null
     private var reloginTried = false
 
@@ -407,6 +413,7 @@ internal class ShellHolder {
             port.resend()
             port.voiceState(dev.utubot.phone.voice.VoiceHub.status.value.state)
             port.spokenDetail(spokenDetail)
+            port.stand(standOn)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
