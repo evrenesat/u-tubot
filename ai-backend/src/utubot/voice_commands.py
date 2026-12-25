@@ -1,10 +1,11 @@
-"""The voice command grammar (UTB-1104 A1, card UTB-2400): a spoken command becomes an action, everything else stays a question.
+"""The voice command grammar (UTB-1104 A1, card UTB-2400; the languages UTB-1104-2).
 
+A spoken command becomes an action, everything else stays a question.
 The owner says the wake word and a short command ("play next episode", "search films for Dune",
 "go back"); anything that is not on the closed list of verbs stays a question and reaches the model
 as today. `parse_command` turns one transcript into a `Command` or `None` with rules only: no
-model, no network, no database. The words live in `voice_phrases/<language>.toml` (English here,
-Turkish and Dutch are UTB-1104-2), the rules live here.
+model, no network, no database. The words live in `voice_phrases/<language>.toml` (English,
+Turkish and Dutch, UTB-1104-2), the rules live here.
 
 The action names are the tool names of the live server where they exist
 (`realtime/internal/intent/tools.go`). `ai/CONTRACT.md` ("Voice command grammar") lists them; no
@@ -44,24 +45,8 @@ ACTIONS = (
     "whats_playing",
 )
 
-# The rows a search can be narrowed to, and the ones that only name a row after the term.
-SEARCH_ROWS = ("youtube", "film", "films", "movie", "movies", "series", "everything")
-SEARCH_ON_ROWS = ("youtube", "film", "films", "movie", "movies", "series")
-# A query of one of these words alone is no query at all ("search for", with nothing behind it).
-SEARCH_LINK_WORDS = frozenset({"for", "on", "the", "a", "an"})
-SCOPE_OF_ROW = {
-    "youtube": "youtube",
-    "film": "films",
-    "films": "films",
-    "movie": "films",
-    "movies": "films",
-    "series": "films",
-    "everything": "all",
-}
-
-# The verbs that lead a seek, per direction; the longest is tried first.
-SEEK_FORWARD_VERBS = ("skip", "jump", "go", "fast forward", "forward")
-SEEK_BACKWARD_VERBS = ("rewind", "go back", "skip back", "jump back", "back")
+# The words of the seek, search and open-title families live in the phrase file of each language
+# (`[seek]`, `[search]`, `[open_title]`); the rules that build them from those words live here.
 
 LANG_RE = re.compile(r"[a-z]{2,8}(?:-[a-z0-9]{2,8})*")
 ADDRESS_RE = re.compile(r"://|www\.|\d+\.\d+")
@@ -89,14 +74,20 @@ class Phrases:
     units: dict[str, int]
     seek_forward: re.Pattern[str]
     seek_backward: re.Pattern[str]
-    search_row: re.Pattern[str]
-    search_on: re.Pattern[str]
-    search_plain: re.Pattern[str]
+    search: tuple[re.Pattern[str], ...]
+    search_rows: dict[str, str]
+    link_words: frozenset[str]
     open_title: re.Pattern[str]
 
 
-def normalise(text: str) -> str:
-    """The form a phrase is matched on: casefolded, every other punctuation mark a space, spaces collapsed."""
+def normalise(text: str, language: str = "en") -> str:
+    """The form a phrase is matched on: casefolded, every other punctuation mark a space, spaces collapsed.
+
+    Turkish has two i's: "İ" casefolds to "i" plus a combining dot and "I" to "i", so for `tr` both
+    are put in place first ("İleri" and "İLERİ" both become "ileri").
+    """
+    if language == "tr":
+        text = text.replace("İ", "i").replace("I", "ı")
     return " ".join(PUNCT_RE.sub(" ", text.casefold()).split())
 
 
