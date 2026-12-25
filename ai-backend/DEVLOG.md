@@ -17,6 +17,13 @@
 - Verified: after a plain `uv sync --frozen` the package imports and the two research files pass (167); the whole
   suite passed before the change with only this one test failing (4345 passed, 1 failed); `ruff check` and
   `ruff format --check` pass.
+## 2026-12-25 (UTB-2334: a very long voice text that is not a question is held as "sounded like the show")
+
+- `src/utubot/intentgate.py`: `rules()` gains one rule after the filler check and before the question-start rule: a voice text longer than `[intent] tv_audio_max_chars` (400, about 70 words) that does not end with a question mark is held as `Verdict(ACCIDENTAL, "tv_audio_suspect")` — the wake word had fired on the TV's own dialogue and 1,900/3,000-character monologues went out as questions (UTB-1096 record). Typed text and `force: true` still skip the gate; the held card with "Ask anyway" is unchanged.
+- `src/utubot/config.py` + `config.example.toml`: `[intent] tv_audio_max_chars = 400`.
+- `web/ui/js/phone/logic.js`: `IGNORED_REASON` gains `tv_audio_suspect: "sounded like the show"`.
+- Tests: `tests/test_intent.py` — rules (the 520-character text is held; the same text with `?` is clear by `question-mark`; 300 characters is still `long`; a 60-character text is held with `tv_audio_max_chars=50`) and route (`held` with `tv_audio_suspect`, no task, no judge call, no research, no speech; `force: true` creates the task); `tests/js/ignored.test.mjs` — the chip text.
+- Docs: `docs/server.md` ("Intent gate", the `[intent]` key list) and `ai/CONTRACT.md` (Intent gate addendum: the rule and the reason code; the acknowledged-input mapping).
 
 ## 2026-12-25 (UTB-2258: shared caption tracks always proofread and translate on the server's own models)
 

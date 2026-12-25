@@ -2161,7 +2161,8 @@ All routes take a user token or browser session (a state-changing call from a se
 - Voice input that is accidental or partial is held before anything thinks or speaks. `source: "voice"` or `"listen"` on `POST /v1/me/research`
   and `POST /v1/me/watch/ask` runs the gate; typed text (`source` absent or `text`) is never gated; `force: true` skips it.
 - The gate (`intentgate.py`): rules first, no model: empty text, filler and greetings, speech-engine filler on silence (`thank you`, `you`,
-  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). Then clear by rule
+  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). A voice text longer than
+  `[intent] tv_audio_max_chars` (400, about 70 words) that does not end with a question mark is held as the show's own dialogue (`tv_audio_suspect`). Then clear by rule
   (no model call): a text that starts with a question word or a command verb (`question-start`) or ends with a question mark (`question-mark`), with at
   least `[intent] min_words` (3) words; a text of 2 words that starts with one is also clear (`question-start`). Texts longer than `judge_max_words`
   (8) are clear (`long`). Texts shorter than `min_words` are held (`short`). Then, for the rest, one fast-tier call with timeout `judge_timeout_s`
@@ -2169,7 +2170,7 @@ All routes take a user token or browser session (a state-changing call from a se
   `judge_hold_max_words` (5) words and no question word or command verb; otherwise the text is clear (`judge-clear`).
   A failed or timed-out judgement is clear.
 - Held: `200 {"held": true, "text": <the text>, "reason": <code>}`. No task, no answer model call, no speech, no utterance. Reason codes:
-  `empty`, `wake`, `filler`, `short`, `question-start`, `question-mark`, `long`, `judge-clear`, `judge-unclear`, `judge-timeout`, `judge-error`.
+  `empty`, `wake`, `filler`, `tv_audio_suspect`, `short`, `question-start`, `question-mark`, `long`, `judge-clear`, `judge-unclear`, `judge-timeout`, `judge-error`.
   The kind is `clear`, `unclear` or `accidental`.
 - Counters: table `intent_verdicts(day, kind, reason, n)`, counted per verdict. Read with `GET /v1/admin/status` (`intent`: the last 7 days). The text is
   never logged or stored. A held verdict is logged as `intent held kind=<kind> reason=<reason> words=<n> source=<voice|listen>
@@ -2183,8 +2184,8 @@ All routes take a user token or browser session (a state-changing call from a se
 - Blank questions: `POST /v1/me/research` with a blank or whitespace `question` answers `400 {"error":"no question"}` (no task, no gate, no
   model call) unless the body has `default_question: true`. Only the page's "What am I seeing?" chip sends that flag.
 - Ignored input is never silent. The page shows its notice for `NOTICE_MS` (6 s): `Heard "<text>" and ignored it (<reason>)`. Reasons, from the
-  gate's reason codes (`held` replies from PR 495 reuse them): `filler` maps to `sounds like background noise`, `judge-unclear` to `didn't sound like a finished question`, and `short` to
-  `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
+  gate's reason codes (`held` replies from PR 495 reuse them): `filler` maps to `sounds like background noise`, `judge-unclear` to `didn't sound like a finished question`, `tv_audio_suspect` to
+  `sounded like the show`, and `short` to `not a question`; `empty` and `wake` map to `empty`; a voice echo of the page's own answer is `my own voice`. A voice turn is an echo only when it has at
   least 3 words, at least 80% of them appear in order (whole words) in the spoken text, and that speech started within the last 120 s. Only
   audio that actually started playing counts (phone answer, the "Listen to the answer" replay, or watch-along remark; a silent answer records nothing). An echo keeps the
   "Ask anyway" card (the watch view, the answer view, the document view and the Conversation view too: every ignored turn draws its card where the notice shows, `heldSection` in `main.js`). Nothing is sent to the research engine for these.

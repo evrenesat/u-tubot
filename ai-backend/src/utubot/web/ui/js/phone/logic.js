@@ -508,6 +508,7 @@ const IGNORED_REASON = {
   short: "not a question",
   empty: "empty",
   wake: "empty",
+  tv_audio_suspect: "sounded like the show",
   "own-voice": "my own voice",
 };
 
