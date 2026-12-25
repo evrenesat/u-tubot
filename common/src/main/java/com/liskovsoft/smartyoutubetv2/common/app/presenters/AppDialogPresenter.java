@@ -252,6 +252,16 @@ public class AppDialogPresenter extends BasePresenter<AppDialogView> {
         }
     }
 
+    /**
+     * The text of a long text row of the list shown, set in place: the list is not rebuilt, so its rows and its focus stay
+     * (Settings → u·tubot → Remote → Test remote keys shows the keys as they come)
+     */
+    public void updateLongText(OptionItem item, CharSequence text) {
+        if (getView() != null) {
+            getView().updateLongText(item, text);
+        }
+    }
+
     public void goBack() {
         if (getView() != null) {
             getView().goBack();

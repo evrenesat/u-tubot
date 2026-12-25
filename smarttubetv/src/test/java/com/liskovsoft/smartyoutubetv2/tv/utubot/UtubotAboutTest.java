@@ -62,6 +62,7 @@ public class UtubotAboutTest {
             return shown.get(shown.size() - 1);
         }
 
+        @Override public void updateLongText(OptionItem item, CharSequence text) { }
         @Override public void finish() { }
         @Override public void goBack() { }
         @Override public void clearBackstack() { }

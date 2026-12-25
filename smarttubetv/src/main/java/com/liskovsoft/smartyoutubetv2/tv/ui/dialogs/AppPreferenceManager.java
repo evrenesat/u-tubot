@@ -36,6 +36,8 @@ public class AppPreferenceManager {
     private final Map<OptionItem, List<Preference>> mDependents = new HashMap<>();
     // A preference -> the items it requires, any one of them enables it
     private final Map<Preference, OptionItem[]> mRequirements = new HashMap<>();
+    // A long text row's item -> its preference, for the text set in place (see updateLongText)
+    private final Map<OptionItem, Preference> mLongTexts = new HashMap<>();
     // The current value of a list under its title, in a skin that shows it (see SkinTraits)
     private final boolean mShowValues;
     // The preferences whose summary is their value, not a summary of their own
@@ -216,7 +218,22 @@ public class AppPreferenceManager {
 
         initMultiSelectListPreference(category, pref);
 
+        mLongTexts.put(category.options.get(0), pref);
+
         return pref;
+    }
+
+    /**
+     * The text of a long text row, set in place: the row is not rebuilt, so the list keeps its focus (the remote key tester
+     * shows the keys as they come). It shows under the row's title and in the row's dialog; setting the summary rebinds the row.
+     */
+    public void updateLongText(OptionItem item, CharSequence text) {
+        Preference pref = mLongTexts.get(item);
+
+        if (pref instanceof DialogPreference) {
+            ((DialogPreference) pref).setDialogMessage(text);
+            pref.setSummary(text);
+        }
     }
 
     private Preference createChatPreference(OptionCategory category) {
