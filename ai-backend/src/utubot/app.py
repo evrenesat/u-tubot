@@ -2245,7 +2245,9 @@ def create_app(
     svc.device_settings.secrets = svc.secrets
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
-    svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.screen_asks = ScreenAsks(
+        cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm, frames=svc.screen_frames
+    )
     svc.intent = IntentGate(cfg, svc.db, svc.llm)
     svc.research = ResearchService(
         cfg,

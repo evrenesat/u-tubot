@@ -347,7 +347,7 @@ CREATE TABLE IF NOT EXISTS screen_history(
 CREATE INDEX IF NOT EXISTS screen_history_device ON screen_history(device_id, id);
 CREATE TABLE IF NOT EXISTS screen_asks(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL, question TEXT NOT NULL,
-  status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT,
+  status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT, frame BLOB,
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS screen_asks_user ON screen_asks(user, created_at DESC);
 CREATE TABLE IF NOT EXISTS research_tasks(
@@ -442,6 +442,7 @@ FILM_EPISODE_COLUMNS = {
 }
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
+SCREEN_ASK_COLUMNS = {"frame": "BLOB"}
 RESEARCH_COLUMNS = {
     "asr_loop": "INTEGER NOT NULL DEFAULT 0",
     "onset_at": "REAL",
@@ -550,6 +551,7 @@ class Database:
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
+        self._add_missing_columns("screen_asks", SCREEN_ASK_COLUMNS)
         self._conn.execute(
             "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"
         )

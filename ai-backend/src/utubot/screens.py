@@ -119,7 +119,10 @@ WATCH_URL = "https://www.youtube.com/watch?v={}"
 YOUTUBE_FORMAT = "bv*[height<=720]/bv*/b"
 JPEG_QUALITY = "4"
 FFMPEG_THREADS = 1
-FRAME_ROUTE = "/v1/me/screen/frame?device={device}"
+ASK_FRAME_ROUTE = "/v1/me/screen/asks/{id}/frame"
+ASK_FRAME_MAX_AGE_S = SECONDS_PER_DAY
+# what an ask view shows: never the picture itself, so a list of asks drags no JPEG with it
+ASK_VIEW_COLUMNS = "id,status,question,answer,error,frame_url,device_id,created_at,updated_at"
 ASK_QUEUED, ASK_WORKING, ASK_DONE, ASK_FAILED = "queued", "working", "done", "failed"
 ASK_PENDING = "pending"
 ASK_POLL_S = 0.5
@@ -1333,10 +1336,19 @@ class ScreenAsks:
     """Questions about the screen as durable tasks: the screen state is stored with the question before any work."""
 
     def __init__(
-        self, cfg: Config, db: Database, auth, user_providers, content, llm, clock=time.time
+        self,
+        cfg: Config,
+        db: Database,
+        auth,
+        user_providers,
+        content,
+        llm,
+        frames: ScreenFrames | None = None,
+        clock=time.time,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.content, self.llm = user_providers, content, llm
+        self.frames = frames
         self.clock = clock
         self._tasks: list[asyncio.Task] = []
         self._queue: asyncio.Queue[int] | None = None
@@ -1367,7 +1379,14 @@ class ScreenAsks:
         """Queue again every ask a restart left `working`: this process is the only worker, so none is alive at start."""
         rows = self.db.all("SELECT id FROM screen_asks WHERE status=?", [ASK_WORKING])
         for row in rows:
-            self._set(int(row["id"]), ASK_QUEUED, error=None, answer=None, frame_url=None)
+            self._set(
+                int(row["id"]),
+                ASK_QUEUED,
+                error=None,
+                answer=None,
+                frame_url=None,
+                frame=None,
+            )
         return len(rows)
 
     def prune(self) -> None:
@@ -1420,8 +1439,9 @@ class ScreenAsks:
             return
         tokens = self._bind(user)
         try:
+            stored = await self._store_frame(ask_id, json.loads(row["screen"]))
             answer, frame_url = await asyncio.wait_for(
-                self._answer(user, row), timeout=self.cfg.screens.ask_timeout_s
+                self._answer(user, row, stored), timeout=self.cfg.screens.ask_timeout_s
             )
         except asyncio.CancelledError:
             raise
@@ -1448,9 +1468,9 @@ class ScreenAsks:
             live = None
         return bind_call(user.name, UserProvider(*live) if live else None)
 
-    async def _answer(self, user: UserConfig, row) -> tuple[str, str | None]:
+    async def _answer(self, user: UserConfig, row, stored: bool) -> tuple[str, str | None]:
         state = json.loads(row["screen"])
-        frame_url = FRAME_ROUTE.format(device=row["device_id"]) if _has_picture(state) else None
+        frame_url = ASK_FRAME_ROUTE.format(id=row["id"]) if stored else None
         if state.get("screen") == "player" and state.get("video_id"):
             text = await self._video_answer(user, row["question"], state)
         else:
@@ -1470,6 +1490,17 @@ class ScreenAsks:
         if frame_url:
             text = f"{text.rstrip()}\n\n[Frame]({frame_url})"
         return text, frame_url
+
+    async def _store_frame(self, ask_id: int, state: dict[str, Any]) -> bool:
+        """The picture of the ask's own screen, kept with the ask so its link shows it later, not today's screen."""
+        if self.frames is None or not _has_picture(state):
+            return False
+        try:
+            jpeg = await self.frames.frame(state, exact=True)
+        except (FrameUnavailable, YoutubeError):
+            return False
+        self.db.execute("UPDATE screen_asks SET frame=? WHERE id=?", [jpeg, ask_id])
+        return True
 
     async def _video_answer(self, user: UserConfig, question: str, state: dict[str, Any]) -> str:
         """The path of `POST /v1/videos/{id}/ask`, with the position and the title of the screen in the question."""
@@ -1660,14 +1691,30 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
     ):
         """Newest first; `after` is the id of the last ask seen, the list continues below it."""
         rows = svc.db.all(
-            "SELECT * FROM screen_asks WHERE user=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
+            f"SELECT {ASK_VIEW_COLUMNS} FROM screen_asks"
+            " WHERE user=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
             [user.name, after, after or 0, limit],
         )
         return {"asks": [ask_view(r) for r in rows]}
 
     @app.get("/v1/me/screen/asks/{ask_id}")
     async def me_screen_ask_one(ask_id: int, user: UserConfig = Depends(current_user)):
-        row = svc.db.one("SELECT * FROM screen_asks WHERE id=? AND user=?", [ask_id, user.name])
+        row = svc.db.one(
+            f"SELECT {ASK_VIEW_COLUMNS} FROM screen_asks WHERE id=? AND user=?",
+            [ask_id, user.name],
+        )
         if row is None:
             raise HTTPException(404, "no such ask")
         return ask_view(row)
+
+    @app.get("/v1/me/screen/asks/{ask_id}/frame")
+    async def me_screen_ask_frame(ask_id: int, user: UserConfig = Depends(current_user)):
+        """The picture stored with the ask: what the TV showed when it was answered, whenever it is asked for."""
+        row = svc.db.one("SELECT frame FROM screen_asks WHERE id=? AND user=?", [ask_id, user.name])
+        if row is None or row["frame"] is None:
+            raise HTTPException(404, "no frame")
+        return Response(
+            bytes(row["frame"]),
+            media_type="image/jpeg",
+            headers={"Cache-Control": f"private, max-age={ASK_FRAME_MAX_AGE_S}"},
+        )

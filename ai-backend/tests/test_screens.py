@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from tests.conftest import OTHER_TOKEN
 from tests.test_voice_api import anon_client, as_device, pair_device
 from utubot import screens
 from utubot.screens import ScreenRefused, validate_state
@@ -392,9 +393,79 @@ async def test_an_ask_about_a_video_goes_queued_then_done(env, grabs, monkeypatc
     assert accepted.json()["status"] == "queued"
     done = await wait_for_status(env, accepted.json()["id"], "done", "failed")
     assert done["status"] == "done" and done["answer"].startswith("A bridge at 1:13.")
-    assert done["frame_url"].startswith("/v1/me/screen/frame?device=")
+    assert done["frame_url"] == f"/v1/me/screen/asks/{done['id']}/frame"
     assert f"[Frame]({done['frame_url']})" in done["answer"]
+    assert (await client.get(done["frame_url"])).content == JPEG
     assert "1:13" in seen[0] and "A video" in seen[0]
+
+
+async def test_a_finished_ask_keeps_its_own_frame(env, monkeypatch):
+    """The link of an answer shows the picture it was answered about, not whatever is on the TV now."""
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    grabbed = []
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    async def frame(state, *, exact=False):
+        grabbed.append((state["video_id"], exact))
+        return JPEG + state["video_id"].encode()
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    monkeypatch.setattr(env.svc.screen_frames, "frame", frame)
+    ask_id = (
+        await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    ).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and grabbed == [("abcdefghijk", True)]
+    await client.post(
+        "/v1/device/screen", json={**PLAYER, "video_id": "zxcvbnmlkjh", "title": "Another video"}
+    )
+    stored = await client.get(done["frame_url"])
+    assert stored.status_code == 200 and stored.content == JPEG + b"abcdefghijk"
+    assert stored.headers["content-type"] == "image/jpeg"
+    assert stored.headers["cache-control"] == "private, max-age=86400"
+    assert done["frame_url"] == f"/v1/me/screen/asks/{ask_id}/frame"
+    listing = (await env.client.get("/v1/me/screen/asks")).json()["asks"]
+    assert "frame" not in done and all("frame" not in ask for ask in listing)
+
+
+async def test_an_ask_without_a_grabbable_frame_has_no_frame_link(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    async def frame(state, *, exact=False):
+        raise screens.FrameUnavailable(screens.FRAME_FAILED)
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    monkeypatch.setattr(env.svc.screen_frames, "frame", frame)
+    ask_id = (
+        await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    ).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and done["answer"] == "A bridge at 1:13."
+    assert done["frame_url"] is None and "[Frame](" not in done["answer"]
+
+
+async def test_another_users_ask_frame_is_404(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    ask_id = (
+        await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    ).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and done["frame_url"] is not None
+    other = as_device(env, OTHER_TOKEN)
+    assert (await other.get(done["frame_url"])).status_code == 404
 
 
 async def test_an_empty_question_asks_what_am_i_seeing(env, monkeypatch):

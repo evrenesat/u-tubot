@@ -582,8 +582,8 @@ contract is built for both. Exceptions, each with its reason:
 - The phone app (`phone/`, the second screen; epic #189, part C): a client of the pairing and screen routes below, not of
   the TV's features. It pairs with a 6-digit code (`POST /v1/pair`) or from the QR of the web admin's "Link a TV" (`GET /enroll/<token>`,
   the device token in the reply), shows "Now on TV" (`GET /v1/me/screen?wait_ms=25000`, `GET /v1/me/screen/frame`) and asks
-  (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, fetched on the same
-  `GET /v1/me/screen/frame` route. The extension has no second-screen
+  (`POST /v1/me/screen/ask`, `GET /v1/me/screen/asks`); an ask's frame is its `frame_url`, the picture stored with that ask
+  (`GET /v1/me/screen/asks/{id}/frame`), not the live `GET /v1/me/screen/frame`. The extension has no second-screen
   view yet; its side is the parity matrix row `phone-screen` in `ai/BROWSER_EXTENSION_PLAN.md`.
   The phone's "Now on TV" strip (page only, no wire change): a player with a YouTube `video_id` shows its poster, a film with a frame shows the frame, other screens show a card with their name, nothing playing shows one line.
 - `GET /app/update.json`: TV only. Firefox updates extensions itself.
@@ -1785,13 +1785,18 @@ What the owner's TV shows, a picture of it and questions about it. Settings in `
   - a video on screen: the video ask path (`ContentService.ask`, the transcript and the answer model), with the position and the
     title added to the question;
   - any other screen: the summary model with the screen JSON as context.
-  The answer is plain Markdown, cut to `ask_max_chars`, and ends with a link to the frame used (`[Frame](/v1/me/screen/frame?device=...)`)
-  when the screen has a picture. States: `queued|working|done|failed`, with `error` on a failure (a fixed, public message).
+  The answer is plain Markdown, cut to `ask_max_chars`, and ends with a link to the picture of the ask (`[Frame](/v1/me/screen/asks/{id}/frame)`)
+  when the screen has a picture and it could be taken. That picture is grabbed at the ask's own exact position and stored with the ask
+  (`screen_asks.frame`), so the link keeps showing what the TV showed when the ask was answered, also days later; when no picture could be
+  taken the answer has no `[Frame]` line and `frame_url` is null. States: `queued|working|done|failed`, with `error` on a failure (a fixed,
+  public message).
 - `GET /v1/me/screen/asks?limit=<=100&after=<id>` -> `{"asks":[...]}` newest first; `after` is the id of the last one seen.
   `GET /v1/me/screen/asks/{id}` -> one ask: `id`, `status`, `question`, `answer`, `error`, `frame_url`, `device`, `created_at`,
-  `updated_at`. An ask of another user is 404.
-- Restart: every ask left `working` is queued again at start (this process is the only worker) (their answer is cleared). Asks finished
-  for longer than `ask_keep_days` (7) are deleted at start.
+  `updated_at` (never the picture itself). An ask of another user is 404.
+  `GET /v1/me/screen/asks/{id}/frame` -> the JPEG stored with that ask, `Cache-Control: private, max-age=86400`; an ask of another user or
+  one without a stored picture is 404 `no frame`. `GET /v1/me/screen/frame` is unchanged: it is the live frame of a device's latest state.
+- Restart: every ask left `working` is queued again at start (this process is the only worker) (their answer and picture are cleared). Asks
+  finished for longer than `ask_keep_days` (7) are deleted at start.
 - Tables `screen_state`, `screen_history`, `screen_asks` (additive; see `db.py`). Clients: TV and phone; see "Clients".
 
 ### Screen at speech start (addendum, 2026-12-02, F1a of `ai/LONG_LISTEN_PLAN.md`)
