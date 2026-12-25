@@ -102,6 +102,7 @@
     <string name="utubot_films_rd_proxy_user_hint">Empty when the proxy needs no login</string>
     <string name="utubot_films_rd_proxy_password">Real-Debrid proxy password</string>
     <string name="utubot_rd_proxy_unreachable">Real-Debrid proxy unreachable</string>
+    <string name="utubot_rd_proxy_waiting">Waiting for the u·tubot server before playing films</string>
     <string name="utubot_films_imdb">IMDb id</string>
     <string name="utubot_films_imdb_hint">tt0000000</string>
     <string name="utubot_films_list">List streams</string>

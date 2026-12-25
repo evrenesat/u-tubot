@@ -88,6 +88,8 @@ public class UtubotSettings {
     private static final String LIST_SEPARATOR = "\n";
     @SuppressLint("StaticFieldLeak")
     private static UtubotSettings sInstance;
+    /** This TV is paired and the server has not answered about the proxy yet, with no address held: a film waits for that answer */
+    private static volatile boolean sAwaitingServer;
     private final SharedPreferences mPrefs;
     private final List<Runnable> mPanelListeners = new CopyOnWriteArrayList<>();
     private final List<Runnable> mConnectionListeners = new CopyOnWriteArrayList<>();
@@ -153,6 +155,7 @@ public class UtubotSettings {
     }
 
     private void notifyConnectionChanged() {
+        refreshRdProxy(); // whether this TV waits for its server's answer follows the address and the token
         for (Runnable listener : mConnectionListeners) {
             listener.run();
         }
@@ -1016,14 +1019,25 @@ public class UtubotSettings {
      * Real-Debrid request goes direct before the address has arrived.
      */
     public void refreshRdProxy() {
-        UtubotRdProxy.Config config = UtubotRdProxy.Config.of(getFilmsRdProxyUrl(), getFilmsRdProxyUser(), getFilmsRdProxyPassword());
+        UtubotRdProxy.Config held = UtubotRdProxy.Config.of(getFilmsRdProxyUrl(), getFilmsRdProxyUser(), getFilmsRdProxyPassword());
         boolean awaitingServer = !isRdProxyKnown() && isConfigured() && !getToken().isEmpty();
+        // before the stand-in below: an address the TV holds (readable or not) is not a wait for the server
+        sAwaitingServer = awaitingServer && !held.isSet();
+        UtubotRdProxy.Config config = held;
 
         if (!config.isSet() && (isFilmsRdProxyRequired() || awaitingServer)) {
             config = UtubotRdProxy.Config.BLOCKED;
         }
 
         UtubotRdProxy.setCurrent(config);
+    }
+
+    /**
+     * Whether this TV is paired and the server has not answered about the proxy yet, with no address held: a film then waits for that
+     * answer, and the message says so instead of blaming a proxy. Kept beside {@link UtubotRdProxy}'s config, which every request reads.
+     */
+    public static boolean isAwaitingServer() {
+        return sAwaitingServer;
     }
 
     /** The secrets the server may give this TV, by their name on the server (see {@link UtubotSettingsSync#SECRET_NAMES}) */

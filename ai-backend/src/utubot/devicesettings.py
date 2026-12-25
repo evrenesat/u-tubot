@@ -21,7 +21,7 @@ from . import appchannel
 from .auth import Forbidden
 from .config import Config, UserConfig
 from .db import Database
-from .secretstore import NOT_SET_UP, InvalidSecret, SecretsUnavailable
+from .secretstore import DEVICE_SEP, NOT_SET_UP, InvalidSecret, SecretsUnavailable
 from .settings import SettingsError, SettingsService, configured_models, resolved_fields
 from .settingsschema import SYNCED_PHASE, InvalidValue, Schema, check_value
 
@@ -571,13 +571,18 @@ class DeviceSettings:
         )
         out = []
         for r in rows:
-            s = self.schema.by_key.get(r["key"], {})
+            base, sep, device_suffix = r["key"].partition(DEVICE_SEP)
+            s = self.schema.by_key.get(base if sep else r["key"], {})
+            title = s.get("title", r["key"])
+            if sep:
+                # a key kept for one TV: say which, so the row reads as a name and not as an id
+                title = f"{title} ({names.get(device_suffix) or device_suffix})"
             out.append(
                 {
                     "id": r["id"],
                     "at": r["at"],
                     "key": r["key"],
-                    "title": s.get("title", r["key"]),
+                    "title": title,
                     "device_id": r["device_id"] or None,
                     "device": names.get(r["device_id"]) if r["device_id"] else None,
                     "old": json.loads(r["old_json"]) if r["old_json"] is not None else None,

@@ -22,7 +22,17 @@ public final class UtubotFilmLog {
 
     /** The text that names the proxy when the failure is the proxy's own (also when wrapped), else the generic one */
     public static int messageFor(Throwable error, int generic) {
-        return UtubotRdProxy.isUnreachable(error) ? com.liskovsoft.smartyoutubetv2.common.R.string.utubot_rd_proxy_unreachable : generic;
+        return UtubotRdProxy.isUnreachable(error) ? blockedMessage() : generic;
+    }
+
+    /**
+     * The text a Real-Debrid request that never left ends with: while this TV waits for its server's first answer about the proxy it
+     * waits for that answer, and only once the server has spoken is it the proxy's own failure.
+     */
+    public static int blockedMessage() {
+        return UtubotSettings.isAwaitingServer()
+                ? com.liskovsoft.smartyoutubetv2.common.R.string.utubot_rd_proxy_waiting
+                : com.liskovsoft.smartyoutubetv2.common.R.string.utubot_rd_proxy_unreachable;
     }
 
     /** Whether a proxy is set and does not answer now (a TCP connect: never on the main thread) */

@@ -50,6 +50,8 @@ public class UtubotSettingsSyncTest {
         int version = 5;
         boolean isDown;
         int status;
+        /** The {@code code} of the settings answer's error body, "" when the answer is not the backend's own */
+        String statusCode = "";
         String garbage;
         final List<JSONObject> posts = new ArrayList<>();
         final AtomicInteger gets = new AtomicInteger();
@@ -60,6 +62,8 @@ public class UtubotSettingsSyncTest {
         final Map<String, String> secrets = new HashMap<>();
         Integer secretsRev = 0;
         int secretStatus;
+        /** The {@code code} of the secrets answer's error body, "" when the answer is not the backend's own */
+        String secretCode = "";
         int secretGets;
         final List<String> secretPuts = new ArrayList<>();
         int lastWaitMs = -1;
@@ -119,7 +123,7 @@ public class UtubotSettingsSyncTest {
             secretGets++;
 
             if (secretStatus != 0) {
-                throw new UtubotClient.HttpException(secretStatus, "HTTP " + secretStatus);
+                throw new UtubotClient.HttpException(secretStatus, "HTTP " + secretStatus, secretCode);
             }
 
             try {
@@ -152,7 +156,7 @@ public class UtubotSettingsSyncTest {
             }
 
             if (status != 0) {
-                throw new UtubotClient.HttpException(status, "HTTP " + status);
+                throw new UtubotClient.HttpException(status, "HTTP " + status, statusCode);
             }
         }
 
@@ -758,11 +762,73 @@ public class UtubotSettingsSyncTest {
     public void aServerWithoutSecretsRequiresNothing() {
         mSettings.setRdProxyKnown(false);
         mServer.secretStatus = 503;
+        mServer.secretCode = "secrets_not_set_up";
 
         syncFirst();
 
         assertTrue(mSettings.isRdProxyKnown());
         assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void aGatewayErrorOnTheSecretsKeepsTheTvBlockedUntilTheServerAnswers() {
+        mSettings.setRdProxyKnown(false);
+        mServer.secretStatus = 503; // a proxy's or a gateway's page: no code of the backend's own
+
+        assertEquals(UtubotSettingsSync.Status.FAILED, mSync.syncOnce());
+        assertTrue("still blocked", UtubotRdProxy.current().isSet());
+        assertFalse(mSettings.isRdProxyKnown());
+
+        mServer.secretStatus = 0;
+        mServer.version++;
+
+        assertEquals(UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
+        assertTrue("asked again, and lifted", mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void anUndecryptableSecretKeepsTheTvBlocked() {
+        mSettings.setRdProxyKnown(false);
+        mServer.secretStatus = 503;
+        mServer.secretCode = "secrets_unreadable";
+
+        assertEquals(UtubotSettingsSync.Status.FAILED, mSync.syncOnce());
+        assertTrue("the address may not have arrived", UtubotRdProxy.current().isSet());
+        assertFalse(mSettings.isRdProxyKnown());
+    }
+
+    @Test
+    public void aServerWithSettingsSyncOffLiftsTheBlock() {
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 404;
+        mServer.statusCode = "settings_off";
+
+        assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
+        assertTrue(mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void theLongPollHearsSettingsOffToo() {
+        syncFirst();
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 404;
+        mServer.statusCode = "settings_off";
+
+        assertEquals(UtubotSettingsSync.Watch.FAILED, mSync.watch(1000));
+        assertTrue(mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void aForeignNotFoundSaysNothingAboutTheSecrets() {
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 404;
+
+        assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
+        assertFalse("only the backend's own code lifts it", mSettings.isRdProxyKnown());
+        assertTrue(UtubotRdProxy.current().isSet());
     }
 
     @Test
@@ -912,6 +978,7 @@ public class UtubotSettingsSyncTest {
 
         mServer.secretsRev = 5;
         mServer.secretStatus = 503;
+        mServer.secretCode = "secrets_not_set_up";
         mServer.version++;
         assertEquals(UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
 

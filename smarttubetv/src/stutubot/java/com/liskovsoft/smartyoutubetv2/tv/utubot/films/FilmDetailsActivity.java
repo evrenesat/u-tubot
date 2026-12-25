@@ -715,7 +715,8 @@ public class FilmDetailsActivity extends Activity {
                     setStreamStatus("");
                     mPlay.setText("No streams");
                     View error = FilmsUi.errorBlock(this, com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy.isUnreachable(e)
-                            ? getString(R.string.utubot_rd_proxy_unreachable) : "Cannot load streams. Check the connection and try again.", v -> loadStreams());
+                            ? getString(com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.blockedMessage())
+                            : "Cannot load streams. Check the connection and try again.", v -> loadStreams());
                     mStreamList.addView(error);
                     FilmsUi.retryButton(error).requestFocus();
                 });
@@ -979,7 +980,8 @@ public class FilmDetailsActivity extends Activity {
                     mHandler.post(() -> {
                         if (!mDestroyed) {
                             Toast.makeText(this, started ? R.string.utubot_films_uncached_started
-                                    : proxyDown ? R.string.utubot_rd_proxy_unreachable : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
+                                    : proxyDown ? com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.blockedMessage()
+                                            : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
                         }
                     });
                 }))
