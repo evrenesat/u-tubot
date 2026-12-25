@@ -24,9 +24,15 @@ private const val LINE_SEPARATOR = " "
 private const val PARAGRAPH_SEPARATOR = " "
 
 const val THEME_QUERY = "theme"
+const val SPOKEN_QUERY = "spoken"
 
-fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto): HttpUrl =
-    server.newBuilder().addPathSegments(PHONE_PATH).addQueryParameter(THEME_QUERY, theme.param).build()
+/** The page address: the theme and the spoken-answer level, so the page starts with the level before any message. */
+fun phoneUrl(server: HttpUrl, theme: ThemeMode = ThemeMode.Auto, spoken: SpokenDetail = SpokenDetail.DEFAULT): HttpUrl =
+    server.newBuilder()
+        .addPathSegments(PHONE_PATH)
+        .addQueryParameter(THEME_QUERY, theme.param)
+        .addQueryParameter(SPOKEN_QUERY, spoken.param)
+        .build()
 
 /** The server's own page, wherever the server sits: a prefix such as `/utubot` is part of [phoneUrl]'s path. */
 fun isPhonePage(url: String?, server: HttpUrl): Boolean {

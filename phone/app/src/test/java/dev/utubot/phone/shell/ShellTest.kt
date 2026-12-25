@@ -3,6 +3,7 @@ package dev.utubot.phone.shell
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.voice.Speaker
+import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,8 +77,31 @@ class WebLoginTest {
 
     @Test
     fun phoneUrlIsUnderTheServer() {
-        assertEquals("https://u.example.com/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
-        assertEquals("http://10.0.0.5:8080/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+        assertEquals("https://u.example.com/phone/?theme=auto&spoken=medium", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
+        assertEquals("http://10.0.0.5:8080/phone/?theme=auto&spoken=medium", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+    }
+
+    @Test
+    fun phoneUrlCarriesTheSpokenLevelSoThePageStartsWithIt() {
+        val server = UtubotApi.parseBaseUrl("u.example.com")!!
+        assertEquals(
+            "https://u.example.com/phone/?theme=dark&spoken=off",
+            phoneUrl(server, dev.utubot.phone.ui.ThemeMode.Night, dev.utubot.phone.voice.SpokenDetail.Off).toString(),
+        )
+        assertEquals(
+            "https://u.example.com/phone/?theme=auto&spoken=full",
+            phoneUrl(server, spoken = dev.utubot.phone.voice.SpokenDetail.Full).toString(),
+        )
+    }
+
+    @Test
+    fun phoneUrlCarriesEveryLevel() {
+        val server = UtubotApi.parseBaseUrl("https://u.example.com")!!
+        SpokenDetail.entries.forEach { level ->
+            val url = phoneUrl(server, spoken = level)
+            assertEquals(level.param, url.queryParameter(SPOKEN_QUERY))
+            assertTrue(isPhonePage(url.toString(), server))
+        }
     }
 
     @Test

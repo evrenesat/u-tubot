@@ -1705,10 +1705,11 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change); a level that arrives before the page
   is ready is kept and delivered when it is, and one that is not a level keeps the last known one, so the page never falls back to
   `medium` on a garbled or late message. The page reads `?spoken=<level>` of its own address on load too, so it knows the level from
-  the first moment (UTB-1121-5 is the shell that puts it there). With `off` the page speaks nothing: the answer shows as text under
-  a "Listen to the answer" button that reads it in the phone's own voice once, on the owner's tap, and the phone's own
-  text-to-speech fallback is silent too. The server reads the level too: `off` makes no voice at all, for a fresh
-  answer and for a cached one ("Phone research", Server speech); a level it does not know is 400, and a body without the field is `medium`.
+  the first moment; the shell puts the level there on every load and reloads the page when it changes (UTB-1121-5). With `off` the
+  page speaks nothing: the answer shows as text under a "Listen to the answer" button that reads it in the phone's own voice once, on
+  the owner's tap, and the phone's own text-to-speech fallback is silent too. The server reads the level too: `off` makes no voice at
+  all, for a fresh answer and for a cached one ("Phone research", Server speech); a level it does not know is 400, and a body without
+  the field is `medium`.
 - Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
   and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge),
   `ai-backend/tests/js/phone-off.test.mjs` (the manual player of a finished answer with the level off),
@@ -2049,7 +2050,8 @@ All routes take a user token or browser session (a state-changing call from a se
   The level of the task decides first: `spoken_detail` `off` makes no voice at all — no job, no call to the service, no file copied for a cached
   answer — and `speech` is `none` with `speech_reason` `off`.
 - One language end to end (`ai-backend/src/utubot/research_lang.py`, `research.py`). Each task has `answer_lang` (a code of `[research] answer_languages`) and `lang_source`: `asked` (the speech recogniser's language, sent as `question_language` on `POST /v1/me/research` by the phone's voice path — a spoken question carries `source: "voice"` and the plain code the recogniser heard, a region dropped; a code outside `answer_languages` or an unreadable one is no instruction), `typed` (the `lingua-language-detector` library on the question, restricted to `answer_languages`, unsure below a confidence floor, offline), `last` (the user's last answer's language, for a short or unclear question) or `default` (`[research] answer_default_lang`, English). The language is enforced at every level, in this order: the decision above (`asked` beats the words of the transcript, so a question spoken in Turkish is not read as English because the recogniser's text looks English); the writer, told `Write every field (spoken, blocks, document) in <Language>.`; the reply, checked on its prose (quotes, citations, links and marks ignored) — a field not in `answer_lang` gets one repair round naming it, and if still foreign only the conforming parts are published (a foreign text block and sentences dropped), never a mixed answer; the spoken sentences, the ones not in the language dropped before synthesis (logged); and the voice, `tts_voices[answer_lang]` or none. The view carries `answer_lang` and `speech_reason`. Chatter acknowledgements are kept in English and the languages listed in `CHATTER_ANSWERS`.
-- Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
+- Page: `/phone/?theme=auto|light|dark&spoken=off|short|medium|full` (theme default auto, auto follows `prefers-color-scheme` live; the
+  spoken-answer level is the shell's, default `medium`); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
   The document view has a follow-up input that posts with `parent_id`. A follow-up belongs to the conversation of the answer it was asked on,

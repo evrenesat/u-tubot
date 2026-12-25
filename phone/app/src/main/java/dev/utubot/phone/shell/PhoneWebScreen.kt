@@ -208,6 +208,7 @@ fun PhoneWebScreen(
         VoiceHub.transcripts.collect { deliver(it) }
     }
     LaunchedEffect(themeMode) { holder.reloadForTheme() }
+    LaunchedEffect(spokenDetail) { holder.reloadForSpoken() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, holder, listensInBackground) {
         val observer = LifecycleEventObserver { _, event ->
@@ -327,6 +328,7 @@ internal class ShellHolder {
     var spokenDetail: SpokenDetail = SpokenDetail.DEFAULT
     var standOn: Boolean = false
     private var loadedTheme: ThemeMode? = null
+    private var loadedSpoken: SpokenDetail? = null
     private var reloginTried = false
 
     suspend fun signIn(scope: CoroutineScope, api: UtubotApi, server: okhttp3.HttpUrl, fail: (String) -> Unit) {
@@ -336,7 +338,8 @@ internal class ShellHolder {
             cookies.forEach { manager.setCookie(server.toString(), it) }
             manager.flush()
             loadedTheme = theme
-            webView?.loadUrl(phoneUrl(server, theme).toString())
+            loadedSpoken = spokenDetail
+            webView?.loadUrl(phoneUrl(server, theme, spokenDetail).toString())
         } catch (e: Exception) {
             fail(errorLine(e))
         }
@@ -354,7 +357,7 @@ internal class ShellHolder {
         webView = null
     }
 
-    /** Reloads with the new ?theme= once the page was loaded with a different one. */
+    /** Reloads with the new ?theme= or ?spoken= once the page was loaded with a different one. */
     fun reloadForTheme() {
         val loaded = loadedTheme ?: return
         val web = webView ?: return
@@ -362,6 +365,16 @@ internal class ShellHolder {
         if (loaded == theme) return
         loadedTheme = theme
         web.loadUrl(url.newBuilder().setQueryParameter(THEME_QUERY, theme.param).build().toString())
+    }
+
+    /** Reloads with the new ?spoken= once the page was loaded with another level, so it starts with the level at once. */
+    fun reloadForSpoken() {
+        val loaded = loadedSpoken ?: return
+        val web = webView ?: return
+        val url = currentUrl?.toHttpUrlOrNull() ?: return
+        if (loaded == spokenDetail) return
+        loadedSpoken = spokenDetail
+        web.loadUrl(url.newBuilder().setQueryParameter(SPOKEN_QUERY, spokenDetail.param).build().toString())
     }
 
     fun client(
