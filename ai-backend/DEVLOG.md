@@ -23,6 +23,14 @@
   no cue, case and spaces, none, empty lists), `tests/test_research_levels.py` (five end to end: the view reads the
   full text and the next question is back at the request's level, a short cue still chooses Quick mode and the short
   text, off is never overridden, a cue-only question keeps the default question, `raw_question` keeps the cue words).
+## 2026-12-25 (UTB-2173: A watched cut and its scene descriptions on an own upstream stay private)
+
+- `watch/service.py`: `cut_cache_key` hashes `f"{video_id}|{version}|{model}|{thash}|watched|{desc_key}{cache_scope()}"`, so a server watched cut keeps its key and an own-upstream build is stored and read under its caller's scope alone; the `INSERT INTO cuts` writes `row["user"] if own_upstream_active() else None` (the column UTB-423-4 added).
+- `_describe` reads no stored `scene_descriptions` row while an own upstream is active, so `existing` is `None` and the whole video is described as for a first build. `_store_description` returns at once for the same caller, before `_store_labels` and the insert, which covers all three call sites (the partial-answer callback, the final store and the store in `build`): no `scene_descriptions` and no `scene_labels` row is written. The description stays in the build (`_describe` returns `result.tdt`), which is all the build needs, and the readers that pick a description of a video by video alone (`cuts.py`, `studio.py`, `studioroutes.py`, `watchalong/prewatch.py`) never see one made on an own upstream.
+- A describe failure on the own upstream raises `CutRefused("Watched could not describe the video: ... Use Quick instead.")` exactly as today, stores nothing partial and is not retried. An interrupted own-upstream build starts the description again, since there is no stored partial to resume from.
+- Cost: a second preset on the same video by an own-upstream user describes the video again (the server default reuses the stored descriptions); it is the user's own spend.
+- Tests: `tests/test_own_upstream_cache_watched.py` (new, three): the owner's watched cut is stored under `owner` with no `scene_descriptions` and no `scene_labels` row while the partner's build of the same preset describes the video itself and stores `user` NULL; the partner builds first and the owner's second preset still describes on `Bearer pk-owner`; the watched cut key equals the server key unbound and differs while a caller is bound. `tests/test_cuts_watched.py` and `tests/test_cuts_api.py` stay green.
+- Parity: server only, the TV, the phone and the extension use the same cut routes (`user-provider` row of `ai/BROWSER_EXTENSION_PLAN.md`). Not in this slice: the admin cut studio views of `scene_descriptions` (they show nothing for an own-upstream build, which is the intent) and the quick cut path (UTB-423-4).
 
 ## 2026-12-24 (UTB-669: opening check)
 
