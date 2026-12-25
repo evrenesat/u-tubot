@@ -306,10 +306,11 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
     }
 
     /**
-     * Settings → u·tubot → Remote: the keys that open the context menu, the always-on ones, what the keys do in the player and
-     * the keys learned from the remote
+     * Settings → u·tubot → Remote: the keys that open the context menu, the always-on ones, what the keys do in the player, the
+     * keys learned from the remote and the remote key tester
      *
-     * @param replace the list takes the place of the list shown (a learned key was removed, so the list comes back)
+     * @param replace the list takes the place of the list shown (a learned key was removed, or the tester learned one, so the
+     *                list comes back)
      */
     void showRemote(boolean replace) {
         Context context = getContext();
@@ -341,6 +342,8 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                     + context.getString(R.string.utubot_remote_learned_remove), option -> removeContextKey(keyCode)));
         }
 
+        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_remote_test_title),
+                option -> UtubotRemoteTester.start(context)));
         dialog.showDialog(context.getString(R.string.utubot_remote));
     }
 

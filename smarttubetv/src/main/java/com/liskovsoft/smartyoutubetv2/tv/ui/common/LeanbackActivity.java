@@ -11,6 +11,7 @@ import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotPanelController;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.ContextKeys;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRemoteTester;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.autoframerate.ModeSyncManager;
@@ -136,6 +137,10 @@ public abstract class LeanbackActivity extends MotherActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         Log.d(TAG, event);
+
+        if (UtubotRemoteTester.onKeyEvent(event)) {
+            return true;
+        }
 
         if (mUtubotPanel != null && mUtubotPanel.dispatchKeyEvent(event)) {
             return true;

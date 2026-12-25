@@ -146,18 +146,20 @@ public class UtubotContextKeySettingsTest {
     }
 
     /**
-     * Settings → u·tubot → Remote: the toggled keys, the always-on ones, what the keys do in the player and the learned keys
+     * Settings → u·tubot → Remote: the toggled keys, the always-on ones, what the keys do in the player, the learned keys and
+     * the remote key tester
      */
     @Test
     public void theRemoteListSaysWhatTheKeysDoInThePlayer() {
         List<OptionCategory> rows = walkRemote();
 
-        assertEquals(4, rows.size());
+        assertEquals(5, rows.size());
         assertEquals(mActivity.getString(R.string.utubot_context_keys), rows.get(0).title);
         assertEquals(mActivity.getString(R.string.utubot_context_keys_always), rows.get(1).title);
         assertEquals(mActivity.getString(R.string.utubot_context_keys_player), rows.get(2).title);
         assertEquals(mActivity.getString(R.string.utubot_context_keys_player_desc), rows.get(2).options.get(0).getTitle().toString());
         assertEquals(mActivity.getString(R.string.utubot_remote_learned), rows.get(3).title);
+        assertEquals(mActivity.getString(R.string.utubot_remote_test_title), rows.get(4).options.get(0).getTitle().toString());
 
         String player = mActivity.getString(R.string.utubot_context_keys_player_desc);
 

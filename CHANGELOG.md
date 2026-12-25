@@ -8,7 +8,8 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 ## Unreleased
 
 - A remote key opens the menu of the focused card, the way a long press of OK does, on remotes that send no long press. Settings,
-  u·tubot → Remote: LIST, Menu, TV menu and Info always open it, and yellow and green can be switched off.
+  u·tubot → Remote: LIST, Menu, TV menu and Info always open it, yellow and green can be switched off, and "Test remote keys" shows
+  every key your remote sends and lets you make any other key open the menu.
 - New: in the player the green key switches a temporary x10 jump on and off: with it on, a forward or rewind jump moves ten times as
   far, and it switches itself off after ten minutes without a jump, on a new video and when the player closes.
 - New: the player controls also carry a "Fast seek x10" button for the same switch, lit while the fast seek is on. A TV that already

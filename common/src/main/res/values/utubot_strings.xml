@@ -490,6 +490,12 @@
     <string name="utubot_remote_learned">Learned keys</string>
     <string name="utubot_remote_learned_remove">Remove</string>
     <string name="utubot_remote_learned_none">None yet</string>
+    <string name="utubot_remote_test_hint">Press keys on your remote. BACK held for 1 second closes this.</string>
+    <string name="utubot_remote_test_waiting">No key yet</string>
+    <string name="utubot_remote_test_title">Test remote keys</string>
+    <string name="utubot_remote_learn">Use this key for the menu</string>
+    <string name="utubot_remote_learned_done">%1$s opens the menu now</string>
+    <string name="utubot_remote_key_invalid">This key cannot open the menu</string>
     <string name="utubot_settings_search">Search settings</string>
     <string name="utubot_settings_search_title">Search settings</string>
     <string name="utubot_settings_search_results">Results</string>
