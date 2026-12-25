@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import android.view.MotionEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -38,8 +39,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.utubot.phone.shell.PhoneWebScreen
+import dev.utubot.phone.shell.ShellHolder
 import dev.utubot.phone.stand.applyWindowSpec
 import dev.utubot.phone.stand.windowSpec
 import dev.utubot.phone.ui.PairScreen
@@ -65,6 +68,24 @@ import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceStatus
 import dev.utubot.phone.voice.effectiveScope
 import dev.utubot.phone.voice.effectiveWakeOn
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** The debug-only intent extras the stand soak drives: the stand on, and a renderer crash. The soak sends them as String extras (`--es stand true`), read through [debugExtraOn]; `DebugExtraTest` pins both halves of that wire. */
+const val STAND_EXTRA = "stand"
+const val CRASH_RENDERER_EXTRA = "crash_renderer"
+
+/** How long the stand extra waits for the shell route before it leaves a line in the log instead of pressing the stand. */
+private const val STAND_EXTRA_WAIT_MS = 20_000L
+
+/** Whether a debug extra acts: only a debug build ever does, whatever the intent carries. */
+fun debugExtraAllowed(debug: Boolean, present: Boolean): Boolean = debug && present
+
+/** How the soak's String extra reads: `am start --es stand true` puts the word "true", and only that word acts. */
+fun debugExtraOn(value: String?): Boolean = value == "true"
 
 class MainActivity : AppCompatActivity() {
     private val vm: PhoneViewModel by viewModels()
@@ -82,6 +103,7 @@ class MainActivity : AppCompatActivity() {
         )
         super.onCreate(savedInstanceState)
         onUpdateTap(intent, restored = savedInstanceState != null)
+        onDebugExtras(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -94,6 +116,32 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         onUpdateTap(intent, restored = false)
+        onDebugExtras(intent)
+    }
+
+    /** The two debug extras of the stand soak, as String extras. A release build reads neither (see [debugExtraAllowed]). */
+    private fun onDebugExtras(intent: Intent?) {
+        if (intent == null) return
+        if (debugExtraAllowed(BuildConfig.DEBUG, debugExtraOn(intent.getStringExtra(STAND_EXTRA)))) onStandExtra()
+        if (debugExtraAllowed(BuildConfig.DEBUG, debugExtraOn(intent.getStringExtra(CRASH_RENDERER_EXTRA)))) ShellHolder.current?.crashRenderer()
+    }
+
+    /** The stand press of the extra, once the shell route is up: a cold start is still reading the pairing then. The wait is bounded, so an extra that never reaches the shell leaves a line in the log, not silence. */
+    private fun onStandExtra() {
+        lifecycleScope.launch {
+            val reached = withTimeoutOrNull(STAND_EXTRA_WAIT_MS) {
+                combine(vm.isLoaded, vm.pairing, vm.settingsOpen, vm.standOn) { loaded, pairing, settings, stand ->
+                    routeOf(loaded, pairing != null, settings, stand)
+                }
+                    .filter { it == Route.Shell }
+                    .first()
+            }
+            if (reached == null) {
+                Log.i(STAND_LOG_TAG, "stand: extra gave up (no shell route in ${STAND_EXTRA_WAIT_MS / 1000} s)")
+                return@launch
+            }
+            vm.standButton()
+        }
     }
 
     /** The "update available" notification's tap: the Install path, once per intent. A restored Activity or a launch from history does not run it. */

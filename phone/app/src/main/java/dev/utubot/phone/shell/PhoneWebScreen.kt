@@ -40,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import dev.utubot.phone.BuildConfig
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.net.Spoken
 import dev.utubot.phone.net.UtubotApi
@@ -70,6 +71,7 @@ private const val ERROR_AUTO_HIDE_MS = 6_000L
 private const val PERMISSION_ERROR_ID = -1L
 private const val SHELL_LOG_TAG = "UtubotShell"
 private const val RENDERER_GONE_ERROR = "The page stopped and could not be restored."
+private const val CRASH_RENDERER_URL = "chrome://crash"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -196,9 +198,11 @@ fun PhoneWebScreen(
         }
     }
     DisposableEffect(holder) {
+        if (BuildConfig.DEBUG) ShellHolder.current = holder
         VoiceHub.stopPage = { holder.port.stopPlayback() }
         VoiceHub.duckPage = { on -> holder.port.duck(on) }
         onDispose {
+            ShellHolder.current = null
             VoiceHub.stopPage = null
             VoiceHub.duckPage = null
             VoiceHub.playback.end(PlaybackGate.PAGE)
@@ -385,6 +389,16 @@ internal class ShellHolder {
         if (loaded == spokenDetail) return
         loadedSpoken = spokenDetail
         web.loadUrl(url.newBuilder().setQueryParameter(SPOKEN_QUERY, spokenDetail.param).build().toString())
+    }
+
+    /** Kills the page's renderer on purpose (the debug extra of the stand soak); the shell's own recovery takes it from there. */
+    fun crashRenderer() {
+        webView?.loadUrl(CRASH_RENDERER_URL)
+    }
+
+    companion object {
+        /** The holder of the page on screen while there is one, so the Activity's debug extras can reach the WebView; null when the page is gone. */
+        @Volatile var current: ShellHolder? = null
     }
 
     fun client(

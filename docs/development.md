@@ -754,6 +754,44 @@ paired to a server. Run it by hand: `phone/scripts/voice-e2e.sh <serial> --all` 
 contract is in `ai/CONTRACT.md` ("Phone voice end-to-end test"). The debug build's `Injected file` source reads the WAV in place of the microphone; the script restores the phone's previous microphone source on every exit. `phone/scripts/voice-e2e.sh --self-test` checks that restore with a fake adb (no device).
 A `--all` run where every case passed and none was skipped writes a pass file, `$PASS_DIR/e2e-pass-<versionCode>.txt` (`PASS_DIR` defaults to `$HOME/.cache/utubot-phone-e2e`), and a failed `--all` run removes the one of the build on the phone. The phone installer installs a build only when that file exists for its version code, so a build reaches the owner only after the real-phone test passed.
 
+### Phone stand soak
+
+The stand mode of the phone app is proven on a real phone for two hours by `phone/scripts/stand-soak.sh`. No CI run does it: it
+needs a debug build paired to a server, it switches the phone's Wi-Fi, and the phone must be set to the wake word on with
+listening "on-screen only" — step d's stop after Home happens only with that setting; with the default "always" the app keeps
+listening after Home, as it should, and the step would fail a healthy phone.
+
+```sh
+phone/scripts/stand-soak.sh <serial> [--minutes 120] [--out DIR]
+```
+
+`DIR` defaults to `./temp/stand-soak` and holds `report.txt` — the same lines as stdout, with the phone model, the app version and
+the times — and the screenshots. Every step is one line, PASS or FAIL; the run goes on after a FAIL and exits 1 when a step failed;
+Wi-Fi is switched back on on every exit. The two intent extras it drives act only in a debug build (`debugExtraAllowed`):
+`--es stand true` presses the stand button once the route is the shell, `--es crash_renderer true` loads `chrome://crash` and so
+kills the page's renderer.
+
+What each step proves:
+
+- **a** the app starts with the stand extra and the `UtubotStand` log shows `stand: ... -> on`: the extra reaches the stand rule.
+- **b** `dumpsys power` says Awake at every check, once a minute: the screen stays on for the whole run.
+- **c** the `UtubotVoice` log shows one live capture and the self-check line OK, and never two captures: the stand listens with one microphone.
+- **d** Home: within 2 s the voice log shows listening stopped and the stand is off; the app started again listens within 5 s. It needs the wake word on and listening "on-screen only" (the preconditions above): with the default "always" the app keeps listening after Home, as it should, so the step fails on a default phone.
+- **e** Wi-Fi off for 60 s and on again, with no tap: the app keeps its process id and the `UtubotShell` log shows no `RendererGone` — the page comes back on its own polls, and the shell's `NetworkBack` line is noted when the phone's network callback fires.
+- **f** the crash extra: `RendererGone` and `Recreate` in the shell log, the process id the one before, and the stand on again or still on.
+- **g** the battery level at the start and the end, and the app's `dumpsys batterystats` (reset at the start): what the run cost.
+- **h** a screenshot at the start, every ten minutes and at the end, listed in the report: the pictures show that the block moves.
+
+The steps run in the order above with two deviations the run needs: the voice check (**c**) follows the launch, while the log is
+still fresh, and the three steps that leave the stand (**d**, **e**, **f**) come after the idle soak (**b**).
+
+Two looks the script cannot do, by hand at the end of a run: the green microphone dot is gone 2 s after Home; the server log shows
+the page's polls stop when the app is left with listening set to on-screen only.
+
+`phone/scripts/stand-soak.sh --self-test` runs the whole script three times against a fake adb and touches no device: one run where
+every step passes, one where step d fails and the exit code is 1, and one where the phone is not ready and the run stops before the
+first step.
+
 ### Phone screenshots
 
 The phone screens are pinned by JVM screenshot tests (Compose Preview Screenshot Testing) without an emulator: the previews in

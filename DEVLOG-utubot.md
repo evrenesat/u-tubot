@@ -1,3 +1,21 @@
+## 2026-12-25 (UTB-2656: the stand soak after review r2 — the step-d precondition, the trailing newline)
+
+- Why: review r2 found that step d's "listening stops within 2 s of Home" holds only on a phone set to the wake word on with
+  listening "on-screen only" — a non-default combination no precondition stated — so on a default-configured phone the two-hour
+  soak ends with a false FAIL against a healthy app (the default "always" keeps the wake word with the screen off, as
+  StandFlowTest pins), and with the wake word off the restart never comes. It also found the script kept its missing trailing
+  newline at EOF.
+- The precondition is now stated where the script's preconditions are (its header) and in `docs/development.md` (the soak's
+  intro and step d's bullet), and step d's two FAIL messages name the setting the step needs, so a FAIL on a default phone
+  points at the phone's setting, not at the app. The self-test gained a check that step d's FAIL names it (21 of 21). The
+  script's trailing newline is added.
+- Tests: `stand-soak.sh --self-test` 21 of 21, `shellcheck` clean, `check.sh --base origin/main --heavy` pass
+  (phone-unit-tests, no step skipped).
+- Assumption: the review's first option (state the precondition) rather than reading the setting in step d: reading it would
+  need the app's DataStore protobuf over run-as — a new python3 dependency for this script — and a new SKIP verdict, and a
+  misread setting would silently skip a real proof.
+- Parity: n/a, the phone app only; no AI feature and no wire change.
+
 ## 2026-12-25 (UTB-2630: regression tests for the settings-sync lift the install gate relied on)
 
 - Why: releases 0.3.245 and 0.3.246 failed the happy-path suite at step 2 (film details with streams): the page stayed on "Waiting for the
@@ -22,6 +40,48 @@
   and `GET /v1/device/secrets` for a browser session or config token (the POST route and the secrets route were not covered there).
 - Parity: box ticked — the block is TV only (the extension has no Real-Debrid traffic); `ai/CONTRACT.md` already carries the codes and the
   rule they lift (UTB-1228), so it is unchanged here.
+## 2026-12-25 (UTB-2625: the stand soak after review r1 — the extras' wire, the Wi-Fi step, the preflight)
+
+- Why: review r1 found the two halves of the extras' contract disagreed — the script sent `--es` (a String) and `MainActivity` read a
+  Boolean, so both extras read false on a real phone and the soak would have failed a healthy app — and step e waited for
+  `RetryAfter`/`Loaded` lines a Wi-Fi outage with the page loaded cannot produce. It also found `WIFI_OFF=0` set even when the
+  re-enable failed, a captures check that misses 10-99 live captures, a start screenshot taken before the app starts, no preflight
+  for a wrong serial, and an unbounded stand-extra wait.
+- The wire now agrees and is pinned: the script keeps `--es stand true` / `--es crash_renderer true` (String extras, the repo's adb
+  convention) and `MainActivity` reads them through the new `debugExtraOn` (only the word "true" acts); `DebugExtraTest` pins the
+  word and reads the script to pin the pairing. The stand extra's wait for the shell route is bounded (20 s) and logs
+  `stand: extra gave up ...` under `UtubotStand` instead of waiting forever (`STAND_LOG_TAG` is internal for that line).
+- Step e now checks what the app does for an outage: the process id is the one before, the shell logs no `RendererGone`, and the
+  `NetworkBack` line is noted when the network callback fires — the page comes back on its own polls, which no log line shows.
+  `WIFI_OFF=0` is set only when the re-enable succeeds, so the exit trap retries a failed one. The captures check matches
+  `captures: 0 live` and 10-99 too. The start screenshot follows step a. A preflight `adb get-state` stops the run before the first
+  step on a phone that is not ready, and the self-test gained that third run (20 checks; the fake adb answers `get-state` and writes
+  the lines the app really writes for a Wi-Fi toggle).
+- Tests: `DebugExtraTest` +2 (the word, the script pairing), `stand-soak.sh --self-test` 20 of 20, `check.sh --base origin/main
+  --heavy` pass (phone-unit-tests, 525 tests, no step skipped).
+- Assumption: this round runs without a phone, so step e is aligned with what the code logs for an outage (the review's first
+  option) rather than verified on a device; the other option would change the shell's recovery behaviour for a test.
+- Parity: n/a, the phone app only; no AI feature and no wire change.
+
+## 2026-12-25 (UTB-2601: the stand soak script and the two debug extras it drives)
+
+- Why: the stand mode of the phone app had only ever been looked at by hand for a few minutes. Two hours on a real phone need a run
+  that writes down what it saw, and two of its moments — the stand asked for from outside the app, the page's renderer killed —
+  cannot be reached by hand at all.
+- `phone/scripts/stand-soak.sh <serial> [--minutes N] [--out DIR]` runs the eight steps of plan run 10 (s7) on one phone: the app
+  starts with the stand extra, `dumpsys power` is read once a minute, the voice log is checked for one live capture and the
+  self-check OK, then Home, Wi-Fi off and on, a renderer crash, the battery and the screenshots. One PASS/FAIL line per step goes
+  to stdout and to `DIR/report.txt` with the phone model, the app version and the times; the run goes on after a FAIL and exits 1
+  when a step failed, and Wi-Fi is switched back on on every exit. `--self-test` runs the whole script twice against a fake adb and
+  touches no device: one run where every step passes, one where step d fails and the exit code is 1.
+- The two intent extras the script drives, read in `MainActivity` from `onCreate` and `onNewIntent`, act only when
+  `BuildConfig.DEBUG`: `stand` presses the stand button once the route is the shell, and `crash_renderer` loads `chrome://crash` in
+  the page's WebView through the holder `PhoneWebScreen` leaves behind while the page is up, so the shell's own recovery runs and
+  the process keeps its id. `debugExtraAllowed` carries the rule for a release build and `DebugExtraTest` pins it.
+- Tests: `DebugExtraTest` +4, `stand-soak.sh --self-test` 17 checks, and `testDebugUnitTest assembleDebug` green (523 tests).
+- Assumption: the plan lists the steps but not their order — the voice check (c) runs right after the launch, while the log is
+  still fresh, and the three steps that leave the stand (d, e, f) run after the idle soak (b), because a Home press ends the stand.
+- Parity: n/a, the phone app only; no AI feature and no wire change.
 
 ## 2026-12-25 (UTB-2555: a film that is already playing switches to the proxy too)
 

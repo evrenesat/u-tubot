@@ -61,7 +61,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val STAND_LOG_TAG = "UtubotStand"
+internal const val STAND_LOG_TAG = "UtubotStand"
 
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
