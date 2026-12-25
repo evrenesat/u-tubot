@@ -89,7 +89,7 @@ public class EmbeddedSubtitleDedupeTest {
         return offered(TrackSelectorManager.RENDERER_INDEX_VIDEO, mergedSource, formats);
     }
 
-    /** How many tracks the selector offers for one renderer: the saved pick, then the tracks of the source */
+    /** How many tracks the selector offers for one renderer: its own "none" option, then the tracks of the source */
     private int offered(int rendererIndex, boolean mergedSource, Format... formats) {
         MediaTrack saved = MediaTrack.forRendererIndex(rendererIndex);
         saved.format = formats[0];
