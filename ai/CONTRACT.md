@@ -1533,8 +1533,10 @@ when a non-admin sends the flag). `PUT /v1/me/policy` answers `403` to a non-adm
 ### Web settings (`[settings_sync] enabled`, default off)
 
 Plan: [`ai/WEB_SETTINGS_PLAN.md`](WEB_SETTINGS_PLAN.md). With the switch off every route below answers `404` after authentication,
-`GET /v1/me` has no `features.settings_sync` and the settings document has no `values`, so an old client sees nothing new. All routes
-are additive and need a signed-in caller.
+`GET /v1/me` has no `features.settings_sync` and the settings document has no `values`, so an old client sees nothing new. That `404`
+carries `"code":"settings_off"` (every other answer of these routes that fails carries `"code"` too, see **Secrets**): a TV tells the
+server's own answer from a gateway's by that code, and only `settings_off` and `secrets_not_set_up` tell it that the server requires
+nothing of it. All routes are additive and need a signed-in caller.
 
 - `GET /v1/settings/schema` -> the file `ai/settings/schema.json` (`schema_version`, `groups`, `settings`); `ETag` is the
   `schema_version`. A setting is named only there. Per setting: `key` (`ai.summary_panel`), `group`, `title` (at most 60 characters),
@@ -1577,8 +1579,10 @@ are additive and need a signed-in caller.
 - **Secrets** (checkpoint 6; the schema's `secret` keys `secrets.films_rd_token` and `secrets.films_addon_url`, `deliver: tv`). Stored in
   `user_secrets`, AES-256-GCM, a fresh nonce per write, the user and the key name as associated data. The master key is 32 random bytes
   (base64) in the environment variable named by `[security] secrets_key_env` (default `UTUBOT_SECRETS_KEY`), never in the config file,
-  the database or git. Without it every secret route answers `503 {"error":"secret storage is not set up on this server"}` and nothing
-  is stored.
+  the database or git. Without it every secret route answers `503 {"error":"secret storage is not set up on this server","code":"secrets_not_set_up"}`
+  and nothing is stored; a secret that was written with another master key or does not decrypt answers `503 {"code":"secrets_unreadable"}`.
+  The TV lifts its proxy block on `secrets_not_set_up` and `settings_off` only: any other error (a gateway's page, `secrets_unreadable`)
+  leaves it blocked and it asks again at the next round.
   `GET /v1/me/secrets` (browser) -> `{"available":bool,"secrets":[{"key":"films_rd_token","set":true,"last4":"4f2a","updated_at",
   "delivered_to":[{"id","device","at"}]}]}` (`last4` is the last 4 characters of a token, only the host of an address);
   `PUT /v1/me/secrets/{name}` `{"value"}` (`400` for a bad value: a token is one word of 8 to 1000 characters, an address is https, or
@@ -1593,6 +1597,42 @@ are additive and need a signed-in caller.
   `provider.api_key`, never delivered to a TV); at the first start with a master key every clear-text key moves in, the old column is
   blanked after the new row decrypts back to the same value, and the database file is rewritten (`VACUUM`) so no clear copy stays;
   `key_sha256` is unchanged. Without a master key the provider key stays in its column as before.
+- **Real-Debrid proxy** (UTB-1228; the secrets `films_rd_proxy_url`, `films_rd_proxy_user`, `films_rd_proxy_password`, same routes and
+  delivery as the token). Real-Debrid bans an account used from more than one IP address, so with an address set every Real-Debrid request
+  leaves through the owner's home proxy and never direct. The address is `http://host:port`, `socks5://host:port` or `socks5h://host:port`
+  (`400` otherwise); the page shows only its host, and nothing of the user and password. Empty (not set) means no proxy. On the TV:
+  every request of `UtubotRealDebridClient` (it carries the key), and the player's reading of a film stream: **every** film stream, whatever
+  its host is (a Real-Debrid link, an add-on redirect, a CDN host the app has never seen, an address it cannot parse). Only film traffic asks
+  (`UtubotRdProxy.Config.routes()` takes no address), so YouTube and the u·tubot backend stay direct. A proxy that is set but does not
+  answer, or whose address cannot be read, fails the request with "Real-Debrid proxy unreachable" (stream list, player start, and
+  `device.rd_proxy: "unreachable"` plus the event `rd.proxy.unreachable` in the diagnostics report); it never falls back to a direct call.
+  On the server: `[cuts.watched] film_rd_proxy_env` names the environment variable (default `UTUBOT_RD_PROXY_URL`) that holds the proxy
+  address, with `user:password@` when it needs a login; with it set, every hop of a film download or frame read to a Real-Debrid host goes
+  through it, an unreachable proxy fails the job ("Real-Debrid proxy unreachable"), and a malformed address (no scheme, `socks4`, no host)
+  fails with "Real-Debrid proxy setting is invalid" — the address, host and user included, never enters that message. The u-tubot backend
+  address and YouTube never use it.
+  With a proxy set, every hop of a server fetch of a film leaves through it except a host listed in `film_stream_hosts` (the add-on's own
+  host included: it may pass the caller's address on to Real-Debrid); `NO_PROXY` in the environment changes nothing. `GET /v1/admin/status`
+  also carries `"rd_proxy":{"state":"off"|"invalid"|"reachable"|"unreachable","tv_assignments":N,"devices":[…]}` (`off`: the server's film reads leave directly; `tv_assignments`: how many proxy addresses are kept for users or TVs, a direct marker is none, so `off` next to a count above 0 is a warning; one row per paired TV: `id`, `name`, `user`, `route` (`proxy`|`direct`), `why` (`device marker`, `device value`, `user value`, `nothing set`), `reported_support` (its app sent `rd_proxy_required`), `applied`, `check`); never a value.
+  A frame or subtitle read that the proxy refuses records the reason `rd_proxy_unreachable` or `rd_proxy_invalid`.
+  The TV's film-length probe (the platform's own HTTP stack) does not run while a proxy is set.
+  **Safe by default.** The user's own address is what every TV of the user gets, including one paired again under a new device id: the
+  account leaves from one home, so no TV of that user may go direct by accident. A device value (`PUT|DELETE
+  /v1/admin/devices/{device_id}/secrets/{name}` for an admin, `{"value"}` in the body, or `utubot device secret set <device_id> <name>` with
+  the value on stdin) wins over the user's on that TV alone. The one value that means "this TV goes direct although the user has a proxy"
+  is `films_rd_proxy_url` = `direct` kept **for one device id**: the admin route and `utubot device secret set <device_id>
+  films_rd_proxy_url --direct` set it, `--clear` (or the admin `DELETE`, or forgetting the device) removes it and the TV is back on the
+  user's proxy. `direct` for a user is refused (`400`: it can only be set for one TV), and a marked TV is given no address, user or
+  password whatever the user holds. `GET /v1/device/secrets` adds `"films_rd_proxy_required":"1"|"0"` to
+  `secrets` ("1" when an address applies to this TV); the `set` list names the device's own values too. The TV stores "required", applies
+  it with no prompt and fails closed: with no address held, a required TV, and a paired TV the server has not answered for yet, send no
+  Real-Debrid request. While it waits for that first answer the message is "Waiting for the u·tubot server before playing films"; once the
+  server has spoken, a proxy that is set but does not answer, or whose address cannot be read, fails the request with the plain "Real-Debrid
+  proxy unreachable" (stream list, player start, and `device.rd_proxy: "unreachable"` plus the event `rd.proxy.unreachable` in the
+  diagnostics report). It reports `rd_proxy_required`, `rd_proxy_applied` and `rd_proxy_check`
+  (`yes`/`no`/`blocked`, `ok`/`failed`/`off`, one request through the proxy to Real-Debrid's time service) in the `report` of its settings post,
+  never the address or login; `GET /v1/admin/devices/{device_id}/rd-proxy` shows `required`, `route`, `why`, `reported_support`,
+  `delivered_at`, `assigned_to_device` and that report.
 - The owner's Stremio auth key (`films_stremio_auth`, set by `POST /v1/films/stremio/login` from the Stremio login) uses the same store but
   is server-side only: it is not in the schema, is never delivered to a TV and never returned by the secret routes. The import runs on the
   server, so the key never leaves it; see [Stremio library import](#stremio-library-import-addendum-2026-11-28-issue-308).
@@ -1603,7 +1643,9 @@ are additive and need a signed-in caller.
   `{"version","settings":{key:value|null}}` sets or (`null`) removes a TV's own values; `version` is required (`428`, `409` as for the
   document).
 - `GET /v1/me/settings/history?limit=50&key=&device=` -> `{"entries":[{"id","at","key","title","device_id","device","old","new","by","via",
-  "actor","outcome"}]}`, newest first; `via` is `web`, `tv`, `admin`, `migration`, `extension` or `cli` (a secret stored with `utubot user secret set` on the server); `outcome` is `applied` or `superseded`. Kept 180 days
+  "actor","outcome"}]}`, newest first; `via` is `web`, `tv`, `admin`, `migration`, `extension` or `cli` (a secret stored with `utubot user secret set` on the server); `outcome` is `applied` or `superseded`. `title` is the
+  schema title of the key; a secret kept for one TV reads as its schema title and the TV's name (`Real-Debrid proxy address (Her TV)`),
+  never the bare device id. Kept 180 days
   and 5,000 entries per user.
 - `PUT /v1/me/settings` also takes the schema's dotted keys (`{"settings":{"ai.assess":false}}`, `null` resets) beside the old
   sections, and `GET` adds `values` (`{key:{"v","rev","from"}}` for every user-level key). `rev` is the settings `version` at which the
@@ -1662,7 +1704,8 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   its stack, the screen and the last 60 events) and `events` the player event log (open stream, format, decoder, state, seek, track changes,
   errors, Back, activity lifecycle). The TV redacts before it sends: URL queries and user info, opaque path segments (Real-Debrid tokens
   sit in an add-on address), values after token/key/secret/password/authorization, bearer and device tokens, the token and add-on
-  address the TV holds, IP and email addresses. The server stores the report as it came and never logs its content.
+  address the TV holds, the Real-Debrid proxy's host and any login its address carries (masked at any length), IP and email addresses. The
+  server stores the report as it came and never logs its content.
 - Stored in `device_reports` per user and device (name, app version, crash, ANR and error counts), kept `[reports] keep_days` (30) and at
   most `max_bytes_per_user` (50 MiB, oldest first). CLI: `utubot reports list [--user U] [--limit N]`, `utubot reports show ID`.
 - `GET /v1/status` also has `"reports":{"days":7,"reports","crashes","anrs"}` (the whole server for an admin, else the caller's own).

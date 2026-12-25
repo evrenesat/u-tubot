@@ -42,7 +42,26 @@ public final class UtubotSettingsSync {
     private static final String STATE_SECRET_ACCEPTED = "secret_accepted";
     private static final String STATE_SECRET_OFFERS = "secret_offers";
     /** The secrets that follow the server (their names on the server), in step with {@code ai/settings/schema.json} */
-    public static final String[] SECRET_NAMES = {"films_rd_token", "films_addon_url"};
+    public static final String[] SECRET_NAMES = {"films_rd_token", "films_addon_url", "films_rd_proxy_url", "films_rd_proxy_user",
+            "films_rd_proxy_password"};
+    private static final String STATE_SECRETS_KNOWN = "secrets_known";
+    private static final String STATE_SECRETS_SIG = "secrets_sig";
+    private static final String STATE_PROXY_REPORT = "rd_proxy_report";
+    private static final String STATE_PROXY_REPORT_MS = "rd_proxy_report_ms";
+    private static final String STATE_PROXY_CHECK = "rd_proxy_check";
+    private static final String STATE_PROXY_CHECK_MS = "rd_proxy_check_ms";
+    /** Delivered with the secrets, not a secret itself: "1" when the server tells this TV to use the proxy, else "0" */
+    private static final String SECRET_RD_PROXY_REQUIRED = "films_rd_proxy_required";
+    /**
+     * The backend's own error codes (ai/CONTRACT.md). Only these two mean "this server requires nothing of this TV"; any other
+     * error (a gateway's page, {@code secrets_unreadable}) leaves the TV blocked and is asked again at the next round.
+     */
+    static final String CODE_SECRETS_NOT_SET_UP = "secrets_not_set_up";
+    static final String CODE_SETTINGS_OFF = "settings_off";
+    /** What a server from before the codes answers with web settings switched off */
+    private static final String OLD_SETTINGS_OFF_TEXT = "web settings are not switched on on this server";
+    private static final long PROXY_CHECK_EVERY_MS = 10 * 60_000L;
+    private static final long PROXY_REPORT_EVERY_MS = 60 * 60_000L;
     private static final String OUT_VALUE = "v";
     private static final String OUT_BASE = "base";
 
@@ -129,6 +148,10 @@ public final class UtubotSettingsSync {
     private volatile Status mStatus = Status.SYNCED;
     private volatile boolean mIsOff;
     private int mSecretsRevSeen = -1;
+    /** This round took a settings document (not "unchanged"): a missing secrets revision in it means the server has no secrets */
+    private boolean mDocApplied;
+    /** A proxy value arrived or went since the last check through the proxy: the check is run again */
+    private boolean mProxyChanged;
 
     public UtubotSettingsSync(UtubotSettings settings, SharedPreferences state, SharedPreferences copy, Transport transport, Clock clock,
                               @Nullable String appVersion) {
@@ -206,14 +229,16 @@ public final class UtubotSettingsSync {
 
             try {
                 mSecretsRevSeen = -1;
+                mDocApplied = false;
                 round();
                 syncSecrets();
                 mState.edit().putLong(STATE_LAST_OK, mClock.nowMs()).apply();
+                reportProxy();
 
                 return mStatus = Status.SYNCED;
             } catch (UtubotClient.HttpException e) {
                 if (e.code == 404) {
-                    mIsOff = true;
+                    noteNotFound(e);
                     return mStatus = Status.OFF;
                 }
 
@@ -230,7 +255,8 @@ public final class UtubotSettingsSync {
     public void onConnectionChanged() {
         synchronized (mSyncLock) {
             mIsOff = false;
-            mState.edit().remove(STATE_MIGRATED).remove(STATE_SECRETS_REV).remove(STATE_SECRET_SERVER).remove(STATE_SECRET_ACCEPTED).remove(STATE_SECRET_OFFERS).remove(STATE_MIGRATED_SCHEMA).remove(STATE_VERSION).remove(STATE_REVS).remove(STATE_OUTBOX).apply();
+            mSettings.setRdProxyKnown(false); // the new server has not said yet whether this TV must use the proxy
+            mState.edit().remove(STATE_SECRETS_KNOWN).remove(STATE_MIGRATED).remove(STATE_SECRETS_REV).remove(STATE_SECRET_SERVER).remove(STATE_SECRET_ACCEPTED).remove(STATE_SECRET_OFFERS).remove(STATE_MIGRATED_SCHEMA).remove(STATE_VERSION).remove(STATE_REVS).remove(STATE_OUTBOX).apply();
         }
     }
 
@@ -323,12 +349,25 @@ public final class UtubotSettingsSync {
             return mClock.nowMs() - started >= waitMs / 2 ? Watch.HELD : Watch.ANSWERED_AT_ONCE;
         } catch (UtubotClient.HttpException e) {
             if (e.code == 404) {
-                mIsOff = true;
+                noteNotFound(e);
             }
 
             return Watch.FAILED;
         } catch (IOException | JSONException | RuntimeException e) {
             return Watch.FAILED;
+        }
+    }
+
+    /**
+     * A server with web settings switched off answers every settings route with {@code 404 settings_off} and never reaches the
+     * secrets, so a paired TV would stay blocked for ever: that answer means the server requires nothing of it, and the sync rests
+     * until the connection changes. An older server says the same in words only. Any other 404 (a gateway's) proves nothing: the next
+     * round asks again.
+     */
+    private void noteNotFound(UtubotClient.HttpException e) {
+        if (CODE_SETTINGS_OFF.equals(e.serverCode) || (e.getMessage() != null && e.getMessage().contains(OLD_SETTINGS_OFF_TEXT))) {
+            mIsOff = true;
+            markSecretsKnown();
         }
     }
 
@@ -467,6 +506,7 @@ public final class UtubotSettingsSync {
 
         JSONObject revs = revs();
         mSecretsRevSeen = doc.optInt("secrets_rev", -1);
+        mDocApplied = true;
 
         for (Key key : KEYS) {
             JSONObject entry = values.optJSONObject(key.key);
@@ -562,10 +602,24 @@ public final class UtubotSettingsSync {
     private void syncSecrets() throws IOException {
         uploadAcceptedSecrets();
         int seen = mSecretsRevSeen;
+        // Asked in full when the server has not answered yet (or the list of names grew with this app): the settings answer alone does
+        // not carry the proxy, and a TV the server tells to use it must not read "no change" as "no proxy"
+        boolean full = !mState.getBoolean(STATE_SECRETS_KNOWN, false) || !secretsSignature().equals(mState.getString(STATE_SECRETS_SIG, ""));
+
+        if (full) {
+            mState.edit().remove(STATE_SECRETS_REV).apply();
+        }
+
+        if (full && mDocApplied && seen < 0) {
+            markSecretsKnown(); // a server that sends no secrets revision has no secrets: it requires nothing
+
+            return;
+        }
+
         int have = mState.getInt(STATE_SECRETS_REV, -1);
 
         // The settings answer carries the revision; no revision means a server without secrets
-        if (seen < 0 || seen == have) {
+        if (!full && (seen < 0 || seen == have)) {
             return;
         }
 
@@ -574,10 +628,13 @@ public final class UtubotSettingsSync {
         try {
             answer = new JSONObject(mTransport.getSecrets(have));
         } catch (UtubotClient.HttpException e) {
-            if (e.code == 503 || e.code == 404) {
+            if (CODE_SECRETS_NOT_SET_UP.equals(e.serverCode) || CODE_SETTINGS_OFF.equals(e.serverCode)) {
+                markSecretsKnown(); // this server has no secrets for this TV: it requires nothing
+
                 return;
             }
 
+            // A gateway's 503, an undecryptable secret: the TV stays blocked and asks again at the next round
             throw e;
         } catch (JSONException e) {
             return;
@@ -601,6 +658,7 @@ public final class UtubotSettingsSync {
             if (!value.isEmpty()) {
                 if (!value.equals(mSettings.getSecretValue(name))) {
                     mSettings.setSecretValue(name, value);
+                    mProxyChanged |= name.startsWith("films_rd_proxy");
                 }
 
                 if (!received.contains(name)) {
@@ -611,6 +669,7 @@ public final class UtubotSettingsSync {
             } else if (received.remove(name)) {
                 // Removed on the web: removed here, but only what the server gave this TV
                 mSettings.setSecretValue(name, "");
+                mProxyChanged |= name.startsWith("films_rd_proxy");
             } else if (!mSettings.getSecretValue(name).isEmpty() && !declined.contains(name)) {
                 offers.add(name);
             }
@@ -619,6 +678,53 @@ public final class UtubotSettingsSync {
         mState.edit().putInt(STATE_SECRETS_REV, answer.optInt("rev", seen))
                 .putString(STATE_SECRET_SERVER, new JSONArray(received).toString())
                 .putString(STATE_SECRET_OFFERS, new JSONArray(offers).toString()).apply();
+
+        if (values != null && values.has(SECRET_RD_PROXY_REQUIRED)) {
+            // applied silently, after the address: a TV never shows a prompt for what its server assigned
+            mSettings.setFilmsRdProxyRequired("1".equals(values.optString(SECRET_RD_PROXY_REQUIRED)));
+        }
+
+        markSecretsKnown();
+    }
+
+    private String secretsSignature() {
+        return String.join(",", SECRET_NAMES) + "|" + SECRET_RD_PROXY_REQUIRED;
+    }
+
+    private void markSecretsKnown() {
+        mState.edit().putBoolean(STATE_SECRETS_KNOWN, true).putString(STATE_SECRETS_SIG, secretsSignature()).apply();
+        mSettings.setRdProxyKnown(true);
+    }
+
+    /**
+     * Tells the server, without any address or login, whether this TV holds the proxy setting, whether it must use it and whether a request
+     * through it works (so the owner can confirm it remotely). Sent when it changes and at least once an hour; a failure is retried next round.
+     */
+    private void reportProxy() {
+        try {
+            long now = mClock.nowMs();
+            UtubotRdProxy.Config proxy = UtubotRdProxy.current();
+
+            if (proxy.isSet() && (mProxyChanged || now - mState.getLong(STATE_PROXY_CHECK_MS, 0) >= PROXY_CHECK_EVERY_MS)) {
+                mProxyChanged = false;
+                mState.edit().putString(STATE_PROXY_CHECK, proxy.check()).putLong(STATE_PROXY_CHECK_MS, now).apply();
+            }
+
+            JSONObject report = new JSONObject()
+                    .put("rd_proxy_required", mSettings.isFilmsRdProxyRequired() ? "yes" : "no")
+                    .put("rd_proxy_applied", proxy.hasAddress() ? "yes" : proxy.isSet() ? "blocked" : "no")
+                    .put("rd_proxy_check", proxy.isSet() ? mState.getString(STATE_PROXY_CHECK, UtubotRdProxy.CHECK_FAILED) : UtubotRdProxy.CHECK_OFF);
+            String text = report.toString();
+
+            if (text.equals(mState.getString(STATE_PROXY_REPORT, "")) && now - mState.getLong(STATE_PROXY_REPORT_MS, 0) < PROXY_REPORT_EVERY_MS) {
+                return;
+            }
+
+            mTransport.post(base().put("report", report).put("changes", new JSONArray()));
+            mState.edit().putString(STATE_PROXY_REPORT, text).putLong(STATE_PROXY_REPORT_MS, now).apply();
+        } catch (IOException | JSONException | RuntimeException e) {
+            // not sent: the next round tries again
+        }
     }
 
     private void uploadAcceptedSecrets() {

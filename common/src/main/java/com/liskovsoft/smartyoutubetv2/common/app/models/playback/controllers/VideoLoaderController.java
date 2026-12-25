@@ -38,6 +38,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamKeeper;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.VideoStart;
@@ -95,6 +97,7 @@ public class VideoLoaderController extends BasePlayerController {
      * The navigation to the previous or next episode of a series (see loadEpisode)
      */
     private Disposable mEpisodeAction;
+    private Disposable mFilmProxyAction;
     /**
      * Fetched while the engine starts (see prefetchFormatInfo), for the video in mPrefetchVideoId
      */
@@ -318,7 +321,8 @@ public class VideoLoaderController extends BasePlayerController {
                     getMainController().onNewVideo(Video.fromFilm(play));
                 }, error -> {
                     Log.e(TAG, "Episode navigation failed: %s", error.getMessage());
-                    MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_failed);
+                    UtubotFilmLog.failed("episode streams", null, error);
+                    MessageHelpers.showLongMessage(getContext(), UtubotFilmLog.messageFor(error, R.string.utubot_films_failed));
                 });
     }
 
@@ -483,7 +487,33 @@ public class VideoLoaderController extends BasePlayerController {
 
         getPlayer().showProgressBar(false);
         getPlayer().showBackground(null);
-        getPlayer().openProgressiveUrl(film.streamUrl);
+
+        // The settings are built before the proxy is read, so the process default is never read as "no proxy" (see ExoMediaSourceFactory)
+        UtubotSettings.instance(getContext());
+        UtubotRdProxy.Config proxy = UtubotRdProxy.current();
+
+        if (!proxy.routes()) {
+            getPlayer().openProgressiveUrl(film.streamUrl);
+            return;
+        }
+
+        // With a Real-Debrid proxy set the stream is never opened direct: a proxy that does not answer stops the start here
+        RxHelper.disposeActions(mFilmProxyAction);
+        mFilmProxyAction = Observable.fromCallable(proxy::reachable)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(reachable -> {
+                    if (getPlayer() == null || video != getVideo()) {
+                        return;
+                    }
+
+                    if (reachable) {
+                        getPlayer().openProgressiveUrl(film.streamUrl);
+                    } else {
+                        UtubotPlayerLog.event("rd.proxy.unreachable", "film.load");
+                        MessageHelpers.showLongMessage(getContext(), UtubotFilmLog.blockedMessage());
+                    }
+                }, error -> Log.e(TAG, "Real-Debrid proxy check failed: %s", error.getClass().getSimpleName()));
     }
 
     /**
@@ -921,7 +951,7 @@ public class VideoLoaderController extends BasePlayerController {
 
     private void disposeActions() {
         MediaServiceManager.instance().disposeActions();
-        RxHelper.disposeActions(mFormatInfoAction, mMusicAutoplayAction);
+        RxHelper.disposeActions(mFormatInfoAction, mMusicAutoplayAction, mFilmProxyAction);
         Utils.removeCallbacks(mReloadVideo, mLoadNext, mRestartEngine, mMetadataSync);
     }
 

@@ -14,6 +14,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.prefs.DebuggingData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.json.JSONArray;
@@ -154,7 +155,7 @@ public final class ReportUploader {
         }
 
         try {
-            JSONObject report = build(mContext, unsent.failures, readLines(files), secretsOf(settings));
+            JSONObject report = build(mContext, unsent.failures, readLines(files), loginsOf(settings), secretsOf(settings));
             byte[] body = gzip(report.toString());
             String answer = new UtubotClient(settings.getUrl(), settings.getToken()).quiet().postDeviceReport(body, REQUEST_TIMEOUT_MS);
             String id = new JSONObject(answer).optString("id", "");
@@ -173,8 +174,68 @@ public final class ReportUploader {
         }
     }
 
+    /** The proxy login: masked at any length (see {@link ReportRedaction#redactWithLogins}), so it goes apart from the other secrets */
+    private static String[] loginsOf(UtubotSettings settings) {
+        return proxyLogins(settings.getFilmsRdProxyUrl(), settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword());
+    }
+
+    /**
+     * What of the proxy is a secret on its own: the user and the password, the login the address carries itself
+     * ({@code socks5://user:password@host:port}, which is kept even when the separate user is empty), and the bare host. A message may
+     * quote a piece of the address rather than all of it, so each part is masked wherever it appears.
+     */
+    @VisibleForTesting
+    static String[] proxyLogins(@Nullable String url, @Nullable String user, @Nullable String password) {
+        List<String> logins = new ArrayList<>();
+        String authority = authorityOf(url);
+        int at = authority.indexOf('@');
+
+        addLogin(logins, user);
+        addLogin(logins, password);
+        addLogin(logins, at < 0 ? null : authority.substring(0, at + 1));
+        addLogin(logins, hostOf(authority));
+
+        return logins.toArray(new String[0]);
+    }
+
+    /** Everything after the scheme of an address, up to its path; "" when it has none */
+    private static String authorityOf(@Nullable String url) {
+        String text = url == null ? "" : url.trim();
+        int scheme = text.indexOf("://");
+        String rest = scheme < 0 ? text : text.substring(scheme + 3);
+        int end = rest.length();
+
+        for (char stop : new char[]{'/', '?', '#'}) {
+            int index = rest.indexOf(stop);
+
+            if (index >= 0) {
+                end = Math.min(end, index);
+            }
+        }
+
+        return rest.substring(0, end);
+    }
+
+    /** The host of an authority, without its login and its port; null when it has none */
+    @Nullable
+    private static String hostOf(String authority) {
+        int at = authority.lastIndexOf('@');
+        String host = at < 0 ? authority : authority.substring(at + 1);
+        int colon = host.indexOf(':');
+        String name = colon < 0 ? host : host.substring(0, colon);
+
+        return name.isEmpty() ? null : name;
+    }
+
+    private static void addLogin(List<String> logins, @Nullable String login) {
+        if (login != null && !login.isEmpty()) {
+            logins.add(login);
+        }
+    }
+
     private static String[] secretsOf(UtubotSettings settings) {
-        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl()};
+        return new String[]{settings.getToken(), settings.getFilmsRealDebridToken(), settings.getFilmsAddonUrl(),
+                settings.getFilmsRdProxyUrl()};
     }
 
     private static List<String> readLines(List<File> files) {
@@ -196,10 +257,11 @@ public final class ReportUploader {
     }
 
     /**
-     * The report as the server stores it: app, device, the failures and the events, all redacted with the secrets of this TV. Over
-     * the size the server takes, the oldest events go first, then the oldest failures.
+     * The report as the server stores it: app, device, the failures and the events, all redacted with the secrets of this TV and the proxy
+     * login (masked at any length). Over the size the server takes, the oldest events go first, then the oldest failures.
      */
-    public static JSONObject build(Context context, List<JSONObject> failures, List<String> events, String... secrets) {
+    public static JSONObject build(Context context, List<JSONObject> failures, List<String> events, String[] logins,
+                                   String... secrets) {
         JSONObject app = new JSONObject();
         JSONObject device = new JSONObject();
 
@@ -209,21 +271,23 @@ public final class ReportUploader {
             app.put("flavor", BuildConfig.FLAVOR);
             device.put("model", Build.MANUFACTURER + " " + Build.MODEL);
             device.put("sdk", Build.VERSION.SDK_INT);
+            device.put("rd_proxy", UtubotRdProxy.status());
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
 
-        return assemble(app, device, failures, events, secrets);
+        return assemble(app, device, failures, events, logins, secrets);
     }
 
     @VisibleForTesting
-    static JSONObject assemble(JSONObject app, JSONObject device, List<JSONObject> failures, List<String> events, String... secrets) {
+    static JSONObject assemble(JSONObject app, JSONObject device, List<JSONObject> failures, List<String> events, String[] logins,
+                               String... secrets) {
         List<JSONObject> safeFailures = new ArrayList<>();
         List<String> safeEvents = new ArrayList<>();
         int chars = 0;
 
         for (int i = failures.size() - 1; i >= 0; i--) {
-            JSONObject failure = redactFailure(failures.get(i), secrets);
+            JSONObject failure = redactFailure(failures.get(i), logins, secrets);
             int length = failure.toString().length();
 
             if (chars + length > MAX_REPORT_CHARS / 2) {
@@ -235,7 +299,7 @@ public final class ReportUploader {
         }
 
         for (int i = events.size() - 1; i >= 0; i--) {
-            String line = Scrubber.scrub(ReportRedaction.redact(events.get(i), secrets));
+            String line = Scrubber.scrub(ReportRedaction.redactWithLogins(events.get(i), logins, secrets));
 
             if (chars + line.length() + 4 > MAX_REPORT_CHARS) {
                 break;
@@ -260,8 +324,8 @@ public final class ReportUploader {
         return report;
     }
 
-    private static JSONObject redactFailure(JSONObject failure, String... secrets) {
-        String text = Scrubber.scrub(ReportRedaction.redact(failure.toString(), secrets));
+    private static JSONObject redactFailure(JSONObject failure, String[] logins, String... secrets) {
+        String text = Scrubber.scrub(ReportRedaction.redactWithLogins(failure.toString(), logins, secrets));
 
         try {
             return new JSONObject(text);

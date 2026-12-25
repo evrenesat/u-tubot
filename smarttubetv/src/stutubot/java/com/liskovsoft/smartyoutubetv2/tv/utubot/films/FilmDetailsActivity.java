@@ -737,7 +737,9 @@ public class FilmDetailsActivity extends Activity {
                     mStreamList.removeAllViews();
                     setStreamStatus("");
                     mPlay.setText("No streams");
-                    View error = FilmsUi.errorBlock(this, "Cannot load streams. Check the connection and try again.", v -> loadStreams());
+                    View error = FilmsUi.errorBlock(this, com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy.isUnreachable(e)
+                            ? getString(com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.blockedMessage())
+                            : "Cannot load streams. Check the connection and try again.", v -> loadStreams());
                     mStreamList.addView(error);
                     FilmsUi.retryButton(error).requestFocus();
                 });
@@ -996,10 +998,13 @@ public class FilmDetailsActivity extends Activity {
                 .setMessage(R.string.utubot_films_uncached_message)
                 .setPositiveButton(R.string.utubot_films_uncached_start, (dialog, which) -> mIo.execute(() -> {
                     boolean started = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken()).startDownload(stream);
+                    boolean proxyDown = !started && com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.proxyDown();
 
                     mHandler.post(() -> {
                         if (!mDestroyed) {
-                            Toast.makeText(this, started ? R.string.utubot_films_uncached_started : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
+                            Toast.makeText(this, started ? R.string.utubot_films_uncached_started
+                                    : proxyDown ? com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog.blockedMessage()
+                                            : R.string.utubot_films_failed, Toast.LENGTH_LONG).show();
                         }
                     });
                 }))

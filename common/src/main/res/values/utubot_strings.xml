@@ -49,6 +49,7 @@
     <string name="utubot_update_checks_desc">Also on the web Settings page. Off: the app only looks when you choose Check for updates</string>
     <string name="utubot_secret_offer_token">Keep this Real-Debrid token on your server so your other TVs get it?</string>
     <string name="utubot_secret_offer_addon">Keep this stream add-on address on your server so your other TVs get it?</string>
+    <string name="utubot_secret_offer_proxy">Keep this Real-Debrid proxy setting on your server so your other TVs get it?</string>
     <string name="utubot_secret_offer_yes">Keep it on my server</string>
     <string name="utubot_secret_offer_no">Not now</string>
     <string name="utubot_update_interval">Update check interval</string>
@@ -95,6 +96,13 @@
     <string name="utubot_films_addon_hint">https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}</string>
     <string name="utubot_films_token">Real-Debrid token</string>
     <string name="utubot_films_token_hint">Replaces {token} in the addon address</string>
+    <string name="utubot_films_rd_proxy">Real-Debrid proxy address</string>
+    <string name="utubot_films_rd_proxy_hint">http://host:port or socks5://host:port (empty: no proxy)</string>
+    <string name="utubot_films_rd_proxy_user">Real-Debrid proxy user</string>
+    <string name="utubot_films_rd_proxy_user_hint">Empty when the proxy needs no login</string>
+    <string name="utubot_films_rd_proxy_password">Real-Debrid proxy password</string>
+    <string name="utubot_rd_proxy_unreachable">Real-Debrid proxy unreachable</string>
+    <string name="utubot_rd_proxy_waiting">Waiting for the u·tubot server before playing films</string>
     <string name="utubot_films_imdb">IMDb id</string>
     <string name="utubot_films_imdb_hint">tt0000000</string>
     <string name="utubot_films_list">List streams</string>

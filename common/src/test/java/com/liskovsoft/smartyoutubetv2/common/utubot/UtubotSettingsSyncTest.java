@@ -3,6 +3,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.liskovsoft.smartyoutubetv2.common.R;
+
 import org.robolectric.RuntimeEnvironment;
 
 import org.json.JSONArray;
@@ -50,6 +52,8 @@ public class UtubotSettingsSyncTest {
         int version = 5;
         boolean isDown;
         int status;
+        /** The {@code code} of the settings answer's error body, "" when the answer is not the backend's own */
+        String statusCode = "";
         String garbage;
         final List<JSONObject> posts = new ArrayList<>();
         final AtomicInteger gets = new AtomicInteger();
@@ -60,6 +64,8 @@ public class UtubotSettingsSyncTest {
         final Map<String, String> secrets = new HashMap<>();
         Integer secretsRev = 0;
         int secretStatus;
+        /** The {@code code} of the secrets answer's error body, "" when the answer is not the backend's own */
+        String secretCode = "";
         int secretGets;
         final List<String> secretPuts = new ArrayList<>();
         int lastWaitMs = -1;
@@ -119,7 +125,7 @@ public class UtubotSettingsSyncTest {
             secretGets++;
 
             if (secretStatus != 0) {
-                throw new UtubotClient.HttpException(secretStatus, "HTTP " + secretStatus);
+                throw new UtubotClient.HttpException(secretStatus, "HTTP " + secretStatus, secretCode);
             }
 
             try {
@@ -152,7 +158,7 @@ public class UtubotSettingsSyncTest {
             }
 
             if (status != 0) {
-                throw new UtubotClient.HttpException(status, "HTTP " + status);
+                throw new UtubotClient.HttpException(status, "HTTP " + status, statusCode);
             }
         }
 
@@ -208,6 +214,7 @@ public class UtubotSettingsSyncTest {
 
     @After
     public void tearDown() {
+        UtubotRdProxy.setCurrent(UtubotRdProxy.Config.NONE);
         mSettings.setChangeListener(null);
         StoredSettings.cleared(mSettings).commit();
     }
@@ -480,8 +487,9 @@ public class UtubotSettingsSyncTest {
     }
 
     @Test
-    public void a404SwitchesTheSyncOffUntilTheConnectionChanges() {
+    public void settingsSwitchedOffOnTheServerRestTheSyncUntilTheConnectionChanges() {
         mServer.status = 404;
+        mServer.statusCode = "settings_off";
 
         assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
         int calls = mServer.gets.get() + mServer.posts.size();
@@ -681,6 +689,238 @@ public class UtubotSettingsSyncTest {
         assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
     }
 
+    // ---- UTB-1228: the proxy assigned to this TV by the server
+
+    private void assignProxy(String url) {
+        mServer.secrets.put("films_rd_proxy_url", url);
+        mServer.secrets.put("films_rd_proxy_user", "rdhome");
+        mServer.secrets.put("films_rd_proxy_password", "pw-CANARY-7731");
+        mServer.secrets.put("films_rd_proxy_required", "1");
+        mServer.secretsRev = 9;
+    }
+
+    @Test
+    public void aProxyTheServerAssignsIsAppliedWithoutAPromptAndSurvivesARestart() {
+        assignProxy("socks5://home.example:1080");
+
+        syncFirst();
+
+        assertTrue(mSync.secretOffers().isEmpty());
+        assertTrue(mSettings.isFilmsRdProxyRequired());
+        assertTrue(UtubotRdProxy.current().hasAddress());
+        assertEquals("rdhome", mSettings.getFilmsRdProxyUser());
+        UtubotRdProxy.setCurrent(UtubotRdProxy.Config.NONE); // a new process starts with nothing
+        mSettings.refreshRdProxy();
+        assertTrue("applied again from what is stored", UtubotRdProxy.current().hasAddress());
+    }
+
+    @Test
+    public void aTvTheServerRequiresIsBlockedWhileTheAddressIsMissing() throws Exception {
+        mSettings.setFilmsRdProxyUrl("");
+        mSettings.setFilmsRdProxyRequired(true);
+        TinyHttpServer addon = new TinyHttpServer();
+        AtomicInteger hits = new AtomicInteger();
+
+        try {
+            addon.on("/", request -> {
+                hits.incrementAndGet();
+
+                return new TinyHttpServer.Response(200, "{\"streams\":[]}");
+            });
+
+            assertTrue(UtubotRdProxy.current().isSet());
+            assertFalse(UtubotRdProxy.current().hasAddress());
+
+            try {
+                new UtubotRealDebridClient("http://127.0.0.1:" + addon.getPort() + "/key", "t").streams("movie", "tt0000001");
+                org.junit.Assert.fail("a request went out while the proxy was required and missing");
+            } catch (IOException e) {
+                assertTrue(UtubotRdProxy.isUnreachable(e));
+            }
+        } finally {
+            addon.stop();
+            mSettings.setFilmsRdProxyRequired(false);
+        }
+
+        assertEquals("nothing went out", 0, hits.get());
+    }
+
+    @Test
+    public void aPairedTvIsBlockedUntilTheServerHasAnsweredOnce() {
+        mSettings.setRdProxyKnown(false);
+        assertTrue(UtubotRdProxy.current().isSet());
+        assertFalse(UtubotRdProxy.current().hasAddress());
+
+        mServer.isDown = true;
+        mSync.syncOnce();
+        assertTrue("an unreachable server does not lift it", UtubotRdProxy.current().isSet());
+
+        mServer.isDown = false;
+        syncFirst();
+        assertFalse("answered, nothing required", UtubotRdProxy.current().isSet());
+        assertTrue(mSettings.isRdProxyKnown());
+    }
+
+    @Test
+    public void aServerWithoutSecretsRequiresNothing() {
+        mSettings.setRdProxyKnown(false);
+        mServer.secretStatus = 503;
+        mServer.secretCode = "secrets_not_set_up";
+
+        syncFirst();
+
+        assertTrue(mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void aGatewayErrorOnTheSecretsKeepsTheTvBlockedUntilTheServerAnswers() {
+        mSettings.setRdProxyKnown(false);
+        mServer.secretStatus = 503; // a proxy's or a gateway's page: no code of the backend's own
+
+        assertEquals(UtubotSettingsSync.Status.FAILED, mSync.syncOnce());
+        assertTrue("still blocked", UtubotRdProxy.current().isSet());
+        assertFalse(mSettings.isRdProxyKnown());
+
+        mServer.secretStatus = 0;
+        mServer.version++;
+
+        assertEquals(UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
+        assertTrue("asked again, and lifted", mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void anUndecryptableSecretKeepsTheTvBlocked() {
+        mSettings.setRdProxyKnown(false);
+        mServer.secretStatus = 503;
+        mServer.secretCode = "secrets_unreadable";
+
+        assertEquals(UtubotSettingsSync.Status.FAILED, mSync.syncOnce());
+        assertTrue("the address may not have arrived", UtubotRdProxy.current().isSet());
+        assertFalse(mSettings.isRdProxyKnown());
+    }
+
+    @Test
+    public void aServerWithSettingsSyncOffLiftsTheBlock() {
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 404;
+        mServer.statusCode = "settings_off";
+
+        assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
+        assertTrue(mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void theLongPollHearsSettingsOffToo() {
+        syncFirst();
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 404;
+        mServer.statusCode = "settings_off";
+
+        assertEquals(UtubotSettingsSync.Watch.FAILED, mSync.watch(1000));
+        assertTrue(mSettings.isRdProxyKnown());
+        assertFalse(UtubotRdProxy.current().isSet());
+    }
+
+    @Test
+    public void aForeignNotFoundSaysNothingAboutTheSecrets() {
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 404;
+
+        assertEquals(UtubotSettingsSync.Status.OFF, mSync.syncOnce());
+        assertFalse("only the backend's own code lifts it", mSettings.isRdProxyKnown());
+        assertTrue(UtubotRdProxy.current().isSet());
+
+        mServer.status = 0;
+
+        assertEquals("asked again without a restart", UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
+        assertTrue(mSettings.isRdProxyKnown());
+    }
+
+    @Test
+    public void aTvWaitingForItsFirstServerAnswerSaysItWaitsAndNotThatTheProxyIsDown() {
+        mSettings.setRdProxyKnown(false);
+        assertTrue(UtubotSettings.isAwaitingServer());
+        assertEquals(R.string.utubot_rd_proxy_waiting, UtubotFilmLog.blockedMessage());
+
+        syncFirst();
+
+        assertFalse(UtubotSettings.isAwaitingServer());
+        assertEquals(R.string.utubot_rd_proxy_unreachable, UtubotFilmLog.blockedMessage());
+    }
+
+    @Test
+    public void aTvNotPairedWithAServerIsNeverBlocked() {
+        mSettings.setUrl("");
+        mSettings.setToken("");
+        mSettings.setRdProxyKnown(false);
+
+        assertFalse(UtubotRdProxy.current().isSet());
+        mSettings.setUrl("http://127.0.0.1:9");
+        mSettings.setToken("t");
+    }
+
+    @Test
+    public void whenTheServerStopsRequiringTheProxyTheTvGoesBackToDirect() {
+        assignProxy("socks5://home.example:1080");
+        syncFirst();
+        assertTrue(UtubotRdProxy.current().isSet());
+
+        mServer.secrets.clear();
+        mServer.secrets.put("films_rd_proxy_required", "0");
+        mServer.secretsRev = 10;
+        mServer.version++;
+        mSync.syncOnce();
+
+        assertFalse(mSettings.isFilmsRdProxyRequired());
+        assertFalse(UtubotRdProxy.current().isSet());
+        assertEquals("", mSettings.getFilmsRdProxyUrl());
+    }
+
+    @Test
+    public void anAppUpdateAsksForTheSecretsInFullEvenWhenTheRevisionDidNotMove() {
+        mServer.secretsRev = 7;
+        syncFirst();
+        assertEquals(1, mServer.secretGets);
+        mState.edit().remove("secrets_sig").commit(); // what an older app left behind
+
+        assignProxy("http://home.example:3128");
+        mServer.secretsRev = 7;
+        mSync.syncOnce();
+
+        assertEquals(2, mServer.secretGets);
+        assertTrue(UtubotRdProxy.current().hasAddress());
+    }
+
+    @Test
+    public void theTvReportsTheProxyStateWithoutTheAddressOrTheLogin() throws Exception {
+        assignProxy("http://127.0.0.1:1");
+
+        syncFirst();
+
+        JSONObject report = null;
+
+        for (JSONObject post : mServer.posts) {
+            if (post.has("report")) {
+                report = post.getJSONObject("report");
+            }
+        }
+
+        assertNotNull(report);
+        assertEquals("yes", report.getString("rd_proxy_required"));
+        assertEquals("yes", report.getString("rd_proxy_applied"));
+        assertEquals("failed", report.getString("rd_proxy_check"));
+        String text = mServer.posts.toString();
+        assertFalse(text.contains("127.0.0.1:1"));
+        assertFalse(text.contains("rdhome"));
+        assertFalse(text.contains("pw-CANARY-7731"));
+        int sent = mServer.posts.size();
+        mSync.syncOnce();
+        assertEquals("unchanged: not sent again", sent, mServer.posts.size());
+    }
+
     // ---- checkpoint 6: the user's secrets
 
     @Test
@@ -758,6 +998,7 @@ public class UtubotSettingsSyncTest {
 
         mServer.secretsRev = 5;
         mServer.secretStatus = 503;
+        mServer.secretCode = "secrets_not_set_up";
         mServer.version++;
         assertEquals(UtubotSettingsSync.Status.SYNCED, mSync.syncOnce());
 

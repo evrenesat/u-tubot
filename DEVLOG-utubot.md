@@ -1,3 +1,44 @@
+## 2026-12-25 (UTB-2478: the settings-sync half of the safe-by-default proxy; a gateway error no longer sends a TV direct)
+
+- Why: two homes share one Real-Debrid account and the next warning can be a permanent ban, so the TV in the other home must send every
+  Real-Debrid request through the owner home proxy and never fall back to direct. PR 717's head (`conduktor/UTB-1228-rd-proxy`) carried the
+  server half untested and the TV did not read its codes yet; this branch merges it (the PR takes that branch as its base, PR 717 stays
+  unmerged to main until the local-engine review) and finishes the TV half.
+- `UtubotSettingsSync.syncSecrets()` lifted the block on any `503`/`404` from the secrets GET, so a gateway's page or an undecryptable
+  secret sent an updated TV direct for good. It now lifts on the backend's own codes only (`secrets_not_set_up`, `settings_off`) or on a
+  settings document without `secrets_rev`; every other error keeps the TV blocked and is asked again at the next round (the TV has not
+  heard the server, so the secrets are fetched in full every round until it has).
+- `syncOnce()` and `watch()` mark the secrets known on `404 settings_off`: a paired TV on a server with `[settings_sync] enabled = false`
+  (the default) never reaches the secrets and stayed blocked for ever. A `404` that is not the backend's own says nothing and keeps it blocked.
+- Safe by default (server half, now tested): the user's address is what every TV of the user gets, a TV paired again under a new id
+  included; only `films_rd_proxy_url` = `direct` kept for one device id makes that TV direct, the admin route and
+  `utubot device secret set <id> films_rd_proxy_url --direct` set it, `--clear`, the admin `DELETE` and forgetting the device remove it,
+  and `direct` for a user is refused (`400`). `GET /v1/admin/status` lists one row per TV (`route`, `why`, `reported_support`, `applied`,
+  `check`), never a value.
+- While a TV waits for its first server answer the message is "Waiting for the u·tubot server before playing films"
+  (`UtubotSettings.isAwaitingServer()`, `UtubotFilmLog.blockedMessage()`, `utubot_rd_proxy_waiting`); "Real-Debrid proxy unreachable" is
+  only for a proxy that is set and does not answer.
+- The History title of a secret kept for one TV reads as its schema title and the TV's name (`Real-Debrid proxy address (Her TV)`) instead
+  of the bare device id (`DeviceSettings.history`). `ai/CONTRACT.md` carries the three codes, the marker, the four Real-Debrid host
+  suffixes (`rdb.so` included) and the waiting text.
+- Tests: `UtubotSettingsSyncTest` 6 new (gateway `503` keeps the block and recovers, `secrets_unreadable` keeps it, `settings_off` lifts
+  it on the round and on the long poll, a foreign `404` lifts nothing, the waiting text) and 2 corrected (`aServerWithoutSecretsRequiresNothing`,
+  `aServerWithoutSecretsOrWithoutAMasterKeyLeavesTheTvAsItWas` read a bare `503` as "no secrets"; the fake now carries the answer's `code`).
+  `tests/test_rd_proxy_device.py` 2 new (the unreadable secret's code, the History title). `:common:testStutubotDebugUnitTest` 3243 green;
+  the backend secrets, settings, auth and errors tests 247 green; `ruff check` and `ruff format --check` clean.
+- Assumption: "retried at the next sync without waiting for a settings change" needs no new code - an unanswered TV fetches the secrets in
+  full every round (`UtubotSettingsSync` since UTB-1228), so a blocked TV asks again on its own.
+- Not touched (another task owns them): `ExoMediaSourceFactory`, `VideoLoaderController`, `UtubotRdProxy`, `ReportUploader`, `settings.js`.
+## 2026-12-25 (UTB-2479: every film stream leaves through the proxy, and the player is proven to use it)
+
+- Why: two homes share one Real-Debrid account and the next warning can be a permanent ban. PR 717 routed only the hosts the app knew (Real-Debrid's, the add-on's, and an address it could not parse); a film stream from any other host went direct.
+- `UtubotRdProxy.Config.routes()` takes no address: with a proxy set every film stream routes, whatever its host is. Only film traffic asks (`ExoMediaSourceFactory.fromProgressiveUrl`, `VideoLoaderController.loadFilm`), so YouTube and the u·tubot backend stay direct. `RD_HOST_SUFFIXES` and `isRealDebridHost` stay: the server still routes by host and `ai-backend/tests/test_rd_hosts_parity.py` compares the two lists. `hostOf` went with the host matching (the report reads the address itself).
+- Both places build `UtubotSettings` before they read `UtubotRdProxy.current()`, so the process default is never read as "no proxy" on the first film of a run.
+- The report masks the proxy's bare host and a login the address carries (`ReportUploader.proxyLogins`, at any length); the settings page shows "Set, host …" for the proxy address and "Set" for its user and password, which is what the schema's own descriptions promise.
+- Tests: `ExoMediaSourceFactoryProxyTest` (a loopback proxy sees the request and the origin sees none, for all four media source branches; an https film stream sends a CONNECT that carries the login), `TinyConnectProxy` (CONNECT only, 407 first), `UtubotRdProxyTest` (the client is refused without the login and gets through with it; every stream routes), `UtubotRdProxySettingsTest` (an unreachable proxy is classified with no address in the message, a working one leaves the error alone, the settings publish the proxy before a player reads it), `VideoLoaderControllerTest` (a film with a proxy set is not opened until the proxy answers), `ReportUploaderTest`, `tests/js/settings.test.mjs` (the proxy rows on the page: the host of the address, "Set" and nothing of the login).
+- `scripts/check_allowlist.txt`: four lines for matches that were already on the base branch or on main (`urlguard.py`'s CGNAT range, the YouTube hosts of the two proxy tests, the made-up `rr1---sn-test` host of an existing fixture). The no-secrets step scans every changed file, so a branch that touches them failed on lines it did not write.
+- Runs: `:common:testStutubotDebugUnitTest` 3246 green, the 327 web page tests green, `ruff check` and `ruff format --check` clean, `stbeta` and `ststable` compile.
+- Assumption: OkHttp sends the proxy login with the first CONNECT, so the loopback proxy never had to answer 407 for the player's client; the player test asserts the login arrives and is accepted, and the Real-Debrid client test proves the 407 refusal for a client that holds no login.
 ## 2026-12-25 (UTB-2513: the review findings of PR 986, the TV's "what plays next")
 
 - Why: the review of PR 986 (S6b, the TV reports what plays next) found one major gap: the next came from `Playlist.instance().getNext()`, the explicit queue only, so the everyday case — one video played with autoplay on, the player showing "Next: <suggestion>" — sent no `next` at all, because the suggestion is never put into the queue; the phone's stand screen showed nothing while the TV was about to play that very video.
@@ -19,6 +60,35 @@
 - Conclusion: no change to the grace-period feature is needed in this repo; the stuck flow item is for the conductor to resolve (retry, or close PR #636 as superseded). This entry records the finding and gives the task branch a diff of its own.
 - Assumption: the truncated "and..." in the task title is the companion half of the feature - cancelling a running answer with its voice - which is implemented and tested on main alongside the grace period.
 
+## 2026-12-25 (UTB-1228: PR 717 finishing — per-TV proxy, fail closed, no direct probe)
+
+- Merged origin/main (only `ai-backend/uv.lock` conflicted: regenerated with `uv lock`).
+- Leak closed: `UtubotStreamLength.platformProbe()` opened the film address with `MediaMetadataRetriever` (the platform's own HTTP stack, no proxy). With a proxy set it now answers 0 (the catalogue runtime is used); DASH and SmoothStreaming film sources use the proxied data source too. `rdb.so` joined the Real-Debrid host list (server and TV; a parity test compares them).
+- `UtubotRdProxyAuditTest`: every file of the TV's u-tubot code that builds an HTTP client is classified (must use the proxy, or never carries a Real-Debrid address), no stale entries.
+- Per-TV assignment: the server can hold the three proxy secrets for one device id; they win over the user's own values on that TV. Delivery adds `films_rd_proxy_required` ("1" when an address applies to the TV). The TV keeps it in `films_rd_proxy_required` and applies it with no prompt.
+- Fail closed: `UtubotSettings.refreshRdProxy()` gives `Config.BLOCKED` (set, points at nothing) when no address is held and the server said "required", or the TV is paired and the server has not answered once yet (`rd_proxy_known`). Every Real-Debrid request then fails as "Real-Debrid proxy unreachable" and none goes direct. A server without secrets (404 or 503) counts as an answer.
+- The secrets are now fetched in full when the TV has not heard the server yet or this app brought new secret names (an unchanged settings version used to skip the fetch).
+- The TV reports `rd_proxy_required`, `rd_proxy_applied` (`yes`, `blocked`, `no`) and `rd_proxy_check` (`ok`, `failed`, `off`: one request through the proxy to Real-Debrid's public time service) in the settings post, never the address or the login.
+- Messages: cut streams, episode navigation and the uncached download name the proxy when it is the cause.
+- Tests: `UtubotSettingsSyncTest` (8 new), `UtubotStreamLengthTest`, `UtubotRdProxyAuditTest` (3).
+
+## 2026-12-23 (UTB-1320: PR 717 review — the host-parse leak, the SOCKS5 login, the invalid-proxy message)
+
+- Fable's final review of PR 717 (Real-Debrid proxy) on `conduktor/UTB-1228-rd-proxy`; every finding fixed, origin/main merged in first.
+- BLOCKER (host-parse leak): `UtubotRdProxy.hostOf` read the host with `java.net.URI`, which rejects the `|`, `{`, `}` and spaces the app's own add-on hint (`https://torrentio.strem.fun/...|realdebrid={token}`) and release names carry, so `routes()` returned false for them and the player followed the redirect to `*.download.real-debrid.com` direct while the stream list went through the proxy — Real-Debrid seeing two addresses, exactly what the PR exists to prevent. It now reads the host with OkHttp's `HttpUrl` (lenient) and `routes()` fails closed: an address whose host cannot be read is routed through the proxy, never direct.
+- MAJOR (SOCKS5 login): `SocksCredentials.getPasswordAuthentication` answered only for `RequestorType.PROXY`, but the JVM asks for a SOCKS5 login with type SERVER and protocol SOCKS5 (reproduced on OpenJDK 21), so a SOCKS5 proxy with a user and password never worked. It now matches on `getRequestingProtocol()` starting with `SOCKS` plus the host and the port. One process-wide Authenticator is installed (never a new one per request) and chains to the web proxy's login through a small gated `ProxyManager` hook (`onWebProxyAuthenticator`), because Android has no `Authenticator.getDefault()` to read the previous default; setting a Real-Debrid proxy no longer drops the web proxy's login.
+- Minors: a malformed `UTUBOT_RD_PROXY_URL` (no scheme, `socks4`) maps to the plain "Real-Debrid proxy setting is invalid" with no host or user (backend `urlguard.check_rd_proxy_url` + `RdProxyInvalid`, mapped like `RdProxyUnreachable` in `film.py` and `screens.py`); `ReportRedaction.redactWithLogins` masks a short proxy user/password at any length, not only from six characters.
+- Tests: `UtubotRdProxyTest` (16 — a local SOCKS5 server that demands a login, the chaining, the hint-format/space/bracket routing), `ReportRedactionTest` (7), `ReportUploaderTest` (3), `tests/test_rd_proxy.py` (28); `:common:testStutubotDebugUnitTest` 2956 green; `stbeta`/`ststable` still compile.
+- Session refinements after the first review push: the process-wide `SocksCredentials` now swaps its login and chain target as one immutable value, so a concurrent SOCKS authentication never sees a half-updated host/port/login (the mutable-field version could); `ai/CONTRACT.md` and the PR body now separate the hosts `HttpUrl` reads and routes by host match (the hint's `|`/braces, a release name's space/bracket) from the addresses that genuinely cannot be read (no scheme, `ftp`) and route fail closed. Delivered as PR 717's head (`conduktor/UTB-1228-rd-proxy`), fast-forwarded onto the ticket branch `conduktor/UTB-1320` at the same commit so the task branch carries the work.
+
+## 2026-12-18 (UTB-1228: Real-Debrid traffic leaves through one configurable proxy)
+
+- Cause: Real-Debrid warned the owner's account for "Sharing" (two home IPs). The next warning is a lifetime ban.
+- Now: `UtubotRdProxy` (one helper) builds the `java.net.Proxy` and the proxy login from three synced secrets (`films_rd_proxy_url`, `_user`, `_password`, schema keys `secrets.*`, no code constant) and decides what is Real-Debrid (hosts ending `real-debrid.com`, `rdeb.io`, `debrid.it`). All three OkHttp clients of `UtubotRealDebridClient` use it; `ExoMediaSourceFactory.fromProgressiveUrl` gives a Real-Debrid or add-on stream its own proxied OkHttp client. Fail closed: an unreachable or unreadable proxy ends in "Real-Debrid proxy unreachable" on the stream list, at the start of the film, and in the diagnostics report (`device.rd_proxy`, event `rd.proxy.unreachable`); no direct fallback.
+- Backend: `guarded_get(proxy_url=)` sends a hop to a Real-Debrid host through the proxy named by `[cuts.watched] film_rd_proxy_env` (a secret from the environment); `httpx[socks]` added for socks5.
+- `UtubotStremioClient` keeps `Proxy.NO_PROXY`: it talks to the u-tubot backend only and never carries the Real-Debrid key (the backend does the Stremio login), so it is not Real-Debrid traffic.
+- Choice: the on/off switch is the address itself (empty = off), so a stored-but-off setting can never silently mean direct. Extension parity: not needed, the extension has no Real-Debrid.
+- Tests: `UtubotRdProxyTest` (13) and `tests/test_rd_proxy.py` (23).
 ## 2026-12-24 (UTB-1085-7: film posters carry year and score into the browse context)
 
 - Why: owner 7 Dec 2026, 15:48 NL (task UTB-1086): "Quick should pass the titles and metadata of what I am seeing". Slice 7 of 10 for UTB-1085: a film or series poster on the TV carries its year and its IMDb score, so slice 4 can send them (slice 2 writes them into the writer's context as `(movie, 1994, rated 93/100)`). The server already answers the year on a catalogue page (`ai-backend/src/utubot/stremio_catalogs.py`, `poster_item`) and main already holds the scores (`UtubotFilmRatings`, `GET /v1/films/ratings`, badge "IMDb 8.1 · RT 93%"); the TV client threw both away.

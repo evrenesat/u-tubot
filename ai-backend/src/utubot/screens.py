@@ -38,7 +38,13 @@ from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
 from .screen_next import next_episode
 from .secretstore import SecretsUnavailable
-from .urlguard import UrlRejected, guarded_get, system_resolver
+from .urlguard import (
+    RdProxyInvalid,
+    RdProxyUnreachable,
+    UrlRejected,
+    guarded_get,
+    system_resolver,
+)
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
 from .watch import ffmpeg
@@ -144,6 +150,8 @@ ORIGIN_NOT_RANGE = "origin_not_range"
 ORIGIN_TIMEOUT = "origin_timeout"
 ORIGIN_REFUSED_HOST = "origin_refused_host"
 NOT_MEDIA = "not_media"
+RD_PROXY_UNREACHABLE_REASON = "rd_proxy_unreachable"
+RD_PROXY_INVALID_REASON = "rd_proxy_invalid"
 BUDGET = "budget"
 NOT_OFFLINE = "the frame is not available offline"
 ASK_TOO_LONG = "the answer took too long"
@@ -1078,6 +1086,7 @@ class FilmSeekProxy:
                 timeout_s=watched.film_timeout_s,
                 resolver=self.resolver,
                 headers=headers,
+                proxy_url=watched.rd_proxy_url(),
             ) as resp:
                 kind = resp.headers.get("content-type", "").lower()
                 if resp.status_code != HTTP_PARTIAL or any(
@@ -1094,6 +1103,12 @@ class FilmSeekProxy:
                 if self.max_bytes is not None and self.sent >= self.max_bytes:
                     self._spent()
                 return data
+        except RdProxyUnreachable:
+            self._refuse(RD_PROXY_UNREACHABLE_REASON)
+            return b""
+        except RdProxyInvalid:
+            self._refuse(RD_PROXY_INVALID_REASON)
+            return b""
         except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
             return b""
 
@@ -1123,6 +1138,7 @@ class FilmSeekProxy:
                 timeout_s=watched.film_timeout_s,
                 resolver=self.resolver,
                 headers=request_headers,
+                proxy_url=watched.rd_proxy_url(),
             ) as resp:
                 kind = resp.headers.get("content-type", "").lower()
                 expected = HTTP_PARTIAL if range_header else HTTP_OK
@@ -1157,6 +1173,12 @@ class FilmSeekProxy:
             await self._respond(writer, 404, b"")
         except UrlRejected:
             self._refuse(ORIGIN_REFUSED_HOST)
+            await self._respond(writer, 404, b"")
+        except RdProxyUnreachable:
+            self._refuse(RD_PROXY_UNREACHABLE_REASON)
+            await self._respond(writer, 404, b"")
+        except RdProxyInvalid:
+            self._refuse(RD_PROXY_INVALID_REASON)
             await self._respond(writer, 404, b"")
         except (httpx.HTTPError, httpx.InvalidURL, OSError):
             self._refuse(ORIGIN_REFUSED_HOST)

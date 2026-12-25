@@ -10,6 +10,7 @@ import android.util.ArrayMap;
 import androidx.annotation.RequiresApi;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -230,12 +231,17 @@ public class ProxyManager {
         String password = proxyAddr != null ? proxyAddr.getPassword() : null;
 
         if (username != null && password != null) {
-            Authenticator.setDefault(new Authenticator() {
+            Authenticator webAuth = new Authenticator() {
                 @Override
                 protected PasswordAuthentication getPasswordAuthentication() {
                     return new PasswordAuthentication(username, password.toCharArray());
                 }
-            });
+            };
+            Authenticator.setDefault(webAuth);
+            if (BuildConfig.UTUBOT_ENABLED) {
+                // UTB-1320: hand it to the Real-Debrid SOCKS login, which chains to it instead of dropping it
+                UtubotRdProxy.onWebProxyAuthenticator(webAuth);
+            }
         }
 
         switch (proxy.type()) {

@@ -172,10 +172,11 @@ export function tooNewFor(schema, device) {
   return schema.settings.filter((s) => s.remote === "rw" && (s.since || 1) > (device.schema_version || 1) && (s.clients || []).includes("tv"));
 }
 
-// "Set" with the hint the server keeps: the last 4 characters of a token, only the host of an address.
+// "Set" with the hint the server keeps: the host of an address, the last 4 characters of a token, and nothing of a proxy login.
 export function secretState(state, name) {
   if (!state.set) return "Not set";
-  return name.endsWith("addon_url") ? "Set, host " + state.last4 : "Set, ends in " + state.last4;
+  if (name.endsWith("addon_url") || name.endsWith("proxy_url")) return "Set, host " + state.last4;
+  return state.last4 ? "Set, ends in " + state.last4 : "Set";
 }
 
 export function secretSettings(schema) {

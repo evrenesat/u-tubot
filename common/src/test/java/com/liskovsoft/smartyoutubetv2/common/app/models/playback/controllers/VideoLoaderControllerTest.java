@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
 import android.os.Looper;
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
+import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.manager.PlayerConstants;
@@ -11,6 +12,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailure;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailureLog;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.json.JSONObject;
 import org.junit.After;
@@ -22,9 +25,11 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowToast;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -491,6 +496,57 @@ public class VideoLoaderControllerTest {
         assertEquals("progressive", getField(controller, "mFormatProtocol"));
         assertTrue(controller.onNextClicked());
         assertTrue(controller.onPreviousClicked());
+    }
+
+    /**
+     * With a Real-Debrid proxy set the film start waits for the proxy: a stream from a host the app has never seen is not opened direct,
+     * and an address nothing listens on stops the start with the proxy's own message.
+     */
+    @Test
+    public void aFilmWithAProxySetIsNotOpenedUntilTheProxyAnswers() throws Exception {
+        int port;
+
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setFilmsRdProxyUrl("http://127.0.0.1:" + port);
+
+        try {
+            Video film = Video.fromFilm(new UtubotFilmPlay("tt1", "movie", "tt1", "Heat", null, 0, 0,
+                    "https://cdn.example.invalid/d/file.mkv", "Heat 2160p DV HDR", 0, 0));
+            List<String> calls = new ArrayList<>();
+            PlaybackView player = (PlaybackView) Proxy.newProxyInstance(PlaybackView.class.getClassLoader(), new Class<?>[]{PlaybackView.class},
+                    (proxy, method, args) -> {
+                        calls.add(method.getName() + (args != null && args.length == 1 && args[0] instanceof String ? ":" + args[0] : ""));
+                        return method.getReturnType() == boolean.class ? false : null;
+                    });
+            TestController controller = new TestController(film) {
+                {
+                    setAltContext(RuntimeEnvironment.getApplication());
+                }
+
+                @Override
+                public PlaybackView getPlayer() {
+                    return player;
+                }
+            };
+            Method load = VideoLoaderController.class.getDeclaredMethod("loadVideo", Video.class);
+            load.setAccessible(true);
+            load.invoke(controller, film);
+
+            for (int i = 0; i < 200 && ShadowToast.getTextOfLatestToast() == null; i++) {
+                shadowOf(Looper.getMainLooper()).idle();
+                Thread.sleep(20);
+            }
+
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(calls.toString(), calls.stream().noneMatch(call -> call.startsWith("openProgressiveUrl")));
+            assertEquals(RuntimeEnvironment.getApplication().getString(R.string.utubot_rd_proxy_unreachable), ShadowToast.getTextOfLatestToast());
+        } finally {
+            settings.setFilmsRdProxyUrl("");
+        }
     }
 
     private static class TestController extends VideoLoaderController {

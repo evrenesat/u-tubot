@@ -35,8 +35,16 @@ public class UtubotRealDebridClient {
     private static final String STREAM_SUFFIX = ".json";
 
     private final String mAddonUrl;
+    /** Tests give their own; in the app it is the proxy the settings hold at the time of each request */
+    @Nullable
+    private final UtubotRdProxy.Config mProxyOverride;
 
     public UtubotRealDebridClient(String addonUrl, @Nullable String realDebridToken) {
+        this(addonUrl, realDebridToken, null);
+    }
+
+    UtubotRealDebridClient(String addonUrl, @Nullable String realDebridToken, @Nullable UtubotRdProxy.Config proxy) {
+        mProxyOverride = proxy;
         String url = addonUrl == null ? "" : addonUrl.trim();
         String token = realDebridToken == null ? "" : realDebridToken.trim();
         mAddonUrl = stripTrailingSlash(url.replace(TOKEN_PLACEHOLDER, token));
@@ -138,15 +146,24 @@ public class UtubotRealDebridClient {
         return stripTrailingSlash(result);
     }
 
+    /** Every request of this client carries the Real-Debrid key, so with a proxy set all of them leave through it */
+    private UtubotRdProxy.Config proxy() {
+        return mProxyOverride != null ? mProxyOverride : UtubotRdProxy.current();
+    }
+
+    private OkHttpClient.Builder newClient(UtubotRdProxy.Config proxy) {
+        return proxy.apply(new OkHttpClient.Builder()
+                .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS));
+    }
+
     private String fetch(String addonUrl, String type, String imdbId) throws IOException {
         if (addonUrl.isEmpty() || imdbId == null || imdbId.trim().isEmpty()) {
             throw new IOException("A stream addon address and an IMDb id are needed");
         }
 
-        OkHttpClient client = new OkHttpClient.Builder()
-                .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .build();
+        UtubotRdProxy.Config proxy = proxy();
+        OkHttpClient client = newClient(proxy).build();
 
         Request request;
 
@@ -163,6 +180,12 @@ public class UtubotRealDebridClient {
 
             return response.body() != null ? response.body().string() : "";
         } catch (IOException e) {
+            IOException classified = proxy.classify(e);
+
+            if (classified != e) {
+                throw classified;
+            }
+
             // Transport errors can quote the request address, which may hold the key: say only the kind of failure.
             if (e.getMessage() != null && (e.getMessage().startsWith("Addon returned") || e.getMessage().startsWith("A stream addon"))) {
                 throw e;
@@ -177,11 +200,7 @@ public class UtubotRealDebridClient {
      * video, so nothing is played. True when the request was made.
      */
     public boolean startDownload(Stream stream) {
-        OkHttpClient client = new OkHttpClient.Builder()
-                .followRedirects(false)
-                .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .build();
+        OkHttpClient client = newClient(proxy()).followRedirects(false).build();
 
         try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
             return response.code() < 500;
@@ -291,11 +310,7 @@ public class UtubotRealDebridClient {
             return true;
         }
 
-        OkHttpClient client = new OkHttpClient.Builder()
-                .followRedirects(false)
-                .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .build();
+        OkHttpClient client = newClient(proxy()).followRedirects(false).build();
 
         try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
             return isPlaceholderAddress(response.header("Location"));

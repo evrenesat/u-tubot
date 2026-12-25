@@ -40,6 +40,8 @@ import com.liskovsoft.sharedutils.cronet.CronetManager;
 import com.liskovsoft.sharedutils.helpers.FileHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.okhttp.OkHttpManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.Connections;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.DashDefaultLoadErrorHandlingPolicy;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.SabrDefaultLoadErrorHandlingPolicy;
@@ -132,7 +134,33 @@ public class ExoMediaSourceFactory {
     }
 
     public MediaSource fromProgressiveUrl(String url, @androidx.annotation.Nullable SourceWrapper wrapper) {
-        return buildMediaSource(Uri.parse(url), null, wrapper);
+        return buildMediaSource(Uri.parse(url), null, wrapper, buildRealDebridDataSourceFactory());
+    }
+
+    /**
+     * The data source of a film stream when a Real-Debrid proxy is set: its own OkHttp client through the proxy, which never connects
+     * direct. Null when the stream is read as usual (no proxy set: YouTube and the u·tubot backend are never here).
+     *
+     * <p>The settings are built before the proxy is read: {@link UtubotSettings} hands the stored address to {@link UtubotRdProxy}, so
+     * the process default is never read as "no proxy" on the first film of a run.
+     */
+    @androidx.annotation.Nullable
+    private DataSource.Factory buildRealDebridDataSourceFactory() {
+        UtubotSettings.instance(mContext);
+        UtubotRdProxy.Config proxy = UtubotRdProxy.current();
+
+        if (!proxy.routes()) {
+            return null;
+        }
+
+        OkHttpClient client = proxy.apply(OkHttpManager.instance().getClient().newBuilder()
+                .readTimeout((int) OkHttpManager.getReadTimeoutMs(), TimeUnit.MILLISECONDS)
+                .eventListenerFactory(Connections.LISTENER)).build();
+        DefaultBandwidthMeter noMeter = null;
+        OkHttpDataSourceFactory httpFactory = new OkHttpDataSourceFactory(client, USER_AGENT, noMeter);
+        addCommonHeaders(httpFactory);
+
+        return new DefaultDataSourceFactory(mContext, noMeter, httpFactory);
     }
 
     /**
@@ -177,18 +205,19 @@ public class ExoMediaSourceFactory {
     }
 
     private MediaSource buildMediaSource(Uri uri, String overrideExtension) {
-        return buildMediaSource(uri, overrideExtension, null);
+        return buildMediaSource(uri, overrideExtension, null, null);
     }
 
     @SuppressWarnings("deprecation")
-    private MediaSource buildMediaSource(Uri uri, String overrideExtension, @androidx.annotation.Nullable SourceWrapper wrapper) {
+    private MediaSource buildMediaSource(Uri uri, String overrideExtension, @androidx.annotation.Nullable SourceWrapper wrapper,
+                                         @androidx.annotation.Nullable DataSource.Factory dataSourceOverride) {
         int type = TextUtils.isEmpty(overrideExtension) ? Util.inferContentType(uri) : Util.inferContentType("." + overrideExtension);
         switch (type) {
             case C.TYPE_SS:
                 SsMediaSource ssSource =
                         new SsMediaSource.Factory(
-                                getSsChunkSourceFactory(),
-                                getMediaDataSourceFactory()
+                                dataSourceOverride != null ? new DefaultSsChunkSource.Factory(dataSourceOverride) : getSsChunkSourceFactory(),
+                                dataSourceOverride != null ? dataSourceOverride : getMediaDataSourceFactory()
                         )
                                 .createMediaSource(uri);
                 if (mTrackErrorFixer != null) {
@@ -198,8 +227,8 @@ public class ExoMediaSourceFactory {
             case C.TYPE_DASH:
                 DashMediaSource dashSource =
                         new DashMediaSource.Factory(
-                                getDashChunkSourceFactory(),
-                                getMediaDataSourceFactory()
+                                dataSourceOverride != null ? new DefaultDashChunkSource.Factory(dataSourceOverride, MAX_SEGMENTS_PER_LOAD) : getDashChunkSourceFactory(),
+                                dataSourceOverride != null ? dataSourceOverride : getMediaDataSourceFactory()
                         )
                                 .setManifestParser(new LiveDashManifestParser()) // Don't make static! Need state reset for each live source.
                                 .setLoadErrorHandlingPolicy(new DashDefaultLoadErrorHandlingPolicy())
@@ -209,13 +238,14 @@ public class ExoMediaSourceFactory {
                 }
                 return dashSource;
             case C.TYPE_HLS:
-                HlsMediaSource hlsSource = new HlsMediaSource.Factory(getMediaDataSourceFactory()).createMediaSource(uri);
+                HlsMediaSource hlsSource = new HlsMediaSource.Factory(dataSourceOverride != null ? dataSourceOverride : getMediaDataSourceFactory())
+                        .createMediaSource(uri);
                 if (mTrackErrorFixer != null) {
                     hlsSource.addEventListener(Utils.sHandler, mTrackErrorFixer);
                 }
                 return hlsSource;
             case C.TYPE_OTHER:
-                DataSource.Factory extractorFactory = getMediaDataSourceFactory();
+                DataSource.Factory extractorFactory = dataSourceOverride != null ? dataSourceOverride : getMediaDataSourceFactory();
                 DataSource.Factory wrapped = wrapper != null ? wrapper.wrap(extractorFactory) : null;
                 ExtractorMediaSource extractorSource = new ExtractorMediaSource.Factory(wrapped != null ? wrapped : extractorFactory)
                         .setExtractorsFactory(new DefaultExtractorsFactory())
