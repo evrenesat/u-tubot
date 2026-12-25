@@ -8,6 +8,50 @@
 - This PR's own `not_a_device` code was superseded by UTB-1228's `no_device`/`no_device_proxy` (the entry above); the rebase keeps
   main's behaviour. What remains is the test coverage main lacked: `tests/test_device_settings.py` asserts the code on `GET`/`POST
   /v1/device/settings` and `GET /v1/device/secrets` for a browser session or config token.
+## 2026-12-25 (UTB-2605: the sync job listens to the film and answers every failure with one line, `subsync_service.py`)
+
+- Why (plan run 15, checkpoint a2): a1 (`subsync_fit.py`) turned window anchors into a verdict, but nothing
+  fed it. This is the job: listen to a few windows of the film through the guarded proxy, store what was
+  said, fit, and answer. No route and no client piece yet (a3, a4).
+- New `src/utubot/subsync_service.py`: `SubtitleSync(cfg, db, films, asr, resolver=system_resolver,
+  listener=None)` with `start(source, file_name, size_bytes, subtitle, stream_url, duration_ms, audio_lang)`
+  and `status(source, file_name, size_bytes, subtitle)`, both answering the one body of plan section 4
+  (`state` none/running/done/failed, `reason`, `message`, `verdict`, `offset_ms`, `scale`, `confidence`).
+  Keys: `file_key = 'rel:' + source.video_id + ':' + str(size_bytes or 0)`, `subtitle_sha` = sha1 of the
+  downloaded subtitle bytes. One job server-wide (`max_jobs`): a second film is `busy`, the same release
+  joins the running job, the whole job is under `asyncio.timeout(job_timeout_s)`. A stored result answers
+  with no job; stored evidence for the release is matched with no film read; else one `FilmSeekProxy`
+  (`max_bytes`) probes the tracks (`research_transcribe.probe_film_tracks`/`pick_track`, imported not
+  copied), plans the windows (`subsync_audio.plan_windows`) and listens in the order first, last, middle,
+  then the rest. The default window step (`listener`, the seam tests and the emulator replace) cuts a window
+  with `extract_window` in a thread (a truncation with seconds > 0 keeps what arrived), transcribes it
+  (`asr.transcribe`, `want_words`, `priority=INTERACTIVE`, words get the window start added). After the
+  third window and each later one, `subsync.text_anchors` per window and `subsync_fit.fit`, stopping at an
+  `in_sync`/`shift` of `high` confidence. An `uncertain` fit whose heard language (majority of the windows'
+  ASR language, else the track tag) differs from the subtitle's in two-letter form (`research_transcribe.
+  _alpha2`) is `other_language`. Jobs live in memory, so after a restart `status` answers `none`; a `failed`
+  job stores nothing but the evidence already heard. One log line per finished job (seconds, `proxy.sent`
+  bytes, windows, anchors, verdict), never an address.
+- `films.py`: `FilmSubtitles.cues_of(source, file_name=, size_bytes=, subtitle=) -> (cues, lang, body)`;
+  `webvtt_of` is rewritten on top of it with its answer unchanged. `db.py`: the two shared tables
+  `film_audio_evidence(file_key PK, audio_lang, evidence_json, updated_ms)` (at most `evidence_max_files`
+  rows, the oldest goes) and `film_subtitle_sync(file_key, subtitle_sha, verdict, offset_ms, scale,
+  confidence, anchors, windows, median_error_ms, updated_ms, PK(file_key, subtitle_sha))`. `app.py`:
+  `Services.subsync`; `build_services` builds one `FilmSubtitles` and one ASR (`asr or make_asr(cfg.captions)`)
+  shared by the caption pipeline, the cut service and `SubtitleSync`.
+- Assumptions for the reviewer: the plan's section-4 message lines and reason wording live on the Conduktor
+  side (as in a1), so the body shape and the ten reason lines (`busy`, `subtitle_unavailable`, `no_audio`,
+  `tracks_unreadable`, `budget`, `stream_refused`, `window_failed`, `asr_failed`, `timeout`, `failed`) are the
+  simplest choice, to be swapped for the plan's exact wording if it differs; a film whose length is unknown
+  (`duration_ms` none/0, so `plan_windows` is empty) fails as `failed` and stores nothing, so a later start
+  with a length can succeed; `other_language` is raised only over an `uncertain` fit.
+- Tests: `tests/test_subsync_service.py` (26: the window order and the proxy reason as pure helpers, the
+  stored result and stored evidence paths, the shift/in-sync fits and the early stop, the language verdict,
+  the one-job limit, the same-release join, the job timeout, the restart, every failure's one line, the
+  default listener's window-start and engine ask, and the log line with no address) plus the two tables in
+  `tests/test_db_migrations.py` and `cues_of`/`webvtt_of` in `tests/test_films.py`. The window step is the
+  injected listener and the track probe a fake, so no film is read and no engine runs; no real service is
+  contacted. Full backend suite 4692 passed; `sh scripts/check.sh --base origin/main` passes.
 
 ## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
 
