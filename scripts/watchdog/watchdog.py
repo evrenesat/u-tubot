@@ -338,7 +338,7 @@ def act(a, facts, found, state, allowed=ACTIONS):
     return "refused"
 
 
-def escalate(state, esc, source):
+def escalate(state, esc, source, open_keys=()):
     key = str(esc.get("key") or esc.get("title"))[:120]
     if DRY_RUN:
         return f"dry-run: would escalate {key}: {esc.get('title')}"
@@ -347,6 +347,14 @@ def escalate(state, esc, source):
     if prev and (now() - parse_ts(prev["at"])).total_seconds() < ESCALATE_COOLDOWN_H * 3600:
         return f"already escalated {key} at {prev['at']}"
     title = str(esc.get("title") or key)[:100]
+    if prev and prev.get("record") and prev["record"] in open_keys:
+        ck("comment", prev["record"], f"{now().strftime('%d %b %H:%M UTC')} still true: {esc.get('why', '')} "
+                                      f"Evidence: {esc.get('evidence', '')}")
+        entry = {"at": now().isoformat(timespec="seconds"), "key": key, "record": prev["record"],
+                 "title": prev.get("title") or title}
+        seen[key] = entry
+        append_jsonl(ESCALATIONS, entry)
+        return f"updated {key} on {prev['record']}"
     out = ck("task", "new", "--project", "UTB", "--hold", f"Watchdog escalation: {title}")
     rec = probe.record_key(out)
     ck("comment", rec, f"**{title}**\n- Why: {esc.get('why', '')}\n- Evidence: {esc.get('evidence', '')}\n"
@@ -357,7 +365,7 @@ def escalate(state, esc, source):
     return f"escalated {key} as {rec}"
 
 
-def run_rules(found, facts, state):
+def run_rules(found, facts, state, open_keys=()):
     """Run the actions the findings ask for as fixed rules, without asking the model and before it."""
     results = []
     for a in rule_actions(found)[:MAX_ACTIONS_PER_RUN]:
@@ -366,7 +374,7 @@ def run_rules(found, facts, state):
         except Exception as e:
             results.append(f"failed {a.get('action')}: {e}")
             escalate(state, {"key": f"action_failed:{a.get('action')}", "title": f"Watchdog action {a.get('action')} failed",
-                             "why": str(e)[:500], "evidence": json.dumps(a)}, "executor")
+                             "why": str(e)[:500], "evidence": json.dumps(a)}, "executor", open_keys)
     return results
 
 
@@ -377,9 +385,10 @@ def main():
     rec = {"at": started.isoformat(timespec="seconds")}
     try:
         facts = probe.collect()
+        open_keys = [r["key"] for r in ((facts.get("conduktor") or {}).get("open_records") or [])]
         found = findings(facts, state)
         rec["findings"] = [f["id"] for f in found]
-        results = run_rules(found, facts, state)
+        results = run_rules(found, facts, state, open_keys)
         if any(r.startswith("started") for r in results):
             state["last_digest"] = None  # look again next run, so a failed action is noticed in 30 min
         digest = hashlib.sha1(json.dumps(sorted(rec["findings"])).encode()).hexdigest()[:12]
@@ -400,11 +409,11 @@ def main():
                     except Exception as e:
                         results.append(f"failed {a.get('action')}: {e}")
                         escalate(state, {"key": f"action_failed:{a.get('action')}", "title": f"Watchdog action {a.get('action')} failed",
-                                         "why": str(e)[:500], "evidence": json.dumps(a)}, "executor")
+                                         "why": str(e)[:500], "evidence": json.dumps(a)}, "executor", open_keys)
                 if any(r.startswith("started") for r in results):
                     state["last_digest"] = None  # look again next run, so a failed action is noticed in 30 min
                 if decision.get("escalate"):
-                    results.append(escalate(state, decision["escalate"], "haiku"))
+                    results.append(escalate(state, decision["escalate"], "haiku", open_keys))
             except Exception as e:
                 state["model_fails"] = state.get("model_fails", 0) + 1
                 results.append(f"model failed: {type(e).__name__}: {str(e)[:200]}")
@@ -413,9 +422,10 @@ def main():
                         if f["kind"] == "escalate":
                             results.append(escalate(state, {"key": f["id"], "title": f["text"][:90],
                                                             "why": "deterministic check; the watchdog model is unreachable, so no action was tried",
-                                                            "evidence": f["text"]}, "fallback"))
+                                                            "evidence": f["text"]}, "fallback", open_keys))
                     results.append(escalate(state, {"key": "model_unreachable", "title": "Watchdog model unreachable",
-                                                    "why": str(e)[:300], "evidence": f"{state['model_fails']} failed calls to {MODEL_ALIAS}"}, "fallback"))
+                                                    "why": str(e)[:300], "evidence": f"{state['model_fails']} failed calls to {MODEL_ALIAS}"},
+                                            "fallback", open_keys))
         else:
             results.append("no model call: nothing new")
         state.setdefault("recent_actions", []).extend(

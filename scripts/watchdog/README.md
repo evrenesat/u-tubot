@@ -52,7 +52,8 @@ rules not model choice: UTB-2384.
    "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
    pipeline should do by itself; fix the pipeline, then close the record.
 6. Escalation: a held UTB record "Watchdog escalation: TITLE" with why and evidence, plus one line
-   in `escalations.jsonl`. The same key is not escalated again within 6 h. If the model fails two
+   in `escalations.jsonl`. The same key is not escalated again within 6 h. A cause whose record is
+   still open gets a comment on that record instead of a new one. If the model fails two
    runs in a row, the findings that only a human can fix (`escalate`) are escalated directly; the
    ones the rules own were already run in step 4. If the run itself crashes
    twice, a `watchdog_crash` line is written.

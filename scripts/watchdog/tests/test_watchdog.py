@@ -471,7 +471,7 @@ def test_a_failed_rule_action_is_escalated(monkeypatch):
 
     monkeypatch.setattr(watchdog, "systemd_run", boom)
     monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
-    monkeypatch.setattr(watchdog, "escalate", lambda state, esc, source: keys.append(esc["key"]))
+    monkeypatch.setattr(watchdog, "escalate", lambda state, esc, source, open_keys=(): keys.append(esc["key"]))
     found = [{"id": "gate_missing:0.3.150", "kind": "act", "text": "no pass"}]
     assert watchdog.run_rules(found, dict(GATE_FACTS), {}) == ["failed run_release_gate: systemd-run failed"]
     assert keys == ["action_failed:run_release_gate"]
@@ -496,7 +496,7 @@ def test_a_run_gates_the_release_and_needs_no_model(monkeypatch, tmp_path, capsy
     def unreachable(*args, **kw):
         raise RuntimeError("modelgate is down")
 
-    def fake_escalate(state, esc, source):
+    def fake_escalate(state, esc, source, open_keys=()):
         esc_keys.append(esc["key"])
         return f"escalated {esc['key']}"
 
@@ -508,3 +508,43 @@ def test_a_run_gates_the_release_and_needs_no_model(monkeypatch, tmp_path, capsy
     assert "started gate for 0.3.150" in rec["results"]
     assert len(commands) == 1
     assert esc_keys == ["model_unreachable"], "a gate that started is not escalated"
+
+
+def _escalation_env(monkeypatch, tmp_path, at):
+    """escalate() with no Conduktor and no chat: record the calls and the escalation lines in tmp."""
+    calls, lines = [], tmp_path / "escalations.jsonl"
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "ESCALATIONS", str(lines))
+    monkeypatch.setattr(watchdog, "ck", lambda *args: (calls.append(args), "UTB-9999")[1])
+    esc = {"key": "k", "title": "t", "why": "why text", "evidence": "evidence text"}
+    state = {"escalated": {"k": {"at": at, "key": "k", "record": "UTB-1", "title": "t"}}}
+    return esc, state, calls, lines
+
+
+OLD = "2020-01-01T00:00:00+00:00"
+
+
+def test_a_cause_that_is_still_open_gets_a_comment_on_its_record(monkeypatch, tmp_path):
+    """The same cause must not open a second held record: it comments on the open one (UTB-526-4)."""
+    esc, state, calls, lines = _escalation_env(monkeypatch, tmp_path, OLD)
+    assert watchdog.escalate(state, esc, "haiku", ["UTB-1"]) == "updated k on UTB-1"
+    assert [c[0] for c in calls] == ["comment"] and calls[0][1] == "UTB-1"
+    assert "still true: why text" in calls[0][2] and "Evidence: evidence text" in calls[0][2]
+    assert len(lines.read_text().splitlines()) == 1
+    assert json.loads(lines.read_text())["record"] == "UTB-1"
+    assert state["escalated"]["k"]["at"] != OLD
+
+
+def test_a_closed_cause_gets_a_new_record(monkeypatch, tmp_path):
+    """When the record is closed the cause is raised again, as before."""
+    esc, state, calls, lines = _escalation_env(monkeypatch, tmp_path, OLD)
+    assert watchdog.escalate(state, esc, "haiku", []) == "escalated k as UTB-9999"
+    assert [c[0] for c in calls] == ["task", "comment"] and calls[0][1] == "new"
+
+
+def test_recent_escalation_is_skipped(monkeypatch, tmp_path):
+    import datetime as dt
+    at = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    esc, state, calls, _ = _escalation_env(monkeypatch, tmp_path, at)
+    assert watchdog.escalate(state, esc, "haiku", ["UTB-1"]).startswith("already escalated")
+    assert calls == []
