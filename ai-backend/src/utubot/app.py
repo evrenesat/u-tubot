@@ -163,6 +163,7 @@ from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
+from .subsync_service import SubtitleSync
 from .taste_meta import TasteMeta
 from .taste_profile import TasteService
 from .transcribe import TranscribeRefused, Transcription
@@ -280,6 +281,7 @@ class Services:
     jobs: JobQueue
     reports: JobReports
     cuts: CutService
+    subsync: SubtitleSync
     episode_titles: EpisodeTitles
     film_episodes: FilmEpisodes
     film_ratings: FilmRatings
@@ -345,10 +347,12 @@ def build_services(
     prompts = PromptStore(cfg, db, prompt_transport)
     inbox = InboxService(db)
     archive = MediaArchive(cfg, db)
+    asr_backend = asr or make_asr(cfg.captions)
+    films_subtitles = FilmSubtitles(cfg.films, films_transport, films_resolver)
     pipeline = CaptionPipeline(
         cfg,
         db,
-        asr or make_asr(cfg.captions),
+        asr_backend,
         llm,
         downloader=downloader,
         gate=gate,
@@ -399,9 +403,10 @@ def build_services(
             archive,
             gate,
             inbox,
-            FilmSubtitles(cfg.films, films_transport, films_resolver),
+            films_subtitles,
             ledger,
         ),
+        subsync=SubtitleSync(cfg, db, films_subtitles, asr_backend),
         episode_titles=EpisodeTitles(
             db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
         ),
