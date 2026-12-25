@@ -110,6 +110,8 @@ data class VoiceSettings(
     val inputGain: Float = DEFAULT_INPUT_GAIN,
     val releaseMicForOtherApps: Boolean = true,
     val listenScope: ListenScope = ListenScope.DEFAULT,
+    val sleepAfterMin: Int = DEFAULT_SLEEP_AFTER_MIN,
+    val sleepAwakeWhileCharging: Boolean = false,
 )
 
 fun clampMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_MAX_RECORD_S, MAX_MAX_RECORD_S)
@@ -151,6 +153,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     /** Stored only when the user turned the release off; no value means the default (on). */
     private val micReleaseOff = booleanPreferencesKey("mic_release_off")
     private val scopeKey = stringPreferencesKey("listen_scope")
+    private val sleepAfter = intPreferencesKey("sleep_after_min")
+    private val sleepAwakeCharging = booleanPreferencesKey("sleep_awake_charging")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -167,6 +171,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
             releaseMicForOtherApps = prefs[micReleaseOff] != true,
             listenScope = ListenScope.fromParam(prefs[scopeKey]),
+            sleepAfterMin = clampSleepAfter(prefs[sleepAfter] ?: defaults.sleepAfterMin),
+            sleepAwakeWhileCharging = prefs[sleepAwakeCharging] ?: defaults.sleepAwakeWhileCharging,
         )
     }
 
@@ -197,6 +203,8 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[gain] = clampInputGain(value.inputGain)
             if (value.releaseMicForOtherApps) it.remove(micReleaseOff) else it[micReleaseOff] = true
             it[scopeKey] = value.listenScope.param
+            it[sleepAfter] = clampSleepAfter(value.sleepAfterMin)
+            it[sleepAwakeCharging] = value.sleepAwakeWhileCharging
         }
     }
 }

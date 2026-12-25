@@ -105,6 +105,36 @@ class VoiceSettingsStoreTest {
         assertEquals(ListenScope.Always, ListenScope.fromParam("a-later-scope"))
         assertEquals(ListenScope.Always, ListenScope.fromParam(null))
     }
+
+    @Test
+    fun sleepSettingsSurviveASaveAndARead() = runTest {
+        val store = store()
+        store.save(VoiceSettings(sleepAfterMin = 60, sleepAwakeWhileCharging = true))
+        val read = store.settings.first()
+        assertEquals(60, read.sleepAfterMin)
+        assertTrue(read.sleepAwakeWhileCharging)
+    }
+
+    @Test
+    fun aMissingSleepSettingReadsTheDefaults() {
+        val empty = VoiceSettingsStore(
+            PreferenceDataStoreFactory.create { folder.newFile("utubot_sleep_${System.nanoTime()}.preferences_pb") },
+        )
+        assertEquals(DEFAULT_SLEEP_AFTER_MIN, VoiceSettings().sleepAfterMin)
+        assertFalse(VoiceSettings().sleepAwakeWhileCharging)
+        kotlinx.coroutines.runBlocking {
+            val read = empty.settings.first()
+            assertEquals(DEFAULT_SLEEP_AFTER_MIN, read.sleepAfterMin)
+            assertFalse(read.sleepAwakeWhileCharging)
+        }
+    }
+
+    @Test
+    fun anOddStoredSleepValueReadsAsTheDefault() = runTest {
+        val store = store()
+        store.save(VoiceSettings(sleepAfterMin = 7))
+        assertEquals(DEFAULT_SLEEP_AFTER_MIN, store.settings.first().sleepAfterMin)
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
