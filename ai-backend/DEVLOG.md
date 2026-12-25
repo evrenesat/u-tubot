@@ -1,3 +1,8 @@
+## 2026-12-25 (UTB-2479: the settings page says what it holds of the Real-Debrid proxy)
+
+- `secretState` (`web/ui/js/pages/settings.js`): the proxy address shows "Set, host …" as the add-on address does, and the proxy user and password show "Set" alone. `hint_of` keeps nothing of a login, so the page used to read "Set, ends in " with a blank.
+- Tests: `tests/js/settings.test.mjs` (the three proxy rows, and a token whose hint is empty).
+
 ## 2026-12-25 (UTB-1228: PR 717 finishing — every hop through the proxy, one TV by device id, admin status)
 
 - `guarded_get(proxy_url=)`: with a proxy set every hop leaves through it except a host in `film_stream_hosts` (the add-on's own host may hand the caller's address to Real-Debrid); `NO_PROXY` and friends cannot send a hop direct. `rdb.so` joined `RD_HOST_SUFFIXES`.
