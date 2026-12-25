@@ -125,11 +125,28 @@
   `uv run ruff format --check`, and the acceptance line
   `uv run python -c "...print(p('hey jarvis, search films for Dune'))"` printing
   `Command(action='search', args={'query': 'dune', 'scope': 'films'}, confirm=False)`.
-## 2026-12-25 (UTB-714-1: one analysis_speed setting for transcription and picture analysis, web settings only)
+## 2026-12-25 (UTB-2504: the "Speed of analysis" setting works: transcription, captions and picture analysis follow it)
 
-- `analysis_speed` (`fast` | `balanced` | `accurate`, default `balanced`) in `UserPolicy` and the schema (`analysis.analysis_speed`, web only).
-  `src/utubot/speed.py` holds the rules; no behaviour changes yet (the effects land in UTB-714-2 and UTB-714-3).
-- Tests: `tests/test_analysis_speed.py` (pure rules, policy validation); schema and settings tests updated.
+- Why: the setting (`analysis_speed`, `fast` | `balanced` | `accurate`, default `balanced`) reached the web Settings page in
+  UTB-714-1 (PR #978) with the rules in `src/utubot/speed.py` and no effect on any pipeline, so choosing Fast changed nothing
+  the owner could see. The flow item was stuck on a run that ran out of time; this lands the effects in one change.
+- Speech to text (`captions/engines.py`): `AsrRouter` reads the bound speed for the chunk limit (`_chunk_s`), for the
+  re-listen (`_relisten`, so `fast` never reviews a chunk) and for the engine order (`candidates`: at `fast` the quickest
+  healthy engine of the chain goes first, `speed_factor` descending). `balanced` keeps every value as configured.
+- The value reaches the router through `speed.CURRENT`, bound by the job runner for the claimed job
+  (`JobQueue._bind_speed`, looked up with the new `Auth.analysis_speed`, wired in `build_services`), so the captions and
+  transcript code keeps its signatures and a job with no owner runs at `balanced`.
+- Picture analysis: the research vision call runs on the alias of the speed (`[research] vision_fast_model`,
+  `vision_accurate_model`, empty falls back to `vision_model`), and `WatchSession.frame_interval_s` scales the watch-along
+  picture interval (`WatchSettings.analysis_speed`, wired to the same `Auth.analysis_speed`), inside
+  `glance_frame_min_s`/`glance_frame_max_s`, unless the session or the persona set one.
+- Tests: `tests/test_analysis_speed.py` (the pure rules, the policy, the engine order, the chunk sizes of the three
+  speeds, the skipped re-listen, the watch settings and the picture interval), `tests/test_audio_fallback.py` (a claimed
+  job runs with its owner's speed and unbinds it after), `tests/test_research.py` (the vision alias of each speed),
+  `tests/test_settings.py` (the section's value, the round trip, `null` resets, an unknown value is a 400). No test
+  contacts YouTube.
+- Docs: `ai/CONTRACT.md` ("Analysis speed", and the "Clients" exception), `docs/server.md`, `docs/policy.md`,
+  `config.example.toml`, and the `analysis-speed` row of `ai/BROWSER_EXTENSION_PLAN.md` (web-only setting, no client row).
 
 ## 2026-12-25 (UTB-2391: the Continue watching rule is checked on 300 random mixes of rows, not only on the table)
 

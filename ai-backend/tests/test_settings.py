@@ -55,6 +55,7 @@ async def test_document_shape_defaults_and_overrides(env):
     assert s["tv"]["summary_delay_ms"] == 1800 and s["tv"]["update_checks"] is True
     assert s["summaries"] == {"language": "en", "auto_long": False}
     assert s["cuts"] == {"cut_mode": "quick", "cuts_model": None}
+    assert s["analysis"] == {"analysis_speed": "balanced"}
     assert doc["defaults"]["filtering"]["hide_topics"] == ["reaction videos"]
     assert doc["choices"]["auto_transcribe"] == ["off", "on_dwell", "on_open"]
     assert doc["choices"]["cut_mode"] == ["quick", "watched"]
@@ -92,6 +93,19 @@ async def test_put_merges_and_versions(env):
     assert second["settings"]["filtering"]["hide_topics"] == ["asmr", "news"]
     me = (await env.client.get("/v1/me")).json()
     assert me["settings_version"] == 2 and me["policy"]["hide_topics"] == ["asmr", "news"]
+
+
+async def test_the_analysis_speed_round_trips_and_an_unknown_one_is_refused(env):
+    doc = (await put(env, {"settings": {"analysis": {"analysis_speed": "accurate"}}})).json()
+    assert doc["settings"]["analysis"] == {"analysis_speed": "accurate"}
+    assert doc["overrides"]["analysis"] == {"analysis_speed": "accurate"}
+    assert (await env.client.get("/v1/me")).json()["policy"]["analysis_speed"] == "accurate"
+    assert (
+        await put(env, {"settings": {"analysis": {"analysis_speed": "slow"}}})
+    ).status_code == 400
+    reset = (await put(env, {"settings": {"analysis": {"analysis_speed": None}}})).json()
+    assert reset["settings"]["analysis"] == {"analysis_speed": "balanced"}
+    assert reset["overrides"] == {}
 
 
 async def test_null_resets_to_default(env):

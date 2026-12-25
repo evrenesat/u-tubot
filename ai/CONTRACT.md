@@ -557,6 +557,10 @@ contract is built for both. Exceptions, each with its reason:
 - Screen at speech start (F1a: `onset_ago_ms`, the history resolver, `changed_ago_ms`/`sampled_ago_ms`/`speed`/`away`, the About line): phone and TV app. The extension has no TV screen to describe and no phone microphone: not applicable (row `screen-at-speech-start` in the plan's parity matrix).
 - Which TV the phone follows (`GET /v1/me/screen/tvs`, the TV button of the phone page): the phone page only. The extension has no TV screen to
   choose and the TV app is the screen itself: not applicable (row `tv-selector` in the plan's parity matrix).
+- The "Speed of analysis" setting (`analysis.analysis_speed`): the web Settings page. It is one per-user choice about
+  how the server works (transcription, captions, picture analysis), stored in the user policy and read there; the TV app,
+  the phone and the extension have no control of their own and simply get the effect of the analysis they trigger
+  (row `analysis-speed` in the plan's parity matrix).
 - The browse cache: TV only. YouTube's site owns its own loading.
   A refreshed row takes the id of its cached row by title and position, then by title and first video, and by title alone only
   when the title is not empty; a cached row is taken by one new row only, so rows sharing a title keep their own cards.
@@ -3048,8 +3052,23 @@ is not a command reaches the intent gate and the model exactly as today.
   `voice-control` row of the plan's parity matrix until a voice client checkpoint gives it a Talk
   button of its own.
 
-### Analysis speed (addendum, 2026-12-03, UTB-714)
+### Analysis speed (addendum, 2026-12-25, UTB-2504)
 
 One user setting, `analysis_speed` (`fast` | `balanced` default | `accurate`), in the user policy (`analysis.analysis_speed`
-in `ai/settings/schema.json`, web only, `since` 3). `GET/PUT /v1/me/settings` section `analysis`. Unknown values fall back to
-`balanced` (`src/utubot/speed.py`).
+in `ai/settings/schema.json`, web only, `since` 3). `GET/PUT /v1/me/settings` section `analysis`; the wire refuses a value
+that is not one of the three with `400`, and `speed.clean` (`src/utubot/speed.py`) is the fallback of an internal caller
+to `balanced`. `balanced` is the behaviour without the setting.
+
+What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules in `src/utubot/speed.py`:
+
+- Speech to text (`captions/engines.py`), on the speed the job runner bound for the claimed job (`JobQueue._bind_speed`):
+  `fast` puts the quickest healthy engine of the chain first (`speed_factor`), cuts the audio into chunks 1.5x longer
+  (`FAST_CHUNK_FACTOR`) and never re-listens (`asr_recheck` off); `accurate` cuts them 2x shorter with a 60 s floor
+  (`ACCURATE_CHUNK_FACTOR`, `MIN_CHUNK_S`) and keeps the re-listen. A job with no owner, and work outside the job runner,
+  runs at `balanced`.
+- Picture analysis: the research vision call runs on the alias of the speed (`[research] vision_fast_model`,
+  `vision_accurate_model`; empty falls back to `vision_model`), and the watch-along picture interval is 2x longer at `fast`
+  and 2x shorter at `accurate` (`FAST_FRAME_FACTOR`, `ACCURATE_FRAME_FACTOR`), kept inside `glance_frame_min_s` and
+  `glance_frame_max_s`, unless the session or the persona set one.
+- Clients: a server-side choice of the web Settings page; the TV app, the phone and the extension have no row of their own
+  and take its effect through the analysis they trigger (row `analysis-speed` of the plan's parity matrix).
