@@ -129,6 +129,7 @@ from .prompts import (
     PromptStore,
     validate_prompt_set,
 )
+from .rdproxy_status import rd_proxy_status
 from .research import ResearchService
 from .research_routes import install_research_routes
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
@@ -1215,6 +1216,7 @@ def create_app(
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
             "intent": svc.intent.counts(),
+            "rd_proxy": await rd_proxy_status(svc.cfg.cuts.watched),
         }
 
     @app.get("/v1/admin/archive")

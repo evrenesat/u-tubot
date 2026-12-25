@@ -354,6 +354,8 @@ class WatchedCutsConfig(BaseModel):
     # addresses, so with it set every hop to a Real-Debrid host goes through it, never direct. The
     # address is a secret: it comes from the environment, never from this file.
     film_rd_proxy_env: str = "UTUBOT_RD_PROXY_URL"
+    # How long the admin status waits for the proxy to accept a connection before it reads "unreachable".
+    film_rd_proxy_probe_s: float = Field(3.0, gt=0)
 
     def rd_proxy_url(self) -> str | None:
         return os.environ.get(self.film_rd_proxy_env, "").strip() or None

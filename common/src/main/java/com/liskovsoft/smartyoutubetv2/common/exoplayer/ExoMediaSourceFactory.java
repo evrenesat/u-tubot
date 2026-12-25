@@ -212,8 +212,8 @@ public class ExoMediaSourceFactory {
             case C.TYPE_SS:
                 SsMediaSource ssSource =
                         new SsMediaSource.Factory(
-                                getSsChunkSourceFactory(),
-                                getMediaDataSourceFactory()
+                                dataSourceOverride != null ? new DefaultSsChunkSource.Factory(dataSourceOverride) : getSsChunkSourceFactory(),
+                                dataSourceOverride != null ? dataSourceOverride : getMediaDataSourceFactory()
                         )
                                 .createMediaSource(uri);
                 if (mTrackErrorFixer != null) {
@@ -223,8 +223,8 @@ public class ExoMediaSourceFactory {
             case C.TYPE_DASH:
                 DashMediaSource dashSource =
                         new DashMediaSource.Factory(
-                                getDashChunkSourceFactory(),
-                                getMediaDataSourceFactory()
+                                dataSourceOverride != null ? new DefaultDashChunkSource.Factory(dataSourceOverride, MAX_SEGMENTS_PER_LOAD) : getDashChunkSourceFactory(),
+                                dataSourceOverride != null ? dataSourceOverride : getMediaDataSourceFactory()
                         )
                                 .setManifestParser(new LiveDashManifestParser()) // Don't make static! Need state reset for each live source.
                                 .setLoadErrorHandlingPolicy(new DashDefaultLoadErrorHandlingPolicy())

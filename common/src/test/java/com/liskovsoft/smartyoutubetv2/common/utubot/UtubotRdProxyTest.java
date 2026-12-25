@@ -97,6 +97,8 @@ public class UtubotRdProxyTest {
         assertTrue(UtubotRdProxy.isRealDebridHost("cdn.rdeb.io"));
         assertTrue(UtubotRdProxy.isRealDebridHost("debrid.it"));
         assertTrue(UtubotRdProxy.isRealDebridHost("x.debrid.it"));
+        assertTrue(UtubotRdProxy.isRealDebridHost("rdb.so"));
+        assertTrue(UtubotRdProxy.isRealDebridHost("x.rdb.so"));
 
         assertFalse(UtubotRdProxy.isRealDebridHost(null));
         assertFalse(UtubotRdProxy.isRealDebridHost(""));
@@ -105,6 +107,7 @@ public class UtubotRdProxyTest {
         assertFalse(UtubotRdProxy.isRealDebridHost("notreal-debrid.com"));
         assertFalse(UtubotRdProxy.isRealDebridHost("real-debrid.com.evil.example"));
         assertFalse(UtubotRdProxy.isRealDebridHost("mydebrid.it"));
+        assertFalse(UtubotRdProxy.isRealDebridHost("notrdb.so"));
     }
 
     @Test

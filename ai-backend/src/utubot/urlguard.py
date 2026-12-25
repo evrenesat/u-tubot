@@ -21,7 +21,7 @@ ULA = ipaddress.ip_network("fc00::/7")
 
 # Real-Debrid hosts: with a proxy set, a hop to one of them goes through the proxy and never direct,
 # because Real-Debrid bans an account that is used from more than one IP address.
-RD_HOST_SUFFIXES = ("real-debrid.com", "rdeb.io", "debrid.it")
+RD_HOST_SUFFIXES = ("real-debrid.com", "rdeb.io", "debrid.it", "rdb.so")
 RD_PROXY_UNREACHABLE = "Real-Debrid proxy unreachable"
 RD_PROXY_INVALID = "Real-Debrid proxy setting is invalid"
 # The proxy schemes httpx answers with; anything else (no scheme, socks4, ...) is a broken setting.
@@ -179,9 +179,9 @@ def guarded_get(
     """Async context manager yielding a streaming response; every hop is validated and pinned.
 
     `headers` are sent on every hop; the pinned `Host` header always wins over them. With `proxy_url`,
-    a hop to a Real-Debrid host goes through that proxy (the proxy resolves the host, so the hop is
-    validated but not pinned) and a proxy that does not answer raises `RdProxyUnreachable`; it never
-    falls back to a direct connection.
+    every hop except one to an allow-listed host goes through that proxy (the proxy resolves the host,
+    so the hop is validated but not pinned) and a proxy that does not answer raises `RdProxyUnreachable`;
+    it never falls back to a direct connection.
     """
     return _GuardedGet(
         url, allow_hosts, max_redirects, timeout_s, transport, resolver, headers, proxy_url
@@ -233,11 +233,18 @@ class _GuardedGet:
         if self.rd_client is not None:
             await self.rd_client.aclose()
 
+    def _through_proxy(self, host: str | None) -> bool:
+        """With a proxy set every hop leaves through it: a Real-Debrid host, and the add-on's own host whose
+        links redirect to Real-Debrid (it may pass the caller's address on to Real-Debrid). Only a host the
+        caller allow-listed (a LAN media host, a test server) stays direct: it cannot be Real-Debrid."""
+        name = (host or "").lower()
+        return is_rd_host(name) or name not in {h.lower() for h in self.allow_hosts}
+
     async def _open(self) -> httpx.Response:
         url = self.url
         for _ in range(self.max_redirects + 1):
             ip = await validate_url(url, self.allow_hosts, self.resolver)
-            if self.rd_client is not None and is_rd_host(url.host):
+            if self.rd_client is not None and self._through_proxy(url.host):
                 request = self.rd_client.build_request("GET", url, headers=self.headers)
                 try:
                     resp = await self.rd_client.send(request, stream=True)

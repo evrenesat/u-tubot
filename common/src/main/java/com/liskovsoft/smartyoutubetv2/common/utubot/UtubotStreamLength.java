@@ -41,9 +41,17 @@ public final class UtubotStreamLength {
         return probed > 0 ? probed : Math.max(0, catalogue);
     }
 
-    /** The file's header, read by the platform; bounded in time, 0 on any failure */
+    /**
+     * The file's header, read by the platform; bounded in time, 0 on any failure. The platform's own HTTP stack ignores the Real-Debrid
+     * proxy, so with a proxy set it never opens the address (0, and the catalogue runtime is used): one direct request is enough for
+     * Real-Debrid to see a second IP address.
+     */
     public static Probe platformProbe() {
         return url -> {
+            if (UtubotRdProxy.current().isSet()) {
+                return 0;
+            }
+
             ExecutorService pool = Executors.newSingleThreadExecutor();
             Callable<Long> read = () -> {
                 MediaMetadataRetriever retriever = new MediaMetadataRetriever();

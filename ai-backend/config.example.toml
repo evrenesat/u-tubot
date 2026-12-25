@@ -556,7 +556,8 @@ max_tokens = 2000
 # film_cache_hours = 24            # a downloaded film is removed after this long unused
 # film_timeout_s = 60              # per read of the download
 # film_stream_hosts = []           # private or non-standard-port hosts the server may download from (a LAN media host, a test server)
-# film_rd_proxy_env = "UTUBOT_RD_PROXY_URL"  # env var holding the Real-Debrid proxy (http://[user:password@]host:port or socks5://...): every hop to real-debrid.com, rdeb.io, debrid.it goes through it, never direct; unset means no proxy
+# film_rd_proxy_env = "UTUBOT_RD_PROXY_URL"  # env var holding the Real-Debrid proxy (http://[user:password@]host:port or socks5://...): every hop of a film download or read goes through it, never direct (only a host in film_stream_hosts stays direct); unset means no proxy and the admin status says "off"
+# film_rd_proxy_probe_s = 3.0  # how long the admin status waits for the proxy before it reads "unreachable"
 # max_video_minutes = 90           # longer videos refuse Watched (Quick may still fit)
 # video_max_bytes = 1073741824     # stored video copy cap; ffmpeg picks a <=360p format
 # video_format = "bestvideo[height<=360][ext=mp4]/bestvideo[height<=360]/best[height<=360]/worst"

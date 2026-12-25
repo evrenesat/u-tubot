@@ -39,8 +39,6 @@ from .prompts import TASK_SUMMARY
 from .screen_next import next_episode
 from .secretstore import SecretsUnavailable
 from .urlguard import (
-    RD_PROXY_INVALID,
-    RD_PROXY_UNREACHABLE,
     RdProxyInvalid,
     RdProxyUnreachable,
     UrlRejected,
@@ -152,6 +150,8 @@ ORIGIN_NOT_RANGE = "origin_not_range"
 ORIGIN_TIMEOUT = "origin_timeout"
 ORIGIN_REFUSED_HOST = "origin_refused_host"
 NOT_MEDIA = "not_media"
+RD_PROXY_UNREACHABLE_REASON = "rd_proxy_unreachable"
+RD_PROXY_INVALID_REASON = "rd_proxy_invalid"
 BUDGET = "budget"
 NOT_OFFLINE = "the frame is not available offline"
 ASK_TOO_LONG = "the answer took too long"
@@ -1103,7 +1103,13 @@ class FilmSeekProxy:
                 if self.max_bytes is not None and self.sent >= self.max_bytes:
                     self._spent()
                 return data
-        except (UrlRejected, RdProxyInvalid, httpx.HTTPError, httpx.InvalidURL, OSError):
+        except RdProxyUnreachable:
+            self._refuse(RD_PROXY_UNREACHABLE_REASON)
+            return b""
+        except RdProxyInvalid:
+            self._refuse(RD_PROXY_INVALID_REASON)
+            return b""
+        except (UrlRejected, httpx.HTTPError, httpx.InvalidURL, OSError):
             return b""
 
     def _room(self) -> int | None:
@@ -1169,10 +1175,10 @@ class FilmSeekProxy:
             self._refuse(ORIGIN_REFUSED_HOST)
             await self._respond(writer, 404, b"")
         except RdProxyUnreachable:
-            self._refuse(RD_PROXY_UNREACHABLE)
+            self._refuse(RD_PROXY_UNREACHABLE_REASON)
             await self._respond(writer, 404, b"")
         except RdProxyInvalid:
-            self._refuse(RD_PROXY_INVALID)
+            self._refuse(RD_PROXY_INVALID_REASON)
             await self._respond(writer, 404, b"")
         except (httpx.HTTPError, httpx.InvalidURL, OSError):
             self._refuse(ORIGIN_REFUSED_HOST)

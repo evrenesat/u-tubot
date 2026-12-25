@@ -28,7 +28,7 @@ import okhttp3.OkHttpClient;
 public final class UtubotRdProxy {
     public static final String UNREACHABLE = "Real-Debrid proxy unreachable";
     /** A host that ends with one of these (on a label boundary) belongs to Real-Debrid */
-    static final String[] RD_HOST_SUFFIXES = {"real-debrid.com", "rdeb.io", "debrid.it"};
+    static final String[] RD_HOST_SUFFIXES = {"real-debrid.com", "rdeb.io", "debrid.it", "rdb.so"};
     private static final String SCHEME_HTTP = "http";
     private static final String[] SOCKS_SCHEMES = {"socks5", "socks5h", "socks"};
     private static final int MAX_PORT = 65_535;
@@ -70,7 +70,7 @@ public final class UtubotRdProxy {
         return !config.isSet() ? "off" : config.reachable() ? "reachable" : "unreachable";
     }
 
-    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it or any subdomain of them */
+    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it, rdb.so or any subdomain of them */
     public static boolean isRealDebridHost(@Nullable String host) {
         if (host == null || host.isEmpty()) {
             return false;
