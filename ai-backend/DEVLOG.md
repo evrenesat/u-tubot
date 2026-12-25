@@ -1,3 +1,23 @@
+## 2026-12-25 (UTB-2313: the plain backend test command has json-repair, the last missing research test import)
+
+- Why the card was stuck: the check ran the plain backend test command (`uv sync --frozen && uv run pytest -q`,
+  the command `README.md` and `docs/development.md` give) on a fresh worktree, and `tests/test_research_reply.py::
+  test_a_cut_reply_is_parsed_but_marked_truncated` failed there — `parse_reply` needs `json-repair` to read a
+  reply cut mid-string, and the package lived only in the optional `research` extra, so a default sync never
+  installed it. The same head failed the same way after a merge from main: the code was never the problem.
+- `pyproject.toml`: the `dev` group now also holds `json-repair>=0.30`, the same fix UTB-1560 made for
+  `trafilatura` and `lingua-language-detector`. The `research` extra keeps it for installs that ask by name;
+  the gate (`scripts/check_plan.py`, backend-sync) and CI keep their explicit `--extra research` unchanged.
+- `uv lock`: the package was already in the lock via the extra, so the diff only adds the dev-group references.
+- `scripts/check_allowlist.txt`: one line for `ai-backend/uv.lock` — the nvidia-cuda wheel versions in the lock
+  (`13.4.1.x`, `9.26.0.x` and friends) read as public IP addresses to the no-secrets check, which only sees a
+  lock file once it changes; a lock holds versions and registry URLs, never hosts. No lock file had changed
+  since that rule landed (UTB-1609), so this was the first change to meet it.
+- The server install does not grow: `uv sync --frozen --no-dev --extra asr --extra research` installs neither.
+- Verified: after a plain `uv sync --frozen` the package imports and the two research files pass (167); the whole
+  suite passed before the change with only this one test failing (4345 passed, 1 failed); `ruff check` and
+  `ruff format --check` pass.
+
 ## 2026-12-25 (UTB-2258: shared caption tracks always proofread and translate on the server's own models)
 
 - `userproviders.py`: `server_default_calls()` context manager — temporarily clears `_CURRENT_PROVIDER`

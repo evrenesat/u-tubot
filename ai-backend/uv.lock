@@ -2464,6 +2464,7 @@ watched = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "json-repair" },
     { name = "lingua-language-detector" },
     { name = "pillow" },
     { name = "pytest" },
@@ -2498,6 +2499,7 @@ provides-extras = ["asr", "diarization", "watched", "research"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "json-repair", specifier = ">=0.30" },
     { name = "lingua-language-detector", specifier = ">=2.2" },
     { name = "pillow", specifier = ">=12.1.1" },
     { name = "pytest", specifier = ">=8" },

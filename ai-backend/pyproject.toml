@@ -31,6 +31,7 @@ utubot = "utubot.cli:main"
 
 [dependency-groups]
 dev = [
+    "json-repair>=0.30",
     "lingua-language-detector>=2.2",
     "pillow>=12.1.1",
     "pytest>=8",
