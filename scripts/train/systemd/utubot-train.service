@@ -1,0 +1,12 @@
+[Unit]
+Description=u-tubot release train: one tick (start the suite for a new release, promote a passed one, install it on every device that is on)
+Documentation=file:///usr/local/lib/utubot-train/README.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault-run tv-waker-token -- /usr/local/bin/utubot-train tick
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Nice=10
+TimeoutStartSec=30min

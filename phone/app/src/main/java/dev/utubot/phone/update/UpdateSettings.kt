@@ -1,18 +1,10 @@
 package dev.utubot.phone.update
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -29,17 +20,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.utubot.phone.BuildConfig
-import dev.utubot.phone.voice.VoiceSettings
+import dev.utubot.phone.data.AppSettings
+import dev.utubot.phone.ui.ToggleRow
 import java.text.SimpleDateFormat
 import java.util.Date
 
 /** The "App updates" block of Settings: versions, last check, state, the two toggles, and the install permission. */
 @Composable
 fun UpdateSettingsBlock(
-    settings: VoiceSettings,
-    onSave: (VoiceSettings) -> Unit,
+    settings: AppSettings,
+    onSave: (AppSettings) -> Unit,
     onCheckNow: () -> Unit,
     onInstallNow: () -> Unit,
+    installedVersion: String = "${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
 ) {
     val context = LocalContext.current
     val status by UpdateHub.status.collectAsState()
@@ -53,15 +46,20 @@ fun UpdateSettingsBlock(
         onDispose { lifecycle.removeObserver(observer) }
     }
     Text("App updates", style = MaterialTheme.typography.titleMedium)
-    Text("Installed: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyLarge)
+    Text("Installed: $installedVersion", style = MaterialTheme.typography.bodyLarge)
     Text("Latest known: ${status.latest?.let { "${it.versionName} (code ${it.versionCode})" } ?: "not checked yet"}", style = MaterialTheme.typography.bodyLarge)
+    val latest = status.latest
+    if (latest != null && newerKnown(latest, BuildConfig.VERSION_CODE) && latest.changelog.isNotEmpty()) {
+        Text("What is new in ${latest.versionName}:", style = MaterialTheme.typography.titleSmall)
+        latest.changelog.forEach { Text("- $it", style = MaterialTheme.typography.bodyMedium) }
+    }
     Text("Last check: ${lastCheckText(status.lastCheckMs)}", style = MaterialTheme.typography.bodyLarge)
     Text("State: ${stateText(status.state, status.latest)}", style = MaterialTheme.typography.bodyLarge)
-    ToggleLine("Update automatically", settings.autoUpdate) { onSave(settings.copy(autoUpdate = it)) }
-    ToggleLine("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
+    ToggleRow("Update automatically", settings.autoUpdate) { onSave(settings.copy(autoUpdate = it)) }
+    ToggleRow("Only on Wi-Fi", settings.wifiOnly) { onSave(settings.copy(wifiOnly = it)) }
     if (!allowed) {
         Text("Installs from this app are not allowed yet.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { openInstallSettings(context) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        OutlinedButton(onClick = { context.openInstallSettings() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Allow installs from this app")
         }
     }
@@ -70,21 +68,6 @@ fun UpdateSettingsBlock(
     }
     OutlinedButton(onClick = onCheckNow, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Check now") }
     Spacer(Modifier.height(4.dp))
-}
-
-private fun openInstallSettings(context: Context) {
-    context.startActivity(
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-    )
-}
-
-@Composable
-private fun ToggleLine(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = value, onCheckedChange = onChange)
-    }
 }
 
 internal fun lastCheckText(ms: Long): String =

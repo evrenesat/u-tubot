@@ -33,6 +33,24 @@ test("a tap older than a minute gives no parent", () => {
   assert.equal(follow.take("r1"), null);
 });
 
+test("a long recording keeps the mark once transcription starts", () => {
+  const clock = clockAt();
+  const follow = createFollowUp({ now: clock.now });
+  follow.mark("r1");
+  clock.advance(FOLLOW_UP_MAX_MS - 1_000);
+  follow.renew();
+  clock.advance(FOLLOW_UP_MAX_MS - 1_000);
+  assert.equal(follow.take("r1"), "r1");
+});
+
+test("renew without a mark does nothing", () => {
+  const clock = clockAt();
+  const follow = createFollowUp({ now: clock.now });
+  follow.renew();
+  clock.advance(FOLLOW_UP_MAX_MS);
+  assert.equal(follow.take("r1"), null);
+});
+
 test("a tap on one answer does not follow a transcript on another page", () => {
   const clock = clockAt();
   const follow = createFollowUp({ now: clock.now });

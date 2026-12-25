@@ -194,6 +194,36 @@ def test_hold_delays_a_matching_request_and_seconds_zero_clears_it(mock):
     assert time.time() - started < 0.5
 
 
+def test_a_staged_status_answers_the_next_matching_requests_and_then_clears(mock):
+    video = "eeeeeeeeeee"
+    mock.get("/__mock/set?delay=0")
+    assert mock.get("/__mock/status?status=429&retry_after=7&count=2").json() == {
+        "status": 429,
+        "retry_after": 7,
+        "left": 2,
+        "path": "/v1/videos/",
+    }
+    first = mock.get(f"/v1/videos/{video}/summary")
+    assert first.status_code == 429 and first.headers["retry-after"] == "7"
+    assert mock.get(f"/v1/videos/{video}/summary").status_code == 429
+    # The staging is spent: the next answer of the same path is the server's own, and another path was never staged
+    assert mock.get(f"/v1/videos/{video}/summary").status_code == 200
+    assert mock.get("/v1/me").status_code == 200
+    # A path can be named, so the pairing route can be staged too, and status=0 clears at once
+    mock.get("/__mock/status?status=403&path=/v1/pair")
+    assert mock.post("/v1/pair", json={"code": "123456", "device": "TV"}).status_code == 403
+    assert mock.post("/v1/pair", json={"code": "123456", "device": "TV"}).status_code == 200
+    mock.get("/__mock/status?status=500&count=3")
+    mock.get("/__mock/status?status=0")
+    assert mock.get("/__mock/status").json() == {
+        "status": None,
+        "retry_after": None,
+        "left": 0,
+        "path": "/v1/videos/",
+    }
+    assert mock.get(f"/v1/videos/{video}/summary").status_code == 200
+
+
 def test_assess_verdicts_delay_and_failure(mock):
     video = "bbbbbbbbbbb"
     mock.get(f"/__mock/assess?video={video}&action=mark&label=Clickbait&status=ready&answer=Yes.")
@@ -266,6 +296,24 @@ def test_processed_items_empty_failure_and_limit(mock):
     assert mock.get("/v1/processed").status_code == 500
     mock.get("/__mock/processed?state=items")
     assert mock.get("/v1/processed?limit=0").status_code == 400
+
+
+def test_the_continue_route_serves_a_film_and_a_series_with_an_etag(mock):
+    first = mock.get("/v1/films/continue")
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert set(body) >= {"seq", "generated_ms", "more", "items", "hidden"}
+
+    film, series = body["items"]
+    assert film["kind"] == "resume" and film["type"] == "movie"
+    assert film["season"] == 0 and film["episode"] == 0
+    assert series["kind"] == "next" and series["type"] == "series"
+    assert (series["season"], series["episode"]) == (1, 4)
+    assert series["id"].startswith(series["title_id"] + ":")
+
+    etag = first.headers["etag"]
+    again = mock.get("/v1/films/continue", headers={"If-None-Match": etag})
+    assert again.status_code == 304 and again.headers["etag"] == etag
 
 
 def test_the_films_routes_serve_the_library_and_the_scores(mock):

@@ -25,6 +25,7 @@ from ..media_archive import (
     MediaArchiveFull,
 )
 from ..transcripts import CAPTION_MANUAL, segments_to_text
+from ..userproviders import server_default_calls
 from ..youtube import (
     CLASS_MEDIA,
     MEDIA_CLASSES,
@@ -33,7 +34,8 @@ from ..youtube import (
     YoutubeGate,
     YoutubeVideoError,
     classify_failure,
-    retry_forbidden,
+    media_clients,
+    with_player_client,
     ytdlp_runtime_options,
 )
 from . import events, gate, reference
@@ -306,13 +308,15 @@ async def download_audio(
     max_bytes: int,
     network_retry_s: float = 60.0,
     extra_opts: dict[str, Any] | None = None,
-    player_clients: list[str] | None = None,
-    forbidden_backoff_s: float = 1.0,
 ) -> Path:
     """The original-language audio at the lowest bitrate through yt-dlp (see `formats.py`).
 
     `fmt` is yt-dlp's own selector, used only when no usable format was recognised. `started` is
     called when the first bytes arrive.
+
+    One player client per call: the caller runs this through the gate with `players`, so the client
+    this attempt asks comes from `with_player_client` and a refusal is the gate's to retry. The yt-dlp
+    error of the attempt is classified here, because the gate retries on the classified error.
     """
 
     def _hook(_status: dict[str, Any]) -> None:
@@ -334,9 +338,8 @@ async def download_audio(
             **(extra_opts or {}),
         }
 
-        def run(player: str) -> Path:
-            player_opts = {**opts, "extractor_args": {"youtube": {"player_client": [player]}}}
-            with yt_dlp.YoutubeDL(player_opts) as ydl:
+        try:
+            with yt_dlp.YoutubeDL(with_player_client(opts)) as ydl:
                 build = getattr(ydl, "build_format_selector", None)
                 if build is not None:
                     fallback.append(build(fmt))
@@ -348,15 +351,6 @@ async def download_audio(
                     raise YoutubeVideoError(REASON_TOO_LONG)
                 events.note(**chosen_format(info))
                 return path
-
-        # A 403 on the media download is retried with the next player client before the failure is
-        # classified once (a download refused for this video).
-        try:
-            return retry_forbidden(
-                run,
-                player_clients or ["web", "android"],
-                forbidden_backoff_s,
-            )
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(exc, network_retry_s, media=True, klass=CLASS_MEDIA) from None
 
@@ -463,8 +457,6 @@ class CaptionPipeline:
                 max_bytes=cfg.captions.max_download_bytes,
                 network_retry_s=cfg.youtube.network_retry_s,
                 extra_opts=ytdlp_runtime_options(cfg.youtube),
-                player_clients=cfg.youtube.player_clients,
-                forbidden_backoff_s=cfg.youtube.forbidden_backoff_s,
             )
         )
 
@@ -518,7 +510,12 @@ class CaptionPipeline:
                 return path, notes
 
             src, notes = await self.gate.run_started(
-                fetch, priority, key=f"audio:{video_id}", classes=MEDIA_CLASSES
+                fetch,
+                priority,
+                key=f"audio:{video_id}",
+                classes=MEDIA_CLASSES,
+                players=media_clients(self.cfg.youtube.player_clients),
+                forbidden_backoff_s=self.cfg.youtube.forbidden_backoff_s,
             )
             with events.stage(events.ARCHIVE) as st:
                 stored = await asyncio.to_thread(
@@ -1348,11 +1345,12 @@ class CaptionPipeline:
         if strict:
             user = TRANSLATE_STRICT.format(n=len(texts)) + "\n" + user
         try:
-            data = await self.llm.chat_json(
-                self.cfg.llm.captions,
-                [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                feature=self.cfg.llm.captions.feature,
-            )
+            with server_default_calls():
+                data = await self.llm.chat_json(
+                    self.cfg.llm.captions,
+                    [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                    feature=self.cfg.llm.captions.feature,
+                )
         except LLMBadJSONError:
             return None
         if not isinstance(data, list) or len(data) != len(texts):

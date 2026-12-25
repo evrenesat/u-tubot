@@ -1,6 +1,6 @@
 # Voice control: talk to the TV, and a phone app with a robot mode (plan, epic #189)
 
-Status: revision 2. The owner's decisions are taken (Part 1, 26 November 2026) and checkpoint 0 is measured (sections 2.5 and 5.2). Checkpoint 1 (backend and contract) is merged (#234). Checkpoint 2 (the live server in `realtime/`, no models) is implemented in its pull request and measured on loopback (section 2.5); it is not deployed (the operations task is [evrenesat/evreniops#250](https://github.com/evrenesat/evreniops/issues/250)). Checkpoints 3 to 13 are not started.
+Status: revision 2. The owner's decisions are taken (Part 1, 26 November 2026) and checkpoint 0 is measured (sections 2.5 and 5.2). Checkpoint 1 (backend and contract) is merged (#234). Checkpoint 2 (the live server in `realtime/`, no models) is implemented in its pull request and measured on loopback (section 2.5); it is not deployed (the operations task is [evrenesat/evreniops#250](https://github.com/evrenesat/evreniops/issues/250)). Checkpoints 3 to 13 are not started. The commands of the voice remote are in the live server's tool table and stage 1 (UTB-1657): `next_episode` and `search` are dispatched to the screen that is playing, behind the consent of the device that spoke and into the command history, and an unclear or unsupported one is refused without touching a screen. No client sends them yet (checkpoint 3 for the TV, 6 for the phone), so the wire is proven by the socket tests alone.
 Scope: the owner speaks, from a phone or to the TV itself, and the TV does it for the content in focus: describe a cut,
 play it, next part, HQ subtitles, a summary, research, play, pause, seek, or a question about what is on screen. Three
 pieces are added: a **live server** (Go, grown from R2T4's server) that carries audio, the TV control channel and the
@@ -402,7 +402,9 @@ first; `heard` frames sent at start, t2 and t3 so the screen changes within 150 
 - End of speech is decided by the client: release of Talk, or in hands-free mode R2T4's `PromptRecorder` with the
   silence wait lowered from 1,500 ms to 700 ms and the 15 s cap kept (both settings; checkpoint 10 tunes them on the
   recorded set). No server-side voice detection.
-- Language: the `[speech] language` hint, per user later if decision 11 adds a language.
+- Language: the `[speech] language` hint, per user later if decision 11 adds a language. The language the recogniser *heard*
+  travels with the question: the phone keeps it beside the words and sends it as `question_language`, so an answer (text and
+  speech) comes in the language the question was spoken in, never in the server's default (UTB-1663, `ai/CONTRACT.md`).
 - Platform recogniser: only on a TV where #176's probe finds no usable raw audio and the owner picks "use the TV's own
   recogniser" for that device; the text then enters as `say`. Off by default and labelled as Google's.
 - Wake word (robot mode only): an interface `WakeWordEngine` in the phone library with three implementations: none
@@ -431,6 +433,8 @@ never sees a URL, and cannot name a video other than the one in focus.
 | `play`, `pause` | none | TV player | no |
 | `seek` | `to_s` or `by_s` (signed) | TV player | no |
 | `next_part`, `previous_part` | none | TV cut controller (plain chapter or 10 s step when no cut is on is not guessed: answers "No cut is on") | no |
+| `next_episode` | none | TV player: the next episode of the series in focus (answers "No next episode" when there is none) | no |
+| `search` | `query`, `source?` one of `youtube`, `films`, `series` | TV search: the results for that term, in that row when named | no |
 | `cut_off`, `cut_on` | none | TV cut controller | no |
 | `cut_preset` | `preset_id` from the focus video's preset list, `mode?` | TV → `POST /v1/videos/{id}/cuts` | only for `watched` |
 | `cut_custom` | `prompt` (the user's own words, at most 2,000 characters), `mode?` | same | only for `watched` |
@@ -444,10 +448,11 @@ never sees a URL, and cannot name a video other than the one in focus.
 | `none` | `say` | a short reply ("I can't do that here") | n/a |
 
 - Two stages. Stage 1, no model: a table of normalised phrases and small patterns for `play`, `pause`, `seek` ("back
-  30 seconds", "go to 12 minutes"), `next_part`, `previous_part`, `cut_on`, `cut_off`, `show_more`, `close_view`,
-  `cancel`, yes and no. Stage 2, the `[voice.intent]` model (alias `fast`) with a system prompt listing the tools, the
-  focus (screen, title, channel, duration, position, cut state, preset ids and labels, prompt keys and labels, feature
-  flags) and the text; it answers one JSON object `{"tool","args"}`.
+  30 seconds", "go to 12 minutes"), `next_part`, `previous_part`, `next_episode`, `search` ("search for dexter", "search
+  films for dexter"), `cut_on`, `cut_off`, `show_more`, `close_view`, `cancel`, yes and no. Stage 2, the `[voice.intent]`
+  model (alias `fast`) with a system prompt listing the tools, the focus (screen, title, channel, duration, position, cut
+  state, preset ids and labels, prompt keys and labels, feature flags) and the text; it answers one JSON object
+  `{"tool","args"}`.
 - Validation in the live server: the tool exists and the target screen listed it; arguments match the tool's schema;
   ids are in the focus lists; numbers are inside the video. One repair round naming the fault; then `none` with "I did
   not understand that". Title, channel and labels are untrusted text: they are quoted in the prompt as data, and since

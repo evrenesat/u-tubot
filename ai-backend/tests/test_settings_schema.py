@@ -39,8 +39,10 @@ DEVICE_ONLY = {
     "films_show_disliked",
     "film_cache",
     "film_cache_gb",
+    "context_menu_keys",  # which colour keys open the menu, a choice of this remote like cut_indicator
     "films_stream_prefs",  # the stream that worked per series on this TV, device only
     "cut_indicator",  # the "Cut: name" chip with the player controls, a choice of this TV like films_clock
+    "subtitle_case",  # the case of ALL-CAPS subtitles, decided on this TV alone: the server never changes subtitle files
 }
 
 
@@ -82,6 +84,14 @@ def test_titles_and_descriptions_are_short_and_present(schema):
     for s in schema.doc["settings"]:
         assert 0 < len(s["title"]) <= ss.MAX_TITLE_CHARS
         assert 0 < len(s["description"]) <= ss.MAX_DESCRIPTION_CHARS
+
+
+def test_help_is_short_and_adds_text_the_search_needs(schema):
+    for s in schema.doc["settings"]:
+        help_text = s.get("help", "")
+        assert len(help_text) <= ss.MAX_HELP_CHARS
+        if help_text:
+            assert help_text != s["title"] and help_text != s["description"]
 
 
 MVP_PREFS = [

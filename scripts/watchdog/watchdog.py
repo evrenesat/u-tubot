@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""u-tubot watchdog: one run = probe, deterministic findings, Haiku decision, guarded actions.
+"""u-tubot watchdog: one run = probe, deterministic findings, rule actions, Haiku decision, guarded actions.
 
-Run by utubot-watchdog.timer every 30 minutes on p100. Haiku (modelgate alias utubot-watchdog)
-may only choose the actions in ACTIONS; the executor re-checks each one. Every action that keeps
-the workflow going is logged in Conduktor as an automation candidate. Problems it cannot fix are
-escalated: a held UTB record plus one line in ESCALATIONS, which wakes the Utubot chat through
-utubot-watchdog-wait. Docs: README.md next to this file, Conduktor UTB-572.
+Run by utubot-watchdog.timer every 30 minutes on p100. The three actions that keep a release moving
+(the gate, the TV install, the disk cleanup) are run by fixed rules before the model is asked, so a
+release is gated even when the model is unreachable; Haiku (modelgate alias utubot-watchdog) may only
+choose `comment`, and the executor re-checks every action against the caller it is allowed for. Every
+action that keeps the workflow going is logged in Conduktor as an automation candidate. Problems it
+cannot fix are escalated: a held UTB record plus one line in ESCALATIONS, which wakes the Utubot chat
+through utubot-watchdog-wait. Docs: README.md next to this file, Conduktor UTB-572.
 """
 import datetime as dt
 import hashlib
@@ -40,6 +42,7 @@ UNIT_PATH = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 MIN_FREE_GIB = 25
 GATE_GRACE_MIN = 25
 GATE_MAX_ATTEMPTS = 2
+GATE_ATTEMPT_WINDOW_H = 12
 FLOW_STALL_MIN = 120
 BACKEND_FAILS_TO_ESCALATE = 2
 SOURCE_FAILS_TO_ESCALATE = 2
@@ -51,7 +54,10 @@ COMMENT_COOLDOWN_H = 6
 COMMENT_MAX_CHARS = 1500
 RUN_LOG_KEEP_LINES = 2000
 DRY_RUN = "--dry-run" in sys.argv
-ACTIONS = ("run_release_gate", "tv_install", "storage_cleanup", "comment")
+RULE_ACTIONS = ("run_release_gate", "tv_install", "storage_cleanup")
+MODEL_ACTIONS = ("comment",)
+MAX_ACTIONS_PER_RUN = 3
+ACTIONS = RULE_ACTIONS + MODEL_ACTIONS
 
 
 def now():
@@ -65,6 +71,15 @@ def parse_ts(s):
 def minutes_since(s):
     t = parse_ts(s)
     return (now() - t).total_seconds() / 60 if t else None
+
+
+def gate_tries(state, ver):
+    """Count gate attempts within the window; returns 0 for old int-based state."""
+    stored = state.get("gate_attempts", {}).get(ver)
+    if not isinstance(stored, list):
+        return 0
+    cutoff_min = GATE_ATTEMPT_WINDOW_H * 60
+    return sum(1 for ts in stored if (minutes_since(ts) or 999) < cutoff_min)
 
 
 def vkey(v):
@@ -104,8 +119,14 @@ def trim_log(path, keep):
 
 # ---------- deterministic findings ----------
 
-def latest_release(facts):
+def published_releases(facts):
+    """Return releases list without entries where draft is true."""
     rel = ((facts.get("forge") or {}).get("releases") or [])
+    return [r for r in rel if not r.get("draft")]
+
+
+def latest_release(facts):
+    rel = published_releases(facts)
     tags = [r for r in rel if r["tag"].startswith("utubot-v")]
     if not tags:
         return None, None
@@ -114,7 +135,7 @@ def latest_release(facts):
 
 
 def release_commit(facts, tag):
-    rel = ((facts.get("forge") or {}).get("releases") or [])
+    rel = published_releases(facts)
     return next((r.get("commit") for r in rel if r["tag"] == tag), None)
 
 
@@ -132,9 +153,11 @@ def findings(facts, state):
     running = gate.get("gate_or_install_running") or []
     passes = gate.get("pass_versions") or []
     ver, published = latest_release(facts)
+    if ver in passes:
+        state.get("gate_attempts", {}).pop(ver, None)
     if ver and ver not in passes and not running:
         age = minutes_since(published) or 0
-        tried = state.get("gate_attempts", {}).get(ver, 0)
+        tried = gate_tries(state, ver)
         if tried >= GATE_MAX_ATTEMPTS:
             add(f"gate_failing:{ver}", "escalate", f"the gate for release {ver} ran {tried} times without a pass; see {GATE_LOG} "
                                                    f"and /tmp/utubot-happy-path/release-{ver}")
@@ -170,6 +193,22 @@ def findings(facts, state):
     free = (facts.get("host") or {}).get("p100_free_gib")
     if free is not None and free < MIN_FREE_GIB:
         add("disk_low", "act", f"p100 free disk {free} GiB is under the {MIN_FREE_GIB} GiB reserve")
+    return out
+
+
+def rule_actions(found):
+    """The action each `act` finding asks for, in the order the findings came; a fixed rule, not the model's choice."""
+    out = []
+    for f in found:
+        if f.get("kind") != "act":
+            continue
+        name, _, ver = str(f.get("id", "")).partition(":")
+        if name == "gate_missing" and ver:
+            out.append({"action": "run_release_gate", "version": ver})
+        elif name == "tv_behind" and ver:
+            out.append({"action": "tv_install", "version": ver})
+        elif name == "disk_low":
+            out.append({"action": "storage_cleanup"})
     return out
 
 
@@ -227,10 +266,10 @@ def systemd_run(unit, command):
                     "/bin/bash", "-c", command], check=True, capture_output=True, text=True)
 
 
-def act(a, facts, found, state):
+def act(a, facts, found, state, allowed=ACTIONS):
     kind = a.get("action")
-    if kind not in ACTIONS:
-        return f"refused: unknown action {kind}"
+    if kind not in allowed:
+        return f"refused: {kind} is not allowed here"
     if DRY_RUN:
         return f"dry-run: would {kind} {json.dumps(a)}"
     gate = facts.get("gate") or {}
@@ -247,9 +286,14 @@ def act(a, facts, found, state):
         tag = f"utubot-v{ver}"
         script = f"{GATE_SCRIPT_DIR}/happy_path_release.{ver}.sh"
         attempts = state.setdefault("gate_attempts", {})
-        if attempts.get(ver, 0) >= GATE_MAX_ATTEMPTS:
-            return f"refused: gate for {ver} already tried {attempts[ver]} times"
-        attempts[ver] = attempts.get(ver, 0) + 1
+        tried = gate_tries(state, ver)
+        if tried >= GATE_MAX_ATTEMPTS:
+            return f"refused: gate for {ver} already tried {tried} times in the window"
+        stored = attempts.get(ver)
+        if not isinstance(stored, list):
+            stored = []
+        stored.append(now().isoformat(timespec="seconds"))
+        attempts[ver] = stored
         sha = release_commit(facts, tag)
         if sha and re.fullmatch(r"[0-9a-f]{40}", sha):
             fetch = f"{{ git fetch -q github tag {tag} || {{ git fetch -q github {sha} && git tag -f {tag} {sha}; }}; }} && "
@@ -313,6 +357,19 @@ def escalate(state, esc, source):
     return f"escalated {key} as {rec}"
 
 
+def run_rules(found, facts, state):
+    """Run the actions the findings ask for as fixed rules, without asking the model and before it."""
+    results = []
+    for a in rule_actions(found)[:MAX_ACTIONS_PER_RUN]:
+        try:
+            results.append(act(a, facts, found, state, allowed=RULE_ACTIONS))
+        except Exception as e:
+            results.append(f"failed {a.get('action')}: {e}")
+            escalate(state, {"key": f"action_failed:{a.get('action')}", "title": f"Watchdog action {a.get('action')} failed",
+                             "why": str(e)[:500], "evidence": json.dumps(a)}, "executor")
+    return results
+
+
 def main():
     os.makedirs(STATE_DIR, exist_ok=True)
     state = load_state()
@@ -322,11 +379,13 @@ def main():
         facts = probe.collect()
         found = findings(facts, state)
         rec["findings"] = [f["id"] for f in found]
+        results = run_rules(found, facts, state)
+        if any(r.startswith("started") for r in results):
+            state["last_digest"] = None  # look again next run, so a failed action is noticed in 30 min
         digest = hashlib.sha1(json.dumps(sorted(rec["findings"])).encode()).hexdigest()[:12]
         since_call = minutes_since(state.get("last_model_call"))
         need = bool(found) and (digest != state.get("last_digest") or since_call is None or since_call >= MODEL_RECHECK_MIN)
         need = need or since_call is None or since_call >= HEARTBEAT_MIN
-        results = []
         if need:
             try:
                 decision = ask_model(facts, found, state)
@@ -335,9 +394,9 @@ def main():
                 state["last_digest"] = digest
                 rec["assessment"] = decision.get("assessment")
                 rec["usage"] = decision.get("usage")
-                for a in (decision.get("actions") or [])[:3]:
+                for a in (decision.get("actions") or [])[:MAX_ACTIONS_PER_RUN]:
                     try:
-                        results.append(act(a, facts, found, state))
+                        results.append(act(a, facts, found, state, allowed=MODEL_ACTIONS))
                     except Exception as e:
                         results.append(f"failed {a.get('action')}: {e}")
                         escalate(state, {"key": f"action_failed:{a.get('action')}", "title": f"Watchdog action {a.get('action')} failed",
@@ -351,7 +410,7 @@ def main():
                 results.append(f"model failed: {type(e).__name__}: {str(e)[:200]}")
                 if state["model_fails"] >= MODEL_FAILS_TO_ESCALATE:
                     for f in found:
-                        if f["kind"] in ("escalate", "act"):
+                        if f["kind"] == "escalate":
                             results.append(escalate(state, {"key": f["id"], "title": f["text"][:90],
                                                             "why": "deterministic check; the watchdog model is unreachable, so no action was tried",
                                                             "evidence": f["text"]}, "fallback"))

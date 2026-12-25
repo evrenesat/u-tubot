@@ -10,6 +10,7 @@ import { heldCards } from "./held.js";
 import {
   DEPTHS,
   FRAME_CHOICES,
+  FOLLOW_DEFAULT_LABEL,
   HELD_LABEL,
   QUIET_SECONDS,
   ROLE_LABELS,
@@ -23,6 +24,8 @@ import {
   depthText,
   dropText,
   emptyForm,
+  feedbackChoices,
+  feedbackToast,
   formErrors,
   followingText,
   formFromPersona,
@@ -417,7 +420,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     const ok = await guarded(() => api(`${WATCH_API}/utterances/${encodeURIComponent(item.id)}`, { method: "PUT", body: { feedback: value } }));
     if (ok) {
       item.feedback = value;
-      toast(value === "good" ? "Noted" : "Noted, it will say less like that");
+      toast(feedbackToast(value));
       render();
     }
   }
@@ -600,8 +603,9 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     const actions = [];
     if (hear === "audio") actions.push(h("button", { type: "button", class: "mini", "aria-label": "Play again", onclick: () => (canPlay() ? ((queue.unshift({ id: item.id, plan: "audio", text: item.text, at: Date.now() })), !playing && playNext()) : null) }, icon("play")));
     if (item.kind === "remark" && item.state !== "dropped" && !item.feedback) {
-      actions.push(h("button", { type: "button", class: "mini text", onclick: () => feedback(item, "late") }, "Too late"));
-      actions.push(h("button", { type: "button", class: "mini text", onclick: () => feedback(item, "bad") }, "Not useful"));
+      for (const choice of feedbackChoices()) {
+        actions.push(h("button", { type: "button", class: "mini text", onclick: () => feedback(item, choice.value) }, choice.label));
+      }
     }
     if (item.research_task_id) actions.push(h("a", { class: "mini text", href: `#/r/${encodeURIComponent(item.research_task_id)}` }, "Sources"));
     return h("li", { class: "bubble them rise" + (item.state === "dropped" ? " held" : "") }, h("span", { class: "said", text: item.text }), h("div", { class: "meta" }, meta, actions));
@@ -727,7 +731,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     const voice = h("select", { class: "field", "aria-label": "Voice" }, [h("option", { value: "" }, "Default voice"), ...state.voices.map((v) => h("option", { value: v, selected: v === f.voice_id }, v))]);
     voice.addEventListener("change", () => (f.voice_id = voice.value));
     const choice = (key, options, label) => {
-      const el = h("select", { class: "field", "aria-label": label }, [h("option", { value: "" }, "Follow my setting"), ...options.map((o) => h("option", { value: o.id, selected: o.id === f[key] }, o.label))]);
+      const el = h("select", { class: "field", "aria-label": label }, [h("option", { value: "" }, FOLLOW_DEFAULT_LABEL), ...options.map((o) => h("option", { value: o.id, selected: o.id === f[key] }, o.label))]);
       el.addEventListener("change", () => (f[key] = el.value));
       return el;
     };

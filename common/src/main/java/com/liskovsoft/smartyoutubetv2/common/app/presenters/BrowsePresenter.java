@@ -64,6 +64,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsContinue;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsEpisodes;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalogRows;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProgressConflictDialog;
@@ -1898,7 +1899,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         List<Video> cards = new ArrayList<>();
 
         for (UtubotFilmsBrowse.RowData row : UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
-                new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis())) {
+                new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
+                Collections.emptyMap(), UtubotFilmsContinue.load(appContext))) {
             cards.addAll(row.cards);
         }
 
@@ -2121,7 +2123,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             List<VideoGroup> groups = new ArrayList<>();
             List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
                     new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
-                    scores);
+                    scores, UtubotFilmsContinue.load(appContext));
 
             for (UtubotFilmsBrowse.RowData data : rows) {
                 VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);

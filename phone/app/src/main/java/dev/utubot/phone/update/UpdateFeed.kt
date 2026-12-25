@@ -1,11 +1,16 @@
 package dev.utubot.phone.update
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 const val PHONE_PACKAGE = "dev.utubot.phone"
+
+/** The limits of the optional "what is new" notes; the server serves at most this many, each cut to this many characters. */
+const val FEED_NOTES_MAX = 8
+const val FEED_NOTE_MAX_CHARS = 200
 
 private val APK_NAME = Regex("^[A-Za-z0-9._-]{1,128}\\.apk$")
 private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
@@ -17,6 +22,7 @@ data class UpdateFeed(
     val file: String,
     val sha256: String,
     val size: Long,
+    val changelog: List<String> = emptyList(),
 )
 
 /** Why a feed was refused; the reason is for the Settings row only. */
@@ -38,7 +44,21 @@ fun parseUpdateFeed(text: String): UpdateFeed {
         ?: throw BadFeedException("feed sha256 is malformed")
     val size = obj.number("size")
     if (size == null || size <= 0L) throw BadFeedException("feed size is invalid")
-    return UpdateFeed(code.toInt(), name, file, sha, size)
+    return UpdateFeed(code.toInt(), name, file, sha, size, obj.changelog())
+}
+
+/**
+ * The optional "what is new" notes: only the string primitives of the list, trimmed and not blank, an inner newline
+ * replaced by a space (the saved status joins the notes with newlines), each cut to [FEED_NOTE_MAX_CHARS] and at most
+ * [FEED_NOTES_MAX] of them. A missing or malformed `changelog` is an empty list; it never refuses the feed.
+ */
+private fun JsonObject.changelog(): List<String> {
+    val array = this["changelog"] as? JsonArray ?: return emptyList()
+    return array.mapNotNull { entry ->
+        val primitive = entry as? JsonPrimitive ?: return@mapNotNull null
+        if (!primitive.isString) return@mapNotNull null
+        primitive.content.replace("\n", " ").trim().takeIf { it.isNotBlank() }?.take(FEED_NOTE_MAX_CHARS)
+    }.take(FEED_NOTES_MAX)
 }
 
 private fun JsonObject.primitive(key: String): JsonPrimitive? = this[key] as? JsonPrimitive

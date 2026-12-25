@@ -1,7 +1,7 @@
 package dev.utubot.phone.voice
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import dev.utubot.phone.ui.ThemeMode
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -34,7 +34,7 @@ class VoiceSettingsStoreTest {
     @Test
     fun gainOutsideTheRangeIsClampedOnTheWayIn() = runTest {
         val store = store()
-        store.save(VoiceSettings(inputGain = 9f, micSource = MicSource.Mic, themeMode = ThemeMode.Auto))
+        store.save(VoiceSettings(inputGain = 9f, micSource = MicSource.Mic))
         val read = store.settings.first()
         assertEquals(MAX_INPUT_GAIN, read.inputGain, 0f)
         assertEquals(MicSource.Mic, read.micSource)
@@ -74,6 +74,66 @@ class VoiceSettingsStoreTest {
         val read = store.settings.first()
         assertEquals(MicSource.VoiceRecognition, read.micSource)
         assertEquals(2.5f, read.inputGain, 0f)
+    }
+
+    @Test
+    fun theListenScopeIsAlwaysByDefault() = runTest {
+        assertEquals(ListenScope.Always, VoiceSettings().listenScope)
+        assertEquals(ListenScope.Always, store().settings.first().listenScope)
+    }
+
+    @Test
+    fun theListenScopeSurvivesASaveAndARead() = runTest {
+        val store = store()
+        store.save(VoiceSettings(listenScope = ListenScope.ForegroundOnly))
+        assertEquals(ListenScope.ForegroundOnly, store.settings.first().listenScope)
+        store.save(VoiceSettings())
+        assertEquals(ListenScope.Always, store.settings.first().listenScope)
+    }
+
+    @Test
+    fun theListenScopeIsStoredUnderItsOwnKey() = runTest {
+        val data = PreferenceDataStoreFactory.create { folder.newFile("utubot_scope_${System.nanoTime()}.preferences_pb") }
+        VoiceSettingsStore(data).save(VoiceSettings(listenScope = ListenScope.ForegroundOnly))
+        assertEquals("foreground", data.data.first()[stringPreferencesKey("listen_scope")])
+    }
+
+    @Test
+    fun aStoredScopeItDoesNotKnowReadsAsAlways() {
+        assertEquals(ListenScope.ForegroundOnly, ListenScope.fromParam("foreground"))
+        assertEquals(ListenScope.Always, ListenScope.fromParam("always"))
+        assertEquals(ListenScope.Always, ListenScope.fromParam("a-later-scope"))
+        assertEquals(ListenScope.Always, ListenScope.fromParam(null))
+    }
+
+    @Test
+    fun sleepSettingsSurviveASaveAndARead() = runTest {
+        val store = store()
+        store.save(VoiceSettings(sleepAfterMin = 60, sleepAwakeWhileCharging = true))
+        val read = store.settings.first()
+        assertEquals(60, read.sleepAfterMin)
+        assertTrue(read.sleepAwakeWhileCharging)
+    }
+
+    @Test
+    fun aMissingSleepSettingReadsTheDefaults() {
+        val empty = VoiceSettingsStore(
+            PreferenceDataStoreFactory.create { folder.newFile("utubot_sleep_${System.nanoTime()}.preferences_pb") },
+        )
+        assertEquals(DEFAULT_SLEEP_AFTER_MIN, VoiceSettings().sleepAfterMin)
+        assertFalse(VoiceSettings().sleepAwakeWhileCharging)
+        kotlinx.coroutines.runBlocking {
+            val read = empty.settings.first()
+            assertEquals(DEFAULT_SLEEP_AFTER_MIN, read.sleepAfterMin)
+            assertFalse(read.sleepAwakeWhileCharging)
+        }
+    }
+
+    @Test
+    fun anOddStoredSleepValueReadsAsTheDefault() = runTest {
+        val store = store()
+        store.save(VoiceSettings(sleepAfterMin = 7))
+        assertEquals(DEFAULT_SLEEP_AFTER_MIN, store.settings.first().sleepAfterMin)
     }
 }
 

@@ -23,6 +23,9 @@ func Stage1(text string) Decision {
 	if d, ok := matchSeek(words); ok {
 		return d
 	}
+	if d, ok := matchSearch(words); ok {
+		return d
+	}
 	return Decision{}
 }
 
@@ -81,6 +84,9 @@ var phrases = map[string]string{
 	"skip part": NextPart, "go to the next part": NextPart,
 	"previous part": PreviousPart, "last part": PreviousPart, "previous": PreviousPart, "previous chapter": PreviousPart,
 	"previous section": PreviousPart, "go back a part": PreviousPart, "go to the previous part": PreviousPart,
+	"next episode": NextEpisode, "the next episode": NextEpisode, "play the next episode": NextEpisode,
+	"play next episode": NextEpisode, "go to the next episode": NextEpisode, "skip to the next episode": NextEpisode,
+	"start the next episode": NextEpisode, "next episode of the series": NextEpisode,
 	"show more": ShowMore, "more": ShowMore, "tell me more": ShowMore, "read more": ShowMore,
 	"close": CloseView, "close that": CloseView, "dismiss": CloseView, "hide that": CloseView, "go away": CloseView,
 	"close it": CloseView, "close this": CloseView,
@@ -307,4 +313,50 @@ func matchSeek(words []string) (Decision, bool) {
 		return Decision{Tool: Seek, Args: map[string]any{"by_s": p.sign * float64(n)}}, true
 	}
 	return Decision{}, false
+}
+
+// searchPrefixes lead a search; the longest one wins. What follows is a row (optional) and the term.
+var searchPrefixes = [][]string{
+	{"search", "for"}, {"look", "up"}, {"look", "for"}, {"search"}, {"find"},
+}
+
+// searchRows names the row a search is narrowed to: the screen's own search chips.
+var searchRows = map[string]string{
+	"youtube": SourceYouTube, "yt": SourceYouTube,
+	"film": SourceFilms, "films": SourceFilms, "movie": SourceFilms, "movies": SourceFilms,
+	"series": SourceSeries, "show": SourceSeries, "shows": SourceSeries,
+}
+
+// rowLinks join a row to the term and carry no part of it.
+var rowLinks = map[string]bool{"for": true, "on": true, "in": true, "about": true}
+
+func matchSearch(words []string) (Decision, bool) {
+	best := -1
+	for i, p := range searchPrefixes {
+		if hasPrefix(words, p) && (best < 0 || len(p) > len(searchPrefixes[best])) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return Decision{}, false
+	}
+	rest := words[len(searchPrefixes[best]):]
+	args := map[string]any{}
+	for len(rest) > 0 && rowLinks[rest[0]] {
+		rest = rest[1:]
+	}
+	if len(rest) > 0 {
+		if row, ok := searchRows[rest[0]]; ok {
+			args["source"] = row
+			rest = rest[1:]
+			for len(rest) > 0 && rowLinks[rest[0]] {
+				rest = rest[1:]
+			}
+		}
+	}
+	if len(rest) == 0 {
+		return Decision{}, false
+	}
+	args["query"] = strings.Join(rest, " ")
+	return Decision{Tool: Search, Args: args}, true
 }

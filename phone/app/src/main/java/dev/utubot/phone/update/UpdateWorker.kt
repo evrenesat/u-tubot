@@ -1,14 +1,16 @@
 package dev.utubot.phone.update
 
 import android.content.Context
+import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.utubot.phone.BuildConfig
+import dev.utubot.phone.data.AppSettingsStore
 import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.voice.VoiceHub
-import dev.utubot.phone.voice.VoiceSettingsStore
 import kotlinx.coroutines.flow.first
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -18,7 +20,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val now = System.currentTimeMillis()
         UpdateHub.attach(applicationContext)
         val pairing = PairingStore(applicationContext).pairing.first() ?: return Result.success()
-        val settings = VoiceSettingsStore(applicationContext).settings.first()
+        val settings = AppSettingsStore(applicationContext).settings.first()
         val manual = inputData.getString(MODE_KEY) == MODE_INSTALL_NOW
         val path = UpdatePath.fromKey(inputData.getString(PATH_KEY))
         val mobileOk = inputData.getBoolean(MOBILE_OK_KEY, false)
@@ -43,6 +45,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.success()
         }
         UpdateHub.update { it.copy(latest = feed, lastCheckMs = now) }
+        reportInstalled(server, pairing.token, applicationContext)
         if (!isNewer(feed, BuildConfig.VERSION_CODE)) {
             UpdateHub.update { it.copy(state = UpdateState.UpToDate) }
             return Result.success()
@@ -100,6 +103,19 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     private fun fail(e: Exception, now: Long) {
         val online = UpdateScheduler.online(applicationContext)
         UpdateHub.update { it.copy(state = UpdateState.Failed(failureText(reason(e), online)), lastCheckMs = now) }
+    }
+
+    /**
+     * Tells the server which build this phone runs, once per build: the devices page shows it next to the newest phone
+     * build, so a phone that is behind is plain to see. A server that does not answer is not a failed check.
+     */
+    private suspend fun reportInstalled(server: HttpUrl, token: String, context: Context) {
+        VersionReporter(PrefsVersionReportStore(context), UtubotApi(server, token)).report(
+            BuildConfig.VERSION_NAME,
+            BuildConfig.VERSION_CODE,
+            Build.MODEL,
+            Build.VERSION.SDK_INT,
+        )
     }
 
     private fun reason(e: Exception): String =

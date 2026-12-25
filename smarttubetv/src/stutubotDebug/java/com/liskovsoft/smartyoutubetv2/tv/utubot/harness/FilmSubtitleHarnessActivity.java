@@ -168,7 +168,7 @@ public class FilmSubtitleHarnessActivity extends Activity {
 
         add("off", () -> {
             mController.selectFormat(FormatItem.SUBTITLE_NONE);
-            mController.setFilmSubtitle(null, "", "", "");
+            mController.setFilmSubtitle(null, "", "");
         });
 
         waitTracks(0);
@@ -181,7 +181,7 @@ public class FilmSubtitleHarnessActivity extends Activity {
 
     private void applyExternal(int index) {
         String[] sub = mSubs.get(index);
-        mController.setFilmSubtitle(new File(sub[1]), sub[0], sub[0], sub[0]);
+        mController.setFilmSubtitle(new File(sub[1]), sub[0], sub[0]);
     }
 
     /** A track of the file: selected first, as the picker does, so the words change before the pick of the title is dropped */
@@ -194,7 +194,7 @@ public class FilmSubtitleHarnessActivity extends Activity {
             Log.w(TAG, "no track of the file at " + index);
         }
 
-        mController.setFilmSubtitle(null, "", "", "");
+        mController.setFilmSubtitle(null, "", "");
     }
 
     /** A track of the file as the picker lists it: not a subtitle from the internet and not an HQ caption track */

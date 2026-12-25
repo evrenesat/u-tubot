@@ -5,7 +5,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, RootModel, field_validator
 
 from .db import MAX_CHANNEL_ID_CHARS, MAX_CHANNEL_NAME_CHARS
-from .ledger import KNOWN_CATEGORIES
+from .ledger import (
+    KNOWN_CATEGORIES,
+    LEDGER_MESSAGE_MAX_CHARS,
+    LEDGER_OPERATION_MAX_CHARS,
+)
 
 MAX_SOURCE_KEY_CHARS = 64
 MAX_RELEASE_KEY_CHARS = 400
@@ -229,8 +233,8 @@ class FeedbackRequest(BaseModel):
 class LedgerReport(BaseModel):
     """A client (TV, extension) reporting one of its own failures to the error ledger."""
 
-    operation: str
-    message: str
+    operation: str = Field(max_length=LEDGER_OPERATION_MAX_CHARS)
+    message: str = Field(max_length=LEDGER_MESSAGE_MAX_CHARS)
     video_id: str | None = None
     component: str | None = None  # "client" by default; "job"/"youtube"/... for server-side
     category: str | None = None  # optional hint; the backend categorises when omitted

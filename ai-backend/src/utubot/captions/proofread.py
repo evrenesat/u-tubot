@@ -26,6 +26,7 @@ from dataclasses import replace
 
 from ..config import CaptionsConfig, LLMTask
 from ..llm import LLMClient
+from ..userproviders import server_default_calls
 from . import events
 from .segment import SplitStats, retime_split, split_cue, tokens_match, wrap_lines
 from .stages import StageCache
@@ -156,17 +157,20 @@ class Proofreader:
     async def _polish_batch(
         self, texts: list[str], lang: str, context: dict[str, str]
     ) -> list[str] | None:
-        data = await self.llm.chat_json(
-            self.task,
-            [
-                {"role": "system", "content": PROOFREAD_SYSTEM.format(lang=lang)},
-                {
-                    "role": "user",
-                    "content": json.dumps({"video": context, "cues": texts}, ensure_ascii=False),
-                },
-            ],
-            feature=self.task.feature,
-        )
+        with server_default_calls():
+            data = await self.llm.chat_json(
+                self.task,
+                [
+                    {"role": "system", "content": PROOFREAD_SYSTEM.format(lang=lang)},
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {"video": context, "cues": texts}, ensure_ascii=False
+                        ),
+                    },
+                ],
+                feature=self.task.feature,
+            )
         if not isinstance(data, list) or len(data) != len(texts):
             return None
         fixed = [" ".join(str(item).split()) for item in data]

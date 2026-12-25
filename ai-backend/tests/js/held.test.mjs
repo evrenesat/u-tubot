@@ -30,6 +30,11 @@ test("the last five held questions are kept, newest first, without repeats", () 
   assert.equal(list[0].text, "question 6");
 });
 
+test("a held card keeps the answer it follows", () => {
+  assert.equal(addHeld([], "and why?", 1000, "r7")[0].parent, "r7");
+  assert.equal(addHeld([], "x", 1000)[0].parent, null);
+});
+
 test("a held card lives for 24 hours and can be dismissed", () => {
   const list = addHeld([], "the weather", 1000);
   assert.equal(liveHeld(list, 1000 + HELD_TTL_MS - 1).length, 1);

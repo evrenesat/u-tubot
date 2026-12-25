@@ -7,6 +7,24 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
+- A remote key opens the menu of the focused card, the way a long press of OK does, on remotes that send no long press. Settings,
+  u·tubot → Remote: LIST, Menu, TV menu and Info always open it, yellow and green can be switched off, and "Test remote keys" shows
+  every key your remote sends and lets you make any other key open the menu.
+- New: in the player the green key switches a temporary x10 jump on and off: with it on, a forward or rewind jump moves ten times as
+  far, and it switches itself off after ten minutes without a jump, on a new video and when the player closes.
+- New: the player controls also carry a "Fast seek x10" button for the same switch, lit while the fast seek is on. A TV that already
+  runs u·tubot shows it after one tick in Settings, Player, General, Button options; the green key works without that tick.
+- Fixed: a film or an episode no longer stops for a second a few seconds after it starts when its subtitle is already on the TV — the
+  player carries that subtitle in the stream it opens, so the stream is opened once and nothing is fetched or opened again while it plays.
+  The first play of a title whose subtitle is not on the TV still fetches it while the title plays.
+- The phone app's Settings screen has a search field: type a word of a setting's title or of the help text under it and the
+  matching settings show (clearing it brings the screen back). The web Settings search matches the help text too, and the
+  film and stream cache settings are findable from the TV settings search ("cache", "USB stick", "stream").
+- Fixed: a series you watched on another TV or in Stremio now shows in Continue watching on this TV, on the episode you left, and the row opens it.
+- Fixed: Continue watching shows a title you just watched or removed on this TV as you left it, and a TV that has not reached your server for six hours keeps its own list instead of an old one.
+- Phone builds reach the phones: every release now carries a signed phone build and installs it on the phones that are on, so a
+  phone fix no longer waits for a hand-built APK. The devices page shows the build each device runs next to the newest phone
+  build, so a phone that is behind is plain to see.
 - Films show their scores: the IMDb rating and the Rotten Tomatoes one (the critics' score, and the audience score when the service has it)
   on the poster cards of the Films rows and of the films search, and on the details screen (the IMDb score on the facts line, the Rotten
   Tomatoes ones as chips). The server asks a ratings service by IMDb id and keeps the answer, so a title is asked once and a month; the

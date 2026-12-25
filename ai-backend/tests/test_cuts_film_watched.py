@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from tests.synth_video import ffmpeg_available, make_video
-from tests.test_cuts_api import wait_ready
 from tests.test_cuts_film import FID, Addon, film_params, post_film
+from tests.test_cuts_watched import wait_ready
 from tests.test_films import cues, public, srt
 from utubot.config import LLMTask
 from utubot.films import FilmSubtitles

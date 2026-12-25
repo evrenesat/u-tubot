@@ -11,51 +11,99 @@ import org.junit.Test
 internal class FakeVoiceControl(override var running: Boolean = false) : VoiceControl {
     var starts = 0
     var stops = 0
+    var keeps = 0
+
+    /** Models the service: a capture the user started survives a stop, which then waits for the capture's end. */
+    var capturing = false
+    var stopWhenIdle = false
+
     override fun start() {
         starts++
         running = true
     }
     override fun stopWakeWord() {
         stops++
-        running = false
+        if (capturing) stopWhenIdle = true else running = false
+    }
+    override fun keepWakeWord() {
+        keeps++
+        stopWhenIdle = false
     }
 }
 
 class ListeningLauncherTest {
-    @Test
-    fun startsOnlyWhenPairedWithWakeOnMicGrantedAndNotRunning() {
-        for (paired in listOf(false, true)) {
-            for (wake in listOf(false, true)) {
-                for (mic in listOf(false, true)) {
-                    for (running in listOf(false, true)) {
-                        val expected = paired && wake && mic && !running
-                        assertEquals(
-                            "paired=$paired wake=$wake mic=$mic running=$running",
-                            expected,
-                            ListeningLauncher.shouldStart(paired, wake, mic, running),
-                        )
-                    }
-                }
+    private data class State(
+        val paired: Boolean,
+        val wakeEnabled: Boolean,
+        val micGranted: Boolean,
+        val alreadyRunning: Boolean,
+        val appVisible: Boolean,
+    )
+
+    private val flags = listOf(false, true)
+    private val states: List<State> = flags.flatMap { paired ->
+        flags.flatMap { wakeEnabled ->
+            flags.flatMap { micGranted ->
+                flags.flatMap { alreadyRunning -> flags.map { appVisible -> State(paired, wakeEnabled, micGranted, alreadyRunning, appVisible) } }
             }
         }
     }
 
     @Test
-    fun aMissingPermissionNeverStarts() {
-        assertFalse(ListeningLauncher.shouldStart(paired = true, wakeEnabled = true, micGranted = false, alreadyRunning = false))
+    fun theStartRuleIsTheOldOnePlusTheScope() {
+        states.forEach { state ->
+            ListenScope.entries.forEach { scope ->
+                val expected = state.paired && state.wakeEnabled && state.micGranted && !state.alreadyRunning &&
+                    (scope == ListenScope.Always || state.appVisible)
+                assertEquals("$state scope=$scope", expected, start(state, scope))
+            }
+        }
     }
 
     @Test
-    fun aRunningServiceIsNotStartedAgain() {
-        assertFalse(ListeningLauncher.shouldStart(paired = true, wakeEnabled = true, micGranted = true, alreadyRunning = true))
+    fun alwaysGivesTheOldAnswersForEveryRow() {
+        states.forEach { state ->
+            val old = state.paired && state.wakeEnabled && state.micGranted && !state.alreadyRunning
+            assertEquals("$state", old, start(state, ListenScope.Always))
+        }
     }
+
+    @Test
+    fun foregroundOnlyOffScreenNeverStartsAndAlwaysStops() {
+        states.forEach { state ->
+            assertFalse("$state", start(state.copy(appVisible = false), ListenScope.ForegroundOnly))
+            assertEquals("$state", state.alreadyRunning, ListeningLauncher.shouldStop(state.alreadyRunning, false, ListenScope.ForegroundOnly))
+        }
+    }
+
+    @Test
+    fun theStopRuleNeedsARunningServiceTheScopeAndNoScreen() {
+        states.forEach { state ->
+            ListenScope.entries.forEach { scope ->
+                val expected = state.alreadyRunning && scope == ListenScope.ForegroundOnly && !state.appVisible
+                assertEquals("$state scope=$scope", expected, ListeningLauncher.shouldStop(state.alreadyRunning, state.appVisible, scope))
+            }
+        }
+    }
+
+    @Test
+    fun mayRunIsAlwaysOrOnScreen() {
+        states.forEach { state ->
+            ListenScope.entries.forEach { scope ->
+                assertEquals("$state scope=$scope", scope == ListenScope.Always || state.appVisible, ListeningLauncher.mayRun(scope, state.appVisible))
+            }
+        }
+    }
+
+    private fun start(state: State, scope: ListenScope) =
+        ListeningLauncher.shouldStart(state.paired, state.wakeEnabled, state.micGranted, state.alreadyRunning, state.appVisible, scope)
 
     @Test
     fun syncStartsOnceAndNeverTwice() {
         val voice = FakeVoiceControl()
         val controller = ListeningController(voice)
-        controller.sync(paired = true, wakeEnabled = true, micGranted = true)
-        controller.sync(paired = true, wakeEnabled = true, micGranted = true)
+        controller.sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = true, scope = ListenScope.Always)
+        controller.sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = true, scope = ListenScope.Always)
         assertEquals(1, voice.starts)
     }
 
@@ -63,8 +111,94 @@ class ListeningLauncherTest {
     fun syncWithDeniedPermissionDoesNotStartAgain() {
         val voice = FakeVoiceControl()
         val controller = ListeningController(voice)
-        repeat(5) { controller.sync(paired = true, wakeEnabled = true, micGranted = false) }
+        repeat(5) { controller.sync(paired = true, wakeEnabled = true, micGranted = false, appVisible = true, scope = ListenScope.Always) }
         assertEquals(0, voice.starts)
+    }
+
+    @Test
+    fun syncStartsWhenTheScopeIsForegroundOnlyAndTheAppIsOnScreen() {
+        val voice = FakeVoiceControl()
+        ListeningController(voice).sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = true, scope = ListenScope.ForegroundOnly)
+        assertEquals(1, voice.starts)
+    }
+
+    @Test
+    fun syncNeverStartsWhenTheScopeIsForegroundOnlyAndTheAppIsNot() {
+        val voice = FakeVoiceControl()
+        val controller = ListeningController(voice)
+        repeat(5) { controller.sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = false, scope = ListenScope.ForegroundOnly) }
+        assertEquals(0, voice.starts)
+    }
+
+    @Test
+    fun hiddenStopsTheWakeWordOnlyWhenTheScopeSaysSo() {
+        val foregroundOnly = FakeVoiceControl(running = true)
+        ListeningController(foregroundOnly).hidden(appVisible = false, scope = ListenScope.ForegroundOnly)
+        assertEquals(1, foregroundOnly.stops)
+
+        val always = FakeVoiceControl(running = true)
+        ListeningController(always).hidden(appVisible = false, scope = ListenScope.Always)
+        assertEquals(0, always.stops)
+
+        val onScreen = FakeVoiceControl(running = true)
+        ListeningController(onScreen).hidden(appVisible = true, scope = ListenScope.ForegroundOnly)
+        assertEquals(0, onScreen.stops)
+    }
+
+    @Test
+    fun hiddenWithNothingRunningDoesNothing() {
+        val voice = FakeVoiceControl(running = false)
+        ListeningController(voice).hidden(appVisible = false, scope = ListenScope.ForegroundOnly)
+        assertEquals(0, voice.stops)
+    }
+
+    @Test
+    fun syncWithARunningServiceAndTheAppOnScreenKeepsTheWakeWord() {
+        val voice = FakeVoiceControl(running = true)
+        ListeningController(voice).sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = true, scope = ListenScope.ForegroundOnly)
+        assertEquals(0, voice.starts)
+        assertEquals(1, voice.keeps)
+    }
+
+    @Test
+    fun syncWithTheAppAwayLeavesARunningServiceAlone() {
+        val voice = FakeVoiceControl(running = true)
+        ListeningController(voice).sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = false, scope = ListenScope.ForegroundOnly)
+        assertEquals(0, voice.starts)
+        assertEquals(0, voice.keeps)
+    }
+
+    @Test
+    fun syncWithNothingRunningStartsAndNeverKeeps() {
+        val voice = FakeVoiceControl()
+        ListeningController(voice).sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = true, scope = ListenScope.Always)
+        assertEquals(1, voice.starts)
+        assertEquals(0, voice.keeps)
+    }
+
+    @Test
+    fun aReturnDuringACaptureCancelsTheStopTheHideArmed() {
+        val voice = FakeVoiceControl(running = true)
+        voice.capturing = true
+        val controller = ListeningController(voice)
+        controller.hidden(appVisible = false, scope = ListenScope.ForegroundOnly)
+        assertTrue("the hide arms the stop for the capture's end", voice.stopWhenIdle)
+        controller.sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = true, scope = ListenScope.ForegroundOnly)
+        assertEquals("the return neither starts a second service nor stops the wake word", 0, voice.starts)
+        assertEquals(1, voice.keeps)
+        assertFalse("the return cancels the armed stop", voice.stopWhenIdle)
+        assertEquals(
+            "the service stays up when the capture ends",
+            IdleAction.Stay,
+            idleAction(
+                captureRunning = false,
+                wakeEnabled = true,
+                stopWhenIdle = voice.stopWhenIdle,
+                reopenWhenIdle = false,
+                silenced = false,
+                otherPauses = emptySet(),
+            ),
+        )
     }
 
     @Test

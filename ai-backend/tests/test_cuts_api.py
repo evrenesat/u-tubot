@@ -19,7 +19,10 @@ from utubot.config import LLMTask
 from utubot.cuts import (
     CUT_MODEL,
     FORBIDDEN_CAPTIONS_MESSAGE,
+    LEDGER_COMPONENT_CUT,
+    LEDGER_OPERATION_CUT,
     SESSION_ID_HEX_CHARS,
+    CutEngine,
     CutService,
     cuts_task,
     transcript_hash,
@@ -64,6 +67,20 @@ async def post_cut(env, **body):
 async def wait_ready(env, request_id: str, *, wait_ms: int = 5000):
     r = await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": wait_ms})
     return r.json()
+
+
+async def until_state(env, request_id: str, states: tuple[str, ...], *, timeout: float = 10.0):
+    """Poll a cut until it reaches one of `states`, moving the gate's clock along: a refused download
+    walks the player clients, and each step's wait is on the gate's clock."""
+    deadline = time.monotonic() + timeout
+    doc: dict = {}
+    while time.monotonic() < deadline:
+        doc = await wait_ready(env, request_id, wait_ms=200)
+        if doc["state"] in states:
+            return doc
+        await env.clock.advance(1.0)
+        await asyncio.sleep(env.cfg.cuts.poll_s)
+    return doc
 
 
 class TestCreateAndBuild:
@@ -1470,13 +1487,18 @@ class TestChannelModes:
 
 
 async def _waiting_for_captions(env, request_id: str, *, wait_s: float = 5.0) -> dict:
-    """Poll a cut until it is waiting for the TV's captions (or `wait_s` passes)."""
+    """Poll a cut until it waits for the TV's captions (or `wait_s` passes).
+
+    It waits for the message, not just the state: a cut is `needs_transcript` while the transcript
+    job runs too. The clock moves with the poll, because the refusal walks the player clients through
+    the gate and each step's wait is on the gate's clock."""
     deadline = time.monotonic() + wait_s
     doc = {"state": "building"}
     while time.monotonic() < deadline:
         doc = (await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": 200})).json()
-        if doc["state"] == "needs_transcript":
+        if doc["state"] == "needs_transcript" and doc.get("error") == FORBIDDEN_CAPTIONS_MESSAGE:
             return doc
+        await env.clock.advance(1.0)
         await asyncio.sleep(env.cfg.cuts.poll_s)
     return doc
 
@@ -1511,6 +1533,11 @@ class TestForbiddenTranscriptFallback:
             },
         )
 
+    def _cut_rows(self, env):
+        return env.svc.db.all(
+            "SELECT * FROM failures WHERE component=? ORDER BY ts", [LEDGER_COMPONENT_CUT]
+        )
+
     async def _forbidden(self, cuts_env) -> None:
         # No captions to fetch; the audio download is refused by YouTube (HTTP 403).
         cuts_env.fetcher.text = None
@@ -1543,6 +1570,17 @@ class TestForbiddenTranscriptFallback:
         assert doc["cut"]["parts"][0]["label"] == "The demo"
         # The refusal was counted once for the day.
         assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1
+        # And it is one "YouTube refused" row in the ledger, once, not flagged.
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["category"] == "youtube-refused"
+        assert rows[0]["flagged"] == 0
+        assert rows[0]["video_id"] == VID
+        assert rows[0]["message"] == FORBIDDEN_CAPTIONS_MESSAGE
+        job = cuts_env.svc.db.one(
+            "SELECT id FROM jobs WHERE video_id=? AND kind='transcript'", [VID]
+        )
+        assert rows[0]["detail"] == f"job_id={job['id']}"
 
     async def test_a_forced_cut_reuses_the_stored_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1572,10 +1610,17 @@ class TestForbiddenTranscriptFallback:
         request_id = r.json()["request_id"]
 
         # It waits briefly for the TV's captions, then fails the way a refused transcript fails.
-        doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
+        doc = await until_state(cuts_env, request_id, ("failed", "ready"))
         assert doc["state"] == "failed"
         assert "no captions" in doc["error"].lower()
         assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1
+        # Exactly one ledger row, the refusal, carrying the failure text.
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["category"] == "youtube-refused"
+        assert rows[0]["message"] == doc["error"]
+        job_id = cuts_env.svc.cuts._row(request_id)["job_id"]
+        assert rows[0]["detail"] == f"job_id={job_id}"
 
     async def test_a_dismissed_cut_stops_waiting_for_the_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1590,6 +1635,13 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
+        # A dismissed cut leaves no ledger row and no stale entry in the refusal set (the build
+        # task wakes, sees the dismissal and discards; give it a moment).
+        assert self._cut_rows(cuts_env) == []
+        deadline = time.monotonic() + 5.0
+        while cuts_env.svc.cuts._forbidden_refusals and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        assert cuts_env.svc.cuts._forbidden_refusals == set()
 
 
 class TestModelChoice:
@@ -1847,3 +1899,75 @@ class TestModelChoice:
         assert ok.status_code == 200, ok.text
         doc = await wait_ready(cuts_env, rid)
         assert doc["cut"]["model"] == "cloudmodel"
+
+
+class TestCutLedger:
+    def _cut_rows(self, env):
+        return env.svc.db.all(
+            "SELECT * FROM failures WHERE component=? ORDER BY ts", [LEDGER_COMPONENT_CUT]
+        )
+
+    async def test_a_refused_cut_is_recorded_in_the_ledger(self, cuts_env):
+        cuts_env.fetcher.segments = None
+        r = await post_cut(cuts_env, preset="cut-no-filler")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["component"] == LEDGER_COMPONENT_CUT
+        assert row["operation"] == LEDGER_OPERATION_CUT
+        assert row["video_id"] == VID
+        assert doc["error"] in row["message"]
+        job_id = cuts_env.svc.cuts._row(doc["id"])["job_id"]
+        assert row["detail"] == f"job_id={job_id}"
+
+    async def test_a_busy_model_is_recorded_as_a_model_error(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.llm.busy_first = 1000
+        cuts_env.cfg.llm.retry_base_s = 0.01
+        cuts_env.cfg.cuts.model_busy_retries = 1
+        cuts_env.cfg.cuts.model_busy_backoff_s = 0.01
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"], wait_ms=10000)
+        assert doc["state"] == "failed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["category"] == "model-error"
+
+    async def test_an_unexpected_error_is_recorded_and_flagged(self, cuts_env, monkeypatch):
+        set_transcript(cuts_env.fetcher)
+
+        async def boom(*a, **kw):
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(CutEngine, "pick_parts", boom)
+        r = await post_cut(cuts_env, preset="cut-demo")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["flagged"] == 1
+
+    async def test_a_dismissed_cut_writes_no_row(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.llm.delay_s = 0.3
+        rid = (await post_cut(cuts_env, preset="cut-demo")).json()["request_id"]
+        await cuts_env.client.delete(f"/v1/cut-requests/{rid}")
+        doc = (await cuts_env.client.get(f"/v1/cuts/{rid}")).json()
+        assert doc["state"] == "dismissed"
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 0
+
+    async def test_a_ledger_fault_does_not_hide_the_cut_failure(self, cuts_env, monkeypatch):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.fetcher.segments = None
+
+        def bad_record(*a, **kw):
+            raise RuntimeError("ledger down")
+
+        monkeypatch.setattr(cuts_env.svc.cuts.ledger, "record", bad_record)
+        r = await post_cut(cuts_env, preset="cut-no-filler")
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        assert doc["error"]

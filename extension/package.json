@@ -11,7 +11,9 @@
     "build:chromium-test": "node build.mjs --variant chromium-test",
     "lint": "eslint .",
     "test": "node --test tests/unit/*.test.js",
-    "web-ext-lint": "web-ext lint --source-dir dist/firefox-unlisted --ignore-files dist/** tests/**"
+    "web-ext-lint": "web-ext lint --source-dir dist/firefox-unlisted --ignore-files dist/** tests/**",
+    "release": "node scripts/release.mjs",
+    "release:dry-run": "node scripts/release.mjs --dry-run"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

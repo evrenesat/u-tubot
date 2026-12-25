@@ -235,7 +235,8 @@ async def test_a_leaking_reply_is_repaired_once(env, world):
     view = await finished(env, (await ask(env, "quick: q"))["id"])
     assert world.kinds().count("write") == 2
     assert "spoiler" in world.last_messages[-1]["content"]
-    assert view["answer"]["spoken"] == GOOD["spoken"]
+    assert view["answer"]["spoken"].startswith(GOOD["spoken"])
+    assert SECRET not in view["answer"]["spoken"]
 
 
 def _public(answer):

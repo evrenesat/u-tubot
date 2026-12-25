@@ -146,19 +146,107 @@ public final class UtubotFilmSubtitles {
     }
 
     /**
-     * The title's own pick when it is a subtitle from the internet: the film can carry it in its first source, so the player does not
-     * have to open the source again a moment later (UTB-1247). Null for off, for a track of the file, for nothing stored, and for a
-     * film that is null (the caller checks the file with {@link #file}).
+     * The subtitle a film opens with, without asking the server: the viewer's pick when its file is on the TV, else the subtitle this
+     * release ended up with last time in the language the account asks now, when its file is on the TV. Null when neither is there, for
+     * a pick that is a track of the file or off, and when subtitles are off: the controller then resolves one while the film plays and
+     * the source is opened once more for it (UTB-1247), which is the pause this keeps off a film that was played before (UTB-1654).
+     *
+     * @param viewerLanguage the viewer's subtitle language of the settings, for the account's plan
      */
     @Nullable
-    public static Choice storedExternal(Context context, @Nullable UtubotFilmPlay film) {
+    public static Choice carriedChoice(Context context, UtubotFilmPlay film, @Nullable String viewerLanguage) {
         if (context == null || film == null || film.progressId.isEmpty()) {
             return null;
         }
 
-        Choice choice = new Store(context).get(film.progressId);
+        UtubotFilmSubtitlePrefs prefs = new UtubotFilmSubtitlePrefs(context);
 
-        return choice != null && Choice.EXTERNAL.equals(choice.kind) ? choice : null;
+        if (!prefs.defaultEntry().on) {
+            return null;
+        }
+
+        Store store = new Store(context);
+        Choice pick = store.get(film.progressId);
+
+        if (pick == null && !film.titleId.equals(film.progressId)) {
+            pick = store.get(film.titleId);
+        }
+
+        String language;
+
+        if (pick != null) {
+            if (Choice.OFF.equals(pick.kind)) {
+                return null; // the viewer turned this title's subtitles off: nothing from the internet is carried over it
+            }
+
+            if (!Choice.EXTERNAL.equals(pick.kind)) {
+                return null; // the viewer chose a track of the file: no subtitle from the internet to carry
+            }
+
+            if (!pick.id.isEmpty()) {
+                return onTelevision(context, film, pick) ? pick : null;
+            }
+
+            language = pick.lang; // a series' entry names the language only, its release's own subtitle is resolved below
+        } else {
+            UtubotFilmSubtitlePrefs.Plan plan = prefs.openPlan(film.progressId, film.titleId, viewerLanguage);
+
+            if (!plan.on) {
+                return null;
+            }
+
+            language = plan.language;
+        }
+
+        if (language.isEmpty()) {
+            return null;
+        }
+
+        Choice resolved = Resolved.get(context, film.progressId, language);
+
+        return resolved != null && onTelevision(context, film, resolved) ? resolved : null;
+    }
+
+    private static boolean onTelevision(Context context, UtubotFilmPlay film, Choice choice) {
+        return file(context, film.videoId(), choice.id, choice.delayMs).isFile();
+    }
+
+    /**
+     * The subtitle a release ended up with in one language: its id, its language and its delay, kept when the controller applies one it
+     * resolved from the list (the viewer's own pick is kept by {@link Store}). The next play of the release then carries that file in
+     * its first source instead of resolving and merging one while it plays (UTB-1654).
+     */
+    public static final class Resolved {
+        private static final String PREFIX = "resolved|";
+        private final SharedPreferences mPrefs;
+
+        public Resolved(Context context) {
+            mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        }
+
+        @Nullable
+        public static Choice get(Context context, String releaseId, String language) {
+            return new Resolved(context).read(releaseId, language);
+        }
+
+        public static void set(Context context, String releaseId, String language, Choice choice) {
+            new Resolved(context).write(releaseId, language, choice);
+        }
+
+        @Nullable
+        private Choice read(String releaseId, String language) {
+            Choice choice = Choice.decode(mPrefs.getString(key(releaseId, language), null));
+
+            return choice != null && Choice.EXTERNAL.equals(choice.kind) && !choice.id.isEmpty() ? choice : null;
+        }
+
+        private void write(String releaseId, String language, Choice choice) {
+            mPrefs.edit().putString(key(releaseId, language), choice.encode()).apply();
+        }
+
+        private static String key(String releaseId, String language) {
+            return PREFIX + releaseId + "|" + UtubotSubtitlePicker.normalize(language);
+        }
     }
 
     /** Where a subtitle of a release is kept after it was downloaded, with its delay applied */

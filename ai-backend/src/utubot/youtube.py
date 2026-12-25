@@ -8,7 +8,9 @@ class must not stop the others. A breaker opens when YouTube answers 429/403 or 
 interactive callers get `YoutubeCooldown` at once, background callers wait (paused, not failed)
 until the cooldown ends. The caption class (`PROBE_CLASSES`) is probed with care: once its cooldown
 is over, exactly one background request goes out and decides whether the class closes or cools
-again; interactive callers keep getting `YoutubeCooldown` until then. Nothing here logs a URL.
+again; interactive callers keep getting `YoutubeCooldown` until then. A caller that names `players`
+gets one paced try per player client: a 403 refusal leaves its slot, waits `forbidden_backoff_s` and
+the next client is asked with `current_player()` set for it. Nothing here logs a URL.
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ import logging
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -63,6 +66,7 @@ REASON_MEMBERS_ONLY = "members_only"
 REASON_AGE_RESTRICTED = "age_restricted"
 REASON_UNAVAILABLE = "unavailable"
 REASON_FORBIDDEN_MEDIA = "forbidden"
+REASON_NO_AUDIO_FORMAT = "no_audio_format"
 REASON_TOO_LONG = "too_long"
 REASON_LIVE = "live"
 REASON_OFFLINE = "offline"
@@ -84,6 +88,7 @@ VIDEO_FAILURE_MESSAGES = {
     REASON_AGE_RESTRICTED: "This video is age-restricted and cannot be read without signing in.",
     REASON_UNAVAILABLE: "This video is unavailable.",
     REASON_FORBIDDEN_MEDIA: "YouTube refused the download for this video.",
+    REASON_NO_AUDIO_FORMAT: "No audio or picture format of this video could be read just now. Try again later.",
     REASON_TOO_LONG: "This video is too long to transcribe.",
     REASON_LIVE: "Live streams cannot be transcribed.",
     REASON_OFFLINE: (
@@ -112,6 +117,12 @@ REFUSED_RE = re.compile(
     r"requested format is not available|try again later|this content isn.t available",
     re.IGNORECASE,
 )
+# yt-dlp found no format it may use for the player client that answered. Not a refusal: another client, or another day, may give one.
+NO_FORMAT_RE = re.compile(r"requested format is not available", re.IGNORECASE)
+# The first client a media download asks is yt-dlp's own default set (no `player_client` argument: it gives the most formats), the second
+# android_vr; the configured `[youtube] player_clients` follow. `None` stands for the default set.
+DEFAULT_CLIENTS = None
+MEDIA_FIRST_CLIENTS = (DEFAULT_CLIENTS, "android_vr")
 METADATA_REQUEST_RE = re.compile(
     r"unable to download (?:webpage|api page|json|player)|player response|watch page", re.IGNORECASE
 )
@@ -125,7 +136,7 @@ VIDEO_FAILURE_PATTERNS = (
     (
         REASON_UNAVAILABLE,
         re.compile(
-            r"video unavailable|not available|has been removed|no longer available"
+            r"video (?:is )?unavailable|not available|has been removed|no longer available"
             r"|been terminated|who has blocked it|not made this video available",
             re.I,
         ),
@@ -267,6 +278,8 @@ def classify_failure(
         return YoutubeBlocked(REASON_BOT_CHECK, retry_after_s, klass)
     if RATE_LIMIT_RE.search(text):
         return YoutubeBlocked(REASON_RATE_LIMITED, retry_after_s, klass)
+    if media and NO_FORMAT_RE.search(text) and not GONE_PATTERN_RE.search(text):
+        return YoutubeVideoError(REASON_NO_AUDIO_FORMAT, klass)
     if media and REFUSED_RE.search(text) and not GONE_PATTERN_RE.search(text):
         return YoutubeVideoError(REASON_FORBIDDEN_MEDIA, klass)
     for reason, pattern in VIDEO_FAILURE_PATTERNS:
@@ -320,12 +333,54 @@ def is_forbidden_error(exc: Exception) -> bool:
     ) and not GONE_PATTERN_RE.search(text)
 
 
+def media_clients(configured: Iterable[str]) -> list[str | None]:
+    """The player clients of a media download, in order: yt-dlp's default set, android_vr, then the configured ones (no repeats)."""
+    ordered: list[str | None] = []
+    for client in (*MEDIA_FIRST_CLIENTS, *configured):
+        if client not in ordered:
+            ordered.append(client)
+    return ordered
+
+
+def with_client(opts: dict[str, Any], player: str | None) -> dict[str, Any]:
+    """`opts` for one step of `media_clients`: the default set adds nothing, any other client is named."""
+    if player is DEFAULT_CLIENTS:
+        return opts
+    return {**opts, "extractor_args": {"youtube": {"player_client": [player]}}}
+
+
+# The player client the gate is running the current operation with (None: yt-dlp chooses its own).
+# Set by `YoutubeGate.run` / `run_started` around one try, so a caller deep down needs no extra
+# argument; tasks and threads started inside that try inherit it.
+CURRENT_PLAYER: ContextVar[str | None] = ContextVar("utubot_current_player", default=None)
+
+
+def current_player() -> str | None:
+    """The player client of the operation this task is running, or None when the gate named none."""
+    return CURRENT_PLAYER.get()
+
+
+def with_player_client(opts: dict[str, Any]) -> dict[str, Any]:
+    """`opts` for the player client the gate set, merged into what the caller already passes.
+
+    Unchanged when no player is set, so an operation that runs outside a gated try (or with no
+    `players`) keeps its own `extractor_args` and yt-dlp's own choice of clients.
+    """
+    player = current_player()
+    if player is None:
+        return opts
+    args = dict(opts.get("extractor_args") or {})
+    youtube = dict(args.get("youtube") or {})
+    youtube["player_client"] = [player]
+    return {**opts, "extractor_args": {**args, "youtube": youtube}}
+
+
 def retry_forbidden(
-    func: Callable[[str], Any],
-    players: Iterable[str],
+    func: Callable[[Any], Any],
+    players: Iterable[Any],
     backoff_s: float,
 ) -> Any:
-    """Run `func(player)` for each configured player client in turn, on an HTTP 403.
+    """Run `func(player)` for each player client in turn, on an HTTP 403 or a client's "no such format".
 
     `func` is the yt-dlp call for one player client. On a 403 with more players left, wait
     `backoff_s` and try the next; on the last player or a non-403 failure, re-raise the raw yt-dlp
@@ -342,6 +397,35 @@ def retry_forbidden(
             time.sleep(backoff_s)
     assert last_exc is not None
     raise last_exc
+
+
+def each_player(
+    func: Callable[[str], Any],
+    players: Iterable[str],
+    backoff_s: float,
+) -> Iterator[Any]:
+    """Yield `func(player)` for the player clients in order, one request per step, as the caller asks.
+
+    The caller stops asking when it has what it needs. A client-specific refusal (403, no such
+    format) goes on to the next client after `backoff_s`; any other failure, or a refusal of the
+    last client, is raised when nothing was yielded yet and ends the run quietly after that, so what
+    an earlier client gave is never lost to a later one."""
+    clients = list(players)
+    yielded = False
+    for index, player in enumerate(clients):
+        try:
+            result = func(player)
+        except yt_dlp.utils.YoutubeDLError as exc:
+            if is_forbidden_error(exc) and index < len(clients) - 1:
+                time.sleep(backoff_s)
+                continue
+            if yielded:
+                return
+            raise
+        yielded = True
+        yield result
+        if index < len(clients) - 1:
+            time.sleep(backoff_s)
 
 
 class RedactUrls(logging.Filter):
@@ -392,6 +476,23 @@ def _as_classes(klass: str | Iterable[str] | None, default: Iterable[str]) -> tu
     if klass is None:
         return tuple(default)
     return (klass,) if isinstance(klass, str) else tuple(klass)
+
+
+def _retryable_via_player(exc: BaseException) -> bool:
+    """True when the next player client may serve the same request: a 403 refusal of a blocked request
+    (`YoutubeBlocked`), of a download (`YoutubeVideoError`), or a download format this client has none
+    of (`REASON_NO_AUDIO_FORMAT`: another client, or another day, may give one).
+
+    A rate limit, a bot check, a gone, private, members-only or age-restricted video, a network error
+    and everything else are about YouTube or this video, not about the client that answered: they
+    surface at once, never retried.
+    """
+    if isinstance(exc, YoutubeBlocked):
+        return exc.reason == REASON_FORBIDDEN
+    return isinstance(exc, YoutubeVideoError) and exc.reason in (
+        REASON_FORBIDDEN_MEDIA,
+        REASON_NO_AUDIO_FORMAT,
+    )
 
 
 class YoutubeGate:
@@ -730,6 +831,67 @@ class YoutubeGate:
         finally:
             self._release(probed)
 
+    async def _paced(
+        self,
+        fn: Callable[[], Awaitable[T]],
+        priority: int,
+        key: str | None,
+        classes: tuple[str, ...],
+        klass: str | None,
+        player: str | None,
+    ) -> T:
+        """One try in its own paced slot, with `CURRENT_PLAYER` set to `player` around `fn`."""
+        token = CURRENT_PLAYER.set(player)
+        try:
+            async with self.slot(priority, key, classes, klass):
+                return await fn()
+        finally:
+            CURRENT_PLAYER.reset(token)
+
+    async def _gated(
+        self,
+        fn: Callable[[], Awaitable[T]],
+        priority: int,
+        key: str | None,
+        classes: tuple[str, ...],
+        klass: str | None,
+        players: Sequence[str | None],
+        backoff_s: float,
+        retryable: Callable[[BaseException], bool],
+    ) -> T:
+        """`fn` in a paced slot, once per player client; `retryable` says who may try again.
+
+        A refusal the next client may serve leaves its slot first and waits `backoff_s` on the clock
+        (never a blocking sleep) before the next try asks for its own slot and pacing. The breakers
+        hear the outcome once, at the end: an intermediate refusal opens nothing and adds no strike.
+        """
+        attempts: tuple[str | None, ...] = tuple(players) or (None,)
+        last: BaseException | None = None
+        for index, player in enumerate(attempts):
+            final = index == len(attempts) - 1
+            try:
+                result = await self._paced(fn, priority, key, classes, klass, player)
+            except YoutubeBlocked as exc:
+                last = exc
+                if final or not retryable(exc):
+                    exc.retry_after_s = self.report_block(
+                        exc.reason, exc.hint_s, exc.klass or classes
+                    )
+                    raise
+                await self._clock.sleep(backoff_s)
+                continue
+            except YoutubeVideoError as exc:
+                last = exc
+                if final or not retryable(exc):
+                    self.report_ok(exc.klass or classes)
+                    raise
+                await self._clock.sleep(backoff_s)
+                continue
+            self.report_ok(getattr(result, "answered", None) or classes)
+            return result
+        assert last is not None
+        raise last
+
     async def run(
         self,
         fn: Callable[[], Awaitable[T]],
@@ -737,25 +899,31 @@ class YoutubeGate:
         key: str | None = None,
         classes: Sequence[str] = FETCH_CLASSES,
         klass: str | None = None,
+        *,
+        players: Sequence[str | None] = (),
+        forbidden_backoff_s: float = 0.0,
     ) -> T:
         """Run one YouTube operation in a paced slot and feed its outcome to the breakers.
 
         `classes` are the endpoint classes the operation needs: it starts only when none of them is
         cooling. A block opens the class named by the error (`exc.klass`, else all of `classes`);
         success closes every class the result says it `answered` (else all of `classes`).
+
+        With `players` the operation is one a refused player client may not serve: every client is a
+        try of its own (`current_player()` inside `fn`, `with_player_client` for its options) and a
+        refusal waits `forbidden_backoff_s` before the next. `None` in `players` is yt-dlp's own
+        default client set. With none, it runs once, as before.
         """
-        classes = tuple(classes)
-        async with self.slot(priority, key, classes, klass):
-            try:
-                result = await fn()
-            except YoutubeBlocked as exc:
-                exc.retry_after_s = self.report_block(exc.reason, exc.hint_s, exc.klass or classes)
-                raise
-            except YoutubeVideoError as exc:
-                self.report_ok(exc.klass or classes)
-                raise
-            self.report_ok(getattr(result, "answered", None) or classes)
-            return result
+        return await self._gated(
+            fn,
+            priority,
+            key,
+            tuple(classes),
+            klass,
+            tuple(players),
+            forbidden_backoff_s,
+            _retryable_via_player,
+        )
 
     async def run_started(
         self,
@@ -764,6 +932,9 @@ class YoutubeGate:
         key: str | None = None,
         classes: Sequence[str] = MEDIA_CLASSES,
         klass: str | None = None,
+        *,
+        players: Sequence[str | None] = (),
+        forbidden_backoff_s: float = 0.0,
     ) -> T:
         """Gate only the start of a long transfer.
 
@@ -771,13 +942,20 @@ class YoutubeGate:
         (thread-safe) or finishes, and the transfer then runs on without holding it, so metadata and
         caption fetches never wait behind a whole download. A 429 after the start still opens the
         breaker.
+
+        With `players`, as in `run`: every client is one paced start, and the player is set before
+        the transfer task is made, so the transfer (and the thread it starts) sees it. Only a refusal
+        before `started()` is retried; once bytes flow the failure is the outcome, as before.
         """
         classes = tuple(classes)
         loop = asyncio.get_running_loop()
         started: asyncio.Future[None] = loop.create_future()
+        began = False
         tasks: list[asyncio.Task[T]] = []
 
         def signal() -> None:
+            nonlocal began
+            began = True
             loop.call_soon_threadsafe(lambda: started.done() or started.set_result(None))
 
         async def start_phase() -> None:
@@ -791,8 +969,20 @@ class YoutubeGate:
             if task.done():
                 task.result()
 
-        await self.run(start_phase, priority, key, classes, klass)
-        task = tasks[0]
+        def before_the_transfer(exc: BaseException) -> bool:
+            return not began and _retryable_via_player(exc)
+
+        await self._gated(
+            start_phase,
+            priority,
+            key,
+            classes,
+            klass,
+            tuple(players),
+            forbidden_backoff_s,
+            before_the_transfer,
+        )
+        task = tasks[-1]
         try:
             return await task
         except YoutubeBlocked as exc:

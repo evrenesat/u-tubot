@@ -3,6 +3,7 @@ package dev.utubot.phone.voice
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.net.NO_SPEECH_MESSAGE
 import dev.utubot.phone.net.PhoneApi
+import dev.utubot.phone.net.Spoken
 import dev.utubot.phone.state.errorLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class VoiceState { Idle, Listening, Recording, Transcribing, Asking, Speaking }
+enum class VoiceState { Idle, Listening, Recording, Transcribing, Speaking }
 
 /** What a tap is told when the microphone is given up and the recording therefore does not start. */
 const val DEFAULT_PAUSED_TEXT = "Microphone released. Recording did not start."
@@ -111,7 +112,8 @@ private fun isNoSpeech(e: Exception) = e is ApiException && e.message == NO_SPEE
  * never records or runs the voice detector then. With a wake word, frames go to that detector only, at the raised barge-in
  * threshold and with the app's volume ducked; a hit stops all playback and starts a prompt. After the playback ends the
  * loop waits [holdOffMs] before it listens again, so the tail of the app's voice is not scored. A transcript that repeats
- * what the app spoke lately ([spoke]) is dropped.
+ * what the app spoke lately ([spoke]) is dropped. A wake word or barge-in with no page that could answer ([canAnswer]) starts no
+ * capture: the beep, the recording and the upload all wait for a page.
  * Audio frames come in through [onFrame]; everything else is injected so the loop runs in unit tests.
  */
 class VoiceLoop(
@@ -122,7 +124,7 @@ class VoiceLoop(
     private val cue: Cue,
     private val maxRecordS: () -> Int,
     private val language: String?,
-    private val onTranscript: (String) -> Unit,
+    private val onTranscript: (Spoken) -> Unit,
     private val onError: (String) -> Unit,
     private val onStopPlayback: () -> Unit = {},
     private val onPlaybackStuck: () -> Unit = {},
@@ -138,6 +140,7 @@ class VoiceLoop(
     private val pausedText: () -> String = { DEFAULT_PAUSED_TEXT },
     private val onRefused: () -> Unit = {},
     private val wakeSpeechMs: Long = WAKE_SPEECH_MIN_MS,
+    private val canAnswer: () -> Boolean = { true },
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -306,7 +309,7 @@ class VoiceLoop(
             }
             VoiceState.Speaking -> stopAndPrompt()
             VoiceState.Recording -> recorder?.let { handle(it.finish(EndReason.USER_DONE)) }
-            VoiceState.Transcribing, VoiceState.Asking -> Unit
+            VoiceState.Transcribing -> Unit
         }
     }
 
@@ -368,6 +371,10 @@ class VoiceLoop(
                 stats.listened(count)
                 preTrigger.push(frame, count)
                 if (wake != null && vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
+                    if (!canAnswer()) {
+                        ignoreWake()
+                        return
+                    }
                     stats.trigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
                     pendingWake = Trigger.Wake
@@ -380,6 +387,10 @@ class VoiceLoop(
                 if (!appPlaying) {
                     wake.feed(frame)
                 } else if (vad.isSpeech(frame, count) && wake.detect(frame) == KEYWORD_ASK) {
+                    if (!canAnswer()) {
+                        ignoreWake()
+                        return
+                    }
                     stats.bargeInTrigger()
                     onTriggerAudio?.invoke(preTrigger.snapshot())
                     pendingWake = Trigger.BargeIn
@@ -388,6 +399,13 @@ class VoiceLoop(
             }
             else -> wake?.feed(frame)
         }
+    }
+
+    /** A wake word or a barge-in with no page that could answer: no capture starts, and the detector starts over. */
+    private fun ignoreWake() {
+        log("wake ignored: no page")
+        wake?.reset()
+        preTrigger.clear()
     }
 
     private fun beginPrompt() {
@@ -475,16 +493,16 @@ class VoiceLoop(
         job = scope.launch {
             val started = System.currentTimeMillis()
             try {
-                val text = api.speech(result.wav, language)
-                log("speech: ${text.length} chars in ${System.currentTimeMillis() - started} ms")
-                if (fromWake != null && echo.isEcho(text)) {
+                val spoken = api.speech(result.wav, language)
+                log("speech: ${spoken.text.length} chars in ${System.currentTimeMillis() - started} ms")
+                if (fromWake != null && echo.isEcho(spoken.text)) {
                     falseTrigger(fromWake)
                     onError(ECHO_HINT)
-                } else if (text.isBlank()) {
+                } else if (spoken.text.isBlank()) {
                     if (fromWake != null) falseTrigger(fromWake)
                     onError(NO_WORDS)
                 } else {
-                    onTranscript(text)
+                    onTranscript(spoken)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -501,7 +519,7 @@ class VoiceLoop(
     @Synchronized
     private fun backToListening() {
         val s = status.value.state
-        if (s == VoiceState.Transcribing || s == VoiceState.Asking) rest()
+        if (s == VoiceState.Transcribing) rest()
     }
 
     private fun triggerName(kind: Trigger?): String = when (kind) {

@@ -1,5 +1,27 @@
 # realtime/ devlog
 
+## 2026-12-24 (UTB-1657: the voice remote's commands reach the TV that is playing)
+
+- Two tools join the table of plan 2.8: `next_episode` (no arguments, family `player`, needs the video in focus) and `search`
+  (`query` of at most 200 characters and an optional `source` of `youtube`, `films` or `series`; family `navigate`, needs no
+  video). Stage 1 reads "next episode", "play the next episode", "go to the next episode" and "search [for] …", "find …",
+  "look up …", with the row named right after the verb ("search youtube for dexter"); a term with no row carries no `source`,
+  and a search with no term is not a command (stage 2 decides, no screen is touched).
+- Dispatch needed no new rule: the target choice already prefers the screen that is playing, so "next episode" lands on the TV
+  that plays, and a screen that did not list the tool is refused ("… cannot do that") before anything is sent to it. Consent and
+  the history record are the checkpoint 2 paths, unchanged: a device that has not switched voice on never joins, and every
+  command that ends is filed with `POST /v1/voice/commands`.
+- Socket tests (`internal/ws/commands_test.go`): the next episode to the playing screen and its history record; a spoken search
+  carrying the term and the row, and one with no row and nothing in focus; an unclear phrase refused with no command sent; a
+  screen that cannot do the tool refused; consent first in both directions (a phone without consent cannot join, a TV switched
+  off stops receiving).
+- `run_go_tests.sh` runs vet and the race suite from the repository root and picks a toolchain already in the module cache when
+  the go on PATH is older than `go.mod` asks and `GOTOOLCHAIN=auto` cannot fetch one. `go.mod` now names `go 1.27.0`: no release
+  is called `go1.27`, so `go 1.27` could not be fetched by `auto` on a host with an older go at all; `1.27.0` is the same
+  language version and in step with the CI's `go-version`.
+- Not done, by design: no client sends these commands yet (checkpoint 3 for the TV, 6 for the phone), so nothing here is proven
+  end to end on a device; the TV's own next-episode action and its search chips are the executor's business (checkpoint 3).
+
 ## 2026-12-06 (checkpoint 11 of the voice plan: privacy finish, issue #188)
 
 - `Hub.Kick` now removes the session the moment it closes it (revoked, voice off, not verified): an open utterance ends at

@@ -13,12 +13,14 @@ from tests.fakes import settle
 from utubot.captions.pipeline import AsrTranscript
 from utubot.llm import BACKGROUND, INTERACTIVE
 from utubot.transcripts import FetchResult, NoCaptions
+from utubot.usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from utubot.youtube import (
     CLASS_CAPTIONS,
     CLASS_MEDIA,
     CLASS_METADATA,
     FETCH_CLASSES,
     REASON_BOT_CHECK,
+    REASON_FORBIDDEN_MEDIA,
     REASON_NETWORK,
     REASON_RATE_LIMITED,
     STATE_CLOSED,
@@ -26,6 +28,9 @@ from utubot.youtube import (
     STATE_OPEN,
     YoutubeBlocked,
     YoutubeDelayed,
+    YoutubeVideoError,
+    current_player,
+    media_clients,
 )
 
 VID = "abcdefghijk"
@@ -674,4 +679,74 @@ async def test_the_fallback_transcript_is_stored_with_source_asr_and_used_for_su
     row = env.svc.db.one("SELECT source, engine FROM transcripts WHERE video_id=?", [VID])
     assert row["source"] == "asr" and row["engine"] == "default"
     assert not env.svc.gate.healthy(CLASS_CAPTIONS)
+    await env.svc.jobs.stop()
+
+
+# ---- a refused download walks the player clients through the gate ------------------------------------
+
+
+async def run_job_until(env, done, step: float, rounds: int = 80) -> None:
+    """Let the job worker run, moving the fake clock past each gate wait, until `done()`."""
+    for _ in range(rounds):
+        await asyncio.sleep(0.02)
+        if done():
+            return
+        await env.clock.advance(step)
+    pytest.fail("the job did not finish")
+
+
+def gate_waits(env, job_id: str) -> list[dict]:
+    return [e for e in env.svc.jobs.events.list(job_id) if e["stage"] == "gate_wait"]
+
+
+@NEEDS_FFMPEG
+async def test_a_refused_audio_download_is_retried_with_the_next_player_client(env):
+    """The first player client's refusal costs one paced slot each; the job still finishes."""
+    cool_captions(env)
+    walk = media_clients(env.cfg.youtube.player_clients)
+    asked: list[str | None] = []
+    real = env.svc.jobs.pipeline.downloader
+
+    async def refusing(video_id, out_dir, started):
+        asked.append(current_player())
+        if len(asked) == 1:
+            raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+        return await real(video_id, out_dir, started)
+
+    env.svc.jobs.pipeline.downloader = refusing
+    body = await summary(env)
+    assert body["transcript_status"] == "transcribing"
+    env.svc.jobs.start()
+    await run_job_until(env, lambda: jobs(env)[0]["status"] in ("ready", "failed"), 0.5)
+    job = jobs(env)[0]
+    assert job["status"] == "ready", job["error"]
+    assert asked == walk[:2]
+    assert len(gate_waits(env, job["id"])) == 2
+    assert env.svc.gate.state(CLASS_MEDIA) == STATE_CLOSED
+    assert Usage(env.svc.db).today().get(METRIC_YOUTUBE_FORBIDDEN) is None
+    await env.svc.jobs.stop()
+
+
+@NEEDS_FFMPEG
+async def test_an_audio_download_every_player_client_refuses_fails_the_job_as_before(env):
+    """All clients refused: the job fails with the refusal and the media breaker is untouched."""
+    cool_captions(env)
+    walk = media_clients(env.cfg.youtube.player_clients)
+    asked: list[str | None] = []
+
+    async def refusing(video_id, out_dir, started):
+        asked.append(current_player())
+        raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+
+    env.svc.jobs.pipeline.downloader = refusing
+    body = await summary(env)
+    assert body["transcript_status"] == "transcribing"
+    env.svc.jobs.start()
+    await run_job_until(env, lambda: jobs(env)[0]["status"] in ("ready", "failed"), 0.5)
+    job = jobs(env)[0]
+    assert job["status"] == "failed" and job["attempts"] == 0
+    assert job["error"] == "YouTube refused the download for this video."
+    assert asked == walk
+    assert len(gate_waits(env, job["id"])) == len(walk)
+    assert env.svc.gate.state(CLASS_MEDIA) == STATE_CLOSED
     await env.svc.jobs.stop()

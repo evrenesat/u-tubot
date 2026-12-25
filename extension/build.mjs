@@ -20,7 +20,28 @@ const variants = ["firefox-unlisted", "firefox-listed", "firefox-test", "chromiu
 const YOUTUBE_MATCHES = ["https://www.youtube.com/*", "https://m.youtube.com/*"];
 const FIXTURE_MATCHES = ["http://127.0.0.1/*"];
 const MOCK_ORIGINS = ["http://127.0.0.1/*", "http://127.0.0.2/*", "http://127.0.0.3/*"];
-const UPDATE_URL = "https://raw.githubusercontent.com/evrenesat/u-tubot/extension-updates/updates.json";
+
+export function updateUrlFromEnv(env) {
+  const value = env.UTUBOT_EXT_UPDATE_URL?.trim();
+
+  if (!value) {
+    return null;
+  }
+
+  let url;
+
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("UTUBOT_EXT_UPDATE_URL is not a valid URL");
+  }
+
+  if (url.protocol !== "https:") {
+    throw new Error("UTUBOT_EXT_UPDATE_URL must be an https URL");
+  }
+
+  return value;
+}
 
 export function parseVariant(argv) {
   const flag = argv.indexOf("--variant");
@@ -65,7 +86,7 @@ function applyTestSettings(manifest, variant) {
   };
 }
 
-export function variantManifest(variant) {
+export function variantManifest(variant, env = process.env) {
   const base = readJson("manifest.base.json");
   const perBrowser = readJson(variant.startsWith("firefox") ? "manifest.firefox.json" : "manifest.chromium.json");
   let manifest = deepMerge(base, perBrowser);
@@ -73,7 +94,13 @@ export function variantManifest(variant) {
   manifest.version = readFileSync(join(root, "version"), "utf8").trim();
 
   if (variant === "firefox-unlisted") {
-    manifest.browser_specific_settings.gecko.update_url = UPDATE_URL;
+    const updateUrl = updateUrlFromEnv(env);
+
+    if (updateUrl) {
+      manifest.browser_specific_settings.gecko.update_url = updateUrl;
+    } else {
+      console.warn("UTUBOT_EXT_UPDATE_URL is not set: the build has no update_url and is a hand-loaded development build");
+    }
   }
 
   if (variant === "firefox-listed") {
@@ -113,7 +140,8 @@ async function bundle(variant, outDir) {
     define: { __UTUBOT_TEST__: isTest ? "true" : "false" },
   };
 
-  await build({ ...common, entryPoints: entries, format: "iife" });
+  // The content script's stylesheet is bundled as text (host.js imports it and applies it with adoptedStyleSheets).
+  await build({ ...common, entryPoints: entries, format: "iife", loader: { ".css": "text" } });
 
   if (Object.keys(pageEntries).length > 0) {
     await build({ ...common, entryPoints: pageEntries, format: "esm" });

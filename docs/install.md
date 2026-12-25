@@ -105,3 +105,37 @@ repository, and the credit to Electric Eel and SmartTube.
   ready while the app is open, the TV asks **"Director's cut ready: <video title> (<length>). Play?"** wherever you are: **Yes**
   opens that video with the cut on, **No** leaves the screen and the playback position as they were. A cut that finished while the
   app was closed is waiting in the video's cut picker and the Processed section.
+
+## Browser extension (Firefox on the computer)
+
+The extension puts on-demand summaries on `www.youtube.com` and `m.youtube.com` pages in Firefox on the computer. It needs
+the same u·tubot backend as the TV app (see [server.md](server.md)). What leaves the browser is listed in
+[privacy.md](privacy.md#browser-extension).
+
+### Install
+
+1. Open the install link your server's operator sends you in Firefox on the computer; it looks like
+   `https://utubot.example.com/ext/u-tubot-<version>.xpi` (the server serves its signed packages at `GET /ext/<file>`).
+   Firefox asks to add **u·tubot**; press **Add**.
+2. The settings page opens after the install. **Import setup**: type your server's address, for example
+   `utubot.example.com`. Firefox asks access to that address; the extension then fetches `/setup.json` from it.
+3. **Pair with code**: type the 6-digit code from your server's operator (`utubot user pair NAME`, or the admin section of
+   the web UI). The page tests the connection and shows **Paired as <user>**. *Advanced* holds the server address and the
+   token for a manual setup.
+
+### Using it
+
+- On a video page a collapsed **u·tubot** bar sits by the player. **Summarize** draws the short summary and the long
+  Summary with your prompt list; a summary the session already holds shows by itself when the page opens, and a video
+  without captions offers **Transcribe in background**.
+- The toolbar button (pin it from the extensions menu if the toolbar does not show it) opens the same summary for the tab
+  you are on, in a popup.
+
+### Updates
+
+Firefox updates the extension by itself from your server's `<server>/ext/updates.json`, about once a day. To force it:
+**about:addons**, the manage menu (the gear), **Check for updates**.
+
+### Remove it
+
+**about:addons** → **u·tubot** → **Remove**. The stored server address and token go with it.

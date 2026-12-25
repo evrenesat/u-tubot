@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { Linter } from "eslint";
 
 import config from "../../eslint.config.js";
@@ -30,5 +31,12 @@ test("eslint refuses HTML string insertion everywhere", () => {
   for (const snippet of ["node.innerHTML = '<b>x</b>';", "node.outerHTML;", "node.insertAdjacentHTML('beforeend', '<b>x</b>');"]) {
     const found = messages(snippet, "src/content/ui/probe.js");
     assert.equal(found.some((message) => message.message.includes("textContent")), true, snippet);
+  }
+});
+
+test("the committed content sources lint clean", () => {
+  for (const file of ["src/content/main.js", "src/content/site.js", "src/content/ui/host.js", "src/content/ui/view.js"]) {
+    const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+    assert.deepEqual(messages(text, file), [], file);
   }
 });

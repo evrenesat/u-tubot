@@ -13,7 +13,10 @@ import com.google.android.exoplayer2.util.MimeTypes;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerController.FilmSubtitle;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.ExoFormatItem;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitlePrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles.Choice;
 
@@ -190,6 +193,22 @@ public class FilmSubtitleSwitchTest {
         assertNull(carried());
     }
 
+    /**
+     * While the account default is off nothing is carried, whatever the title remembers: the carried track would come back at the
+     * next track change after the controller had turned subtitles off (UTB-1319).
+     */
+    @Test
+    public void aFilmWithTheAccountOff_carriesNothingThoughItsPickIsOnTheTv() throws Exception {
+        UtubotFilmPlay film = film("tt0111161");
+        onTv(film, "en", "en", 0);
+        new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(false, "en", null));
+
+        mController.setVideo(Video.fromFilm(film));
+
+        assertNull(carried());
+    }
+
     @Test
     public void aFilmWithNoPick_carriesNothing() {
         mController.setVideo(Video.fromFilm(film("tt0111161")));
@@ -199,20 +218,110 @@ public class FilmSubtitleSwitchTest {
 
     /** The rule the film's first source reads: only a subtitle from the internet is carried, and only when its file is there */
     @Test
-    public void theStoredPick_isOnlyAnInternetOne() {
+    public void theCarriedChoice_isOnlyAnInternetOne() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
         UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(mContext);
-        assertNull(UtubotFilmSubtitles.storedExternal(mContext, film));
+        assertNull(UtubotFilmSubtitles.carriedChoice(mContext, film, "en"));
         store.set(film.progressId, new Choice(Choice.OFF, "", "", 0));
-        assertNull(UtubotFilmSubtitles.storedExternal(mContext, film));
+        assertNull(UtubotFilmSubtitles.carriedChoice(mContext, film, "en"));
         store.set(film.progressId, new Choice(Choice.EMBEDDED, "2", "en", 0));
-        assertNull(UtubotFilmSubtitles.storedExternal(mContext, film));
+        assertNull(UtubotFilmSubtitles.carriedChoice(mContext, film, "en"));
         store.set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
-        Choice stored = UtubotFilmSubtitles.storedExternal(mContext, film);
-        assertNotNull(stored);
-        assertEquals("en", stored.id);
-        assertNull(UtubotFilmSubtitles.storedExternal(mContext, null));
-        assertFalse(UtubotFilmSubtitles.file(mContext, film.videoId(), "en", 0).isFile());
+        assertNull(UtubotFilmSubtitles.carriedChoice(mContext, film, "en")); // its file is not on the TV
+        File file = onTv(film, "en", "en", 0);
+        Choice carried = UtubotFilmSubtitles.carriedChoice(mContext, film, "en");
+        assertNotNull(carried);
+        assertEquals("en", carried.id);
+        assertEquals(file, UtubotFilmSubtitles.file(mContext, film.videoId(), carried.id, carried.delayMs));
+        assertNull(UtubotFilmSubtitles.carriedChoice(mContext, null, "en"));
+    }
+
+    /**
+     * A subtitle this release ended up with last time, in the language the account asks now, is carried from its first source: no ask
+     * at startup and no source opened again while it plays (UTB-1654).
+     */
+    @Test
+    public void theSubtitleThisReleaseEndedUpWith_carriesItFromTheFirstSource() throws Exception {
+        UtubotFilmPlay film = film("tt0111161");
+        File file = onTv(film, "en", "en", 0);
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
+        UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
+
+        mController.setVideo(Video.fromFilm(film));
+        FilmSubtitle carried = carried();
+
+        assertNotNull(carried);
+        assertEquals(file, carried.file);
+        assertEquals(EN, carried.id);
+        assertEquals("en", carried.format.language);
+    }
+
+    /** Another language is another subtitle: the account's language is asked again and the source opened once for it */
+    @Test
+    public void aSubtitleResolvedForAnotherLanguage_carriesNothing() throws Exception {
+        UtubotFilmPlay film = film("tt0111161");
+        onTv(film, "fr", "fr", 0);
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
+        UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "fr", new Choice(Choice.EXTERNAL, "fr", "fr", 0));
+
+        mController.setVideo(Video.fromFilm(film));
+
+        assertNull(carried());
+    }
+
+    /** The file is gone (the cache was cleaned): the subtitle is resolved again while the film plays */
+    @Test
+    public void aResolvedSubtitleWhoseFileIsGone_carriesNothing() {
+        UtubotFilmPlay film = film("tt0111161");
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
+        UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
+
+        mController.setVideo(Video.fromFilm(film));
+
+        assertNull(carried());
+    }
+
+    /** A track of the file is the viewer's pick: nothing from the internet is carried over it */
+    @Test
+    public void aPickOfATrackOfTheFile_carriesNothingThoughASubtitleIsResolved() throws Exception {
+        UtubotFilmPlay film = film("tt0111161");
+        onTv(film, "en", "en", 0);
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
+        UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
+        new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EMBEDDED, "2", "en", 0));
+
+        mController.setVideo(Video.fromFilm(film));
+
+        assertNull(carried());
+    }
+
+    /** The viewer turned this title off: the subtitle it ended up with before is not carried back over that */
+    @Test
+    public void aTitleTurnedOff_carriesNothingThoughASubtitleIsOnTheTv() throws Exception {
+        UtubotFilmPlay film = film("tt0111161");
+        onTv(film, "en", "en", 0);
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
+        UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
+        new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.OFF, "", "", 0));
+
+        mController.setVideo(Video.fromFilm(film));
+
+        assertNull(carried());
+    }
+
+    /** An episode's own entry comes first; the series' entry names the language, and the release's own resolved subtitle is the file */
+    @Test
+    public void anEpisodeCarriesTheSubtitleResolvedForItsSeriesLanguage() throws Exception {
+        UtubotFilmPlay episode = new UtubotFilmPlay("tt0111161:1:2", "series", "tt0111161", "The Film", null, 1, 2,
+                "https://h/e2.mkv", "Film 1080p", 0, 0);
+        File file = onTv(episode, "en", "en", 0);
+        new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
+        new UtubotFilmSubtitles.Store(mContext).set(episode.titleId, new Choice(Choice.EXTERNAL, "", "en", 0));
+        UtubotFilmSubtitles.Resolved.set(mContext, episode.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
+
+        mController.setVideo(Video.fromFilm(episode));
+
+        assertEquals(file, carried().file);
     }
 
     @Test
@@ -243,12 +352,12 @@ public class FilmSubtitleSwitchTest {
     /** Without a player there is no source to open: the pick is kept for the source that comes */
     @Test
     public void setFilmSubtitleWithoutAPlayer_onlyKeepsThePick() {
-        mController.setFilmSubtitle(FIRST, "en", "en", "English");
+        mController.setFilmSubtitle(FIRST, "en", "en");
 
         assertEquals(EN, carried().id);
         assertTrue(attached().isEmpty());
 
-        mController.setFilmSubtitle(null, "", "", "");
+        mController.setFilmSubtitle(null, "", "");
 
         assertNull(carried());
     }
@@ -262,6 +371,32 @@ public class FilmSubtitleSwitchTest {
         assertFalse(ExoPlayerController.isMergedLiveSource(merged, true));
         assertFalse(ExoPlayerController.isMergedLiveSource(null, false));
         assertFalse(ExoPlayerController.isMergedLiveSource(null, true));
+    }
+
+    /**
+     * Two tracks of the file in one language (an English track and a forced or SDH one) are two picks: only the very track on the
+     * player is "already selected", so the second one reaches the player instead of being dropped as a duplicate (UTB-2266).
+     */
+    @Test
+    public void aSecondTrackOfTheFileInOneLanguage_isANewPick() {
+        FormatItem first = ExoFormatItem.from(Format.createTextSampleFormat("3", MimeTypes.APPLICATION_SUBRIP, Format.NO_VALUE, "eng"));
+        FormatItem second = ExoFormatItem.from(Format.createTextSampleFormat("4", MimeTypes.APPLICATION_SUBRIP, Format.NO_VALUE, "eng"));
+
+        assertFalse(ExoPlayerController.isSelected(second, first));
+        assertFalse(ExoPlayerController.isSelected(first, second));
+        assertTrue(ExoPlayerController.isSelected(first, first));
+        assertFalse(ExoPlayerController.isSelected(first, FormatItem.SUBTITLE_NONE));
+    }
+
+    /** The HQ track of the backend and a track of YouTube in the same language are not the same pick (the rule before UTB-2266) */
+    @Test
+    public void anHqTrackAndAYouTubeTrackOfOneLanguage_areNotTheSamePick() {
+        FormatItem hq = ExoFormatItem.from(Format.createTextSampleFormat("utubot:v1:en", MimeTypes.TEXT_VTT, Format.NO_VALUE, "en"));
+        FormatItem youTube = ExoFormatItem.from(Format.createTextSampleFormat("en", MimeTypes.TEXT_VTT, Format.NO_VALUE, "en"));
+
+        assertFalse(ExoPlayerController.isSelected(hq, youTube));
+        assertFalse(ExoPlayerController.isSelected(youTube, hq));
+        assertTrue(ExoPlayerController.isSelected(hq, hq));
     }
 
     private MediaSource merged() {

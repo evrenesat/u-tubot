@@ -16,6 +16,9 @@ import uuid
 from dataclasses import dataclass
 
 from .auth import (
+    VIA_DEVICE_TOKEN,
+    VIA_PASSWORD,
+    VIA_USER_TOKEN,
     Auth,
     PairError,
     Unauthorized,
@@ -37,11 +40,6 @@ WEB_LOGIN_PREFIX = "wtl_"
 CSRF_SALT = "utubot-csrf:"
 AGENT_MAX_CHARS = 200
 SCOPE_NAME_MAX_CHARS = 64
-SESSION_TOKEN_ID = "session"
-VIA_PASSWORD = "password"
-VIA_TOKEN = "token"
-VIA_TAILSCALE = "tailscale"
-VIA_WEB_LOGIN = "web-login"
 GENERIC_LOGIN_ERROR = "invalid username or password"
 GENERIC_TOKEN_ERROR = "invalid token"
 LOCKED_MESSAGE = "too many failed sign-ins; try again later"
@@ -70,6 +68,7 @@ class SessionInfo:
     id_hash: str
     expires_at: float
     refreshed: bool
+    via: str
 
 
 def hash_session(token: str) -> str:
@@ -221,6 +220,11 @@ class WebAuth:
         return self.create_session(user.name, ip, agent, VIA_PASSWORD), user
 
     def login_token(self, token: str, ip: str, agent: str) -> tuple[str, UserConfig]:
+        """Exchange a config, user or paired device's token for a session. A paired device's token
+        signs in too (the owner may paste it on purpose), but its session records `VIA_DEVICE_TOKEN`
+        and is device-originated: the browser-only settings and secrets routes stay closed to it,
+        exactly like a web-login session. A config or user token records `VIA_USER_TOKEN` and keeps
+        the browser powers the token itself has."""
         wait = self.locked_for(ip, None)
         if wait:
             raise LoginError(LOCKED_MESSAGE, 429, wait)
@@ -228,7 +232,8 @@ class WebAuth:
             principal = self.auth.resolve(token)
         except Unauthorized:
             raise self._fail(ip, None, GENERIC_TOKEN_ERROR) from None
-        return self.create_session(principal.user.name, ip, agent, VIA_TOKEN), principal.user
+        via = VIA_DEVICE_TOKEN if self.auth.device_id_of(principal) is not None else VIA_USER_TOKEN
+        return self.create_session(principal.user.name, ip, agent, via), principal.user
 
     # ---- sessions -------------------------------------------------------------------------
 
@@ -265,7 +270,7 @@ class WebAuth:
         now = time.time()
         digest = hash_session(token)
         row = self.db.one(
-            "SELECT user, last_seen, expires_at FROM sessions WHERE id_sha256=?", [digest]
+            "SELECT user, last_seen, expires_at, via FROM sessions WHERE id_sha256=?", [digest]
         )
         if row is None or row["expires_at"] <= now:
             return None
@@ -280,7 +285,7 @@ class WebAuth:
                 "UPDATE sessions SET last_seen=?, expires_at=? WHERE id_sha256=?",
                 [now, expires, digest],
             )
-        return SessionInfo(user, digest, expires, refreshed)
+        return SessionInfo(user, digest, expires, refreshed, row["via"])
 
     def end_session(self, token: str | None) -> None:
         if token:

@@ -16,8 +16,8 @@ import java.util.List;
 
 /**
  * The app-wide facts the screen reporter sends (see {@link UtubotScreenReporter}): which screen is up, the card in focus, the cards on
- * screen, the search text and the playback. The TV's screens set these from their main thread and call {@link #changed()}; nothing here
- * touches the network.
+ * screen, the section, the rows and a details screen of what is browsed, the search text and its filter, and the playback. The TV's
+ * screens set these from their main thread and call {@link #changed()}; nothing here touches the network.
  */
 public final class UtubotScreenShare {
     private static final double MS_PER_S = 1_000.0;
@@ -27,6 +27,10 @@ public final class UtubotScreenShare {
     @Nullable private static volatile String sQuery;
     @Nullable private static volatile UtubotScreenState.Card sFocused;
     private static volatile List<UtubotScreenState.Card> sVisible = Collections.emptyList();
+    @Nullable private static volatile UtubotScreenState.Section sSection;
+    private static volatile List<UtubotScreenState.Row> sRows = Collections.emptyList();
+    @Nullable private static volatile UtubotScreenState.Detail sDetail;
+    @Nullable private static volatile String sFilter;
     @Nullable private static volatile UtubotScreenState.Playback sPlayback;
     @Nullable private static volatile PlaybackView sPlayer;
     private static volatile long sSampledAtMs = -1;
@@ -77,7 +81,9 @@ public final class UtubotScreenShare {
 
     /**
      * A screen came up: the browse, search, channel, player, film or settings kind. The search text is kept only on a search screen;
-     * leaving a player or a film clears its playback and stops its heartbeat, since those belong to the player, not the screen
+     * the section and the rows belong to the screen that leaves them, while a details screen is kept, since the activity that reports
+     * its kind may run after the one that set it and clears the details itself when it pauses; leaving a player or a film clears its
+     * playback and stops its heartbeat, since those belong to the player, not the screen
      */
     public static void setScreen(String screen) {
         sScreen = screen;
@@ -88,6 +94,8 @@ public final class UtubotScreenShare {
 
         sFocused = null;
         sVisible = Collections.emptyList();
+        sSection = null;
+        sRows = Collections.emptyList();
 
         // Leaving a player or a film: its facts and the heartbeat belong to it, not to the screen that replaces it
         if (!UtubotScreenState.PLAYER.equals(screen) && !UtubotScreenState.FILM.equals(screen)) {
@@ -101,13 +109,17 @@ public final class UtubotScreenShare {
     /**
      * The app left the front (the caller has waited out the switch from one screen to another): reported once as the `away` screen, so
      * an answer asked later knows the TV was not showing the app. The player's facts are kept, so the player that comes back still
-     * reports its video; the next screen that comes up replaces `away`
+     * reports its video; the browse, the rows and a details screen are not, so no stale one is left for the next question, and the
+     * next screen that comes up replaces `away`
      */
     public static void setAway() {
         sScreen = UtubotScreenState.AWAY;
         sQuery = null;
         sFocused = null;
         sVisible = Collections.emptyList();
+        sSection = null;
+        sRows = Collections.emptyList();
+        sDetail = null;
         changed();
     }
 
@@ -135,7 +147,8 @@ public final class UtubotScreenShare {
     }
 
     /**
-     * The card in focus changed (null when the focus is not on a card) and the cards on screen
+     * The card in focus changed (null when the focus is not on a card, any kind the state takes) and the cards on screen, of which
+     * only the YouTube videos are kept: a film, series, channel or playlist card is a row card
      */
     public static void setFocus(@Nullable Video video, List<Video> visible) {
         sFocused = UtubotScreenReporter.cardOf(video);
@@ -148,12 +161,45 @@ public final class UtubotScreenShare {
 
             UtubotScreenState.Card card = UtubotScreenReporter.cardOf(item);
 
-            if (card != null) {
+            if (card != null && UtubotScreenState.KIND_VIDEO.equals(card.kind)) {
                 cards.add(card);
             }
         }
 
         sVisible = Collections.unmodifiableList(cards);
+        changed();
+    }
+
+    /**
+     * The rows of the section on screen and their cards, with the row that holds the focus (see {@link UtubotScreenState.Row})
+     */
+    public static void setRows(List<UtubotScreenState.Row> rows) {
+        sRows = Collections.unmodifiableList(new ArrayList<>(rows));
+        changed();
+    }
+
+    /**
+     * The section the viewer is in (null when none is known)
+     */
+    public static void setSection(@Nullable UtubotScreenState.Section section) {
+        sSection = section;
+        changed();
+    }
+
+    /**
+     * The details screen of a film or series (null when none is up)
+     */
+    public static void setDetail(@Nullable UtubotScreenState.Detail detail) {
+        sDetail = detail;
+        changed();
+    }
+
+    /**
+     * The search filter of the search screen: the text of the box and the chosen result filter (null when none). It is kept across a
+     * player or channel round trip made from the search screen and sent only while that screen is up
+     */
+    public static void setFilter(@Nullable String filter) {
+        sFilter = filter == null || filter.isEmpty() ? null : filter;
         changed();
     }
 
@@ -209,6 +255,8 @@ public final class UtubotScreenShare {
     public static UtubotScreenReporter.Snapshot snapshot() {
         // The query is for a search screen: keep it, but send it only while one is up (it may be set before the screen is)
         String query = UtubotScreenState.SEARCH.equals(sScreen) ? sQuery : null;
-        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback, sSampledAtMs);
+        String filter = UtubotScreenState.SEARCH.equals(sScreen) ? sFilter : null;
+        return new UtubotScreenReporter.Snapshot(sScreen, query, sFocused, sVisible, sPlayback, sSampledAtMs,
+                new UtubotScreenState.Extras(sSection, sRows, filter, sDetail));
     }
 }

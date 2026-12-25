@@ -29,8 +29,12 @@ import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStart;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLinkMeter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCache;
+import com.liskovsoft.smartyoutubetv2.common.utubot.cache.FilmCacheSession;
 import java.io.File;
 import com.google.android.exoplayer2.source.TrackGroupArray;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
@@ -40,6 +44,7 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAudioState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptions;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionsFollower;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionsOpen;
@@ -61,12 +66,14 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.Player
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.ExoMediaSourceFactory;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.errors.TrackErrorFixer;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.CensoredWords.Range;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.FilmBufferPlan;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.FrameStepper;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.RangeMuter;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.VolumeBooster;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.ExoFormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackInfoFormatter2;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.SubtitleTrackLog;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackSelectorManager;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.TrackSelectorUtil;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.MediaTrack;
@@ -163,6 +170,11 @@ public class ExoPlayerController implements Player.EventListener {
         public void onRenderedFirstFrame(EventTime eventTime, @Nullable Surface surface) {
             FormatAttempts.onVideoRendered();
             VideoStarts.onFirstFrame(getFirstFrame());
+            Video video = getVideo();
+
+            if (video != null && video.isFilm()) {
+                UtubotFilmStart.phase(UtubotFilmStart.PHASE_FIRST_FRAME);
+            }
         }
 
         @Override
@@ -226,6 +238,10 @@ public class ExoPlayerController implements Player.EventListener {
             if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
                 FormatAttempts.onLoad(loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs, isVideoLoad(mediaLoadData),
                         mediaLoadData.trackType == C.TRACK_TYPE_AUDIO, mediaLoadData.mediaEndTimeMs);
+
+                if (feedsLinkMeter(getVideo(), mediaLoadData)) {
+                    UtubotLinkMeter.onLoad(mContext, loadEventInfo.bytesLoaded, loadEventInfo.loadDurationMs);
+                }
             }
 
             if (isTimedLoad(mediaLoadData)) {
@@ -241,14 +257,23 @@ public class ExoPlayerController implements Player.EventListener {
         private boolean isTimedLoad(MediaLoadData mediaLoadData) {
             return mediaLoadData.dataType == C.DATA_TYPE_MEDIA || mediaLoadData.dataType == C.DATA_TYPE_MEDIA_INITIALIZATION;
         }
-
-        /**
-         * Muxed (e.g. the URL list's) is video too
-         */
-        private boolean isVideoLoad(MediaLoadData mediaLoadData) {
-            return mediaLoadData.trackType == C.TRACK_TYPE_VIDEO || mediaLoadData.trackType == C.TRACK_TYPE_DEFAULT;
-        }
     };
+
+    /**
+     * A media load whose speed tells the link: video or audio, not a subtitle, and not a progressive film (its speed is the film's
+     * bitrate, not the link's)
+     */
+    static boolean feedsLinkMeter(@Nullable Video video, MediaLoadData mediaLoadData) {
+        return mediaLoadData.dataType == C.DATA_TYPE_MEDIA && (video == null || !video.isFilm())
+                && (isVideoLoad(mediaLoadData) || mediaLoadData.trackType == C.TRACK_TYPE_AUDIO);
+    }
+
+    /**
+     * Muxed (e.g. the URL list's) is video too
+     */
+    private static boolean isVideoLoad(MediaLoadData mediaLoadData) {
+        return mediaLoadData.trackType == C.TRACK_TYPE_VIDEO || mediaLoadData.trackType == C.TRACK_TYPE_DEFAULT;
+    }
 
     public ExoPlayerController(Context context, PlayerEventListener eventListener) {
         PlayerTweaksData playerTweaksData = PlayerTweaksData.instance(context);
@@ -512,17 +537,19 @@ public class ExoPlayerController implements Player.EventListener {
     }
 
     /**
-     * The subtitle a film carries from its first source: its own pick when that is a subtitle from the internet whose file is on the
-     * TV already (the rest of the choice is applied by UtubotFilmSubtitlesController once the tracks are there). Null for any other
-     * video, and for a pick whose file is not there: it is fetched while the film plays and then merged in (UTB-1247).
+     * The subtitle a film carries from its first source: the one its file is on the TV already for — the viewer's pick, or the subtitle
+     * this release ended up with last time in the language the account asks now (see {@link UtubotFilmSubtitles#carriedChoice}). Null for
+     * any other video, and for a subtitle whose file is not there: it is fetched while the film plays and then merged in, which opens the
+     * source once more (UTB-1247). Null too while the account default is off: no title's subtitle is carried then (UTB-1319).
      */
     @Nullable
     private FilmSubtitle rememberedFilmSubtitle(@Nullable Video video) {
-        if (video == null || !video.isFilm()) {
+        if (video == null || !video.isFilm() || mContext == null) {
             return null;
         }
 
-        UtubotFilmSubtitles.Choice choice = UtubotFilmSubtitles.storedExternal(mContext, video.film);
+        UtubotFilmSubtitles.Choice choice = UtubotFilmSubtitles.carriedChoice(mContext, video.film,
+                PlayerData.instance(mContext).getSubtitleLanguage());
 
         if (choice == null) {
             return null;
@@ -546,6 +573,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         Video video = getVideo();
         UtubotFilmPlay film = video != null ? video.film : null;
+        UtubotFilmStart.begin(film != null ? UtubotFilmStart.describe(film) : null);
         // The disk cache of films, when it is on and ready (see FilmCache); else the stream is read as before
         MediaSource mediaSource = mMediaSourceFactory.fromProgressiveUrl(url,
                 film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream) : null);
@@ -564,6 +592,7 @@ public class ExoPlayerController implements Player.EventListener {
             mFilmSubtitle = null;
         }
 
+        UtubotFilmStart.carriedSubtitle(carriesSubtitle);
         openMediaSource(mediaSource, carriesSubtitle);
     }
 
@@ -655,7 +684,7 @@ public class ExoPlayerController implements Player.EventListener {
      * with every subtitle it carries, at the same position (the way the HQ captions of a video are added while it plays). Opening the
      * source again drops its buffer, so it happens only for a file the source does not carry yet (UTB-1247).
      */
-    public void setFilmSubtitle(@Nullable File file, String id, String lang, String label) {
+    public void setFilmSubtitle(@Nullable File file, String id, String lang) {
         mFilmSubtitle = file == null ? null : FilmSubtitle.of(file, id, lang);
 
         if (mPlayer == null || mFilmBaseSource == null || mPlayer.getPlaybackState() == Player.STATE_IDLE) {
@@ -675,6 +704,8 @@ public class ExoPlayerController implements Player.EventListener {
                 selectFormat(FormatItem.SUBTITLE_NONE);
             }
 
+            UtubotFilmStart.subtitle(false, lang + " off");
+
             return;
         }
 
@@ -684,9 +715,12 @@ public class ExoPlayerController implements Player.EventListener {
             attachFilmSubtitle(mFilmAttached, subtitle, FILM_SUBTITLE_LIMIT);
             mTrackSelectorManager.invalidate();
             mPlayer.prepare(withFilmSubtitles(mFilmBaseSource, mFilmAttached), false, false);
+            UtubotFilmStart.subtitle(true, lang);
+
             return; // selected when the source announces its tracks (onTracksChanged)
         }
 
+        UtubotFilmStart.subtitle(false, lang);
         selectFilmSubtitle();
     }
 
@@ -734,6 +768,22 @@ public class ExoPlayerController implements Player.EventListener {
         openMediaSource(new MergingMediaSource(dashMediaSource, hlsMediaSource));
     }
 
+    /**
+     * A film's average bitrate (its size over its running time, bits per second); the running time is the default (2 h, 45 min for an
+     * episode) until the length is learned. 0 for any other video
+     */
+    static long filmBitsPerS(@Nullable Video video) {
+        UtubotFilmPlay film = video != null && video.isFilm() ? video.film : null;
+
+        if (film == null || film.sizeBytes <= 0) {
+            return 0;
+        }
+
+        long seconds = UtubotStreamChoice.runningSecondsFor(film.releaseDurationMs(), film.isSeries());
+
+        return seconds > 0 ? film.sizeBytes * 8 / seconds : 0;
+    }
+
     private void openMediaSource(MediaSource mediaSource) {
         openMediaSource(mediaSource, false);
     }
@@ -750,11 +800,14 @@ public class ExoPlayerController implements Player.EventListener {
             return;
         }
 
+        Video video = getVideo();
+
         if (UtubotPlayerLog.isEnabled()) {
-            Video video = getVideo();
             UtubotPlayerLog.event("player.open", (video != null && video.isFilm() ? "film " : "video ") + mediaSource.getClass().getSimpleName());
         }
+        UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_OPEN);
 
+        FilmBufferPlan.setFilmBitsPerS(filmBitsPerS(getVideo()));
         mFrameStepper.reset();
         mRangeMuter.reset();
         resetPlayerState(); // fixes occasional video artifacts and problems with quality switching
@@ -770,6 +823,10 @@ public class ExoPlayerController implements Player.EventListener {
         VideoStarts.onPrepare();
         FormatAttempts.onPrepare();
         mHasPlayedSource = false;
+        if (video != null && video.isFilm()) {
+            UtubotFilmStart.phase(UtubotFilmStart.PHASE_PREPARE, mediaSource.getClass().getSimpleName()
+                    + (textMerge ? " with a subtitle" : "") + (mFilmAttached.isEmpty() ? "" : " " + mFilmAttached.size() + " subtitles"));
+        }
         mPlayer.prepare(mediaSource);
         // Its first seconds are looked at closely: the check may be 2 s away, past its first frame
         Utils.removeCallbacks(mHealthCheck);
@@ -948,6 +1005,8 @@ public class ExoPlayerController implements Player.EventListener {
     
     public void release() {
         UtubotPlayerLog.event("player.release");
+        UtubotFilmStart.summary();
+        UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_RELEASE);
 
         if (UtubotSettings.isBuiltIn()) {
             UtubotManager.instance(mContext).stopFollowingCaptions(mUtubotCaptionsListener);
@@ -955,6 +1014,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         mUtubotBaseSource = null;
         mFilmBaseSource = null;
+        FilmBufferPlan.setFilmBitsPerS(0);
         mFilmAttached.clear(); // the source is gone: what it carried is gone with it (the pick itself stays for the next open)
         mTrackSelectorManager.release();
         mMediaSourceFactory.release();
@@ -1095,11 +1155,26 @@ public class ExoPlayerController implements Player.EventListener {
 
     /**
      * Subtitles are told apart by their language, so the HQ track of the backend and a track of YouTube in the same language are not
-     * the same pick.
+     * the same pick. Two tracks of the file in one language are two picks too (an English track and a forced or SDH one): their ids
+     * tell them apart, and only the very track on the player is "already selected" (UTB-2266).
      */
-    private static boolean isSelected(FormatItem formatItem, @Nullable FormatItem selectedFormatItem) {
-        return formatItem.equals(selectedFormatItem) && (formatItem.getType() != FormatItem.TYPE_SUBTITLE ||
-                UtubotCaptions.isSameSource(formatItem.getFormatId(), selectedFormatItem.getFormatId()));
+    static boolean isSelected(FormatItem formatItem, @Nullable FormatItem selectedFormatItem) {
+        if (!formatItem.equals(selectedFormatItem)) {
+            return false;
+        }
+
+        if (formatItem.getType() != FormatItem.TYPE_SUBTITLE) {
+            return true;
+        }
+
+        if (!UtubotCaptions.isSameSource(formatItem.getFormatId(), selectedFormatItem.getFormatId())) {
+            return false;
+        }
+
+        String id = formatItem.getFormatId();
+        String selectedId = selectedFormatItem.getFormatId();
+
+        return id == null || selectedId == null || id.equals(selectedId);
     }
 
     public FormatItem getVideoFormat() {
@@ -1131,6 +1206,7 @@ public class ExoPlayerController implements Player.EventListener {
         selectUtubotCaptions();
         selectFilmSubtitle();
         handleFilmAudio(trackGroups, trackSelections);
+        SubtitleTrackLog.logTracks(trackGroups, trackSelections);
 
         for (TrackSelection selection : trackSelections.getAll()) {
             if (selection != null && selection.length() > 0) { // a selection of no track has no format to read
@@ -1230,6 +1306,18 @@ public class ExoPlayerController implements Player.EventListener {
         mEventListener.onEngineError(error.type, error.rendererIndex, nested);
     }
 
+    /** What the player and the film's disk cache say when a gap ends: how much of the stream was buffered, and how much of the file is cached */
+    private String gapDetail() {
+        StringBuilder text = new StringBuilder("buffered ").append(mPlayer != null ? mPlayer.getBufferedPercentage() : -1).append('%');
+        FilmCacheSession session = mContext == null ? null : FilmCache.instance(mContext).session();
+
+        if (session != null) {
+            text.append(", cached ").append(session.status().cachedPercent).append('%');
+        }
+
+        return text.toString();
+    }
+
     @Override
     public void onPlayerStateChanged(boolean playWhenReady, int playbackState) {
         if (BuildConfig.DEBUG) {
@@ -1251,6 +1339,16 @@ public class ExoPlayerController implements Player.EventListener {
         boolean isPausePressed = Player.STATE_READY == playbackState && !playWhenReady;
         boolean isPlaybackEnded = Player.STATE_ENDED == playbackState && playWhenReady;
         boolean isBuffering = Player.STATE_BUFFERING == playbackState && playWhenReady;
+        Video video = getVideo();
+        boolean isFilm = video != null && video.isFilm();
+
+        if (isFilm) {
+            if (isBuffering) {
+                UtubotFilmStart.gapStarted();
+            } else if (UtubotFilmStart.isGapOpen()) {
+                UtubotFilmStart.gapEnded(gapDetail());
+            }
+        }
 
         // Fix chapters (seek and play) after playback ends
         if (isPlaybackEnded && mIsEnded) {
@@ -1265,6 +1363,10 @@ public class ExoPlayerController implements Player.EventListener {
             VideoStarts.onPlaying(mHasSurface);
             onHealthPlaying();
             mEventListener.onPlay();
+
+            if (isFilm) {
+                UtubotFilmStart.phase(UtubotFilmStart.PHASE_PLAYING, "at " + getPositionMs() + " ms");
+            }
         } else if (isPausePressed) {
             mHealth.onInterrupted(PlaybackHealth.RESUMED_BY_PAUSE);
             mEventListener.onPause();

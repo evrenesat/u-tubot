@@ -1,4 +1,4 @@
-"""The later shelf: a user's slow-pipeline videos grouped waiting, processing and ready."""
+"""The later shelf: a user's slow-pipeline videos grouped waiting and processing."""
 
 from __future__ import annotations
 
@@ -123,19 +123,28 @@ def partner_client(env):
     )
 
 
-async def test_no_pipeline_videos_has_the_three_empty_groups(env):
+async def test_no_pipeline_videos_has_the_two_empty_groups(env):
     r = await env.client.get("/v1/shelf")
     assert r.status_code == 200, r.text
     assert r.json() == {
         "groups": [
             {"state": "waiting", "videos": []},
             {"state": "processing", "videos": []},
-            {"state": "ready", "videos": []},
         ]
     }
 
 
-async def test_jobs_cuts_and_results_land_in_their_groups(env):
+async def test_finished_work_is_not_in_the_shelf(env):
+    add_job(env, VID1, status="ready")
+    add_cut(env, VID2, state="ready")
+    add_inbox(env, VID3, "summary")
+
+    body = (await env.client.get("/v1/shelf")).json()
+
+    assert groups(body) == {"waiting": [], "processing": []}
+
+
+async def test_jobs_and_cuts_land_in_their_groups(env):
     base = time.time()
     env.svc.transcripts.store_meta(
         VID1,
@@ -148,31 +157,30 @@ async def test_jobs_cuts_and_results_land_in_their_groups(env):
     add_job(env, VID1, status="queued", updated_at=base - 30)
     add_job(env, VID2, kind="transcript", status="running", progress=0.4, updated_at=base - 20)
     add_cut(env, VID3, state="building", progress=0.7, updated_at=base - 10)
-    add_job(env, VID4, status="ready", updated_at=base)
-    add_inbox(env, VID4, "summary", title="A title from the inbox", created_at=base - 5)
 
     by_state = groups((await env.client.get("/v1/shelf")).json())
 
     assert [v["video_id"] for v in by_state["waiting"]] == [VID1]
     assert [v["video_id"] for v in by_state["processing"]] == [VID3, VID2]
-    assert [v["video_id"] for v in by_state["ready"]] == [VID4]
 
     waiting = by_state["waiting"][0]
     assert waiting["state"] == "waiting"
     assert waiting["title"] == "Waiting one"
     assert waiting["thumbnail"] == "https://i.ytimg.com/vi/waiting.jpg"
     assert waiting["duration_s"] == 633.0
-    assert waiting["summary"] is False and waiting["captions"] is False
+    assert set(waiting) == {
+        "video_id",
+        "title",
+        "thumbnail",
+        "duration_s",
+        "updated_at",
+        "progress",
+        "state",
+    }
 
     cut, transcript = by_state["processing"]
     assert transcript["progress"] == 0.4
     assert cut["progress"] == 0.7
-
-    ready = by_state["ready"][0]
-    assert ready["summary"] is True
-    assert ready["captions"] is True
-    assert ready["title"] == "A title from the inbox"
-    assert ready["thumbnail"] == f"https://i.ytimg.com/vi/{VID4}/mqdefault.jpg"
 
 
 async def test_processing_wins_over_waiting_for_the_same_video(env):
@@ -196,7 +204,6 @@ async def test_a_ready_video_with_a_new_request_waits_again(env):
 
     assert by_state["processing"] == []
     assert [v["video_id"] for v in by_state["waiting"]] == [VID1]
-    assert by_state["waiting"][0]["captions"] is True
 
 
 async def test_failed_and_cancelled_work_is_not_in_the_shelf(env):
@@ -207,7 +214,7 @@ async def test_failed_and_cancelled_work_is_not_in_the_shelf(env):
 
     body = (await env.client.get("/v1/shelf")).json()
 
-    assert groups(body) == {"waiting": [], "processing": [], "ready": []}
+    assert groups(body) == {"waiting": [], "processing": []}
 
 
 async def test_every_group_is_newest_change_first(env):
@@ -220,31 +227,15 @@ async def test_every_group_is_newest_change_first(env):
     assert [v["video_id"] for v in waiting] == [VID1, VID2, VID3]
 
 
-async def test_ready_results_carry_what_they_are(env):
-    base = time.time()
-    add_inbox(env, VID1, "captions", created_at=base - 30)
-    add_inbox(env, VID2, "cut", created_at=base - 20)
-    add_inbox(env, VID3, "research", created_at=base - 10)
-    add_inbox(env, VID4, "summary", created_at=base)
-
-    ready = groups((await env.client.get("/v1/shelf")).json())["ready"]
-    flags = {v["video_id"]: (v["captions"], v["cuts"], v["research"], v["summary"]) for v in ready}
-
-    assert flags == {
-        VID1: (True, False, False, False),
-        VID2: (False, True, False, False),
-        VID3: (False, False, True, False),
-        VID4: (False, False, False, True),
-    }
-    assert [v["video_id"] for v in ready] == [VID4, VID3, VID2, VID1]
-
-
-async def test_dismissed_results_stay_out(env):
-    add_inbox(env, VID1, "summary", dismissed=True)
+async def test_an_inbox_result_alone_does_not_list_the_video(env):
+    add_inbox(env, VID1, "captions")
+    add_inbox(env, VID2, "cut")
+    add_inbox(env, VID3, "research")
+    add_inbox(env, VID4, "summary")
 
     body = (await env.client.get("/v1/shelf")).json()
 
-    assert groups(body) == {"waiting": [], "processing": [], "ready": []}
+    assert groups(body) == {"waiting": [], "processing": []}
 
 
 async def test_another_users_pipeline_is_not_visible(env):
@@ -252,7 +243,7 @@ async def test_another_users_pipeline_is_not_visible(env):
     add_job(env, VID1, updated_at=base - 10)
     add_job(env, VID2, user="partner", updated_at=base)
     add_cut(env, VID3, user="partner", updated_at=base + 1)
-    add_inbox(env, VID4, "summary", user="partner", created_at=base + 2)
+    add_job(env, VID4, user="partner", status="ready", updated_at=base + 2)
 
     owner = groups((await env.client.get("/v1/shelf")).json())
     assert [v["video_id"] for v in owner["waiting"]] == [VID1]
@@ -264,22 +255,29 @@ async def test_another_users_pipeline_is_not_visible(env):
         await partner.aclose()
 
     assert [v["video_id"] for v in theirs["waiting"]] == [VID3, VID2]
-    assert [v["video_id"] for v in theirs["ready"]] == [VID4]
 
 
 async def test_limit_caps_the_videos_across_the_groups(env):
     base = time.time()
     add_job(env, VID1, status="queued", updated_at=base - 30)
-    add_job(env, VID2, status="running", updated_at=base - 20)
-    add_job(env, VID3, status="ready", updated_at=base - 10)
-    add_job(env, VID4, status="ready", updated_at=base)
+    add_job(env, VID2, status="queued", updated_at=base - 20)
+    add_job(env, VID3, status="running", updated_at=base - 10)
 
     body = (await env.client.get("/v1/shelf", params={"limit": 2})).json()
 
-    assert [group["state"] for group in body["groups"]] == ["waiting", "processing", "ready"]
-    assert [v["video_id"] for v in groups(body)["waiting"]] == [VID1]
-    assert [v["video_id"] for v in groups(body)["processing"]] == [VID2]
-    assert groups(body)["ready"] == []
+    assert [group["state"] for group in body["groups"]] == ["waiting", "processing"]
+    assert [v["video_id"] for v in groups(body)["waiting"]] == [VID2, VID1]
+    assert groups(body)["processing"] == []
+
+
+async def test_finished_work_does_not_use_up_the_limit(env):
+    base = time.time()
+    add_job(env, VID1, status="ready", updated_at=base)
+    add_job(env, VID2, status="queued", updated_at=base - 10)
+
+    body = (await env.client.get("/v1/shelf", params={"limit": 1})).json()
+
+    assert [v["video_id"] for v in groups(body)["waiting"]] == [VID2]
 
 
 async def test_limit_outside_the_range_is_refused(env):

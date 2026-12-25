@@ -50,6 +50,13 @@ def utubotVersionCodeOf = { String name ->
     return parts.group(1).toInteger() * utubotVersionMajorStep + parts.group(2).toInteger() * utubotVersionMinorStep + parts.group(3).toInteger()
 }
 def utubotVersionCode = utubotInput("UTUBOT_VERSION_CODE", "utubotVersionCode")?.toString()?.toInteger() ?: utubotVersionCodeOf(utubotVersionName)
+// A preview build (-PappIdSuffix=.preview) gets its own application id and a file name no release script accepts.
+def utubotAppIdSuffixPattern = '\\.[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*'
+def utubotAppIdSuffix = project.findProperty("appIdSuffix")?.toString()
+if (utubotAppIdSuffix && !(utubotAppIdSuffix ==~ utubotAppIdSuffixPattern)) {
+    throw new GradleException("appIdSuffix must look like .preview")
+}
+def utubotAppId = "dev.utubot.tv"
 
 def utubotSigning = { String envName, String propName -> System.getenv(envName) ?: keystoreProperties[propName] }
 def utubotKeystore = utubotSigning("UTUBOT_KEYSTORE", "storeFile")
@@ -88,6 +95,10 @@ android {
     compileSdkVersion project.properties.compileSdkVersion
     buildToolsVersion project.properties.buildToolsVersion
     testOptions.unitTests.includeAndroidResources = true
+    // The stutubot flavor's resValue for the search authority needs the resValues build feature (off by default in AGP 9).
+    buildFeatures {
+        resValues = true
+    }
     ndkVersion "30.0.16248370" // reduce size of the *.so files (stripping debug symbols)
     
     defaultConfig {
@@ -173,8 +184,10 @@ android {
             def arch = output.getFilter(com.android.build.OutputFile.ABI)
             arch = arch != null ? arch : "universal"
 
-            // u-tubot_<version>_<abi>.apk, the names `utubot app publish` detects the ABI from
-            def newApkName = flavor == "utubot" ? sprintf("%s_%s_%s.apk", [project, version, arch]) : sprintf("%s_%s_%s_%s.apk", [project, flavor, version, arch])
+            // u-tubot_<version>_<abi>.apk, the names `utubot app publish` detects the ABI from; a preview build
+            // (-PappIdSuffix) adds _preview, which no release script accepts
+            def previewTag = utubotAppIdSuffix ? "_preview" : ""
+            def newApkName = flavor == "utubot" ? sprintf("%s_%s%s_%s.apk", [project, version, previewTag, arch]) : sprintf("%s_%s_%s_%s.apk", [project, flavor, version, arch])
 
             // gradle 4.6 migration
             output.outputFileName = new File(newApkName)
@@ -210,10 +223,15 @@ android {
             applicationId "org.cygnusx1.electriceel.stable"
         }
         stutubot {
-            applicationId "dev.utubot.tv"
+            applicationId utubotAppId
             versionCode utubotVersionCode
             versionName utubotVersionName
             matchingFallbacks = ['ststable']
+            if (utubotAppIdSuffix) {
+                applicationIdSuffix utubotAppIdSuffix
+                resValue "string", "search_authority", utubotAppId + utubotAppIdSuffix
+                resValue "string", "search_suggest_intent_data", "content://" + utubotAppId + utubotAppIdSuffix + "/video"
+            }
         }
     }
 }

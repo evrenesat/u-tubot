@@ -13,7 +13,7 @@ from .llm import BACKGROUND
 from .models import BatchVideo, Verdict, VideoMeta
 from .prompts import PromptStore
 from .transcripts import NoCaptions, YoutubeDelayed
-from .userproviders import UserBudgetError
+from .userproviders import CACHE_SCOPE_MARK, UserBudgetError
 
 SUMMARY = "summary"
 ANSWER = "answer"
@@ -136,7 +136,11 @@ class BatchQueue:
         return pairs, video_ids
 
     def _title_question(self, video_id: str, video: BatchVideo) -> str | None:
-        row = self.db.one("SELECT json FROM triage WHERE video_id=?", [video_id])
+        # A scoped row belongs to one own-upstream caller, never the title question of another user.
+        row = self.db.one(
+            "SELECT json FROM triage WHERE video_id=? AND instr(topics_hash, ?)=0",
+            [video_id, CACHE_SCOPE_MARK],
+        )
         if row:
             question = json.loads(row["json"]).get("title_question")
             if question:

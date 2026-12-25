@@ -96,6 +96,18 @@ def test_long_texts_are_assumed_clear_without_a_judgement():
     ) == Verdict(CLEAR, "long")
 
 
+LONG_TV_TEXT = "so I was thinking about the way we went up the hill " * 10  # 520 characters
+
+
+def test_a_very_long_voice_text_without_a_question_mark_is_held_as_the_show():
+    assert rules(LONG_TV_TEXT, IntentConfig()) == Verdict(ACCIDENTAL, "tv_audio_suspect")
+    assert rules(LONG_TV_TEXT + "?", IntentConfig()) == Verdict(CLEAR, "question-mark")
+    assert rules(LONG_TV_TEXT[:300], IntentConfig()) == Verdict(CLEAR, "long")
+    assert rules(LONG_TV_TEXT[:60], IntentConfig(tv_audio_max_chars=50)) == Verdict(
+        ACCIDENTAL, "tv_audio_suspect"
+    )
+
+
 RULE_OVER_LABEL = {"where the store"}
 
 
@@ -136,6 +148,27 @@ async def test_a_held_voice_question_creates_no_task_no_speech_and_no_model_answ
     assert tasks(env) == 0
     assert research_world.calls == []
     assert research_world.speech == []
+
+
+async def test_a_very_long_voice_text_is_held_as_the_show_with_no_task(env, judge, research_world):
+    res = await voice(env, LONG_TV_TEXT)
+    assert res.status_code == 200
+    assert res.json() == {
+        "held": True,
+        "text": LONG_TV_TEXT,
+        "reason": "tv_audio_suspect",
+    }
+    assert tasks(env) == 0
+    assert judge.calls == []
+    assert research_world.calls == []
+    assert research_world.speech == []
+
+
+async def test_a_held_very_long_text_goes_through_with_force(env, judge, research_world):
+    research_world.replies = [model_answer()]
+    res = await voice(env, LONG_TV_TEXT, force=True)
+    assert res.status_code == 202, res.text
+    assert tasks(env) == 1
 
 
 async def test_a_clear_judgement_runs_the_request(env, judge, research_world):

@@ -50,8 +50,16 @@ export function groupChanges(entry) {
     .filter(([, items]) => items.length);
 }
 
-export function prHref(repo, pr) {
-  return repo && pr ? safeHref("https://github.com/" + repo + "/pull/" + pr, ["github.com"]) : null;
+// Where a change came from: the release's own link when it lists one (the owner's forge PR, https only), the task
+// key as plain text (the page has no task base url yet; a task_url would become a link). The TV shows the text
+// alone, so a link is never part of it.
+export function sourceLinks(change) {
+  const links = [];
+  const pr = safeHref((change && change.pr_url) || "");
+  if (pr) links.push({ href: pr, text: change.pr ? "PR " + change.pr : "PR" });
+  const task = safeHref((change && change.task_url) || "");
+  if (task && change.task) links.push({ href: task, text: change.task });
+  return links;
 }
 
 export function releaseHref(repo, version) {
@@ -81,7 +89,7 @@ function rememberLook(kind, entries) {
 
 // ---- drawing --------------------------------------------------------------------------------
 
-function changeList(entry, repo) {
+function changeList(entry) {
   const groups = groupChanges(entry);
   if (!groups.length) return note("No user-visible changes listed.");
   return groups.map(([group, items]) => [
@@ -90,8 +98,15 @@ function changeList(entry, repo) {
       "ul",
       { class: "plain" },
       items.map((c) => {
-        const href = prHref(repo, c.pr);
-        return h("li", {}, c.text, href ? [" ", h("a", { href, target: "_blank", rel: "noopener noreferrer", text: "#" + c.pr })] : null);
+        const links = sourceLinks(c);
+        const taskText = c.task && !links.some((link) => link.text === c.task);
+        return h(
+          "li",
+          {},
+          c.text,
+          links.map((link) => [" ", h("a", { href: link.href, target: "_blank", rel: "noopener noreferrer", text: link.text })]),
+          taskText ? [" ", h("small", { class: "muted", text: c.task })] : null,
+        );
       }),
     ),
   ]);
@@ -108,7 +123,7 @@ function entryList(entries, { repo, seenAt, withRelease, emptyText }) {
         "details",
         { class: "changelog-entry", open: i < OPEN_ENTRIES },
         h("summary", {}, h("strong", { text: entry.version }), " ", h("small", { class: "muted", text: fmtTime(entry.at) }), isNew(entry, seenAt) ? [" ", pill("New", "ok")] : null),
-        changeList(entry, repo),
+        changeList(entry),
         release ? h("a", { href: release, target: "_blank", rel: "noopener noreferrer", text: "Release on GitHub" }) : null,
       );
     }),

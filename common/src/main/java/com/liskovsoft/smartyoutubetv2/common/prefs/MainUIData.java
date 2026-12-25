@@ -3,10 +3,7 @@ package com.liskovsoft.smartyoutubetv2.common.prefs;
 import android.annotation.SuppressLint;
 import com.liskovsoft.smartyoutubetv2.common.prefs.common.PendingSave;
 import android.content.Context;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.os.Build;
-import android.text.TextUtils;
 
 import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
@@ -140,6 +137,9 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
     public static final int SKIN_CLASSIC = 0;
     public static final int SKIN_MODERN = 1;
     public static final int SKIN_HYBRID = 2;
+    /** The slots of the skin and of the hide-unused-sidebar setting in the saved values (see persistStateInt) */
+    private static final int SKIN_SLOT = 32;
+    private static final int SIDEBAR_HIDE_AFTER_DAYS_SLOT = 33;
     @SuppressLint("StaticFieldLeak")
     private static MainUIData sInstance;
     private final Context mContext;
@@ -642,12 +642,13 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
         mUiTweaks = Helpers.parseLong(split, 23, UI_TWEAK_DEFAULT);
         mIsShortsDateEnabled = Helpers.parseBoolean(split, 24, false);
         // 25 - 31: restoreMenus
-        // New users get the hybrid skin: an account without settings in an install that was never updated (saved at once below,
-        // so an update keeps it). An existing install keeps its look: classic for settings saved before there were skins and for
-        // the ones never saved (the defaults of an account that changed none).
-        boolean isNewUser = TextUtils.isEmpty(data) && isFirstInstall(mContext);
-        mSkinId = Helpers.parseInt(split, 32, isNewUser ? SKIN_HYBRID : SKIN_CLASSIC);
-        mSidebarHideAfterDays = Helpers.parseInt(split, 33, UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS);
+        // Every account opens the same screens, the search one included (UTB-1323): the skin of new users (hybrid) unless this
+        // account picked one itself. Two accounts had none to pick: one without settings of its own, and one whose settings were
+        // saved before the skins existed (no skin slot in them). Both now get hybrid, saved at once below so an update keeps it;
+        // a skin picked in Settings is kept, on any account.
+        boolean hasNoSkin = split == null || split.length <= SKIN_SLOT;
+        mSkinId = hasNoSkin ? SKIN_HYBRID : Helpers.parseInt(split, SKIN_SLOT, SKIN_CLASSIC);
+        mSidebarHideAfterDays = Helpers.parseInt(split, SIDEBAR_HIDE_AFTER_DAYS_SLOT, UtubotSidebarUsage.DEFAULT_HIDE_AFTER_DAYS);
 
         int idx = -1;
         for (Long menuItem : MENU_ITEM_DEFAULT_ORDER) {
@@ -676,20 +677,8 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
 
         restoreMenus(split);
 
-        if (isNewUser) {
+        if (hasNoSkin) {
             mPersistStateInt.post();
-        }
-    }
-
-    /**
-     * Installed and never updated since
-     */
-    private static boolean isFirstInstall(Context context) {
-        try {
-            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-            return info.firstInstallTime == info.lastUpdateTime;
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
         }
     }
 
@@ -840,7 +829,7 @@ public class MainUIData extends DataChangeBase implements ProfileChangeListener 
                 Helpers.mergeList(mMenuItemsOrderedByMenu.get(MENU_PLAYLISTS)),
                 Helpers.mergeList(mMenuItemsOrderedByMenu.get(MENU_SIDEBAR)),
                 true, // the subscription group item placed (see restoreMenus)
-                mSkinId, mSidebarHideAfterDays));
+                mSkinId, mSidebarHideAfterDays)); // the skin and the setting of its slot (see SKIN_SLOT)
     }
 
     public static class ColorScheme {

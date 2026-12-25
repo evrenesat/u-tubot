@@ -1,0 +1,51 @@
+/* The popup's own rows, inside its shadow root: the bar, the panel body and every colour come from
+   content/ui/styles.css (linked first), so this file only adds what the popup has that the page's host does not —
+   the footer row with the settings link and the collapsed diagnostics, and the plain note of a state that has no
+   summary. Every colour is a --utubot-* variable of that file. */
+
+[hidden] {
+  display: none !important;
+}
+
+.note {
+  margin: 10px 12px;
+  color: var(--utubot-muted);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--utubot-border);
+  color: var(--utubot-muted);
+  font-size: 12px;
+}
+
+.foot-spacer {
+  margin-left: auto;
+}
+
+.foot-button {
+  padding: 4px 10px;
+  border: 1px solid var(--utubot-border);
+  border-radius: 999px;
+  background: var(--utubot-chip);
+  color: var(--utubot-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.foot-report {
+  flex: 0 0 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.foot-button:focus-visible,
+.note:focus-visible {
+  outline: 2px solid var(--utubot-accent);
+  outline-offset: 2px;
+}

@@ -288,7 +288,20 @@ th { background: var(--surface2); font-size: 12px; text-transform: uppercase; le
 tr:last-child td { border-bottom: 0; }
 
 /* ---- ask bar ---- */
-.askbar { position: sticky; bottom: 0; flex: none; padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); background: color-mix(in srgb, var(--bg2) 88%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; z-index: 2; }
+/* The dock is the one sticky bottom strip: it holds the grace slot and the ask bar, so the document and watch-along
+   views (which hide the ask bar inside it) still show a held question's bar and its Cancel. */
+.dock { position: sticky; bottom: 0; flex: none; z-index: 2; }
+.shell[data-grace="1"] .dock, .shell:not([data-view="doc"]):not([data-view="watch"]) .dock { background: color-mix(in srgb, var(--bg2) 88%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); }
+.askbar { padding: 8px 12px calc(env(safe-area-inset-bottom) + 10px); display: flex; flex-direction: column; gap: 8px; }
+.grace { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 0; }
+.grace:empty { display: none; }
+/* the ask bar is hidden in these views: the grace slot then carries the bottom padding itself, and the view's own
+   ask box (the follow-up box, the watch-along compose) yields to the bar while a question is held */
+.shell[data-view="doc"] .grace, .shell[data-view="watch"] .grace { padding-bottom: calc(env(safe-area-inset-bottom) + 10px); }
+.shell[data-view="doc"][data-grace="1"] .followup, .shell[data-view="watch"][data-grace="1"] .wa-ask { display: none; }
+.grace-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+.grace-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cancel-run { margin-top: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .chips-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
 .chips-row::-webkit-scrollbar { display: none; }
 .chip-btn { flex: none; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 7px 14px; font-size: 14px; cursor: pointer; white-space: nowrap; transition: transform 0.12s var(--ease), border-color 0.12s; }
@@ -537,4 +550,31 @@ tr:last-child td { border-bottom: 0; }
   .wa-controls { grid-template-columns: repeat(3, 1fr); }
   .shell[data-view="watch"] .strip { position: relative; }
   .wa { gap: 10px; }
+}
+
+/* ---- the stand view: a phone on a stand beside the TV, read from a few metres ----
+   Its own design language: black, no boxes or buttons, thin light grey text, one block that
+   holds everything and drifts slowly so the picture never burns in. The accent colour is only
+   the status line of an open answer. */
+body.stand { background: #000; }
+body.stand .shell, body.stand .toast { display: none; }
+.stand { position: fixed; inset: 0; background: #000; overflow: hidden; z-index: 60; }
+.stand[hidden] { display: none; }
+.stand-block { position: absolute; top: 0; left: 0; max-width: 70%; max-height: 70%; overflow: hidden; display: flex; flex-direction: column; gap: 2.5vmin; color: #d9dde6; transition: transform 1s linear; }
+.stand-clock { font-size: clamp(56px, 18vmin, 160px); font-weight: 200; line-height: 1; }
+.stand-block.has-answer .stand-clock { font-size: clamp(28px, 9vmin, 80px); }
+.stand-lines { display: flex; flex-direction: column; gap: 1.2vmin; min-width: 0; }
+.stand-title { font-size: 22px; font-weight: 300; }
+.stand-minute, .stand-next, .stand-voice { font-size: 18px; font-weight: 300; }
+.stand-answer { display: flex; flex-direction: column; gap: 0.8vmin; }
+.stand-question { font-size: 14px; font-weight: 300; }
+.stand-status { font-size: 16px; font-weight: 400; color: var(--accent); }
+.stand-text { font-size: clamp(20px, 5vmin, 34px); font-weight: 300; }
+.stand-spoiler { font-size: 16px; font-weight: 300; }
+.stand [hidden] { display: none; }
+@media (orientation: landscape) {
+  .stand-block { flex-direction: row; align-items: center; gap: 5vmin; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stand-block { transition: none; }
 }

@@ -23,7 +23,7 @@ public interface PlayerEngine extends PlayerConstants {
      *
      * @param file the WebVTT file, already shifted by the viewer's delay
      */
-    void setFilmSubtitle(@androidx.annotation.Nullable java.io.File file, String id, String lang, String label);
+    void setFilmSubtitle(@androidx.annotation.Nullable java.io.File file, String id, String lang);
     void openMerged(MediaItemFormatInfo formatInfo, String hlsPlaylistUrl);
     void openMerged(InputStream dashManifest, String hlsPlaylistUrl);
     long getPositionMs();

@@ -1,6 +1,7 @@
 """The intent gate: a voice question that is accidental or partial is held, never answered or spoken.
 
 Rules first, with no model: empty text, filler and greetings, the wake phrase alone, speech-engine filler on silence,
+a voice text longer than `[intent] tv_audio_max_chars` that does not end with a question mark (the show's own dialogue),
 a text that starts with a question word or a command verb (or ends with a question mark) and has `min_words` words is clear,
 and texts shorter than `[intent] min_words` are held. A text the rules do not decide and that has at most `judge_max_words`
 words gets one call to the fast tier, and the judge holds only a short text (at most `judge_hold_max_words`) with no
@@ -40,6 +41,7 @@ R_JUDGE_CLEAR = "judge-clear"
 R_JUDGE_UNCLEAR = "judge-unclear"
 R_JUDGE_TIMEOUT = "judge-timeout"
 R_JUDGE_ERROR = "judge-error"
+R_TV_AUDIO = "tv_audio_suspect"
 
 WAKE_PHRASES = (("hey", "jarvis"), ("ok", "jarvis"), ("okay", "jarvis"), ("jarvis",))
 FILLER = frozenset(
@@ -154,6 +156,8 @@ def rules(text: str, cfg: IntentConfig) -> Verdict | None:
         return Verdict(ACCIDENTAL, R_WAKE)
     if " ".join(words) in FILLER:
         return Verdict(ACCIDENTAL, R_FILLER)
+    if len(text) > cfg.tv_audio_max_chars and not text.strip().endswith("?"):
+        return Verdict(ACCIDENTAL, R_TV_AUDIO)
     if len(words) >= cfg.min_words and start_of(words, cfg) != "other":
         return Verdict(CLEAR, R_QUESTION)
     if len(words) >= cfg.min_words and text.strip().endswith("?"):

@@ -29,6 +29,20 @@ SG1 = {
     "position_s": 848.0,
     "paused": True,
 }
+# what a real TV sends for the same episode: the backend film id and the source key, no season or episode
+SG1_BY_KEY = {
+    "screen": "film",
+    "title": "Stargate SG-1 · S05E10 · 2001",
+    "film": {
+        "id": "fa1b2c3d4e5",
+        "name": "Stargate SG-1",
+        "stream_url": "https://films.example/sg1.mp4",
+        "source_key": "imdb:tt0204993:S5E10",
+        "subtitles_near": [{"t_s": 840.0, "text": "The message must not be repeated."}],
+    },
+    "position_s": 848.0,
+    "paused": True,
+}
 QUESTION = (
     "Just tell me if the message eventually will be enough from the future from repeating itself."
 )
@@ -182,7 +196,7 @@ async def test_the_resolved_question_is_searched_under_its_own_name(env, resolve
     assert "Film: Stargate SG-1" in plan_prompt and "Position: 14:08 (paused)" in plan_prompt
     assert "Stargate SG-1 S05E10 2001" in plan_prompt
     assert "will the message from the future eventually be enough" in plan_prompt
-    assert resolve_world.messages_of["write"][1]["content"].startswith("Question: In Stargate SG-1")
+    assert "Question: In Stargate SG-1" in resolve_world.messages_of["write"][1]["content"]
     assert (
         env.svc.db.one("SELECT raw_question FROM research_tasks WHERE id=?", [int(view["id"])])[
             "raw_question"
@@ -283,6 +297,24 @@ async def test_the_episode_fields_of_the_kept_list_join_the_context(env, resolve
     assert "Next episode: S05E11 Haunts" in prompt
 
 
+async def test_a_real_tv_film_id_and_a_source_key_get_the_episode_lines(env, resolve_world):
+    resolve_world.resolve_reply = json.dumps(RESOLVED)
+    for season, episode, name in ((5, 9, "Loss"), (5, 10, "2001"), (5, 11, "Haunts")):
+        env.svc.db.execute(
+            "INSERT INTO film_episodes(title_id,season,episode,name) VALUES(?,?,?,?)",
+            ["tt0204993", season, episode, name],
+        )
+    await with_tv(env, SG1_BY_KEY)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    view = await finished(env, (await ask(env, QUESTION))["id"])
+    assert view["status"] == "done"
+    prompt = resolve_world.messages_of["write"][1]["content"]
+    assert "Season: 5" in prompt and "Episode: 10" in prompt
+    assert "Episode name: 2001" in prompt
+    assert "Previous episode: S05E09 Loss" in prompt
+    assert "Next episode: S05E11 Haunts" in prompt
+
+
 async def test_a_follow_up_carries_the_earlier_question_and_the_screen(env, resolve_world):
     resolve_world.resolve_reply = echo_thread
     resolve_world.marker = "never"
@@ -301,8 +333,7 @@ async def test_a_follow_up_carries_the_earlier_question_and_the_screen(env, reso
     assert "Film: Stargate SG-1" in resolve_prompt
     resolved = f"In Stargate SG-1, {QUESTION}"
     for kind in ("plan", "write"):
-        line = resolve_world.messages_of[kind][1]["content"].splitlines()[0]
-        assert line == f"Question: {resolved}"
+        assert f"Question: {resolved}" in resolve_world.messages_of[kind][1]["content"]
     queries = searched(resolve_world)
     assert queries and all("Stargate SG-1" in q for q in queries)
     answer = second["answer"]

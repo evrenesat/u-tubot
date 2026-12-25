@@ -40,7 +40,7 @@ private const val CHANNEL_ID = "voice"
 
 /** A capture the user started (by tap or wake word) and that the service must keep alive until it ends. */
 fun isCapture(state: VoiceState): Boolean =
-    state == VoiceState.Recording || state == VoiceState.Transcribing || state == VoiceState.Asking
+    state == VoiceState.Recording || state == VoiceState.Transcribing
 private const val NOTIFICATION_ID = 1
 
 /** The voice notification's open PendingIntent request code; the update notifications use their own (see UpdateNotifier). */
@@ -107,6 +107,7 @@ class VoiceService : Service() {
         when (intent?.action) {
             ACTION_STOP -> shutdown()
             ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
+            ACTION_WAKE_KEEP -> stopWhenIdle = false
             ACTION_PAUSE_USER -> pauseForUser()
             ACTION_TAP -> {
                 idle.tapStarted()
@@ -125,8 +126,9 @@ class VoiceService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         scope.launch {
-            val wake = VoiceSettingsStore(this@VoiceService).settings.first().wakeWordEnabled
-            if (wake && microphoneGranted(this@VoiceService)) start(this@VoiceService)
+            val stored = VoiceSettingsStore(this@VoiceService).settings.first()
+            val keepListening = stored.wakeWordEnabled && stored.listenScope == ListenScope.Always
+            if (keepListening && microphoneGranted(this@VoiceService)) start(this@VoiceService)
         }
     }
 
@@ -183,8 +185,12 @@ class VoiceService : Service() {
             shutdown()
             return
         }
+        if (!ListeningLauncher.mayRun(settings.listenScope, VoiceHub.appVisible)) {
+            shutdown()
+            return
+        }
         val levels = WakeMeter()
-        val loaded = if (settings.wakeWordConfigured) {
+        val loaded = if (settings.wakeWordEnabled) {
             runCatching { loadWakeDetector(this, settings.sensitivity) }
                 .onSuccess { Log.i(LOG_TAG, "Wake word \"${it.meta.phrase}\" ${it.meta.version} loaded, window ${it.meta.inputShape}") }
                 .onFailure {
@@ -261,6 +267,7 @@ class VoiceService : Service() {
             isPaused = { VoiceHub.paused.value },
             pausedText = { VoiceHub.pausedText() },
             onRefused = { idle.tapRefused() },
+            canAnswer = { VoiceHub.pageAttached },
         )
         loop = voice
         VoiceHub.loop = voice
@@ -572,6 +579,7 @@ class VoiceService : Service() {
         private const val ACTION_STOP = "dev.utubot.phone.voice.STOP"
         private const val ACTION_TAP = "dev.utubot.phone.voice.TAP"
         private const val ACTION_WAKE_OFF = "dev.utubot.phone.voice.WAKE_OFF"
+        private const val ACTION_WAKE_KEEP = "dev.utubot.phone.voice.WAKE_KEEP"
         private const val ACTION_PAUSE_USER = "dev.utubot.phone.voice.PAUSE_USER"
 
         private fun intent(context: Context, action: String) =
@@ -586,6 +594,14 @@ class VoiceService : Service() {
         fun wakeOff(context: Context) {
             context.startService(intent(context, ACTION_WAKE_OFF))
         }
+
+        /** The app is on screen again: a stop the hide armed for a capture that still runs is called off, so the wake word lives on. */
+        fun keepWakeWord(context: Context) {
+            if (!VoiceHub.serviceRunning) return
+            runCatching { context.startService(intent(context, ACTION_WAKE_KEEP)) }
+                .onFailure { Log.w(LOG_TAG, "Wake word not kept: ${it.message}") }
+        }
+
         fun tap(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_TAP))
 
         /** Pauses a running voice service for [USER_PAUSE_MS]; a service that is not running has nothing to pause. */

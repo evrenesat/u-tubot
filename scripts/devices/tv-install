@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Install the newest u-tubot release (or the version given) on the owner's TV, or a preview build with --preview.
+# Waits while the TV is playing in u-tubot, so playback is never cut off.
+#
+# --require-pass: install only a version the happy-path suite signed off. The suite (scripts/happy_path.sh in the u-tubot repo, run for
+# a build of the release's commit with that version name) writes $PASS_DIR/pass-<version>.json with "result": "pass" and the same
+# "version". Without such a file the install is refused (exit 5) and the reason is appended to $DIR/log.txt.
+#   tv-install --require-pass [VERSION]
+#
+# --preview APK --tested-apk X86APK: a preview build, app id dev.utubot.tv.preview next to the release one.
+# Allowed only when $PASS_DIR/pass-<version>.json says result=pass, carries the same "version" and an "apk_sha256" equal to the SHA-256
+# of X86APK, the APK the suite ran (the x86 build; the TV receives the armeabi-v7a build of the same run). Otherwise exit 5 with the
+# reason in $DIR/log.txt, and nothing is installed. The app is never launched in preview mode, on any TV.
+#   tv-install --preview APK --tested-apk X86APK
+set -euo pipefail
+# One install per device at a time, whoever asks (the release train, the watchdog, or a person): a second one exits 6 at once.
+# The lock is held by flock(1) around this script, and closed in the script itself so that a daemon it starts (adb) cannot keep it.
+LOCK_DIR=${INSTALL_LOCK_DIR:-/run/lock/utubot-install}
+if [ -z "${UTUBOT_INSTALL_LOCKED:-}" ]; then
+  mkdir -p "$LOCK_DIR"; chmod 0777 "$LOCK_DIR" 2>/dev/null || true
+  rc=0
+  UTUBOT_INSTALL_LOCKED=1 flock -n -o -E 6 "$LOCK_DIR/tv-$(printf '%s' "${TV:-192.168.1.195:5555}" | tr -c 'A-Za-z0-9\n' _).lock" "$0" "$@" || rc=$?
+  [ "$rc" = 6 ] && echo "tv-install: another install of this TV is running; not starting a second one"
+  exit "$rc"
+fi
+REQUIRE_PASS=0
+if [ "${1:-}" = "--require-pass" ]; then REQUIRE_PASS=1; shift; fi
+PREVIEW=""
+TESTED=""
+if [ "${1:-}" = "--preview" ]; then
+  PREVIEW=${2:?tv-install --preview needs the preview APK}; shift 2
+  if [ "${1:-}" = "--tested-apk" ]; then TESTED=${2:?--tested-apk needs the x86 APK the happy path ran}; shift 2; fi
+fi
+PASS_DIR=${PASS_DIR:-/root/code/temp/happy-path}
+TV=${TV:-192.168.1.195:5555}
+PKG=dev.utubot.tv
+PREVIEW_PKG=dev.utubot.tv.preview
+REPO=evrenesat/u-tubot
+ABI=armeabi-v7a
+WAIT_MAX_S=${WAIT_MAX_S:-10800}
+POLL_S=60
+DIR=${TV_INSTALL_DIR:-/root/code/temp/tv-install}
+mkdir -p "$DIR"
+adb connect "$TV" >/dev/null 2>&1 || true
+adb -s "$TV" get-state >/dev/null 2>&1 || { echo "tv-install: TV $TV not reachable or not authorised"; exit 3; }
+installed_version() { adb -s "$TV" shell dumpsys package "$1" 2>/dev/null | grep -m1 versionName | tr -d ' \r' | cut -d= -f2 || true; }
+# Both apps count as playing: the preview and the release never play at the same time, and a film cut off is a film cut off.
+playing() {
+  for p in "$PKG" "$PREVIEW_PKG"; do
+    adb -s "$TV" shell dumpsys media_session 2>/dev/null | grep -A12 "package=$p" | grep -q "state=3" && return 0
+    adb -s "$TV" shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" | grep -q "$p/.*Playback" && return 0
+  done
+  return 1
+}
+wait_idle() {
+  local waited=0
+  while playing; do
+    [ "$waited" -ge "$WAIT_MAX_S" ] && { echo "tv-install: still playing after ${WAIT_MAX_S}s; not installing"; exit 4; }
+    [ "$waited" -eq 0 ] && echo "tv-install: u-tubot is playing; waiting"
+    sleep "$POLL_S"; waited=$((waited + POLL_S))
+  done
+}
+if [ -n "$PREVIEW" ]; then
+  [ -f "$PREVIEW" ] || { echo "tv-install: preview APK $PREVIEW not found" >&2; exit 2; }
+  ver=$(basename "$PREVIEW" | sed -n 's/^u-tubot_\(.*\)_preview_[^_]*\.apk$/\1/p')
+  [ -n "$ver" ] || { echo "tv-install: $(basename "$PREVIEW") is not a preview APK (u-tubot_<version>_preview_<abi>.apk)" >&2; exit 2; }
+  pass="$PASS_DIR/pass-$ver.json"
+  tested_sha=""
+  if [ -n "$TESTED" ] && [ -f "$TESTED" ]; then
+    tested_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TESTED" 2>/dev/null || true)
+  fi
+  if [ -z "$tested_sha" ] || ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("result")=="pass" and d.get("version")==sys.argv[2] and d.get("apk_sha256")==sys.argv[3] else 1)' "$pass" "$ver" "$tested_sha" 2>/dev/null; then
+    echo "tv-install: REFUSED preview $ver: $pass does not say result=pass for version $ver on the APK given with --tested-apk" | tee -a "$DIR/log.txt"; exit 5
+  fi
+  echo "tv-install: happy-path pass for $ver on the tested APK found ($pass)"
+  have=$(installed_version "$PREVIEW_PKG")
+  wait_idle
+  inst=0
+  adb -s "$TV" install -r "$PREVIEW" | tail -1 || inst=$?
+  now=$(installed_version "$PREVIEW_PKG")
+  echo "tv-install: TV $have -> $now"
+  [ "$inst" = 0 ] && [ "$now" = "$ver" ] || { echo "tv-install: preview $ver is not on the TV ($PREVIEW_PKG shows ${now:-none})" >&2; exit 1; }
+  echo "tv-install: preview $ver installed on $TV; the app is not launched"
+  exit 0
+fi
+tag=${1:+utubot-v$1}
+tag=${tag:-$(gh api "repos/$REPO/releases?per_page=100" -q '.[].tag_name' | grep '^utubot-v' | sort -V | tail -1)}
+ver=${tag#utubot-v}
+if [ "$REQUIRE_PASS" = 1 ]; then
+  pass="$PASS_DIR/pass-$ver.json"
+  if [ ! -f "$pass" ]; then
+    echo "tv-install: REFUSED $ver: no happy-path pass file $pass (the suite has not signed off this version)" | tee -a "$DIR/log.txt"; exit 5
+  fi
+  if ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("result")=="pass" and d.get("version")==sys.argv[2] else 1)' "$pass" "$ver"; then
+    echo "tv-install: REFUSED $ver: $pass does not say result=pass for version $ver" | tee -a "$DIR/log.txt"; exit 5
+  fi
+  echo "tv-install: happy-path pass found for $ver ($pass)"
+fi
+have=$(installed_version "$PKG")
+if [ "$have" = "$ver" ]; then echo "tv-install: TV already on $ver"; exit 0; fi
+if [ "$(printf '%s\n%s\n' "$have" "$ver" | sort -V | tail -1)" = "$have" ] && [ -z "${1:-}" ]; then
+  echo "tv-install: TV has $have, newer than $ver; nothing to do"; exit 0; fi
+apk="u-tubot_${ver}_${ABI}.apk"
+rm -f "${DIR:?}/$apk" "$DIR/SHA256SUMS"
+gh release download "$tag" -R "$REPO" -D "$DIR" -p "$apk" -p SHA256SUMS
+(cd "$DIR" && grep " $apk\$" SHA256SUMS | sha256sum -c --quiet -)
+wait_idle
+front=$(adb -s "$TV" shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" || true)
+adb -s "$TV" install -r "$DIR/$apk" | tail -1
+now=$(installed_version "$PKG")
+echo "tv-install: TV $have -> $now"
+# Owner 2 Dec 2026: the TCL TV (192.168.1.195) is in use for something else: update it, never open the app on it.
+NO_LAUNCH_TVS="192.168.1.195:5555"
+case " $NO_LAUNCH_TVS " in
+  *" $TV "*) echo "tv-install: not launching the app on $TV (owner rule)" ;;
+  *) case "$front" in *"$PKG"*) adb -s "$TV" shell monkey -p $PKG -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1 || true;; esac ;;
+esac
+[ "$now" = "$ver" ]

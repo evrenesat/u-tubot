@@ -9,6 +9,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -70,12 +71,19 @@ public class FilmDetailsActivityTest {
     }
 
     private FilmDetailsActivity openSeries() throws Exception {
+        return openSeries(0, 0);
+    }
+
+    /** The same, opened from a card that names an episode (a Continue watching row does) */
+    private FilmDetailsActivity openSeries(int season, int episode) throws Exception {
         UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
         settings.setFilmsCatalogUrl(CATALOG);
         settings.setFilmsAddonUrl("");
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), FilmDetailsActivity.class);
         intent.putExtra(FilmDetailsActivity.EXTRA_TYPE, "series");
         intent.putExtra(FilmDetailsActivity.EXTRA_ID, SERIES);
+        intent.putExtra(UtubotFilmsBrowse.EXTRA_SEASON, season);
+        intent.putExtra(UtubotFilmsBrowse.EXTRA_EPISODE, episode);
         mController = Robolectric.buildActivity(FilmDetailsActivity.class, intent);
         FilmDetailsActivity activity = mController.setup().get();
         // the screen's own step from a catalogue answer to its views
@@ -158,6 +166,21 @@ public class FilmDetailsActivityTest {
 
         return row instanceof LinearLayout && ((LinearLayout) row).getChildCount() > 0
                 && ((LinearLayout) row).getChildAt(0) instanceof ImageView ? (ImageView) ((LinearLayout) row).getChildAt(0) : null;
+    }
+
+    @Test
+    public void aCardThatNamesTheEpisodeOpensThatEpisode() throws Exception {
+        FilmDetailsActivity activity = openSeries(1, 2);
+
+        assertTrue("the episode the card named is the one selected",
+                textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+    }
+
+    @Test
+    public void aCardThatNamesNoEpisodeKeepsTheFirstUnwatchedOne() throws Exception {
+        FilmDetailsActivity activity = openSeries(0, 0);
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Arrival"));
     }
 
     @Test

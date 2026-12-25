@@ -10,9 +10,17 @@ import time
 import httpx
 import pytest
 
-from tests.conftest import OTHER_TOKEN
+from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
 from tests.test_voice_api import as_device, pair_device
 from utubot import db as dbmod
+from utubot.auth import (
+    VIA_DEVICE_TOKEN,
+    VIA_PASSWORD,
+    VIA_TAILSCALE,
+    VIA_TOKEN,
+    VIA_USER_TOKEN,
+    VIA_WEB_LOGIN,
+)
 
 
 @pytest.fixture
@@ -311,6 +319,73 @@ async def test_history_lists_who_where_and_when(env):
     assert len(only["entries"]) == 1
 
 
+async def test_a_tv_token_write_to_the_document_is_named_extension(env):
+    _, tv = await setup_tv(env)
+    v = await version(env)
+    r = await tv.put("/v1/me/settings", json={"version": v, "settings": {"ai.auto_cuts": True}})
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "extension"
+
+
+async def test_a_config_token_write_is_named_web(env):
+    await web_put(env, {"ai.auto_cuts": True})
+    assert audit_rows(env)[-1]["via"] == "web"
+
+
+async def web_login_session(env, name="Login TV"):
+    """A browser that opened a one-time web-login link minted by a paired device's token."""
+    _, device_token = await pair_device(env, name)
+    link = (await as_device(env, device_token).post("/v1/web-login")).json()["token"]
+    browser = anon_client(env)
+    assert (await browser.get("/web-login/" + link)).status_code == 302
+    csrf = (await browser.get("/v1/auth/session")).json()["csrf"]
+    return browser, {"X-CSRF-Token": csrf}
+
+
+async def test_a_web_login_session_write_is_named_extension(env):
+    browser, headers = await web_login_session(env)
+    v = await version(env)
+    r = await browser.put(
+        "/v1/me/settings",
+        json={"version": v, "settings": {"ai.auto_cuts": True}},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "extension"
+
+
+async def password_session(env, name="Password TV"):
+    env.svc.webauth.set_password("owner", PASSWORD)
+    client = anon_client(env)
+    resp = await client.post("/v1/auth/login", json={"username": "owner", "password": PASSWORD})
+    assert resp.status_code == 200
+    return client, {"X-CSRF-Token": resp.json()["csrf"]}
+
+
+async def test_a_password_session_write_is_named_web(env):
+    client, headers = await password_session(env)
+    v = await version(env)
+    r = await client.put(
+        "/v1/me/settings",
+        json={"version": v, "settings": {"ai.auto_cuts": True}},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    assert audit_rows(env)[-1]["via"] == "web"
+
+
+async def test_a_write_without_the_version_is_refused_and_audits_nothing(env):
+    """The lost-update guard is not loosened for device-originated sessions: a browser session
+    (here a password one) that sends no `version` still gets 428 and writes no audit row."""
+    client, headers = await password_session(env)
+    rows_before = len(audit_rows(env))
+    r = await client.put(
+        "/v1/me/settings", json={"settings": {"ai.auto_cuts": True}}, headers=headers
+    )
+    assert r.status_code == 428
+    assert len(audit_rows(env)) == rows_before
+
+
 async def test_audit_pruning(env):
     env.cfg.settings_sync.audit_max_rows_per_user = 5
     for i in range(8):
@@ -424,6 +499,144 @@ async def test_a_tv_cannot_read_or_change_settings_through_the_browser_routes(en
     ]:
         assert (await getattr(tv1, method)(path, **kw)).status_code == 403, path
     assert audit_rows(env) == []
+
+
+async def open_web_login(env, link):
+    """A browser that opened a one-time web-login link, and the CSRF header the page sends on writes."""
+    browser = anon_client(env)
+    assert (await browser.get("/web-login/" + link)).status_code == 302
+    csrf = (await browser.get("/v1/auth/session")).json()["csrf"]
+    return browser, {"X-CSRF-Token": csrf}
+
+
+async def test_a_web_login_session_made_from_a_device_token_is_refused_the_browser_only_routes(env):
+    """The bypass: a paired TV's token mints a one-time link and the browser opens it as a full
+    session. That session is device-originated, so it is refused the browser-only routes exactly like
+    the token that asked for the link, or a TV reaches a sibling TV through web-login."""
+    _, tv = await setup_tv(env, "One")
+    second, _ = await setup_tv(env, "Two")
+    v = await version(env)
+    link = (await tv.post("/v1/web-login")).json()["token"]
+    browser, headers = await open_web_login(env, link)
+    for path in (
+        "/v1/me/settings/status",
+        "/v1/me/settings/history",
+        f"/v1/me/devices/{second}/settings",
+    ):
+        assert (await browser.get(path)).status_code == 403, path
+    refused = await browser.put(
+        f"/v1/me/devices/{second}/settings",
+        json={"version": v, "settings": {"ai.assess": False}},
+        headers=headers,
+    )
+    assert refused.status_code == 403 and refused.json() == {"error": "forbidden"}
+    assert audit_rows(env) == []
+
+
+async def test_a_web_login_session_made_from_the_config_token_is_refused_too(env):
+    """The link does not record which kind of token asked for it, so a session made from a config
+    token is device-originated as well: the browser-only routes stay closed to it."""
+    second, _ = await setup_tv(env, "Two")
+    v = await version(env)
+    link = (await env.client.post("/v1/web-login")).json()["token"]
+    browser, headers = await open_web_login(env, link)
+    for path in (
+        "/v1/me/settings/status",
+        "/v1/me/settings/history",
+        f"/v1/me/devices/{second}/settings",
+    ):
+        assert (await browser.get(path)).status_code == 403, path
+    refused = await browser.put(
+        f"/v1/me/devices/{second}/settings",
+        json={"version": v, "settings": {"ai.assess": False}},
+        headers=headers,
+    )
+    assert refused.status_code == 403
+    assert audit_rows(env) == []
+
+
+async def test_a_password_sign_in_still_reaches_the_browser_only_routes(env):
+    """A session made by password sign-in is a genuine browser: the settings routes stay open to it."""
+    env.svc.webauth.set_password("owner", PASSWORD)
+    browser = anon_client(env)
+    signed_in = await browser.post(
+        "/v1/auth/login", json={"username": "owner", "password": PASSWORD}
+    )
+    assert signed_in.status_code == 200
+    for path in ("/v1/me/settings/status", "/v1/me/settings/history"):
+        assert (await browser.get(path)).status_code == 200, path
+
+
+async def test_a_token_login_session_from_a_user_token_still_reaches_the_browser_only_routes(env):
+    """The device-token door closes only: a session made from a user token keeps the powers the
+    token itself has, so the compatibility sign-in keeps working."""
+    client = anon_client(env)
+    signed_in = await client.post("/v1/auth/login", json={"token": OTHER_TOKEN})
+    assert signed_in.status_code == 200 and signed_in.json()["user"] == "partner"
+    for path in ("/v1/me/settings/status", "/v1/me/settings/history"):
+        assert (await client.get(path)).status_code == 200, path
+
+
+async def test_a_pasted_device_token_makes_a_device_originated_session(env):
+    """The second door: a paired TV's token pasted into the sign-in form signs in (the owner may
+    do it on purpose), but the session records "device-token" and the browser-only routes answer
+    403 from the first request."""
+    _, device_token = await pair_device(env, "Sign-in TV")
+    client = anon_client(env)
+    signed_in = await client.post("/v1/auth/login", json={"token": device_token})
+    assert signed_in.status_code == 200
+    cookie = client.cookies.get(env.cfg.security.session_cookie)
+    assert env.svc.webauth.resolve_session(cookie).via == VIA_DEVICE_TOKEN
+    for path in ("/v1/me/settings/status", "/v1/me/settings/history"):
+        assert (await client.get(path)).status_code == 403, path
+
+
+async def test_a_pasted_config_token_makes_a_user_token_session(env):
+    """The config token pasted into the sign-in form records "user-token": it is not
+    device-originated, so the browser-only routes stay open to it."""
+    client = anon_client(env)
+    signed_in = await client.post("/v1/auth/login", json={"token": TOKEN})
+    assert signed_in.status_code == 200
+    cookie = client.cookies.get(env.cfg.security.session_cookie)
+    assert env.svc.webauth.resolve_session(cookie).via == VIA_USER_TOKEN
+    assert (await client.get("/v1/me/settings/status")).status_code == 200
+
+
+async def test_sessions_made_before_the_fix_are_closed_on_the_first_request_after_it(env):
+    """Sessions that exist when the fix goes live are closed by their stored via value on the first
+    request after the deploy. A web-login or legacy token session is refused; a password, tailscale,
+    or unknown-via session stays open. Covers both users to confirm the check is per-session, not
+    per-user."""
+    for user in ("owner", "partner"):
+        for via, expected in (
+            (VIA_WEB_LOGIN, 403),
+            (VIA_TOKEN, 403),
+            (VIA_PASSWORD, 200),
+            (VIA_TAILSCALE, 200),
+            ("unknown-via-value", 200),
+        ):
+            session_token = env.svc.webauth.create_session(user, "192.0.2.1", "test", via)
+            client = anon_client(env)
+            client.cookies.set(env.cfg.security.session_cookie, session_token)
+            assert (await client.get("/v1/me/settings/status")).status_code == expected, (user, via)
+
+
+async def test_an_unknown_token_sign_in_creates_no_session(env):
+    """The generic failure stays: an unknown token answers 401 and leaves no session behind."""
+    before = env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"]
+    refused = await anon_client(env).post("/v1/auth/login", json={"token": "utb_nope"})
+    assert refused.status_code == 401 and refused.json() == {"error": "invalid token"}
+    assert env.svc.db.one("SELECT COUNT(*) c FROM sessions")["c"] == before
+
+
+async def test_a_web_login_session_cannot_set_the_first_password(env):
+    """A web-login session is device-originated (any device token can mint its link), so it is
+    refused the password route too: a TV's key cannot reach it through the link either."""
+    link = (await env.client.post("/v1/web-login")).json()["token"]
+    browser, headers = await open_web_login(env, link)
+    refused = await browser.put("/v1/me/password", json={"new_password": PASSWORD}, headers=headers)
+    assert refused.status_code == 403 and refused.json() == {"error": "forbidden"}
+    assert not env.svc.webauth.has_password("owner")
 
 
 async def test_an_untouched_default_never_replaces_a_newer_web_value_on_first_sync(env):

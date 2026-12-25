@@ -204,12 +204,17 @@ class YoutubeConfig(BaseModel):
     js_runtime: Literal["deno", "node", "bun", "quickjs"] = "deno"
     js_runtime_path: str = ""
     remote_components: list[str] = Field(default_factory=list)
-    # Player clients a refused download is retried with, in order, before giving up. Each is an
-    # yt-dlp innertube client (`web`, `android`, `tv`, `ios`, `mweb`); the first answers the common
-    # case, the rest resolve a 403 that is specific to one player. See `forbidden_backoff_s`.
+    # Player clients a refused media download (audio, watched video, frame stream) is retried with
+    # after yt-dlp's own default clients and `android_vr`, which are always asked first. Each is an
+    # yt-dlp innertube client (`web`, `android`, `tv`, `ios`, `mweb`); a 403 or a "no such format"
+    # of one player goes on to the next. See `forbidden_backoff_s`.
     player_clients: list[str] = Field(default_factory=lambda: ["web", "android"])
     # How long to wait between player-client retries of a refused (HTTP 403) download.
     forbidden_backoff_s: float = 1.0
+    # The player clients the metadata and caption request asks, in order, until one gives caption
+    # text. Not `player_clients`: `web` often lists a caption track whose download is an empty answer
+    # (or none), where the `android` clients give the full text.
+    caption_clients: list[str] = Field(default_factory=lambda: ["android", "android_vr", "web"])
 
 
 class ArchiveConfig(BaseModel):
@@ -557,6 +562,8 @@ class IntentConfig(BaseModel):
     judge_hold_max_words: int = Field(5, ge=1)
     judge_timeout_s: float = Field(3.0, gt=0)
     judge_tier: str = "fast"
+    # About 70 words; a longer voice text that does not end with a question mark is taken for the show's dialogue.
+    tv_audio_max_chars: int = Field(400, ge=1)
     question_words: list[str] = Field(
         default_factory=lambda: [
             "who",
@@ -681,6 +688,107 @@ class ScreensConfig(BaseModel):
     ask_max_question_chars: int = Field(1000, ge=1)
 
 
+class TasteConfig(BaseModel):
+    """The taste profile (`taste_profile.py`): a compact summary of the user's watching, precomputed on the server.
+
+    The profile is personal data. It goes only to local model aliases and is never logged in full. `enabled` is
+    the switch the owner or the user turns off; `half_life_days` weights recent watching more than old watching.
+    """
+
+    enabled: bool = True
+    half_life_days: float = Field(default=30.0, gt=0.0)
+    window_days: float = Field(default=90.0, gt=0.0)
+    trend_days: float = Field(default=30.0, gt=0.0)
+    brief_max_chars: int = Field(default=600, ge=100)
+    abandon_days: float = Field(default=14.0, gt=0.0)
+    # The daily pass recomputes a profile older than this; a debounced recompute follows a finished film, a like or a Stremio import.
+    max_age_s: float = Field(default=24 * 3600.0, gt=0.0)
+    debounce_s: float = Field(default=60.0, ge=0.0)
+    top_n: int = Field(default=5, ge=1)
+    # Titles named per list in the profile and the brief; a share is named only when this many titles share it.
+    list_n: int = Field(default=3, ge=1)
+    share_min: int = Field(default=2, ge=1)
+    # A series or film stopped between this share of its length and the watched share, and not resumed, is abandoned.
+    abandon_min_frac: float = Field(default=0.05, ge=0.0, lt=1.0)
+    # The title facts (genres, languages, cast) are fetched in the background: at most `meta_per_run` titles per pass,
+    # a failed fetch waits `meta_retry_s`, doubling up to `meta_retry_max_s`.
+    meta_per_run: int = Field(default=20, ge=1)
+    meta_retry_s: float = Field(default=3600.0, gt=0.0)
+    meta_retry_max_s: float = Field(default=7 * 24 * 3600.0, gt=0.0)
+    max_exclude: int = Field(default=500, ge=1)
+    max_key_chars: int = Field(default=200, ge=1)
+    # The viewer's clock offset from UTC in minutes, for the time of day ("usually in the evening").
+    utc_offset_min: int = Field(default=0, ge=-840, le=840)
+    # Phrases (any language) that make a question one where taste matters, checked before the planner's class.
+    cue_words: list[str] = Field(
+        default_factory=lambda: [
+            "recommend",
+            "suggest",
+            "what should i watch",
+            "what to watch",
+            "something like",
+            "for me",
+            "will i like",
+            "would i like",
+            "good for me",
+            "what's new",
+            "whats new",
+            "new for me",
+            "which one should",
+            "aanbevel",
+            "wat zal ik kijken",
+            "iets zoals",
+            "voor mij",
+            "vind ik",
+            "empfehl",
+            "empfiehl",
+            "was soll ich",
+            "für mich",
+            "ähnlich",
+            "recomiend",
+            "qué ver",
+            "para mí",
+            "recommande",
+            "que regarder",
+            "pour moi",
+            "consiglia",
+            "cosa guardare",
+            "per me",
+        ]
+    )
+    # Phrases (any language) that make a question factual, so taste is never added to it, even with a taste cue.
+    factual_cues: list[str] = Field(
+        default_factory=lambda: [
+            "who plays",
+            "who is the",
+            "who was",
+            "what year",
+            "which year",
+            "when was",
+            "where was",
+            "what does the sign",
+            "what is the name",
+            "what's the name",
+            "explain the ending",
+            "what happened",
+            "wie spielt",
+            "wer ist",
+            "wann",
+            "welches jahr",
+            "wie speelt",
+            "wie is ",
+            "wanneer",
+            "welk jaar",
+            "qui joue",
+            "qui est",
+            "quand",
+            "quién",
+            "cuándo",
+            "qual é",
+        ]
+    )
+
+
 class ResearchConfig(BaseModel):
     """Phone research (`POST /v1/me/research`): a question about what the TV shows, answered with sources and rich blocks.
 
@@ -704,6 +812,9 @@ class ResearchConfig(BaseModel):
     reader_timeout_s: float = Field(30.0, gt=0)
     # the research browser: one snapshot at most this many bytes; a larger one is refused while it is read
     browser_snapshot_max_bytes: int = Field(256 * 1024, ge=1024)
+    # host suffixes read through the research browser instead of a plain fetch (the sites that need the owner's
+    # session); empty reads every page with plain HTTP, as before
+    browser_read_hosts: list[str] = Field(default_factory=list, max_length=60)
     # web results and image results kept per query
     search_results: int = Field(6, ge=1)
     search_images: int = Field(6, ge=0)
@@ -793,6 +904,17 @@ class ResearchConfig(BaseModel):
     vision_transcript_before_s: int = Field(20, ge=0)
     vision_transcript_after_s: int = Field(5, ge=0)
     context_max_chars: int = Field(6000, ge=500)
+    # the context budget of an answer: the answering alias's window (`context_windows`, else `context_window_default`)
+    # times this share, minus `answer_reserve_tokens` for the answer; quick answers use `quick_context_share` instead
+    context_share: float = Field(0.6, gt=0, le=1)
+    quick_context_share: float = Field(0.3, gt=0, le=1)
+    answer_reserve_tokens: int = Field(8000, ge=0)
+    context_window_default: int = Field(100000, ge=1000)
+    # the context window of an alias in tokens, by the alias name the model call uses (modelgate's contract)
+    context_windows: dict[str, int] = Field(default_factory=dict)
+    # other episodes of the same series, whose stored captions the server holds, added after the title, at most
+    # this many; 0 turns them off
+    max_other_episodes: int = Field(8, ge=0)
     # answers are reused for this long when the question, the screen position bucket and the mode match
     cache_ttl_s: int = Field(3600, ge=0)
     position_bucket_s: int = Field(30, ge=1)
@@ -808,7 +930,18 @@ class ResearchConfig(BaseModel):
     question_max_chars: int = Field(1000, ge=1)
     long_poll_max_ms: int = Field(25000, ge=0)
     history_max: int = Field(100, ge=1)
+    # the limit of the short spoken answer
     spoken_max_chars: int = Field(400, ge=50)
+    # the short answer is `spoken_max_chars`; medium and full are built from the answer's blocks and cut at a sentence end at these lengths
+    spoken_medium_max_chars: int = Field(700, ge=50)
+    spoken_full_max_chars: int = Field(6000, ge=100)
+    # words at the start or end of a question that set how much is read back for that question only
+    spoken_short_cues: list[str] = Field(
+        default_factory=lambda: ["briefly", "in short", "quickly", "kısaca"]
+    )
+    spoken_full_cues: list[str] = Field(
+        default_factory=lambda: ["in detail", "tell me everything", "read it all"]
+    )
     text_max_chars: int = Field(3000, ge=100)
     blocks_max: int = Field(14, ge=1)
     items_max: int = Field(10, ge=1)
@@ -838,14 +971,29 @@ class ResearchConfig(BaseModel):
     tts_url: str = ""
     tts_model: str = "kitten-tts-nano-0.8-int8"
     tts_voice: str = "Jasper"
-    tts_voices: dict[str, str] = Field(default_factory=lambda: {"en": "Jasper"})
+    # one voice per answer language, so an answer is read in the language it was written in and never with the
+    # default voice: `answer_default_lang` keeps `tts_voice`, the rest take the built-in voices in their listed
+    # order. The built-in service speaks English only, so these are the names to replace with the voices of the
+    # service the owner points `tts_url` at. `tests/test_voice_language.py` holds every answer language to an entry.
+    tts_voices: dict[str, str] = Field(
+        default_factory=lambda: {
+            "en": "Jasper",
+            "tr": "Bella",
+            "de": "Luna",
+            "fr": "Bruno",
+            "es": "Rosie",
+            "it": "Hugo",
+            "pt": "Kiki",
+            "nl": "Leo",
+        }
+    )
     tts_key_file: str = ""
     tts_speed: float = Field(1.0, gt=0)
     tts_timeout_s: float = Field(30.0, gt=0)
     tts_retry_wait_s: float = Field(2.0, ge=0)
     # one request carries one sentence of at most this many characters (the service takes 5000)
     tts_sentence_max_chars: int = Field(400, ge=20, le=5000)
-    tts_max_chars: int = Field(2000, ge=20)
+    tts_max_chars: int = Field(6000, ge=20)
     tts_enabled: bool = False
     # a transcript made only of these phrases (cleaned, ignoring case and punctuation) is acknowledged without a model call
     chatter_phrases: list[str] = Field(
@@ -1226,6 +1374,9 @@ class SpeechConfig(BaseModel):
     per_user_per_min: int = 10
     timeout_s: float = 60.0
     language: str | None = None
+    # the phrases that end a hands-free capture (no silence end); `thanks jarvis` is opt-in because
+    # Whisper invents `thank you` on silence
+    stop_phrases: list[str] = Field(default_factory=lambda: ["send it jarvis", "goodbye jarvis"])
 
 
 class SettingsSyncConfig(BaseModel):
@@ -1840,6 +1991,10 @@ class UsageConfig(BaseModel):
     # own provider key overrides the owner's modelgate budget for their cuts/answers; these cap how
     # much and how fast they may spend, shared with the owner on the admin page. 0 = no limit.
     user_budget_usd: float = Field(0, ge=0)  # daily (UTC) cost ceiling per user; 0 = unlimited
+    # Price in US dollars per 1M prompt+completion tokens charged to a user for calls on their own
+    # upstream (the server's price table does not know that provider). 0 means not priced, so the
+    # budget never fills; set it to make the ceiling count own-upstream spending.
+    own_upstream_price_usd_per_million: float = Field(0, ge=0)
     user_requests_per_min: int = Field(
         0, ge=0
     )  # model calls per user per minute; 0 = follow the global limit
@@ -1943,6 +2098,7 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    taste: TasteConfig = Field(default_factory=TasteConfig)
     researchmode: ResearchModeConfig = Field(default_factory=ResearchModeConfig)
     intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)

@@ -78,16 +78,18 @@ class DeviceReports:
         packed = gzip.compress(raw)
         app = doc.get("app")
         version = _text(app.get("version")) if isinstance(app, dict) else ""
+        flavor = _text(app.get("flavor")) if isinstance(app, dict) else ""
         now = self.clock()
         new_id = self.db.execute_id(
-            "INSERT INTO device_reports(user,device_id,device_name,received_at,app_version,crashes,anrs,errors,size,body) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO device_reports(user,device_id,device_name,received_at,app_version,app_flavor,"
+            "crashes,anrs,errors,size,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             [
                 user,
                 device_id,
                 device_name,
                 now,
                 version,
+                flavor,
                 _count(doc, "crash"),
                 _count(doc, "anr"),
                 _count_errors(doc),
@@ -130,6 +132,21 @@ class DeviceReports:
             return None
         meta = {k: row[k] for k in row.keys() if k != "body"}
         return {**meta, "report": json.loads(gzip.decompress(row["body"]))}
+
+    def latest_reports(self, user: str | None = None) -> dict[str, dict[str, str]]:
+        """The app version and flavor each of a user's devices last reported (device id -> {"version", "flavor"}); a device that never gave one is absent."""
+        where = " WHERE app_version<>''" + (" AND user=?" if user else "")
+        rows = self.db.all(
+            "SELECT r.device_id, r.app_version, r.app_flavor FROM device_reports r "
+            "JOIN (SELECT device_id, MAX(id) AS id FROM device_reports"
+            f"{where} GROUP BY device_id) newest ON newest.id = r.id",
+            [user] if user else [],
+        )
+        return {
+            row["device_id"]: {"version": row["app_version"], "flavor": row["app_flavor"]}
+            for row in rows
+            if row["app_version"]
+        }
 
     def counts(self, user: str | None = None, days: int = 7) -> dict[str, int]:
         since = self.clock() - days * SECONDS_PER_DAY

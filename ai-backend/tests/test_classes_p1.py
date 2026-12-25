@@ -18,6 +18,7 @@ from utubot.watch import watched_deps_installed
 from utubot.youtube import YoutubeGate
 
 VID = "abcdefghijk"
+WAIT_UNTIL_S = 30.0  # a loaded runner needs far longer than the 8 s that is enough on a quiet host
 
 
 def client_for(env, token: str) -> httpx.AsyncClient:
@@ -488,7 +489,8 @@ async def test_a_running_normal_watched_build_yields_to_prime(env, tmp_path):
     }
 
     async def wait_until(predicate, what: str) -> None:
-        for _ in range(800):
+        deadline = time.monotonic() + WAIT_UNTIL_S
+        while time.monotonic() < deadline:
             if predicate():
                 return
             await asyncio.sleep(0.01)

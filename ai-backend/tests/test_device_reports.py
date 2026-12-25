@@ -41,6 +41,27 @@ async def test_a_tv_uploads_gzip_and_the_server_stores_it_per_device(env):
     assert stored["report"]["events"] == REPORT["events"]
 
 
+async def test_a_report_keeps_the_flavor_it_carried(env):
+    """The phone's build report carries `app.flavor`; the server keeps it so the devices page can tell a phone from a TV."""
+    device_id, client = await tv(env, "XCover7")
+    resp = await client.post(
+        "/v1/device/reports",
+        json={
+            "schema": 1,
+            "app": {"version": "0.3.6", "code": 3006, "flavor": "phone"},
+            "failures": [],
+            "events": [],
+        },
+    )
+    assert resp.status_code == 200
+    stored = env.svc.device_reports.get(int(resp.json()["id"]))
+    assert stored["app_version"] == "0.3.6" and stored["app_flavor"] == "phone"
+    assert env.svc.device_reports.latest_reports("owner")[device_id] == {
+        "version": "0.3.6",
+        "flavor": "phone",
+    }
+
+
 async def test_plain_json_works_and_a_config_token_is_not_a_device(env):
     _, client = await tv(env)
     assert (await client.post("/v1/device/reports", json=REPORT)).status_code == 200
@@ -94,6 +115,25 @@ def test_counts_cover_a_week_and_one_user(env):
     store.save("someone", "d2", "TV", REPORT)
     assert store.counts()["crashes"] == 2
     assert store.counts("owner") == {"days": 7, "reports": 1, "crashes": 1, "anrs": 1}
+
+
+def test_latest_reports_are_the_newest_one_each_device_gave(env):
+    store: DeviceReports = env.svc.device_reports
+    store.save("owner", "d1", "Den TV", {"app": {"version": "0.3.71"}})
+    store.save("owner", "d1", "Den TV", {"app": {"version": "0.3.72"}})
+    store.save("owner", "d2", "Phone", {"app": {"version": "0.3.6", "flavor": "phone"}})
+    store.save("owner", "d3", "Quiet TV", {"events": ["no version here"]})
+    store.save("someone", "d4", "Other", {"app": {"version": "9.9.9"}})
+    assert store.latest_reports("owner") == {
+        "d1": {"version": "0.3.72", "flavor": ""},
+        "d2": {"version": "0.3.6", "flavor": "phone"},
+    }
+    assert store.latest_reports() == {
+        "d1": {"version": "0.3.72", "flavor": ""},
+        "d2": {"version": "0.3.6", "flavor": "phone"},
+        "d4": {"version": "9.9.9", "flavor": ""},
+    }
+    assert store.latest_reports("nobody") == {}
 
 
 async def test_status_has_the_counts(env):

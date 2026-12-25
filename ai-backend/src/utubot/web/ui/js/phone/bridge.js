@@ -1,10 +1,13 @@
 // The native shell's side of the page, all optional: `window.UtubotNative` (speak, stopSpeaking, startVoice, cancelVoice,
-// voiceState, playbackStarted, playbackEnded, micPause, micResume) is feature-detected; the shell calls `window.utubotPhone.ask(text, mode)`,
-// `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)` and `.setDuck(level)`. Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
+// voiceState, playbackStarted, playbackEnded, micPause, micResume, standExit) is feature-detected; the shell calls
+// `window.utubotPhone.ask(text, mode)`, `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)`, `.setDuck(level)` and
+// `.setStand(on)` (enter or leave stand mode). Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
 // `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
+// `setSendAfter(seconds)` (how long a question waits before it is sent) and `cancel()` (drop the question that is waiting) reach the page too.
+// Asks and cancels that arrive before the page is ready replay in the order they arrived.
 
-import { DEFAULT_SPOKEN_DETAIL, spokenDetailOf } from "./logic.js";
+import { DEFAULT_SPOKEN_DETAIL, SEND_AFTER_DEFAULT_S, sendAfterOf, spokenDetailOf } from "./logic.js";
 
 export const VOICE_STATES = ["idle", "listening", "recording", "transcribing", "asking", "speaking", "error"];
 
@@ -70,6 +73,11 @@ export function cancelVoice() {
   if (n && typeof n.cancelVoice === "function") n.cancelVoice();
 }
 
+export function standExit() {
+  const n = native();
+  if (n && typeof n.standExit === "function") n.standExit();
+}
+
 // The microphone is released while a text field has focus (keyboard dictation needs it) and given back this long after focus leaves.
 export const MIC_RESUME_MS = 1000;
 
@@ -92,30 +100,65 @@ function isTextField(el) {
 }
 
 // Watches focus on `target` (the document): a text field gaining focus pauses the shell's microphone; losing it resumes after
-// `delayMs` unless another text field takes focus first. Returns a function that removes the listeners.
+// `delayMs` unless another text field takes focus first. The page gives the microphone back at once when it sends a question
+// (`release()`), and while the page is hidden; coming back re-takes the pause for a field that never lost focus, unless a
+// question was sent (then the microphone stays back until the field loses focus). Returns `{ stop, release }`.
 export function trackTextFocus(target, { pause = micPause, resume = micResume, delayMs = MIC_RESUME_MS, timer = setTimeout, cancel = clearTimeout } = {}) {
   let pending = null;
-  const onIn = (event) => {
-    if (!isTextField(event.target)) return;
+  let held = false;
+  let sent = false; // a question was sent while the field kept focus: the microphone stays back until the field loses focus
+  const dropPending = () => {
     if (pending !== null) cancel(pending);
     pending = null;
+  };
+  const releaseNow = () => {
+    dropPending();
+    if (!held) return;
+    held = false;
+    resume();
+  };
+  const onIn = (event) => {
+    if (!isTextField(event.target)) return;
+    dropPending();
+    sent = false;
+    held = true;
     pause();
   };
   const onOut = (event) => {
     if (!isTextField(event.target)) return;
-    if (pending !== null) cancel(pending);
+    dropPending();
     pending = timer(() => {
       pending = null;
+      if (!held) return;
+      held = false;
       resume();
     }, delayMs);
   };
+  const onVisibility = () => {
+    if (target.hidden === true) {
+      releaseNow();
+      return;
+    }
+    if (sent || !isTextField(target.activeElement)) return;
+    dropPending();
+    held = true;
+    pause();
+  };
   target.addEventListener("focusin", onIn);
   target.addEventListener("focusout", onOut);
-  return () => {
-    target.removeEventListener("focusin", onIn);
-    target.removeEventListener("focusout", onOut);
-    if (pending !== null) cancel(pending);
-    pending = null;
+  target.addEventListener("visibilitychange", onVisibility);
+  return {
+    // The page sends a question: the microphone comes back at once, whatever the field is doing.
+    release() {
+      sent = true;
+      releaseNow();
+    },
+    stop() {
+      target.removeEventListener("focusin", onIn);
+      target.removeEventListener("focusout", onOut);
+      target.removeEventListener("visibilitychange", onVisibility);
+      dropPending();
+    },
   };
 }
 
@@ -169,16 +212,18 @@ export function currentVoiceState() {
   }
 }
 
-// Install `window.utubotPhone`. Asks that arrive before the page is ready are kept and delivered by `ready()`.
+// Install `window.utubotPhone`. Calls that arrive before the page is ready are kept and delivered by `ready()`,
+// asks and cancels in the order they arrived.
 export function install(handlers) {
   const waiting = [];
   let live = null;
+  let receivedSpoken = false;
   const api = {
     // `meta` ({ onset_ago_ms, source }) is the shell's onset of the turn; an older page ignores it, an older shell omits it.
     ask(question, mode, meta) {
       const args = [String(question || ""), mode || "auto", meta && typeof meta === "object" ? { ...meta, received: performance.now() } : null];
       if (live) live.ask(...args);
-      else waiting.push(args);
+      else waiting.push(() => live.ask(...args));
     },
     setVoiceState(state) {
       const value = VOICE_STATES.includes(state) ? state : "idle";
@@ -197,17 +242,38 @@ export function install(handlers) {
       if (live && live.stopPlayback) live.stopPlayback();
     },
     setSpokenDetail(level) {
-      api.spokenDetail = spokenDetailOf(level);
+      api.spokenDetail = spokenDetailOf(level, api.spokenDetail);
+      receivedSpoken = true;
       if (live && live.spokenDetail) live.spokenDetail(api.spokenDetail);
     },
+    setSendAfter(seconds) {
+      api.sendAfter = sendAfterOf(seconds);
+      if (live && live.sendAfter) live.sendAfter(api.sendAfter);
+    },
+    setStand(on) {
+      const value = !!on;
+      if (live && live.stand) live.stand(value);
+      else api.pendingStand = value;
+    },
+    cancel() {
+      if (!live) waiting.push(() => live.cancel && live.cancel());
+      else if (live.cancel) live.cancel();
+    },
     spokenDetail: DEFAULT_SPOKEN_DETAIL,
+    sendAfter: SEND_AFTER_DEFAULT_S,
     pendingVoice: null,
     pendingDuck: null,
+    pendingStand: null,
     ready() {
       live = handlers;
       if (api.pendingVoice) live.voice(api.pendingVoice);
       if (api.pendingDuck !== null && live.duck) live.duck(api.pendingDuck);
-      for (const args of waiting.splice(0)) live.ask(...args);
+      if (api.pendingStand !== null && live.stand) live.stand(api.pendingStand);
+      if (live.sendAfter) live.sendAfter(api.sendAfter);
+      // A level the shell sent before the page was ready reaches it now, before the waiting questions; the default is never
+      // sent as if it were a message, so the level of the page's own address is not overwritten.
+      if (receivedSpoken && live.spokenDetail) live.spokenDetail(api.spokenDetail);
+      for (const step of waiting.splice(0)) step();
     },
   };
   window.utubotPhone = api;

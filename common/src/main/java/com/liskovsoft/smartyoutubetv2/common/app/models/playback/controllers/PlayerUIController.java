@@ -29,7 +29,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.ChannelPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitleText;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter.VideoMenuCallback;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.settings.AutoFrameRateSettingsPresenter;
@@ -117,6 +119,7 @@ public class PlayerUIController extends BasePlayerController {
 
         if (item != null && !item.equals(getVideo())) {
             mIsMetadataLoaded = false; // metadata isn't loaded yet at this point
+            getPlayerData().clearSeekBoost();
             resetButtonStates();
         }
     }
@@ -127,6 +130,7 @@ public class PlayerUIController extends BasePlayerController {
 
         if (shown) {
             enableUiAutoHideTimeout();
+            applySeekBoostButtonState(); // the fast seek may have expired while the controls were away
         }
     }
 
@@ -141,7 +145,7 @@ public class PlayerUIController extends BasePlayerController {
 
         boolean isHandled = handleBackKey(keyCode) || handleMenuKey(keyCode) ||
                 handleConfirmKey(keyCode) || handleStopKey(keyCode) || handleNumKeys(keyCode) ||
-                handlePlayPauseKey(keyCode) || handleNextFrameKey(keyCode) || handleLeftRightSkip(keyCode) || handleUpDownSkip(keyCode);
+                handlePlayPauseKey(keyCode) || handleNextFrameKey(keyCode) || handleSeekBoostKey(keyCode) || handleLeftRightSkip(keyCode) || handleUpDownSkip(keyCode);
 
         if (isHandled) {
             // A key consumed here never reaches the cut's double-press gesture: it must break the pair there too
@@ -366,6 +370,12 @@ public class PlayerUIController extends BasePlayerController {
         // Maybe dialog just closed. Reset timeout just in case.
         enableUiAutoHideTimeout();
         applySoundOffButtonState();
+        applySeekBoostButtonState();
+    }
+
+    @Override
+    public void onViewDestroyed() {
+        getPlayerData().clearSeekBoost();
     }
 
     @Override
@@ -390,6 +400,7 @@ public class PlayerUIController extends BasePlayerController {
         getPlayer().setButtonState(R.id.action_playlist_add, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.lb_control_closed_captioning, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_video_speed, PlayerUI.BUTTON_OFF);
+        getPlayer().setButtonState(R.id.action_seek_boost, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_chat, PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_subscribe, PlayerUI.BUTTON_OFF);
     }
@@ -407,6 +418,10 @@ public class PlayerUIController extends BasePlayerController {
         // A track picked by the app (e.g. the HQ captions of u·tubot) rather than from the dialog: the button follows it
         if (track.getType() == FormatItem.TYPE_SUBTITLE) {
             setSubtitleButtonState();
+
+            if (UtubotSettings.isBuiltIn()) {
+                UtubotFilmSubtitleText.selectTrack(UtubotSettings.instance(getContext()).isSubtitleCaseEnabled(), track.getLanguage());
+            }
         }
     }
 
@@ -430,6 +445,7 @@ public class PlayerUIController extends BasePlayerController {
         getPlayer().setButtonState(R.id.action_rotate, getPlayerData().getRotationAngle() == 0 ? PlayerUI.BUTTON_OFF : PlayerUI.BUTTON_ON);
         getPlayer().setButtonState(R.id.action_subscribe, metadata.isSubscribed() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
         getPlayer().setButtonState(R.id.action_afr, getPlayerData().isAfrEnabled() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
+        applySeekBoostButtonState();
     }
 
     @Override
@@ -655,6 +671,9 @@ public class PlayerUIController extends BasePlayerController {
             onVideoZoom();
         } else if (buttonId == R.id.action_seek_interval) {
             onSeekInterval();
+        } else if (buttonId == R.id.action_seek_boost) {
+            // The state is the one before the click, like the sound off and the AFR buttons: an off button turns it on
+            toggleSeekBoost(buttonState == PlayerUI.BUTTON_OFF);
         } else if (buttonId == R.id.action_next_frame) {
             getPlayer().nextFrame();
         } else if (buttonId == R.id.action_share) {
@@ -840,6 +859,34 @@ public class PlayerUIController extends BasePlayerController {
         }
 
         return false;
+    }
+
+    private boolean handleSeekBoostKey(int keyCode) {
+        if (PlayerKeyTranslator.isSeekBoostKey(keyCode) && getPlayer() != null) {
+            toggleSeekBoost(!getPlayerData().isSeekBoostEnabled());
+            enableUiAutoHideTimeout();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void toggleSeekBoost(boolean enabled) {
+        getPlayerData().setSeekBoostEnabled(enabled);
+        applySeekBoostButtonState();
+
+        MessageHelpers.showMessage(getContext(), enabled ? R.string.seek_boost_on_msg : R.string.seek_boost_off_msg);
+    }
+
+    /**
+     * The button follows the toggle: it goes back off when the fast seek expired on its own.
+     */
+    private void applySeekBoostButtonState() {
+        if (getPlayer() == null) {
+            return;
+        }
+
+        getPlayer().setButtonState(R.id.action_seek_boost, getPlayerData().isSeekBoostEnabled() ? PlayerUI.BUTTON_ON : PlayerUI.BUTTON_OFF);
     }
 
     private boolean handleNextFrameKey(int keyCode) {

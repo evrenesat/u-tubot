@@ -5,6 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import dev.utubot.phone.net.PhoneApi
+import dev.utubot.phone.net.Spoken
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -135,7 +136,7 @@ class QuietMicrophoneTest {
     @Test
     fun aBlankTranscriptSaysItCaughtNoWordsAndAsksNothing() = runTest {
         val api = FakeApi().apply { speechText = "   " }
-        val transcripts = mutableListOf<String>()
+        val transcripts = mutableListOf<Spoken>()
         val errors = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 60 }, null, { transcripts += it }, { errors += it })
         loop.tap()
@@ -144,7 +145,7 @@ class QuietMicrophoneTest {
         loop.tap()
         advanceUntilIdle()
         assertEquals(1, api.speechCalls)
-        assertEquals("no transcript is passed on, so no question is asked", emptyList<String>(), transcripts)
+        assertEquals("no transcript is passed on, so no question is asked", emptyList<Spoken>(), transcripts)
         assertEquals(listOf(NO_WORDS), errors)
     }
 
@@ -226,7 +227,7 @@ class QuietMicrophoneTest {
     @Test
     fun aSpeechErrorIsLogged() = runTest {
         val api = object : PhoneApi by FakeApi() {
-            override suspend fun speech(wav: ByteArray, language: String?): String = error("Server error (HTTP 502)")
+            override suspend fun speech(wav: ByteArray, language: String?): Spoken = error("Server error (HTTP 502)")
         }
         val lines = mutableListOf<String>()
         val loop = VoiceLoop(this, api, null, FakeSpeaker(), FakeCue(), { 60 }, null, {}, { }, log = { lines += it })

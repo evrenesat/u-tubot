@@ -55,6 +55,8 @@ public class ModernDialogPageView extends FrameLayout implements AppDialogView {
     private final RowAdapter mOptionsAdapter = new RowAdapter();
     // Radio lists keep their selection here: the items themselves are never unselected (no callbacks)
     private final Map<OptionCategory, OptionItem> mRadioSelection = new HashMap<>();
+    // The text set in place on a long text row, by its item (see updateLongText)
+    private final Map<OptionItem, CharSequence> mLongTexts = new HashMap<>();
     private OptionCategory mShownCategory;
     private boolean mIsTransparent;
     private boolean mIsOverlay;
@@ -154,6 +156,19 @@ public class ModernDialogPageView extends FrameLayout implements AppDialogView {
     @Override
     public void finish() {
         mActivity.finish();
+    }
+
+    /**
+     * The text of a long text row, set in place: its rows are rebound, not rebuilt, so the focus stays
+     * (Settings → u·tubot → Remote → Test remote keys shows the keys as they come)
+     */
+    @Override
+    public void updateLongText(OptionItem item, CharSequence text) {
+        mLongTexts.put(item, text);
+
+        if (mShownCategory != null && mShownCategory.type == OptionCategory.TYPE_LONG_TEXT) {
+            mOptionsAdapter.updateRows(createOptionRows(mShownCategory, this::onCategoryOptionsChanged));
+        }
     }
 
     @Override
@@ -299,7 +314,8 @@ public class ModernDialogPageView extends FrameLayout implements AppDialogView {
         if (category.type == OptionCategory.TYPE_LONG_TEXT) {
             for (OptionItem item : category.options) {
                 Row row = new Row();
-                row.title = item.getTitle();
+                CharSequence text = mLongTexts.get(item);
+                row.title = text != null ? text : item.getTitle();
                 rows.add(row);
             }
             return rows;

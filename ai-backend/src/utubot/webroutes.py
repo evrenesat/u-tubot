@@ -10,10 +10,11 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
-from . import changelog
-from .auth import PairError
+from . import appchannel, changelog
+from .auth import SESSION_TOKEN_ID, VIA_PASSWORD, Forbidden, PairError
 from .captions.jobs import JobRefused
 from .config import UserConfig
+from .devicesettings import VIA_EXTENSION, VIA_WEB
 from .models import (
     BootstrapRequest,
     EnrollRequest,
@@ -25,7 +26,7 @@ from .models import (
     UserPatch,
 )
 from .videoref import parse_video_ref
-from .webauth import SESSION_TOKEN_ID, LoginError, csrf_token
+from .webauth import LoginError, csrf_token
 
 UPDATE_CHECKS_PER_WINDOW = 6
 PASSWORD_ATTEMPTS_PER_WINDOW = 5
@@ -71,13 +72,21 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
                 user.name,
                 d.ip_of(request),
                 request.headers.get("user-agent", ""),
-                "password",
+                VIA_PASSWORD,
             )
         request.state.session_refresh = None
         resp = JSONResponse({"ok": True, "csrf": csrf_token(token) if token else None})
         if token:
             d.set_session_cookie(resp, request, token)
         return resp
+
+    def refuse_device_originated(request: Request) -> None:
+        """A paired TV's token, or a session a one-time web-login link made (any device token can
+        make one), answers the password doors and user administration `403 {"error":"forbidden"}`:
+        a TV's key can neither sign in as a browser nor choose the password that opens the
+        browser-only routes, through its own account or the admin surface."""
+        if svc.auth.is_device_originated(getattr(request.state, "principal", None)):
+            raise Forbidden
 
     # ---- sign-in --------------------------------------------------------------------------
 
@@ -183,6 +192,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
     async def change_password(
         body: PasswordChange, request: Request, user: UserConfig = Depends(current_user)
     ):
+        refuse_device_originated(request)
         svc.limiter.check(f"pw:{user.name}", PASSWORD_ATTEMPTS_PER_WINDOW)
         if svc.webauth.has_password(user.name):
             ok = await asyncio.to_thread(
@@ -206,6 +216,15 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         principal = getattr(request.state, "principal", None)
         return principal is not None and principal.token_id == SESSION_TOKEN_ID
 
+    def settings_via(request: Request) -> str:
+        """The audit source of a settings write: a device-originated caller (a paired TV's token,
+        a web-login session, a device token pasted into the sign-in form) is `extension`, a
+        browser session or a config token stays `web`."""
+        principal = getattr(request.state, "principal", None)
+        if svc.auth.is_device_originated(principal):
+            return VIA_EXTENSION
+        return VIA_WEB
+
     @app.put("/v1/me/settings")
     async def put_my_settings(
         body: dict[str, Any], request: Request, user: UserConfig = Depends(current_user)
@@ -215,6 +234,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
             body,
             is_admin=user.admin,
             require_version=from_browser(request),
+            via=settings_via(request),
             by=user.name,
         )
 
@@ -279,7 +299,20 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
 
     @app.get("/v1/me/devices")
     async def my_devices(user: UserConfig = Depends(current_user)):
-        return {"devices": svc.auth.list_devices(user.name)}
+        """The user's linked devices, each with the build it last reported and the newest phone build known here."""
+        devices = svc.auth.list_devices(user.name)
+        reports = svc.device_reports.latest_reports(user.name)
+        for device in devices:
+            report = reports.get(device["id"])
+            device["app_version"] = report["version"] if report else ""
+            device["app_flavor"] = report["flavor"] if report else ""
+        feed = appchannel.load_phone_feed(cfg)
+        phone = (
+            {"version_name": feed["versionName"], "version_code": feed["versionCode"]}
+            if feed
+            else None
+        )
+        return {"devices": devices, "phone": phone}
 
     @app.delete("/v1/me/devices/{device_id}")
     async def revoke_my_device(device_id: str, user: UserConfig = Depends(current_user)):
@@ -379,7 +412,8 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         return {"users": [svc.webauth.describe_user(n) for n in svc.auth.user_names()]}
 
     @app.post("/v1/users")
-    async def create_user(body: NewUser, admin: UserConfig = Depends(admin_user)):
+    async def create_user(body: NewUser, request: Request, admin: UserConfig = Depends(admin_user)):
+        refuse_device_originated(request)
         try:
             await asyncio.to_thread(
                 svc.webauth.create_user, body.name, body.admin, body.password, body.prime
@@ -389,7 +423,10 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
         return svc.webauth.describe_user(body.name)
 
     @app.put("/v1/users/{name}")
-    async def patch_user(name: str, body: UserPatch, admin: UserConfig = Depends(admin_user)):
+    async def patch_user(
+        name: str, body: UserPatch, request: Request, admin: UserConfig = Depends(admin_user)
+    ):
+        refuse_device_originated(request)
         known_user(name)
         if name == admin.name and body.admin is False:
             raise HTTPException(409, "you cannot remove your own admin flag")
@@ -406,6 +443,7 @@ def install_web_routes(app: FastAPI, d: Deps) -> None:
     async def set_user_password(
         name: str, body: PasswordSet, request: Request, admin: UserConfig = Depends(admin_user)
     ):
+        refuse_device_originated(request)
         known_user(name)
         try:
             await asyncio.to_thread(svc.webauth.set_password, name, body.password)

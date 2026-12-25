@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.view.ContextThemeWrapper;
 
+import androidx.annotation.Nullable;
+
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 
 import org.junit.Before;
@@ -16,6 +18,11 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -137,5 +144,149 @@ public class UtubotFilmsBrowseTest {
         assertFalse(UtubotFilmsBrowse.goBack(screen, ""));
         assertNull("nothing is started", started(screen));
         assertFalse("nothing is finished", screen.isFinishing());
+    }
+
+    // The Continue watching row: the server's list while its copy is fresh, this TV's local rule as the fallback (UTB-793-2)
+    private static final long MINUTE = 60_000L;
+    private static final long NOW = 1_700_000_000_000L;
+    /** The server's answer: a film in progress, a series on its next episode and a finished series with no episode list */
+    private static final String SERVER = "{\"seq\":9,\"items\":["
+            + "{\"title_id\":\"tt1\",\"type\":\"movie\",\"name\":\"One\",\"poster\":\"http://p/1.png\",\"kind\":\"resume\",\"id\":\"tt1\","
+            + "\"season\":0,\"episode\":0,\"episode_title\":\"\",\"position_ms\":1200000,\"duration_ms\":6000000,\"updated_ms\":3,\"device\":\"Den\","
+            + "\"reason\":null},"
+            + "{\"title_id\":\"tt5\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"http://p/5.png\",\"kind\":\"next\",\"id\":\"tt5:2:13\","
+            + "\"season\":2,\"episode\":13,\"episode_title\":\"The One\",\"position_ms\":0,\"duration_ms\":0,\"updated_ms\":2,\"device\":\"Den\","
+            + "\"reason\":null},"
+            + "{\"title_id\":\"tt6\",\"type\":\"series\",\"name\":\"Other\",\"poster\":\"\",\"kind\":\"finished_unknown\",\"id\":\"tt6:3:4\","
+            + "\"season\":3,\"episode\":4,\"episode_title\":\"\",\"position_ms\":2700000,\"duration_ms\":2700000,\"updated_ms\":1,\"device\":\"Stremio\","
+            + "\"reason\":\"episodes_unknown\"}],\"hidden\":[]}";
+
+    /** This TV's progress stores, empty: one test never sees another's titles */
+    private void forgetProgress() {
+        for (String prefs : new String[] {"utubot_films_progress", "utubot_films_progress_sync", "utubot_films_episodes",
+                "utubot_films_episode_times", "utubot_films_dismissed"}) {
+            app.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
+    /** Every store this row reads, empty */
+    private void forget() {
+        forgetProgress();
+        app.getSharedPreferences("utubot_films_watchlist", Context.MODE_PRIVATE).edit().clear().commit();
+        app.getSharedPreferences("utubot_films_continue", Context.MODE_PRIVATE).edit().clear().commit();
+    }
+
+    /** This TV's copy of the server's answer, fetched at {@code fetchedAt} */
+    private UtubotFilmsContinue copy(String body, long fetchedAt) {
+        app.getSharedPreferences("utubot_films_continue", Context.MODE_PRIVATE).edit()
+                .putString("body", body).putString("etag", "\"list-1\"").putLong("fetched_at", fetchedAt).commit();
+
+        return UtubotFilmsContinue.load(app);
+    }
+
+    /** The Continue watching row's cards as {@code id|name|line under the name}, the other rows left out */
+    private List<String> shown(List<UtubotFilmsBrowse.RowData> rows) {
+        List<String> shown = new ArrayList<>();
+
+        for (UtubotFilmsBrowse.RowData row : rows) {
+            if (!UtubotFilmsBrowse.ROW_CONTINUE.equals(row.title)) {
+                continue;
+            }
+
+            for (Video card : row.cards) {
+                shown.add(card.filmCard.id + "|" + card.title + "|" + card.secondTitle);
+            }
+        }
+
+        return shown;
+    }
+
+    private List<UtubotFilmsBrowse.RowData> rows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist,
+                                                 @Nullable UtubotFilmsContinue server) {
+        return UtubotFilmsBrowse.libraryRows(progress, watchlist, null, NOW, Collections.emptyMap(), server);
+    }
+
+    @Test
+    public void theLocalRuleWordsItsCardsTheWayItAlwaysHas() {
+        forget();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(app);
+        progress.save("tt1", "movie", "tt1", "One", "http://p/1.png", 0, 0, 40 * MINUTE, 100 * MINUTE, NOW);
+        progress.rememberEpisodes("tt9", Arrays.asList(new UtubotFilmsCatalog.Episode(1, 1, "Premiere"),
+                new UtubotFilmsCatalog.Episode(1, 2, "Back and Back"),
+                new UtubotFilmsCatalog.Episode(2, 1, "Not aired yet", NOW + 24 * 60 * MINUTE)), NOW);
+        progress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 44 * MINUTE, 45 * MINUTE, NOW - MINUTE);
+        progress.save("tt8:1:1", "series", "tt8", "Other", "", 1, 1, 44 * MINUTE, 45 * MINUTE, NOW - 2 * MINUTE);
+
+        assertEquals("pinned: a resume, a next and a finished_unknown, newest first",
+                Arrays.asList("tt1|One|1 h left", "tt9|Show|Next: S01E02 Back and Back", "tt8|Other|S01E01 finished"),
+                shown(rows(progress, new UtubotFilmsWatchlist(app), null)));
+    }
+
+    @Test
+    public void aFreshCopyShowsTheNextEpisodeWithNoEpisodeListOfItsOwn() {
+        forget();
+        UtubotFilmsContinue server = copy(SERVER, NOW);
+
+        assertTrue(server.isFresh(NOW));
+        assertEquals(Arrays.asList("tt1|One|1 h 20 min left", "tt5|Show|Next: S02E13 The One", "tt6|Other|S03E04 finished"),
+                shown(rows(new UtubotFilmsProgress(app), new UtubotFilmsWatchlist(app), server)));
+    }
+
+    @Test
+    public void aCopyOlderThanSixHoursIsNotDrawnAndTheLocalRuleTakesOver() {
+        forget();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(app);
+        progress.save("tt1", "movie", "tt1", "One", "", 0, 0, 40 * MINUTE, 100 * MINUTE, NOW);
+
+        assertFalse("a copy from before the span is not usable", copy(SERVER, NOW - UtubotFilmsContinue.FRESH_MS - 1).isFresh(NOW));
+        assertEquals(Collections.singletonList("tt1|One|1 h left"),
+                shown(rows(progress, new UtubotFilmsWatchlist(app), copy(SERVER, NOW - UtubotFilmsContinue.FRESH_MS - 1))));
+        assertTrue("a copy at the edge of the span is still drawn", copy(SERVER, NOW - UtubotFilmsContinue.FRESH_MS).isFresh(NOW));
+    }
+
+    @Test
+    public void twoTvsWithTheSameCopyDrawTheSameCards() {
+        forget();
+        UtubotFilmsContinue server = copy(SERVER, NOW);
+        UtubotFilmsProgress den = new UtubotFilmsProgress(app);
+        den.save("tt7", "movie", "tt7", "Seven", "", 0, 0, 40 * MINUTE, 100 * MINUTE, NOW);
+        List<String> fromDen = shown(rows(den, new UtubotFilmsWatchlist(app), server));
+
+        forgetProgress();
+        UtubotFilmsProgress livingRoom = new UtubotFilmsProgress(app);
+        livingRoom.save("tt8", "series", "tt8", "Other", "", 1, 1, 44 * MINUTE, 45 * MINUTE, NOW);
+
+        assertEquals("the same answer on both TVs, whatever this TV watched", fromDen,
+                shown(rows(livingRoom, new UtubotFilmsWatchlist(app), server)));
+    }
+
+    @Test
+    public void aQueuedLocalChangeReplacesTheServersCardAndARemovedTitleLeaves() {
+        forget();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(app);
+        progress.save("tt1", "movie", "tt1", "One", "http://p/1.png", 0, 0, 50 * MINUTE, 100 * MINUTE, NOW);
+        progress.removeFromContinue("tt6", NOW);
+        UtubotFilmsContinue server = copy(SERVER, NOW);
+
+        assertEquals("the queued position wins and the removed title is out until the server takes it",
+                Arrays.asList("tt1|One|50 min left", "tt5|Show|Next: S02E13 The One"),
+                shown(rows(progress, new UtubotFilmsWatchlist(app), server)));
+    }
+
+    @Test
+    public void theStremioResumeListIsNotAppendedWhenTheServersCopyIsDrawn() {
+        forget();
+        UtubotStremioClient.ImportedItem stremio = new UtubotStremioClient.ImportedItem("tt7", "movie", "tt7", "Seven", "", 0, 0,
+                20 * MINUTE, false, NOW, 90 * MINUTE, 1);
+        UtubotFilmsWatchlist watchlist = new UtubotFilmsWatchlist(app);
+        watchlist.apply(new UtubotStremioClient.ImportResult(1, 1, 0, 0, Collections.singletonList(stremio),
+                Collections.singletonList(stremio), true));
+        UtubotFilmsContinue server = copy(SERVER, NOW);
+
+        assertEquals("the server's cards only: it already holds Stremio's rows",
+                Arrays.asList("tt1|One|1 h 20 min left", "tt5|Show|Next: S02E13 The One", "tt6|Other|S03E04 finished"),
+                shown(rows(new UtubotFilmsProgress(app), watchlist, server)));
+        assertEquals("the fallback still appends Stremio's own row", Collections.singletonList("tt7|Seven|"),
+                shown(rows(new UtubotFilmsProgress(app), watchlist, null)));
     }
 }

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 
@@ -31,6 +32,9 @@ public final class UtubotFilmsBrowse {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_NAME = "name";
     public static final String EXTRA_POSTER = "poster";
+    /** The episode a series card opens (0 when the card names none) */
+    public static final String EXTRA_SEASON = "season";
+    public static final String EXTRA_EPISODE = "episode";
     /** The screen that opened a film screen (its class name): Back goes back to it, as it was (UTB-1258) */
     public static final String EXTRA_PARENT = "parent";
     /** The types of the notes of the one search: a row still loading, a row that failed, the end of a row cut short in All, a source that answered with nothing */
@@ -73,26 +77,50 @@ public final class UtubotFilmsBrowse {
     /** The same, with the scores of the titles ({@link UtubotFilmRatings}) on the badges of their posters */
     public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs,
                                             Map<String, UtubotFilmRatings.Score> scores) {
+        return libraryRows(progress, watchlist, states, nowMs, scores, null);
+    }
+
+    /**
+     * The same, with the server's Continue watching list ({@link UtubotFilmsContinue}, this TV's copy of
+     * {@code GET /v1/films/continue}) as the Continue watching row while the copy is fresh
+     * ({@link UtubotFilmsContinue#isFresh}): its cards in the server's order, and Stremio's own resume list left out because
+     * the server already holds those rows. A null {@code server} (this TV never fetched an answer) or a copy older than
+     * {@link UtubotFilmsContinue#FRESH_MS} leaves the row to the local rule and Stremio's resume rows, the offline fallback.
+     * Every build logs one line in tag {@code UtubotFilms}: {@code continue: source=server|local cards=N}.
+     */
+    public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs,
+                                            Map<String, UtubotFilmRatings.Score> scores,
+                                            @Nullable UtubotFilmsContinue server) {
         List<RowData> rows = new ArrayList<>();
         List<Video> continueCards = new ArrayList<>();
-        List<String> seen = new ArrayList<>();
-
         UtubotProgressConflicts conflicts = progress.conflicts();
+        boolean fromServer = server != null && server.isFresh(nowMs);
 
-        for (Row row : progress.continueRow(nowMs)) {
-            String subtitle = conflicts.get(row.entry.id) != null ? UtubotProgressConflicts.BADGE + " " + row.subtitle() : row.subtitle();
-            continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle, row.share(), scores.get(row.titleId)));
-            seen.add(row.titleId);
-        }
+        if (fromServer) {
+            for (Row row : server.rows(progress)) {
+                continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle(conflicts, row), row.share(),
+                        scores.get(row.titleId), row.season, row.episode));
+            }
+        } else {
+            List<String> seen = new ArrayList<>();
 
-        // Stremio's own Continue watching, as the server keeps it
-        for (ImportedItem item : watchlist.resume()) {
-            if (!seen.contains(item.titleId) && !progress.dismissedAfter(item.titleId, item.lastWatched)) {
-                continueCards.add(card(item.type, item.titleId, item.name, item.poster, item.episodeLabel(), item.share(),
-                        scores.get(item.titleId)));
-                seen.add(item.titleId);
+            for (Row row : progress.continueRow(nowMs)) {
+                continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle(conflicts, row), row.share(),
+                        scores.get(row.titleId), row.season, row.episode));
+                seen.add(row.titleId);
+            }
+
+            // Stremio's own Continue watching, as the server keeps it
+            for (ImportedItem item : watchlist.resume()) {
+                if (!seen.contains(item.titleId) && !progress.dismissedAfter(item.titleId, item.lastWatched)) {
+                    continueCards.add(card(item.type, item.titleId, item.name, item.poster, item.episodeLabel(), item.share(),
+                            scores.get(item.titleId)));
+                    seen.add(item.titleId);
+                }
             }
         }
+
+        Log.i(UtubotFilmLog.TAG, "continue: source=" + (fromServer ? "server" : "local") + " cards=" + continueCards.size());
 
         add(rows, ROW_CONTINUE, continueCards);
 
@@ -115,6 +143,13 @@ public final class UtubotFilmsBrowse {
         add(rows, ROW_SERIES, series);
 
         return rows;
+    }
+
+    /** The line under a poster, with the badge of a change the server parked for this id ({@link UtubotProgressConflicts}) */
+    private static String subtitle(UtubotProgressConflicts conflicts, Row row) {
+        String text = row.subtitle();
+
+        return conflicts.get(row.entry.id) == null ? text : UtubotProgressConflicts.BADGE + " " + text;
     }
 
     private static List<Video> stateCards(List<UtubotFilmStates.Title> titles, Map<String, UtubotFilmRatings.Score> scores) {
@@ -146,8 +181,17 @@ public final class UtubotFilmsBrowse {
      */
     public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
                              @Nullable UtubotFilmRatings.Score score) {
+        return card(type, id, name, poster, subtitle, share, score, 0, 0);
+    }
+
+    /**
+     * The same poster of a series episode: the card carries the episode, so the details screen opens on it and not on
+     * the first unaired one.
+     */
+    public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
+                             @Nullable UtubotFilmRatings.Score score, int season, int episode) {
         Video video = new Video();
-        video.filmCard = new UtubotFilmCard(type, id, name, poster);
+        video.filmCard = new UtubotFilmCard(type, id, name, poster, season, episode);
         video.videoId = "film:" + id;
         video.title = name;
         video.secondTitle = subtitle != null ? subtitle : "";
@@ -172,7 +216,9 @@ public final class UtubotFilmsBrowse {
                 .putExtra(EXTRA_TYPE, film.type)
                 .putExtra(EXTRA_ID, film.id)
                 .putExtra(EXTRA_NAME, film.name)
-                .putExtra(EXTRA_POSTER, film.poster));
+                .putExtra(EXTRA_POSTER, film.poster)
+                .putExtra(EXTRA_SEASON, film.season)
+                .putExtra(EXTRA_EPISODE, film.episode));
     }
 
     /**

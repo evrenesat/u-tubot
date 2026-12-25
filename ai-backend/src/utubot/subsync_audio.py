@@ -89,7 +89,7 @@ def extract_window(
     channels: int,
     target: Path,
     audio_index: int = 0,
-    timeout_s: float = FFMPEG_TIMEOUT_S,
+    timeout_s: float | None = FFMPEG_TIMEOUT_S,
     proxy: FilmSeekProxy | None = None,
 ) -> Path:
     """The window as a 16 kHz mono WAV at `target`. Blocking; ffmpeg's output never leaves here.

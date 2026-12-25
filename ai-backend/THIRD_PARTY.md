@@ -40,3 +40,8 @@ library and copies none of its code. Without the extra installed, research mode 
 (`pyproject.toml`, `uv.lock`): research mode detects the language of a typed question with it
 (`src/utubot/research_lang.py`) and copies none of its code. Its models ship in the package, so
 no network is used at runtime.
+
+`json-repair` (MIT) is pinned in the optional extra `research` (`pyproject.toml`, `uv.lock`):
+the reply reader (`src/utubot/research_reply.py`) calls it as a library to repair a cut or broken
+JSON object and copies none of its code. Without it, a reply that is not valid JSON falls back to
+the plain-text path.

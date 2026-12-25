@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import stat
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import httpx
 import pytest
 
 from tests import axml
-from utubot import appsync, forge
+from utubot import appsync, forge, releasenotes
 from utubot.apkmanifest import ApkManifest
 from utubot.cli import main
 from utubot.config import AppConfig, Config, ServerConfig
@@ -562,6 +563,101 @@ def test_manifest_must_agree_with_the_tag(tmp_path, github):
     github.files[meta_url] = json.dumps(meta).encode()
     with pytest.raises(appsync.SyncError, match="tag is"):
         sync(make_cfg(tmp_path), github)
+
+
+class _StubForge:
+    def asset_url(self, repo: str, tag: str, asset: dict) -> str:
+        return f"https://forge.example.com/{repo}/{tag}/{asset['name']}"
+
+
+_ABSENT = object()
+
+
+def manifest_info(changelog, sources=_ABSENT, version: str = "0.3.1", code: int = 3001):
+    name = f"u-tubot_{version}_arm64-v8a.apk"
+    data: dict = {
+        "schema": 1,
+        "version_name": version,
+        "version_code": code,
+        "files": {"arm64-v8a": {"file": name, "sha256": PIN}},
+        "changelog": changelog,
+    }
+    if sources is not _ABSENT:
+        data["changelog_sources"] = sources
+    assets = {name: {"name": name}}
+    return appsync._manifest_info(
+        _StubForge(), REPO, data, f"utubot-v{version}", appsync.parse_version(version), assets
+    )
+
+
+def test_manifest_changelog_sources_are_read_and_cut_with_the_lines():
+    lines = [f"New: line {n}" for n in range(1, 26)]
+    sources = [
+        {"pr": n, "task": f"UTB-{n}", "pr_url": f"https://forge.example.com/o/r/pulls/{n}"}
+        for n in range(1, 26)
+    ]
+    info = manifest_info(lines, sources)
+    assert len(info.changelog) == appsync.MAX_CHANGELOG_LINES
+    assert len(info.changelog_sources) == appsync.MAX_CHANGELOG_LINES
+    assert info.changelog_sources[0] == {
+        "pr": 1,
+        "task": "UTB-1",
+        "pr_url": "https://forge.example.com/o/r/pulls/1",
+    }
+    assert info.changelog_sources[-1]["pr"] == appsync.MAX_CHANGELOG_LINES
+
+
+def test_a_manifest_without_changelog_sources_behaves_as_before():
+    info = manifest_info(["first", "second"])
+    assert info.changelog == ["first", "second"]
+    assert info.changelog_sources is None
+
+
+def test_a_sources_list_that_does_not_fit_is_dropped_and_logged(caplog):
+    with caplog.at_level(logging.INFO, logger="utubot.appsync"):
+        info = manifest_info(["first", "second"], [{"pr": 1}, {"pr": 2}, {"pr": 3}])
+    assert info.changelog == ["first", "second"]
+    assert info.changelog_sources is None
+    assert "changelog_sources ignored" in caplog.text
+    with caplog.at_level(logging.INFO, logger="utubot.appsync"):
+        assert manifest_info(["first"], "nope").changelog_sources is None
+        assert manifest_info(["first"], [5]).changelog_sources is None
+    assert caplog.text.count("changelog_sources ignored") == 3
+
+
+def test_a_bad_pr_url_or_task_key_is_dropped_but_the_line_stays():
+    sources = [
+        {"pr": 7, "pr_url": "javascript:alert(1)", "task": "bad key", "extra": "x"},
+        {"pr": True, "task": "UTB-1261", "pr_url": "https://forge.example.com/o/r/pulls/8"},
+    ]
+    info = manifest_info(["New: one", "Fixed: two"], sources)
+    assert info.changelog == ["New: one", "Fixed: two"]
+    assert info.changelog_sources == [
+        {"pr": 7, "task": None, "pr_url": None},
+        {"pr": None, "task": "UTB-1261", "pr_url": "https://forge.example.com/o/r/pulls/8"},
+    ]
+    assert appsync._source_item({"pr_url": "http://forge.example.com/pulls/1"})["pr_url"] is None
+    assert (
+        appsync._source_item({"pr_url": "https://forge.example.com/" + "x" * 300})["pr_url"] is None
+    )
+    assert appsync._source_item({"task": "UTB-" + "1" * 25})["task"] is None
+
+
+def test_the_task_key_rule_is_the_release_notes_own():
+    # One rule at the release and at the server: a key the release parses (a digit in its prefix, "AB1-2")
+    # is kept, never nulled by the server's check.
+    assert appsync.TASK_KEY_RE is releasenotes.TASK_KEY_RE
+    assert appsync._source_item({"task": "AB1-2"})["task"] == "AB1-2"
+    assert appsync._source_item({"task": "ab-1"})["task"] is None
+    assert appsync._source_item({"task": "AB1-2 "})["task"] is None
+
+
+def test_the_source_parsing_never_raises():
+    assert appsync._line_sources(None, 2) is None
+    assert appsync._line_sources([], 0) == []
+    assert appsync._line_sources([{"pr": 1}, None], 2) is None
+    info = manifest_info(["New: one"], [{"pr": 1, "pr_url": "://broken"}])
+    assert info.changelog_sources == [{"pr": 1, "task": None, "pr_url": None}]
 
 
 def test_download_size_cap(tmp_path, github):

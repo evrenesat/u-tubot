@@ -8,14 +8,19 @@ const PAGE = { url: `${BASE}pages/popup.html` };
 const YOUTUBE = { url: "https://www.youtube.com/watch?v=abcdefghijk", tab: { id: 1 } };
 
 test("the two sets keep the page messages apart from the content ones", () => {
-  for (const type of ["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.list",
+  for (const type of ["setup.fetch", "setup.apply", "pair", "backend.set", "backend.clear", "connection.read", "token.set", "health", "me", "prompts.list",
     "prompts.import", "prompts.refresh", "prompts.default", "settings.read", "settings.write", "processed", "open.set", "diagnostics.read"]) {
     assert.equal(PAGE_ONLY.has(type), true, type);
   }
-  for (const type of ["assess", "summary", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
-    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "open.take", "diagnostics.report"]) {
+  for (const type of ["assess", "summary", "summary.cached", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
+    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "prompt.kept.read", "prompt.kept.write", "options.open", "open.take", "diagnostics.report"]) {
     assert.equal(CONTENT.has(type), true, type);
   }
+});
+
+test("a YouTube page may read the cached summary and ask for the options page", () => {
+  assert.equal(checkMessage({ type: "summary.cached", payload: { video_id: "abcdefghijk", prompt: "panel" } }, YOUTUBE, BASE, false).page, false);
+  assert.equal(checkMessage({ type: "options.open", payload: {} }, YOUTUBE, BASE, false).page, false);
 });
 
 test("a page may call both sets and a YouTube page only the content set", () => {
@@ -34,6 +39,14 @@ test("a page may call both sets and a YouTube page only the content set", () => 
 test("a content script may call the names both sets share", () => {
   for (const type of ["settings.read", "prompts.list"]) {
     assert.deepEqual(checkMessage({ type, payload: {} }, YOUTUBE, BASE, false), { page: false, payload: {} });
+  }
+});
+
+test("the popup's tab channel is no router message and stays out of both sets", () => {
+  for (const type of ["page.video", "page.refresh"]) {
+    assert.equal(PAGE_ONLY.has(type), false, type);
+    assert.equal(CONTENT.has(type), false, type);
+    assert.throws(() => checkMessage({ type, payload: {} }, PAGE, BASE, false), /Unknown message/);
   }
 });
 

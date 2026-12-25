@@ -2,11 +2,45 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Properties
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.screenshot)
+}
+
+// The release key, read the same way as the TV build: UTUBOT_KEYSTORE, UTUBOT_KEYSTORE_PASSWORD, UTUBOT_KEY_ALIAS and
+// UTUBOT_KEY_PASSWORD from the environment, else the same gitignored keystore.properties at the repository root.
+val repoRoot = rootDir.parentFile
+val keystorePropertiesFile = repoRoot.resolve("keystore.properties")
+val keystoreProperties = Properties()
+if (keystorePropertiesFile.isFile) {
+    keystorePropertiesFile.inputStream().use { stream -> keystoreProperties.load(stream) }
+}
+
+fun utubotSigning(envName: String, propName: String): String? =
+    System.getenv(envName) ?: keystoreProperties.getProperty(propName)
+
+val utubotKeystore = utubotSigning("UTUBOT_KEYSTORE", "storeFile")?.let { repoRoot.resolve(it).path }
+val utubotStorePassword = utubotSigning("UTUBOT_KEYSTORE_PASSWORD", "storePassword")
+val utubotKeyAlias = utubotSigning("UTUBOT_KEY_ALIAS", "keyAlias")
+val utubotKeyPassword = utubotSigning("UTUBOT_KEY_PASSWORD", "keyPassword")
+val utubotSigned =
+    listOf(utubotKeystore, utubotStorePassword, utubotKeyAlias, utubotKeyPassword).none { it.isNullOrBlank() }
+val utubotVersionName = rootProject.extra["utubotVersionName"] as String
+val utubotVersionCode = rootProject.extra["utubotVersionCode"] as Int
+
+// A release APK is only ever published signed, so a release build without a key stops here instead of making one that
+// no phone would install (the TV build refuses it the same way). Debug and test builds need no key.
+if (gradle.startParameter.taskRequests.toString().contains("Release") && !utubotSigned) {
+    error(
+        "The u-tubot phone release APK needs a signing key. Set UTUBOT_KEYSTORE, UTUBOT_KEYSTORE_PASSWORD, " +
+            "UTUBOT_KEY_ALIAS and UTUBOT_KEY_PASSWORD, or storeFile, storePassword, keyAlias and keyPassword in a " +
+            "gitignored keystore.properties at the repository root (see docs/development.md)."
+    )
 }
 
 android {
@@ -17,15 +51,29 @@ android {
         applicationId = "dev.utubot.phone"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.3.6"
+        versionCode = utubotVersionCode
+        versionName = utubotVersionName
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (utubotSigned) {
+            create("utubot") {
+                storeFile = file(utubotKeystore!!)
+                storePassword = utubotStorePassword
+                keyAlias = utubotKeyAlias
+                keyPassword = utubotKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (utubotSigned) {
+                signingConfig = signingConfigs.getByName("utubot")
+            }
         }
     }
 
@@ -44,6 +92,17 @@ android {
         buildConfig = true
     }
 
+    experimentalProperties["android.experimental.enableScreenshotTest"] = true
+}
+
+// Gradle compiles with the JVM that runs the build unless the module names a toolchain, and on a runner whose PATH carries
+// only a JRE that JVM has no javac: every compile task then fails with "does not provide the required capabilities:
+// [JAVA_COMPILER]". JDK 17 is the level this module compiles to and the one the CI phone job sets up, so naming it lets
+// Gradle take a real JDK from the installations it detects instead of the JRE in front of it.
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
 }
 
 dependencies {
@@ -75,6 +134,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
+    screenshotTestImplementation(libs.androidx.ui.tooling)
+    screenshotTestImplementation(libs.androidx.ui.tooling.preview)
+    screenshotTestImplementation(libs.screenshot.validation.api)
 }
 
 /**
@@ -173,4 +235,16 @@ tasks.withType<Test>().configureEach {
 // Unit tests run on the desktop JVM: they use the JVM build of onnxruntime, not the Android archive.
 configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
     exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
+}
+
+tasks.register("screenshotUpdate") {
+    group = "verification"
+    description = "Writes the phone screenshot reference pictures."
+    dependsOn("updateDebugScreenshotTest")
+}
+
+tasks.register("screenshotCheck") {
+    group = "verification"
+    description = "Fails when a phone screen differs from its reference picture."
+    dependsOn("validateDebugScreenshotTest")
 }

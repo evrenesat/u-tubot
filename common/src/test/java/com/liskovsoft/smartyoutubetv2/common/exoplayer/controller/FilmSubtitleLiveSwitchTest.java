@@ -27,6 +27,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStart;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -34,6 +35,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLog;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.io.File;
@@ -43,13 +45,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * What the player does with a film's subtitle pick, with a player attached: a subtitle the open source carries is only selected (no
  * {@code prepare}, no dropped buffer), a pick of a track of the file or of off does not open the source again and drops the pending
  * selection, and the picker's file-track and off picks (a track selection first, then the pick dropped) neither open the source nor
- * flicker the words off and on (UTB-1247, the second review round of PR 737).
+ * flicker the words off and on (UTB-1247, the second review round of PR 737); and the trace line a pick writes holds the language
+ * only, never the picker's label of the subtitle's file (UTB-1654).
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -97,17 +103,17 @@ public class FilmSubtitleLiveSwitchTest {
     /** A subtitle the open source carries is selected with a track selection: the source is not opened again (UTB-1247) */
     @Test
     public void aCarriedInternetSubtitle_isSelectedWithoutOpeningTheSource() {
-        mController.setFilmSubtitle(FIRST, "en", "en", "English"); // its file is not carried yet: the source is opened with it
+        mController.setFilmSubtitle(FIRST, "en", "en"); // its file is not carried yet: the source is opened with it
         assertEquals(1, mPlayer.prepared.size());
         announceTracks();
         assertEquals(EN, selectedSubtitleId());
 
-        mController.setFilmSubtitle(SECOND, "fr", "fr", "Français"); // its file is not carried yet either
+        mController.setFilmSubtitle(SECOND, "fr", "fr"); // its file is not carried yet either
         assertEquals(2, mPlayer.prepared.size());
         announceTracks();
         assertEquals(FR, selectedSubtitleId());
 
-        mController.setFilmSubtitle(FIRST, "en", "en", "English"); // carried now: a selection only
+        mController.setFilmSubtitle(FIRST, "en", "en"); // carried now: a selection only
         assertEquals(2, mPlayer.prepared.size());
         assertEquals(EN, selectedSubtitleId());
         assertNull(pending());
@@ -120,12 +126,12 @@ public class FilmSubtitleLiveSwitchTest {
      */
     @Test
     public void aFileTrackPick_whileTheSourceIsOpening_dropsThePendingPick() {
-        mController.setFilmSubtitle(FIRST, "en", "en", "English"); // the source is being opened with it
+        mController.setFilmSubtitle(FIRST, "en", "en"); // the source is being opened with it
         assertEquals(1, mPlayer.prepared.size());
 
         // The viewer changes their mind before the tracks are there: a track of the file
         mController.selectFormat(subtitleFormat(FILE_TRACK));
-        mController.setFilmSubtitle(null, "", "", ""); // the picker's file-track pick reaches the player as null
+        mController.setFilmSubtitle(null, "", ""); // the picker's file-track pick reaches the player as null
 
         assertEquals(1, mPlayer.prepared.size());
         assertNull(pending());
@@ -137,16 +143,16 @@ public class FilmSubtitleLiveSwitchTest {
     /** Off does not open the source and turns the words off; the carried subtitle stays one selection away */
     @Test
     public void off_doesNotOpenTheSource_andLeavesTheCarriedSubtitleOneSelectionAway() {
-        mController.setFilmSubtitle(FIRST, "en", "en", "English");
+        mController.setFilmSubtitle(FIRST, "en", "en");
         announceTracks();
         assertEquals(EN, selectedSubtitleId());
 
-        mController.setFilmSubtitle(null, "", "", ""); // the picker's off pick reaches the player as null
+        mController.setFilmSubtitle(null, "", ""); // the picker's off pick reaches the player as null
 
         assertEquals(1, mPlayer.prepared.size());
         assertNull(selectedSubtitleId());
 
-        mController.setFilmSubtitle(FIRST, "en", "en", "English");
+        mController.setFilmSubtitle(FIRST, "en", "en");
         assertEquals(1, mPlayer.prepared.size());
         assertEquals(EN, selectedSubtitleId());
     }
@@ -157,23 +163,49 @@ public class FilmSubtitleLiveSwitchTest {
      */
     @Test
     public void thePicksFileTrackAndOff_doNotFlickerTheWords() {
-        mController.setFilmSubtitle(FIRST, "en", "en", "English");
+        mController.setFilmSubtitle(FIRST, "en", "en");
         announceTracks();
         assertEquals(EN, selectedSubtitleId());
         mTrackSelectedEvents.clear(); // the selection above is not part of the pick
 
         // A track of the file: setFormat(track) then setFilmSubtitle(null)
         mController.selectFormat(subtitleFormat(FILE_TRACK));
-        mController.setFilmSubtitle(null, "", "", "");
+        mController.setFilmSubtitle(null, "", "");
         assertEquals(1, mTrackSelectedEvents.size());
         assertEquals(FILE_TRACK, mTrackSelectedEvents.get(0).getFormatId());
 
         // Off: setFormat(SUBTITLE_NONE) then setFilmSubtitle(null)
         mController.selectFormat(FormatItem.SUBTITLE_NONE);
-        mController.setFilmSubtitle(null, "", "", "");
+        mController.setFilmSubtitle(null, "", "");
         assertEquals(2, mTrackSelectedEvents.size());
         assertNull(mTrackSelectedEvents.get(1).getFormatId());
         assertEquals(1, mPlayer.prepared.size());
+    }
+
+    /**
+     * The trace line of a pick holds the language and nothing of the pick: the picker's label of an internet subtitle is its language
+     * and the name of its file, which carries the title of the film, and no line of {@code UtubotFilmStart} holds a title (UTB-1654).
+     */
+    @Test
+    public void theSubtitleLineOfAPick_holdsTheLanguageAndNothingOfThePick() {
+        ShadowLog.reset();
+        UtubotFilmStart.begin("film");
+        mController.setFilmSubtitle(FIRST, EN, "en");
+        UtubotFilmStart.summary();
+
+        String line = null;
+
+        for (ShadowLog.LogItem item : ShadowLog.getLogsForTag(UtubotFilmStart.TAG)) {
+            if (item.msg.startsWith(UtubotFilmStart.PHASE_SUBTITLE)) {
+                line = item.msg;
+            }
+        }
+
+        assertNotNull(line);
+        assertTrue(line, line.endsWith("reopened en"));
+        assertFalse(line, line.contains("English"));
+        assertFalse(line, line.contains(".vtt"));
+        assertFalse(line, line.contains("The Film"));
     }
 
     private void announceTracks() {

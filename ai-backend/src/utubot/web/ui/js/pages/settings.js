@@ -8,8 +8,10 @@ import { button, card, chipEditor, empty, errorText, every, fmtAgo, fmtTime, not
 
 const POLL_MS = 5000;
 const MAX_PHASE = 2;
+const FORBIDDEN_STATUS = 403;
+export const SIGN_IN_LINK_REFUSED_TEXT = "This page is closed for a browser that was signed in from a TV or phone link. Sign in with your user name and password to open it.";
 const HISTORY_LIMIT = 100;
-const SEARCHABLE = ["title", "description", "key"];
+const SEARCHABLE = ["title", "description", "key", "help"];
 const LINKED_PAGES = { model: ["#/models", "Models"], prompt: ["#/prompts", "Prompts"] };
 
 // Staged changes live outside the page so a tab switch or a reload keeps them. Key "my" is the user's
@@ -180,10 +182,13 @@ export function secretSettings(schema) {
   return schema.settings.filter((s) => s.type === "secret" && s.remote === "rw");
 }
 
+const EXTENSION_LABEL = "Extension or sign-in link";
+
 export function whoWhere(entry) {
   if (entry.via === "tv") return entry.device || "a TV";
   if (entry.via === "migration") return "First sync of " + (entry.device || "a TV");
   if (entry.via === "admin") return "Admin: " + (entry.by || "?");
+  if (entry.via === "extension") return EXTENSION_LABEL;
   return "Web";
 }
 
@@ -991,7 +996,17 @@ export async function render(view, { rest = [] } = {}) {
     return drawBody();
   }
 
-  await loadAll();
+  try {
+    await loadAll();
+  } catch (err) {
+    // A session made from a TV or phone link is refused the browser-only routes (UTB-424-1): show one
+    // sentence the person can act on, not the bare "forbidden" with a Try again that can never pass.
+    if (err instanceof ApiError && err.status === FORBIDDEN_STATUS) {
+      mount(view, card("Settings", note(SIGN_IN_LINK_REFUSED_TEXT)));
+      return undefined;
+    }
+    throw err;
+  }
   mount(view, host, bar);
   await draw();
 

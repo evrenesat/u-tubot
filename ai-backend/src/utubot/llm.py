@@ -17,7 +17,7 @@ import httpx
 from .classes import NORMAL, RANK, current_class, normalize_class
 from .config import DEFAULT_PROVIDER, Config, LLMTask
 from .db import Database
-from .feature import FeatureStore, cost_for, run_accumulate
+from .feature import FeatureStore, cost_for, own_upstream_cost, run_accumulate
 from .studio import RECORDER as STUDIO_RECORDER
 from .usage import (
     METRIC_LLM_CALLS,
@@ -32,6 +32,7 @@ from .userproviders import (
     UserBudgetError,
     current_user,
     current_user_provider,
+    own_upstream_active,
 )
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -480,8 +481,9 @@ class LLMClient:
                 body["tools"] = tools
                 if tool_choice is not None:
                     body["tool_choice"] = tool_choice
-            # A user's own upstream runs on their daily budget: refuse before the send once it is hit.
-            if caller is not None and budget > 0:
+            # A user's own upstream runs on their daily budget (the owner pays for the server
+            # default): refuse before the send once it is hit. A call on the server default does not.
+            if caller is not None and budget > 0 and own_upstream_active():
                 spent, _ = self.user_usage.daily(caller)
                 if spent >= budget:
                     raise UserBudgetError(f"{caller} reached their daily budget of ${budget:.2f}")
@@ -518,12 +520,18 @@ class LLMClient:
             prompt_tokens, completion_tokens = self._count(resp)
             alias = self.alias_value(provider, name)
             elapsed_ms = max(0, int((loop.time() - started) * 1000))
-            cost = cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+            cost = (
+                own_upstream_cost(self.cfg, prompt_tokens, completion_tokens)
+                if own_upstream_active()
+                else cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+            )
             self.features.usage.record(
                 feature, alias, elapsed_ms, prompt_tokens, completion_tokens, cost
             )
             run_accumulate(cost)
-            if caller is not None:
+            # A user is billed only for their own upstream (the owner pays for the server default),
+            # so the per-user budget and the admin page see own-upstream spending alone.
+            if caller is not None and own_upstream_active():
                 self.user_usage.add(caller, cost)
             done = self._parse(resp)
             self._record_call(
@@ -649,7 +657,9 @@ class LLMClient:
         provider, name = self.chain(task, model, feature)[0]
         caller = current_user()
         budget = self.cfg.per_user_budget(caller)
-        if caller is not None and budget > 0:
+        # A user's own upstream runs on their daily budget (the owner pays for the server
+        # default): refuse before the send once it is hit. A call on the server default does not.
+        if caller is not None and budget > 0 and own_upstream_active():
             spent, _ = self.user_usage.daily(caller)
             if spent >= budget:
                 raise UserBudgetError(f"{caller} reached their daily budget of ${budget:.2f}")
@@ -734,10 +744,16 @@ class LLMClient:
         self.usage.add(METRIC_LLM_PROMPT_TOKENS, prompt_tokens)
         self.usage.add(METRIC_LLM_COMPLETION_TOKENS, completion_tokens)
         alias = self.alias_value(provider, name)
-        cost = cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+        cost = (
+            own_upstream_cost(self.cfg, prompt_tokens, completion_tokens)
+            if own_upstream_active()
+            else cost_for(self.cfg, alias, prompt_tokens, completion_tokens)
+        )
         self.features.usage.record(feature, alias, total_ms, prompt_tokens, completion_tokens, cost)
         run_accumulate(cost)
-        if caller is not None:
+        # A user is billed only for their own upstream (the owner pays for the server default),
+        # so the per-user budget and the admin page see own-upstream spending alone.
+        if caller is not None and own_upstream_active():
             self.user_usage.add(caller, cost)
         return Measured(
             strip_thinking("".join(parts)),

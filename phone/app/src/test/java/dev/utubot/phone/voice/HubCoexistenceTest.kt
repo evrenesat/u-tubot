@@ -65,4 +65,22 @@ class HubCoexistenceTest {
         VoiceHub.pause(PAUSE_REASON_USER)
         assertEquals("Microphone released (paused by you). Recording did not start.", VoiceHub.pausedText())
     }
+
+    @Test
+    fun leavingTheAppEndsThePagePause() {
+        VoiceHub.pause(PAUSE_REASON_PAGE)
+        assertTrue(VoiceHub.paused.value)
+        VoiceHub.pageLeft()
+        assertFalse(VoiceHub.paused.value)
+        assertEquals(MicStatus.Listening, VoiceHub.mic.value)
+    }
+
+    @Test
+    fun leavingTheAppKeepsTheOwnersPause() {
+        VoiceHub.pause(PAUSE_REASON_USER)
+        VoiceHub.pause(PAUSE_REASON_PAGE)
+        VoiceHub.pageLeft()
+        assertTrue(VoiceHub.isPaused(PAUSE_REASON_USER))
+        assertEquals(MicStatus.UserPaused, VoiceHub.mic.value)
+    }
 }

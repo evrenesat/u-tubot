@@ -1,1 +1,340 @@
-{}
+{
+  "utubot_panel_loading": {
+    "message": "Summarizing…"
+  },
+  "utubot_panel_pending": {
+    "message": "The backend is still working on it"
+  },
+  "utubot_panel_empty": {
+    "message": "No summary yet"
+  },
+  "utubot_view_retry": {
+    "message": "Retry"
+  },
+  "utubot_view_no_captions": {
+    "message": "This video has no captions. Its audio can be transcribed in the background."
+  },
+  "utubot_panel_no_captions": {
+    "message": "No captions — press Info to transcribe"
+  },
+  "utubot_panel_no_transcript": {
+    "message": "No captions are available for this video"
+  },
+  "utubot_panel_delayed": {
+    "message": "YouTube is slowing us down, trying again shortly"
+  },
+  "utubot_view_transcribe": {
+    "message": "Transcribe in background"
+  },
+  "utubot_view_transcribe_minutes": {
+    "message": "Transcribe in background (~$1 min)",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "utubot_view_transcribing_hint": {
+    "message": "The transcription runs on the server: you can close this and come back"
+  },
+  "utubot_panel_transcribing": {
+    "message": "Transcribing…"
+  },
+  "utubot_panel_transcribing_percent": {
+    "message": "Transcribing… $1%",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "42"
+      }
+    }
+  },
+  "utubot_panel_transcribing_estimate": {
+    "message": "Transcribing… (~$1 min)",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "4"
+      }
+    }
+  },
+  "utubot_panel_transcribing_percent_estimate": {
+    "message": "Transcribing… $1% (~$2 min)",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "42"
+      },
+      "2": {
+        "content": "$2",
+        "example": "4"
+      }
+    }
+  },
+  "utubot_panel_retry_in_seconds": {
+    "message": "Retrying in $1 s",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "42"
+      }
+    }
+  },
+  "utubot_panel_retry_in_minutes": {
+    "message": "Retrying in $1:$2",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "2"
+      },
+      "2": {
+        "content": "$2",
+        "example": "05"
+      }
+    }
+  },
+  "utubot_view_prompts": {
+    "message": "Prompts"
+  },
+  "utubot_view_prompt_kept": {
+    "message": "Prompt for this session: $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "Default"
+      }
+    }
+  },
+  "utubot_view_kept": {
+    "message": "kept"
+  },
+  "utubot_view_copy": {
+    "message": "Copy"
+  },
+  "utubot_view_open_settings": {
+    "message": "Open settings"
+  },
+  "utubot_view_reload_page": {
+    "message": "Reload this page"
+  },
+  "utubot_panel_ready": {
+    "message": "Source: $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "backend"
+      }
+    }
+  },
+  "utubot_panel_failed": {
+    "message": "Failed: $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "HTTP 503"
+      }
+    }
+  },
+  "utubot_reason_unavailable": {
+    "message": "u·tubot could not read this video. YouTube did not give its captions this time, or the video is gone. Press Retry in a minute."
+  },
+  "utubot_reason_forbidden": {
+    "message": "YouTube refused to hand over this video for now. Press Retry in a few minutes."
+  },
+  "utubot_reason_no_audio_format": {
+    "message": "No audio could be read from this video just now. Press Retry in a few minutes."
+  },
+  "utubot_reason_private": {
+    "message": "This video is private, so u·tubot cannot read it."
+  },
+  "utubot_reason_members_only": {
+    "message": "This video is for channel members only, so u·tubot cannot read it."
+  },
+  "utubot_reason_age_restricted": {
+    "message": "This video is age-restricted, so u·tubot cannot read it without signing in."
+  },
+  "utubot_reason_too_long": {
+    "message": "This video is too long to summarize."
+  },
+  "utubot_reason_live": {
+    "message": "This is a live stream. Summarize it after it has ended."
+  },
+  "utubot_reason_offline": {
+    "message": "This server has no YouTube access and has not stored this video."
+  },
+  "utubot_view_source_line": {
+    "message": "$1 · Source: $2",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "Summary"
+      },
+      "2": {
+        "content": "$2",
+        "example": "backend"
+      }
+    }
+  },
+  "utubot_view_idle_hint": {
+    "message": "Press Summarize to summarize this video."
+  },
+  "utubot_summary": {
+    "message": "Summary"
+  },
+  "utubot_error_connect": {
+    "message": "can't connect to the server"
+  },
+  "utubot_error_not_configured": {
+    "message": "Import your server's setup first"
+  },
+  "utubot_error_not_paired": {
+    "message": "Pair with your server first"
+  },
+  "utubot_error_refused": {
+    "message": "Your server refused this browser. Pair again."
+  },
+  "utubot_error_rate_limited": {
+    "message": "The server is limiting requests."
+  },
+  "utubot_error_server": {
+    "message": "the server answered with an error"
+  },
+  "utubot_error_timeout": {
+    "message": "the server did not answer in time"
+  },
+  "utubot_error_http": {
+    "message": "the server answered HTTP $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "503"
+      }
+    }
+  },
+  "utubot_error_tls": {
+    "message": "secure connection failed (TLS certificate or protocol)"
+  },
+  "utubot_pair": {
+    "message": "Pair with code"
+  },
+  "utubot_pair_hint": {
+    "message": "6-digit pairing code"
+  },
+  "utubot_pair_invalid": {
+    "message": "The code has $1 digits",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "5"
+      }
+    }
+  },
+  "utubot_pairing": {
+    "message": "Pairing…"
+  },
+  "utubot_paired": {
+    "message": "Paired as $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "owner"
+      }
+    }
+  },
+  "utubot_pair_wrong_code": {
+    "message": "the code is wrong, used or expired"
+  },
+  "utubot_pair_limited": {
+    "message": "the server is limiting requests, try again in $1 s",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "30"
+      }
+    }
+  },
+  "utubot_paired_test_failed": {
+    "message": "Paired as $1, but the connection test failed: $2",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "owner"
+      },
+      "2": {
+        "content": "$2",
+        "example": "can't connect to the server"
+      }
+    }
+  },
+  "utubot_pair_failed": {
+    "message": "Pairing failed: $1",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "the code is wrong, used or expired"
+      }
+    }
+  },
+  "utubot_test_connection": {
+    "message": "Test connection"
+  },
+  "utubot_testing": {
+    "message": "Testing the connection…"
+  },
+  "utubot_test_ok": {
+    "message": "Connected: backend $1, user $2",
+    "placeholders": {
+      "1": {
+        "content": "$1",
+        "example": "utubot.example.com"
+      },
+      "2": {
+        "content": "$2",
+        "example": "owner"
+      }
+    }
+  },
+  "utubot_advanced": {
+    "message": "Advanced"
+  },
+  "utubot_backend_url": {
+    "message": "Backend address"
+  },
+  "utubot_save": {
+    "message": "Save"
+  },
+  "utubot_clear": {
+    "message": "Clear"
+  },
+  "utubot_token": {
+    "message": "Access token"
+  },
+  "utubot_token_stored": {
+    "message": "a token is stored"
+  },
+  "utubot_token_unset": {
+    "message": "Not set"
+  },
+  "utubot_error_server_permission": {
+    "message": "Allow access to your server in the settings"
+  },
+  "utubot_error_no_youtube_permission": {
+    "message": "u·tubot is not allowed to run on YouTube"
+  },
+  "utubot_allow_on_youtube": {
+    "message": "Allow on YouTube"
+  },
+  "utubot_error_http_blocked": {
+    "message": "The browser may be blocking plain http to this server (an HTTPS-only setting or a local-network permission). Allow it for this server, or use https"
+  },
+  "utubot_error_reloaded": {
+    "message": "u·tubot was updated: reload this page"
+  },
+  "utubot_error_bad_request": {
+    "message": "the request was refused"
+  },
+  "utubot_summary_cached": {
+    "message": "The server could not be reached, so this is the summary saved earlier"
+  }
+}

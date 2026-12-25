@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS video_meta(
   video_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS video_meta_channel
   ON video_meta(json_extract(json,'$.channel_id'), fetched_at DESC);
+CREATE INDEX IF NOT EXISTS video_meta_source_key
+  ON video_meta(json_extract(json,'$.source_key'));
 CREATE TABLE IF NOT EXISTS transcripts(
   video_id TEXT PRIMARY KEY, lang TEXT, source TEXT NOT NULL, text TEXT NOT NULL,
   fetched_at REAL NOT NULL, engine TEXT, model TEXT, segments TEXT, job_id TEXT);
@@ -31,6 +33,8 @@ CREATE TABLE IF NOT EXISTS no_captions(
   video_id TEXT PRIMARY KEY, checked_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS video_holds(
   video_id TEXT PRIMARY KEY, kind TEXT NOT NULL, reason TEXT NOT NULL, until REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS migrations_done(
+  name TEXT PRIMARY KEY, done_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS youtube_gate(
   id INTEGER PRIMARY KEY CHECK(id=1), cooldown_until REAL NOT NULL, strikes INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS youtube_gate_class(
@@ -91,7 +95,7 @@ CREATE TABLE IF NOT EXISTS stage_cache(
   created_at REAL NOT NULL, PRIMARY KEY(video_id, stage, cache_key));
 CREATE TABLE IF NOT EXISTS device_tokens(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, token_sha256 TEXT NOT NULL UNIQUE, device TEXT NOT NULL,
-  created_at REAL NOT NULL, last_used REAL);
+  created_at REAL NOT NULL, last_used REAL, ext_version TEXT NOT NULL DEFAULT '', ext_seen_at REAL);
 CREATE TABLE IF NOT EXISTS pair_codes(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, code_sha256 TEXT NOT NULL, expires_at REAL NOT NULL,
   used INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
@@ -139,6 +143,7 @@ CREATE TABLE IF NOT EXISTS user_secret_deliveries(
 CREATE TABLE IF NOT EXISTS device_reports(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT '',
   device_name TEXT NOT NULL DEFAULT '', received_at REAL NOT NULL, app_version TEXT NOT NULL DEFAULT '',
+  app_flavor TEXT NOT NULL DEFAULT '',
   crashes INTEGER NOT NULL DEFAULT 0, anrs INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
   size INTEGER NOT NULL, body BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS device_reports_user ON device_reports(user, id);
@@ -344,7 +349,7 @@ CREATE TABLE IF NOT EXISTS screen_history(
 CREATE INDEX IF NOT EXISTS screen_history_device ON screen_history(device_id, id);
 CREATE TABLE IF NOT EXISTS screen_asks(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, device_id TEXT NOT NULL, question TEXT NOT NULL,
-  status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT,
+  status TEXT NOT NULL, screen TEXT NOT NULL, answer TEXT, error TEXT, frame_url TEXT, frame BLOB,
   created_at REAL NOT NULL, updated_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS screen_asks_user ON screen_asks(user, created_at DESC);
 CREATE TABLE IF NOT EXISTS research_tasks(
@@ -379,7 +384,25 @@ CREATE TABLE IF NOT EXISTS research_pages(
 CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
 CREATE TABLE IF NOT EXISTS research_robots(
   host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS taste_profiles(
+  user TEXT PRIMARY KEY, computed_at REAL NOT NULL, version INTEGER NOT NULL, source_counts TEXT NOT NULL DEFAULT '{}',
+  profile TEXT NOT NULL, brief TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS taste_exclusions(
+  user TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY(user, kind, key));
+CREATE TABLE IF NOT EXISTS taste_prefs(user TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS taste_title_meta(
+  title_id TEXT PRIMARY KEY, genres TEXT NOT NULL DEFAULT '[]', year INTEGER, runtime_min INTEGER,
+  updated_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS taste_meta_state(
+  title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0, next_ms INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 """
+
+TASTE_META_COLUMNS = {
+    "languages": "TEXT NOT NULL DEFAULT '[]'",
+    "cast_names": "TEXT NOT NULL DEFAULT '[]'",
+    "type": "TEXT NOT NULL DEFAULT 'movie'",
+}
 
 JOB_COLUMNS = {
     "kind": "TEXT NOT NULL DEFAULT 'captions'",
@@ -421,6 +444,7 @@ FILM_EPISODE_COLUMNS = {
 }
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
+SCREEN_ASK_COLUMNS = {"frame": "BLOB"}
 RESEARCH_COLUMNS = {
     "asr_loop": "INTEGER NOT NULL DEFAULT 0",
     "onset_at": "REAL",
@@ -436,6 +460,7 @@ RESEARCH_COLUMNS = {
     "speech_reason": "TEXT",
     "lang_source": "TEXT",
     "scene": "TEXT",
+    "spoken_detail": "TEXT NOT NULL DEFAULT 'medium'",
 }
 CUT_REQUEST_COLUMNS = {
     "mode": "TEXT NOT NULL DEFAULT 'quick'",
@@ -456,6 +481,8 @@ CUTS_COLUMNS = {
     "release_key": "TEXT",
     "release_duration_ms": "INTEGER",
     "algo_version": "INTEGER NOT NULL DEFAULT 0",
+    # The user whose own upstream built this cut; NULL for every cut the server made (shared).
+    "user": "TEXT",
 }
 CUT_REQUEST_CLASS_COLUMNS = {"klass": "TEXT NOT NULL DEFAULT 'normal'"}
 CUT_REQUEST_MODE_COLUMNS = {
@@ -468,6 +495,10 @@ CUT_REQUEST_BACKGROUND_COLUMNS = {"background": "INTEGER NOT NULL DEFAULT 0"}
 # session affinity and prompt cache stay with the video across its repeated calls (map/reduce,
 # repair rounds, several presets). Added read-only for the client, written on the create/fill calls.
 CUT_REQUEST_SESSION_COLUMNS = {"session_id": "TEXT"}
+# The extension version a paired browser last reported and when it did (UTB-1641). Empty on a TV, on the
+# phone and on a browser that has not called this server since the revision added the columns.
+DEVICE_TOKEN_COLUMNS = {"ext_version": "TEXT NOT NULL DEFAULT ''", "ext_seen_at": "REAL"}
+DEVICE_REPORT_COLUMNS = {"app_flavor": "TEXT NOT NULL DEFAULT ''"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
 MODE_RULE_USER = "user"
@@ -517,10 +548,12 @@ class Database:
         self._add_missing_columns("transcript_requests", TRANSCRIPT_REQUEST_COLUMNS)
         self._add_missing_columns("transcript_parts", PART_COLUMNS)
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
+        self._add_missing_columns("taste_title_meta", TASTE_META_COLUMNS)
         self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
+        self._add_missing_columns("screen_asks", SCREEN_ASK_COLUMNS)
         self._conn.execute(
             "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"
         )
@@ -536,11 +569,19 @@ class Database:
         self._add_missing_columns("cut_requests", CUT_REQUEST_MODE_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_BACKGROUND_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_SESSION_COLUMNS)
+        self._add_missing_columns("device_tokens", DEVICE_TOKEN_COLUMNS)
+        self._add_missing_columns("device_reports", DEVICE_REPORT_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(
             "UPDATE video_meta SET json=json_remove(json,'$.is_subscribed')"
             " WHERE json_type(json,'$.is_subscribed') IS NOT NULL"
+        )
+        # Holds written while yt-dlp's missing download format was read as "unavailable": the video
+        # is asked again at its next request. Once: later "unavailable" holds are true ones.
+        self._once(
+            "video_holds_unavailable_v1",
+            "DELETE FROM video_holds WHERE kind='failed' AND reason='unavailable'",
         )
         # Rows written when a transcript could not be fetched: nothing may be built on a title alone.
         self._migrate_asr_cache_v4()
@@ -548,6 +589,15 @@ class Database:
         self._conn.execute("DELETE FROM summaries WHERE source=?", [METADATA_ONLY])
         self._conn.execute(
             "DELETE FROM insights WHERE json LIKE ?", [f'%"source": "{METADATA_ONLY}"%']
+        )
+
+    def _once(self, name: str, sql: str) -> None:
+        """Run the statement `sql` the first time this database opens under `name`, never again."""
+        if self._conn.execute("SELECT 1 FROM migrations_done WHERE name=?", [name]).fetchone():
+            return
+        self._conn.execute(sql)
+        self._conn.execute(
+            "INSERT INTO migrations_done(name, done_at) VALUES(?, ?)", [name, time.time()]
         )
 
     def _migrate_asr_cache_v4(self) -> None:

@@ -9,16 +9,19 @@ The emulator reaches the host as 10.0.2.2. Point the app at it with Import setup
 
 The state of the summaries is changed while it runs:
 
-    GET /__mock/set?mode=ready|needs_transcript|delayed|failed|auto_transcribe&delay=SECONDS[&delayed=N][&message=TEXT]
-                   [&estimate=SECONDS][&retry_after=SECONDS][&progress=0.4]
+    GET /__mock/set?mode=ready|needs_transcript|delayed|failed|auto_transcribe|pending&delay=SECONDS[&delayed=N][&message=TEXT]
+                   [&estimate=SECONDS][&retry_after=SECONDS][&progress=0.4][&can_transcribe=0|1]
 
 `delay` holds every summary back that many seconds (to see the working indicator), `delayed` is how many answers of mode `delayed`
 come before a ready one. After `POST /v1/videos/ID/transcribe` the video reports `transcribing`, 25% more with each
 `GET /v1/videos/ID/transcript`, and then its summaries are ready. A video id that ends in 0 gets a summary without a "→ " first line.
 `message` is the text of a `needs_transcript` answer or the `error` of a `delayed` one (the caption-limited wording of the real server,
-for example), `estimate` is the `estimate_s` of a transcription, `retry_after` the `retry_after_s` of a `delayed` answer. Mode
-`auto_transcribe` is the server's automatic policy: the first summary or insight request of a video starts the transcription itself and
-answers `pending` + `transcribing` (at `progress`), without the app asking.
+for example), `estimate` is the `estimate_s` of a transcription, `retry_after` the `retry_after_s` of a `delayed` answer,
+`can_transcribe` whether a video without captions may be transcribed (0 answers the real server's "No captions are available for
+this video." with no action). Mode `auto_transcribe` is the server's automatic policy: the first summary or insight request of a video
+starts the transcription itself and answers `pending` + `transcribing` (at `progress`), without the app asking. Mode `pending` is a
+summary the backend keeps computing: every request answers a bare `pending` (no transcript state), so a client's poll cap can be walked.
+`POST /v1/videos/ID/retry` answers `{"ok": true, "cleared": ...}` like the real server (the client ignores the outcome).
 
 HQ captions have a state of their own, per video, so they can be tried while the video plays:
 
@@ -52,13 +55,23 @@ document whose skips sit at 25-45% and 70-85% of the video:
     GET|PUT|DELETE /v1/cut-channels[/CHANNEL_ID]
                                            per-channel defaults; a request's channel_id resolves through them
 
-Films work like the real ones for the checks that need them (ai/CONTRACT.md "Stremio library import" and "Scores of a title"):
-the made-up library of six titles (posters from `--films`, scripts/emulator_mock_films.py by default), empty states and progress,
-no Stremio account (so no catalog rows), and the scores of a title from a made-up table — the ratings service is never contacted.
+Films work like the real ones for the checks that need them (ai/CONTRACT.md "Stremio library import", "Scores of a title"
+and "Continue watching on the server"): the made-up library of six titles (posters from `--films`,
+scripts/emulator_mock_films.py by default), empty states and progress, no Stremio account (so no catalog rows), the
+scores of a title from a made-up table — the ratings service is never contacted — and a Continue watching list of one
+film in progress and one series on its next episode.
 
     GET  /v1/films/library                the six titles; PUT /v1/films/states and /v1/films/progress answer "stored"
+    GET  /v1/films/continue               the two cards above, with an ETag (a re-validation answers 304)
     GET  /v1/films/ratings?ids=tt..,tt..  {"enabled","items":[...]} for those titles, an error item for any other id
     GET  /__mock/ratings?on=1|0           the scores on or off; off is what a server without the service's key answers
+
+A failure can be staged for the next answers of one path, so a client's failure lines can be walked without a broken server:
+
+    GET /__mock/status?status=CODE[&retry_after=S][&count=N][&path=PREFIX]
+                                           the next N answers (default 1) of PREFIX (default /v1/videos/) get CODE, with a
+                                           Retry-After header when retry_after is given; the staging then clears (status=0
+                                           clears it at once). Any path can be named, so /v1/pair and /v1/me can be staged too.
 """
 import argparse
 import hashlib
@@ -75,7 +88,7 @@ DEFAULT_DELAYED_ERROR = "YouTube is slowing us down, trying again shortly"
 DEFAULT_ESTIMATE_S = 240
 DEFAULT_RETRY_AFTER_S = 4
 STATE = {"mode": "ready", "delay": 1.0, "delayed_left": 2, "progress": {}, "transcribing": set(), "message": None,
-         "reason": None, "panel_status": None,
+         "reason": None, "panel_status": None, "can_transcribe": True,
          "estimate": DEFAULT_ESTIMATE_S, "retry_after": DEFAULT_RETRY_AFTER_S, "start_progress": 0.0}
 LOCK = threading.Lock()
 CAPTIONS = {}
@@ -112,6 +125,9 @@ REQUESTS = []
 REQUEST_LOCK = threading.Lock()
 HOLD = {"path": None, "until": 0.0}
 HOLD_LOCK = threading.Lock()
+# A failure staged for the next answers of one path: /__mock/status?status=CODE&retry_after=S&count=N&path=PREFIX.
+STAGED = {"status": None, "retry_after": None, "left": 0, "path": "/v1/videos/"}
+STAGED_LOCK = threading.Lock()
 ASSESS_CONFIG = {"verdicts": {}, "delay": 0.0, "fail": 0}
 DEFAULT_PROMPT_KEY = "builtin/tldr"
 IMPORTED_SETS = {}
@@ -211,13 +227,17 @@ def processed_items():
 def summary(video_id, prompt, hints):
     mode = STATE["mode"]
     base = {"video_id": video_id, "prompt": "builtin/glance" if prompt == "panel" else prompt, "source": "youtube_captions", "error": None, "text": None}
+    if mode == "pending":
+        # A summary the backend keeps computing: a bare pending, the state a client's poll cap is walked against
+        return {**base, "status": "pending"}
     if mode == "auto_transcribe" and video_id not in STATE["transcribing"]:
         with LOCK:
             STATE["transcribing"].add(video_id)
             STATE["progress"][video_id] = STATE["start_progress"]
     if mode == "needs_transcript" and video_id not in STATE["transcribing"]:
-        return {**base, "status": "needs_transcript", "transcript_status": "none", "can_transcribe": True,
-                "message": STATE["message"] or DEFAULT_MESSAGE, "estimate_s": STATE["estimate"]}
+        can = STATE["can_transcribe"]
+        return {**base, "status": "needs_transcript", "transcript_status": "none", "can_transcribe": can,
+                "message": STATE["message"] or DEFAULT_MESSAGE, "estimate_s": STATE["estimate"] if can else None}
     if mode == "delayed":
         with LOCK:
             if STATE["delayed_left"] > 0:
@@ -541,11 +561,34 @@ def film_body(body):
         return {}
 
 
+def continue_answer():
+    """The Continue watching list of the emulator checks (ai/CONTRACT.md, "Continue watching on the server"): one film
+    in progress and one series on its next episode, so the TV's row can be walked with a series in it. The two cards
+    are the made-up titles of FILM_TITLES; their fields are fixed, so the ETag is stable and a re-validation answers 304."""
+    now = int(time.time() * 1000)
+
+    def card(row, kind, season, episode, episode_title, position_ms, duration_ms, age_ms):
+        title_id = row[0]
+        return {"title_id": title_id, "type": row[1], "name": row[2],
+                "poster": "%s/img/p-%s.png" % (FILMS_CONFIG["base"], title_id), "kind": kind,
+                "id": "%s:%d:%d" % (title_id, season, episode) if season else title_id, "season": season,
+                "episode": episode, "episode_title": episode_title, "position_ms": position_ms,
+                "duration_ms": duration_ms, "updated_ms": now - age_ms, "device": "Emulator", "reason": None}
+
+    return {"seq": 2, "generated_ms": now, "more": False, "hidden": [],
+            "items": [card(FILM_TITLES[0], "resume", 0, 0, "", 1_500_000, 8_900_000, 60_000),
+                      card(FILM_TITLES[4], "next", 1, 4, "The Sealed Door", 0, 0, 3_600_000)]}
+
+
+CONTINUE_ETAG = '"emulator-continue-1"'
+
+
 def films_route(handler, method, path, body, q):
     """Answer a films route and return True; False when the path is not one of them. The Films section of the TV reads the
-    library, the states and the progress (ai/CONTRACT.md, "Stremio library import") and the scores of a title
-    (`GET /v1/films/ratings`); there is no Stremio account here, so the catalog rows are empty. The Stremio account
-    routes (`/v1/films/stremio/*`) are not films routes: they belong to the handlers below, not to this one."""
+    library, the states, the progress and the Continue watching list (ai/CONTRACT.md, "Stremio library import" and
+    "Continue watching on the server") and the scores of a title (`GET /v1/films/ratings`); there is no Stremio account
+    here, so the catalog rows are empty. The Stremio account routes (`/v1/films/stremio/*`) are not films routes: they
+    belong to the handlers below, not to this one."""
     if not path.startswith("/v1/films") or path.startswith("/v1/films/stremio"):
         return False
 
@@ -556,6 +599,9 @@ def films_route(handler, method, path, body, q):
                                       "poster": "%s/img/p-%s.png" % (FILMS_CONFIG["base"], row[0]), "season": 0,
                                       "episode": 0, "position_ms": 0, "watched": False, "last_watched_ms": 0}
                                      for row in FILM_TITLES]})
+        return True
+    if path == "/v1/films/continue" and method == "GET":
+        handler.send_json(continue_answer(), etag=CONTINUE_ETAG)
         return True
     if path in ("/v1/films/states", "/v1/films/progress") and method == "GET":
         handler.send_json({"seq": 0, "more": False, "items": []})
@@ -663,6 +709,21 @@ def hold_request(path):
         time.sleep(0.02)
 
 
+def take_staged(path):
+    """One staged failure for this path, and one only: `(status, retry_after)` or None when nothing is staged for it."""
+    if path.startswith("/__mock/"):
+        return None
+    with STAGED_LOCK:
+        if not STAGED["status"] or STAGED["left"] <= 0 or not path.startswith(STAGED["path"]):
+            return None
+        STAGED["left"] -= 1
+        answer = (STAGED["status"], STAGED["retry_after"])
+        if STAGED["left"] <= 0:
+            STAGED["status"] = None
+            STAGED["retry_after"] = None
+        return answer
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "mock"
     protocol_version = "HTTP/1.1"
@@ -705,12 +766,32 @@ class Handler(BaseHTTPRequestHandler):
         record_request(self)
         return self.send_json({"error": "method not allowed"}, 405)
 
+    def send_staged(self, path):
+        """Answers a failure staged by `/__mock/status` for this path, when one is left; False otherwise."""
+        staged = take_staged(path)
+
+        if staged is None:
+            return False
+
+        status, retry_after = staged
+        body = json.dumps({"error": f"the server staged HTTP {status}"}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
     def do_POST(self):
         url = urlparse(self.path)
         record_request(self)
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        if self.send_staged(url.path):
+            return
         if films_route(self, "POST", url.path, body, parse_qs(url.query)):
             return
         if url.path == "/v1/pair":
@@ -743,6 +824,10 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["progress"][vid] = 0.0
             return self.send_json({"video_id": vid, "status": "queued", "job_id": "job1", "transcript_status": "transcribing",
                                    "progress": 0.0, "estimate_s": STATE["estimate"]})
+        m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/retry$", url.path)
+        if m:
+            # The real server's retry route (ai/CONTRACT.md): it forgets the video's failures; the client ignores the outcome
+            return self.send_json({"ok": True, "cleared": {"fetch": 0, "tasks": 0, "analysis": 0}})
         m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/cuts$", url.path)
         if m:
             return self.post_cut(m.group(1), parse_qs(url.query), json.loads(body or b"{}"))
@@ -820,6 +905,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
+        if self.send_staged(url.path):
+            return
         if films_route(self, "PUT", url.path, body, parse_qs(url.query)):
             return
         if voice_route(self, "PUT", url.path, body, parse_qs(url.query)):
@@ -874,6 +961,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         record_request(self)
         hold_request(url.path)
+        if self.send_staged(url.path):
+            return
         if voice_route(self, "DELETE", url.path, {}, parse_qs(url.query)):
             return
         m = re.match(r"/v1/cut-requests/([a-z0-9]+)$", url.path)
@@ -898,6 +987,8 @@ class Handler(BaseHTTPRequestHandler):
         hold_request(url.path)
         q = parse_qs(url.query)
         path = url.path
+        if self.send_staged(path):
+            return
         if films_route(self, "GET", path, {}, q):
             return
         if path == "/__mock/requests":
@@ -914,6 +1005,16 @@ class Handler(BaseHTTPRequestHandler):
                 HOLD["path"] = prefix or None
                 HOLD["until"] = time.time() + seconds if (prefix and seconds > 0) else 0.0
             return self.send_json({"path": HOLD["path"], "seconds": seconds})
+        if path == "/__mock/status":
+            with STAGED_LOCK:
+                if "status" in q:
+                    code = int(q["status"][0] or 0)
+                    STAGED["status"] = code or None
+                    STAGED["retry_after"] = int(q["retry_after"][0]) if "retry_after" in q else None
+                    STAGED["left"] = int(q.get("count", ["1"])[0]) if code else 0
+                    STAGED["path"] = q.get("path", ["/v1/videos/"])[0] or "/v1/videos/"
+                return self.send_json({"status": STAGED["status"], "retry_after": STAGED["retry_after"],
+                                       "left": STAGED["left"], "path": STAGED["path"]})
         if path == "/__mock/assess":
             with REQUEST_LOCK:
                 if "delay" in q:
@@ -954,6 +1055,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["delay"] = float(q["delay"][0])
                 STATE["message"] = q["message"][0] if "message" in q else None
                 STATE["reason"] = q["reason"][0] if "reason" in q else None
+                STATE["can_transcribe"] = q["can_transcribe"][0] != "0" if "can_transcribe" in q else True
                 STATE["estimate"] = int(q["estimate"][0]) if "estimate" in q else DEFAULT_ESTIMATE_S
                 STATE["retry_after"] = int(q["retry_after"][0]) if "retry_after" in q else DEFAULT_RETRY_AFTER_S
                 STATE["start_progress"] = float(q["progress"][0]) if "progress" in q else 0.0

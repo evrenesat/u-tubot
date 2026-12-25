@@ -7,6 +7,7 @@ import { MIC_RESUME_MS, micPause, micResume, trackTextFocus } from "../../src/ut
 function target() {
   const listeners = {};
   return {
+    activeElement: null,
     addEventListener: (type, fn) => (listeners[type] = fn),
     removeEventListener: (type) => delete listeners[type],
     fire: (type, el) => listeners[type] && listeners[type]({ target: el }),
@@ -107,11 +108,130 @@ test("moving from one text field to another keeps the microphone released", () =
   assert.deepEqual(events, ["pause", "pause", "resume"]);
 });
 
+test("sending a question releases the microphone at once", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  const { release } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  release();
+  assert.deepEqual(events, ["pause", "resume"]);
+  assert.equal(c.count(), 0, "no resume is left pending");
+  c.run();
+  assert.deepEqual(events, ["pause", "resume"], "the timer sends nothing later");
+});
+
+test("hiding the page while a field has focus resumes at once", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause", "resume"]);
+  assert.equal(c.count(), 0);
+});
+
+test("no resume without a pause", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  const { release } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  release();
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, []);
+});
+
+test("a second resume is not sent", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  const { release } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  t.fire("focusout", input);
+  c.run();
+  assert.deepEqual(events, ["pause", "resume"]);
+  release();
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause", "resume"]);
+});
+
+test("the timer sends no resume for a pause a hide already released", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause", "resume"]);
+  t.fire("focusout", input);
+  c.run();
+  assert.deepEqual(events, ["pause", "resume"], "the late timer resumes nothing");
+});
+
+test("a blur without a focus sends no resume", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusout", input);
+  c.run();
+  assert.deepEqual(events, []);
+});
+
+test("returning to the page re-takes the pause for a still-focused field", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", area);
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause", "resume"]);
+  t.hidden = false;
+  t.activeElement = area;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause", "resume", "pause"]);
+});
+
+test("a sent question keeps the microphone back when the page returns", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  const { release } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  release();
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  t.hidden = false;
+  t.activeElement = input;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause", "resume"], "the microphone is not taken again after a sent question");
+});
+
+test("focusing the field again after a sent question takes the pause again", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  const { release } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  release();
+  t.fire("focusout", input);
+  c.run();
+  assert.deepEqual(events, ["pause", "resume"]);
+  t.fire("focusin", input);
+  assert.deepEqual(events, ["pause", "resume", "pause"]);
+});
+
 test("the stop function removes the listeners and drops a pending resume", () => {
   const events = [];
   const t = target();
   const c = clock();
-  const stop = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  const { stop } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
   t.fire("focusin", input);
   t.fire("focusout", input);
   stop();
@@ -120,4 +240,18 @@ test("the stop function removes the listeners and drops a pending resume", () =>
   assert.equal(c.count(), 0);
   c.run();
   assert.deepEqual(events, ["pause"]);
+});
+
+test("stop removes the visibility listener", () => {
+  const events = [];
+  const t = target();
+  const c = clock();
+  const { stop } = trackTextFocus(t, { pause: () => events.push("pause"), resume: () => events.push("resume"), timer: c.timer, cancel: c.cancel });
+  t.fire("focusin", input);
+  assert.equal(t.has("visibilitychange"), true);
+  stop();
+  assert.equal(t.has("visibilitychange"), false);
+  t.hidden = true;
+  t.fire("visibilitychange", {});
+  assert.deepEqual(events, ["pause"], "nothing is released after the stop");
 });

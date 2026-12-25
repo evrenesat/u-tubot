@@ -13,6 +13,7 @@ from .db import Database
 from .llm import BACKGROUND, LLMClient, LLMError
 from .models import Flag, Verdict, VideoMeta
 from .transcripts import NoCaptions, TranscriptService
+from .userproviders import cache_scope, own_upstream_active
 from .youtube import FETCH_CLASSES, YoutubeDelayed
 
 CHANNEL_TITLES_MAX = 5
@@ -50,6 +51,9 @@ SHORT_MAX_DURATION_S = 90
 SEC_PER_MIN = 60
 LABEL_CLICKBAIT = "Clickbait"
 LABEL_LOW_QUALITY = "Low quality"
+# How many own-upstream deep analyses the in-memory cache holds before it is cleared (like
+# `ASK_CACHE_MAX` in content.py): the table has no room for a caller, so theirs live here only.
+OWN_DEEP_MAX = 200
 
 
 def fmt_duration(seconds: float) -> str:
@@ -195,8 +199,13 @@ class Assessor:
         self._bg = asyncio.Semaphore(cfg.assess.background_concurrency)
         self.tier2 = TaskRegistry(cfg.summary.failure_cooldown_s)
         self._tasks: set[asyncio.Task] = set()
-        self._pending: dict[tuple[str, str | None], list[VideoMeta]] = {}
-        self._pending_topics: dict[tuple[str, str | None], list[str]] = {}
+        # Triage batches and rows carry the caller's cache scope as well as the topics and model,
+        # so an own-upstream caller never receives the server's or another user's.
+        self._pending: dict[tuple[str, str | None, str], list[VideoMeta]] = {}
+        self._pending_topics: dict[tuple[str, str | None, str], list[str]] = {}
+        # A deep analysis is stored by video only, with no room for a caller, so an own-upstream
+        # one lives here for the life of the process instead of in the shared table.
+        self._own_deep: dict[tuple[str, str], dict[str, Any]] = {}
 
     def _spawn(self, coro: Any) -> None:
         task = asyncio.create_task(coro)
@@ -206,9 +215,10 @@ class Assessor:
     def _enqueue(
         self, videos: list[VideoMeta], topics: list[str], thash: str, model: str | None
     ) -> None:
-        """Batches are shared between users with the same topics, subscription state and triage model."""
+        """Batches are shared between users with the same topics and the same triage model, but
+        an own-upstream caller keeps its own."""
         cfg = self.cfg.assess
-        qkey = (thash, model)
+        qkey = (thash, model, cache_scope())
         queue = self._pending.setdefault(qkey, [])
         self._pending_topics[qkey] = topics
         first = not queue
@@ -223,11 +233,11 @@ class Assessor:
         elif first:
             self._spawn(self._flush_later(qkey))
 
-    async def _flush_later(self, qkey: tuple[str, str | None]) -> None:
+    async def _flush_later(self, qkey: tuple[str, str | None, str]) -> None:
         await asyncio.sleep(self.cfg.assess.coalesce_ms / 1000.0)
         self._flush(qkey)
 
-    def _flush(self, qkey: tuple[str, str | None]) -> None:
+    def _flush(self, qkey: tuple[str, str | None, str]) -> None:
         queue = self._pending.get(qkey)
         if not queue:
             return
@@ -239,7 +249,7 @@ class Assessor:
         return self.db.get_json(
             "triage",
             "video_id=? AND topics_hash=?",
-            [video_id, thash],
+            [video_id, thash + cache_scope()],
             ttl_s=self.cfg.assess.triage_cache_ttl_s,
         )
 
@@ -266,6 +276,8 @@ class Assessor:
         return self._stored_subscription(user, video.video_id)
 
     def _deep(self, video_id: str) -> dict[str, Any] | None:
+        if own_upstream_active():
+            return self._own_deep.get((video_id, cache_scope()))
         return self.db.get_json("deep", "video_id=?", [video_id])
 
     def _flags(self, video_id: str) -> tuple[bool, bool]:
@@ -321,7 +333,7 @@ class Assessor:
             thash = topics_hash(topics, subscribed)
             if self._cached_triage(video.video_id, thash) is not None:
                 continue
-            key = (video.video_id, thash)
+            key = (video.video_id, thash + cache_scope())
             fut = self._inflight.get(key)
             if fut is None:
                 fut = asyncio.get_running_loop().create_future()
@@ -348,7 +360,8 @@ class Assessor:
     async def _run_batch(
         self, batch: list[VideoMeta], topics: list[str], thash: str, model: str | None = None
     ) -> None:
-        keys = [(v.video_id, thash) for v in batch]
+        scope = cache_scope()
+        keys = [(v.video_id, thash + scope) for v in batch]
         try:
             async with self._bg:
                 results = await self._triage_call(batch, topics, model)
@@ -359,7 +372,7 @@ class Assessor:
                 self.db.execute(
                     "INSERT OR REPLACE INTO triage(video_id,topics_hash,json,created_at)"
                     " VALUES(?,?,?,?)",
-                    [video.video_id, thash, json.dumps(item), time.time()],
+                    [video.video_id, thash + scope, json.dumps(item), time.time()],
                 )
         except (LLMError, ValueError):
             pass
@@ -452,7 +465,10 @@ class Assessor:
         triage = self._cached_triage(video.video_id, thash)
         if triage is None or not self._tier2_wanted(policy, triage):
             return
-        if self.tier2.running(video.video_id) or self.tier2.recent_failure(video.video_id):
+        # The video id stays the key's second item so Retry (`TaskRegistry.forget_video`) clears a
+        # scoped failure like a bare one; the scope keeps one caller's failure from the next's.
+        tier2_key = (cache_scope(), video.video_id)
+        if self.tier2.running(tier2_key) or self.tier2.recent_failure(tier2_key):
             return
         if not self._tier2_gate_ok(video.video_id):
             return
@@ -468,7 +484,7 @@ class Assessor:
         if day is None:
             return
         task = self.tier2.start(
-            video.video_id,
+            tier2_key,
             lambda: self._tier2_job(
                 user, day, video.video_id, triage, duration, policy.models.get(TASK_ANALYSIS)
             ),
@@ -566,10 +582,15 @@ class Assessor:
                 "essential_s": int(essential),
                 "ratio": round(essential / duration, 3),
             }
-        self.db.execute(
-            "INSERT OR REPLACE INTO deep(video_id,json,created_at) VALUES(?,?,?)",
-            [video_id, json.dumps(deep), time.time()],
-        )
+        if own_upstream_active():
+            if len(self._own_deep) >= OWN_DEEP_MAX:
+                self._own_deep.clear()
+            self._own_deep[(video_id, cache_scope())] = deep
+        else:
+            self.db.execute(
+                "INSERT OR REPLACE INTO deep(video_id,json,created_at) VALUES(?,?,?)",
+                [video_id, json.dumps(deep), time.time()],
+            )
 
     def _clickbait_on_subscribed_channels(self, user: str, limit: int) -> list[str]:
         """Recent verdicts of one user that are clickbait and whose stored per-user subscription
@@ -618,7 +639,7 @@ class Assessor:
             self.db.execute(
                 "INSERT OR REPLACE INTO triage(video_id,topics_hash,json,created_at)"
                 " VALUES(?,?,?,?)",
-                [video_id, thash, json.dumps(triage), time.time()],
+                [video_id, thash + cache_scope(), json.dumps(triage), time.time()],
             )
             # The deep (tier 2) analysis is shared by every user and its transcript/answer/inflation
             # facts do not depend on this label, so a per-user re-triage never deletes it.

@@ -8246,6 +8246,26 @@
       ]
     },
     {
+      "title": "Fast seek x10",
+      "help": "",
+      "path": "Player > General",
+      "dialog": "Button options",
+      "steps": [
+        [
+          5,
+          12
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          1,
+          17
+        ]
+      ]
+    },
+    {
       "title": "Next frame",
       "help": "",
       "path": "Player > General",
@@ -20082,6 +20102,18 @@
       ]
     },
     {
+      "title": "Normalise ALL-CAPS subtitles",
+      "help": "Subtitles written in capitals are shown, and sent to the assistant, in normal case",
+      "path": "AI features",
+      "dialog": "AI features",
+      "steps": [
+        [
+          7,
+          12
+        ]
+      ]
+    },
+    {
       "title": "Cuts for new videos of a channel",
       "help": "The cuts new videos of a channel get on their own, set in the web settings",
       "path": "AI features",
@@ -20120,6 +20152,18 @@
     {
       "title": "Caption storage",
       "help": "No HQ captions are stored yet",
+      "path": "AI features",
+      "dialog": "AI features",
+      "steps": [
+        [
+          7,
+          12
+        ]
+      ]
+    },
+    {
+      "title": "Remote",
+      "help": "6 on",
       "path": "AI features",
       "dialog": "AI features",
       "steps": [

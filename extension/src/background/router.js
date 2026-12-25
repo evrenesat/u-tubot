@@ -17,11 +17,49 @@ const KEYS = {
   pending: "utubot.pendingPromptSets",
   sessionPrompt: "utubot.sessionPrompt",
   diagnostics: "utubot.diagnostics",
+  keptPrompt: "utubot.keptPrompt",
 };
 
 const SUMMARY_WAIT_MS = 20000;
 const CUT_WAIT_MS = 10000;
 const SETTINGS_CHECK_MS = 60000;
+/**
+ * The test build's short request ceiling, in the session storage of a test that needs to watch a timeout: the failure
+ * walk of step e12 (the devlog entry of preview 0.0.13) stores it for its timeout row, and the router reads it for
+ * the summary request only. Every other request keeps its 15 s / 30 s, so a held request of another test or of the
+ * Android and Chromium gates is still answered. A release build never reads the key.
+ */
+const TEST_TIMEOUT_KEY = "utubot.testTimeoutMs";
+const RETRY_AFTER_MIN_S = 1;
+const RETRY_AFTER_MAX_S = 600;
+const RETRY_AFTER_DEFAULT_S = 10;
+/**
+ * The default key of the last `prompts.list` answer, kept in the session caches (the `utubot.cache.` prefix, cleared
+ * with the others on a backend or token change). A summary asked or read without a prompt is the server's default:
+ * it is cached and found under this key, not under an empty prompt, so a cache-only read of the page finds it
+ * without asking the prompt list.
+ */
+const DEFAULT_PROMPT_KEY = "utubot.cache.defaultPrompt";
+
+export class RouterError extends Error {
+  constructor(code, message, { status = null, retryAfterSec = null } = {}) {
+    super(message);
+    this.name = "RouterError";
+    this.code = code;
+    this.status = status;
+    this.retryAfterSec = retryAfterSec;
+  }
+}
+
+function retryAfterOf(error) {
+  const seconds = error?.retryAfterSec;
+
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
+    return RETRY_AFTER_DEFAULT_S;
+  }
+
+  return Math.min(RETRY_AFTER_MAX_S, Math.max(RETRY_AFTER_MIN_S, seconds));
+}
 
 function connectionFrom(values) {
   return {
@@ -31,7 +69,22 @@ function connectionFrom(values) {
   };
 }
 
-export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, isTest = false }) {
+async function rememberDefaultKey(storage, list) {
+  const key = list?.defaultKey;
+
+  if (typeof key === "string" && key) {
+    await storage.session.set({ [DEFAULT_PROMPT_KEY]: { key } });
+  }
+}
+
+async function defaultPromptKey(storage) {
+  const stored = await storage.session.get([DEFAULT_PROMPT_KEY]);
+  const key = stored?.[DEFAULT_PROMPT_KEY]?.key;
+
+  return typeof key === "string" && key ? key : null;
+}
+
+export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, extensionVersion = "", isTest = false, hasOrigin = null, openOptions = null }) {
   async function connection() {
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
   }
@@ -72,8 +125,103 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
     }
   }
 
-  async function clientFor(connectionValues) {
-    return createClient(connectionValues.backend, connectionValues.token, fetchImpl, { reportFailures: true });
+  async function clientFor(connectionValues, maxTimeoutMs = null) {
+    if (!connectionValues.backend) {
+      throw new RouterError("not_configured", "No backend address is stored");
+    }
+
+    return createClient(connectionValues.backend, connectionValues.token, fetchImpl, {
+      reportFailures: true,
+      version: extensionVersion,
+      maxTimeoutMs,
+    });
+  }
+
+  /**
+   * The ceiling a test stored for its summary request, in the test build only (the key of `TEST_TIMEOUT_KEY`): a
+   * positive number or null. The failure walk stores it so its held summary ends in `timeout` in a run; nothing else
+   * reads it, so no other request of any other test is cut short.
+   */
+  async function testTimeoutCeiling() {
+    if (!isTest) {
+      return null;
+    }
+
+    const stored = await storage.session.get([TEST_TIMEOUT_KEY]);
+    const value = stored?.[TEST_TIMEOUT_KEY];
+
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  /**
+   * Every failure leaves the router as one Error with a code of the closed list (not_configured, not_paired, refused,
+   * no_permission, unreachable, timeout, rate_limited, server, http, bad_request); the background answers the page
+   * with {error, code, status, retry_after_s}.
+   */
+  async function typedError(error, backend) {
+    if (error instanceof RouterError) {
+      return error;
+    }
+
+    if (error instanceof HttpError) {
+      if (error.code === 401 || error.code === 403) {
+        // A request that carried the token and was refused is the server turning this browser away; one that carried
+        // no token (the pairing itself) is a browser that has not paired yet.
+        return error.carriedToken
+          ? new RouterError("refused", error.message, { status: error.code })
+          : new RouterError("not_paired", error.message, { status: error.code });
+      }
+
+      if (error.code === 429) {
+        return new RouterError("rate_limited", error.message, { status: 429, retryAfterSec: retryAfterOf(error) });
+      }
+
+      if (error.code >= 500) {
+        return new RouterError("server", error.message, { status: error.code });
+      }
+
+      return new RouterError("http", error.message, { status: error.code });
+    }
+
+    if (!backend) {
+      return new RouterError("not_configured", "No backend address is stored");
+    }
+
+    if (error?.name === "AbortError" || error?.message === "Timeout") {
+      return new RouterError("timeout", "The request timed out");
+    }
+
+    if (error?.message === "No token") {
+      return new RouterError("not_paired", "Pair with the server first");
+    }
+
+    // A fetch that was rejected for another reason: the origin may have been revoked, so the permission is
+    // checked (only here, after a network failure) before the failure is called unreachable.
+    if (hasOrigin) {
+      let origin = null;
+
+      try {
+        origin = originOf(backend);
+      } catch {
+        origin = null;
+      }
+
+      if (origin) {
+        let granted = true;
+
+        try {
+          granted = Boolean(await hasOrigin(origin));
+        } catch {
+          granted = true;
+        }
+
+        if (!granted) {
+          return new RouterError("no_permission", "The backend origin is not allowed");
+        }
+      }
+    }
+
+    return new RouterError("unreachable", error?.message ? String(error.message) : "The backend cannot be reached");
   }
 
   async function setConnection(backend, token, user) {
@@ -168,14 +316,36 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return { token: Boolean(payload.token) };
       }
 
+      /**
+       * What the settings page's Advanced section shows: the stored address and whether a token is stored. The token
+       * itself never leaves the background, so no page node can hold it.
+       */
+      case "connection.read": {
+        const current = await connection();
+        return { backend: current.backend, token: Boolean(current.token) };
+      }
+
+      /**
+       * Clearing the address: the stored address, the token and the user go, with the session caches. The page removes
+       * the address's host permission with the address this answer names.
+       */
+      case "backend.clear": {
+        const previous = await connection();
+        await setConnection("", "", "");
+        return { cleared: true, backend: previous.backend };
+      }
+
       case "health":
         return { ok: await (await clientFor(await connection())).health() };
 
       case "me":
         return (await clientFor(await connection())).me();
 
-      case "prompts.list":
-        return (await clientFor(await connection())).prompts();
+      case "prompts.list": {
+        const list = await (await clientFor(await connection())).prompts();
+        await rememberDefaultKey(storage, list);
+        return list;
+      }
 
       case "prompts.import":
         return forgetSummariesAfter((await clientFor(await connection())).importPrompts(payload.url));
@@ -218,13 +388,25 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       }
 
       case "summary": {
-        const client = await clientFor(await connection());
+        // The only request the test build's stored ceiling touches: the failure walk's timeout row holds this one
+        const client = await clientFor(await connection(), await testTimeoutCeiling());
         const cache = createCache(storage, "summaries", MAX_SUMMARIES);
-        const key = `${payload.video_id}|${payload.prompt ?? ""}`;
+        // No prompt in the payload: the server's default stands, and the answer is cached under the default key the
+        // last prompts.list left in the session, so a cache-only read without a prompt finds it.
+        const prompt = payload.prompt ?? (await defaultPromptKey(storage));
+        const key = `${payload.video_id}|${prompt ?? ""}`;
 
-        // The user's Retry: the summaries of the video are asked again, not answered from the cache
+        // The user's Retry: the backend forgets what it remembers about a failure of the video (its outcome is
+        // ignored, the request is asked anyway) and the summaries of the video are asked again, not answered
+        // from the cache.
         if (payload.retry === true) {
           await cache.deleteWhere((entryKey) => entryKey.startsWith(`${payload.video_id}|`));
+
+          try {
+            await client.retry(payload.video_id);
+          } catch {
+            // The Retry goes on whatever the retry call answered.
+          }
         }
 
         // The user's settings changed on the server (the summary model, language or a prompt): a summary kept under the old
@@ -249,6 +431,14 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
         return answer;
       }
 
+      case "summary.cached": {
+        const cache = createCache(storage, "summaries", MAX_SUMMARIES);
+        const prompt = payload.prompt ?? (await defaultPromptKey(storage));
+        const key = `${payload.video_id}|${prompt ?? ""}`;
+        const cached = await cache.get(key);
+        return cached?.status === "ready" ? cached : null;
+      }
+
       case "insight":
         return (await clientFor(await connection())).insight(payload.video_id, payload.meta, payload.wait_ms ?? SUMMARY_WAIT_MS);
 
@@ -258,8 +448,11 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "transcript":
         return (await clientFor(await connection())).transcript(payload.video_id);
 
-      case "prompts.list":
-        return (await clientFor(await connection())).prompts();
+      case "prompts.list": {
+        const list = await (await clientFor(await connection())).prompts();
+        await rememberDefaultKey(storage, list);
+        return list;
+      }
 
       case "captions.status": {
         const client = await clientFor(await connection());
@@ -311,6 +504,27 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "settings.read":
         return readSettings(storage);
 
+      case "prompt.kept.read": {
+        const stored = await storage.local.get([KEYS.keptPrompt]);
+        const key = stored?.[KEYS.keptPrompt];
+
+        return { key: typeof key === "string" && key ? key : null };
+      }
+
+      case "prompt.kept.write":
+        if (typeof payload.key === "string" && payload.key) {
+          await storage.local.set({ [KEYS.keptPrompt]: payload.key });
+        }
+
+        return { ok: true };
+
+      case "options.open":
+        if (openOptions) {
+          await openOptions();
+        }
+
+        return { ok: true };
+
       case "open.take":
         return takeOpenRequest(storage, payload.video_id);
 
@@ -325,19 +539,31 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
   return {
     async handleMessage(message, sender) {
-      const { payload } = checkMessage(message, sender, extensionBase, isTest);
-      const type = message.type;
+      let type;
+      let payload;
 
-      if (["setup.fetch", "setup.apply", "pair", "backend.set", "token.set", "health", "me", "prompts.import", "prompts.refresh",
-        "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
-        return dispatchPage(type, payload);
+      try {
+        ({ payload } = checkMessage(message, sender, extensionBase, isTest));
+        type = message.type;
+      } catch (error) {
+        throw new RouterError("bad_request", error?.message ?? "Bad message");
       }
 
-      if (type === "settings.read") {
-        return readSettings(storage);
-      }
+      try {
+        if (["setup.fetch", "setup.apply", "pair", "backend.set", "backend.clear", "connection.read", "token.set", "health", "me", "prompts.import", "prompts.refresh",
+          "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
+          return await dispatchPage(type, payload);
+        }
 
-      return dispatchContent(type, payload);
+        if (type === "settings.read") {
+          return await readSettings(storage);
+        }
+
+        return await dispatchContent(type, payload);
+      } catch (error) {
+        const { backend } = await connection();
+        throw await typedError(error, backend);
+      }
     },
   };
 }

@@ -28,6 +28,10 @@ def test_extension_only_is_an_extension_change_and_not_an_app_change():
     )
 
 
+def test_a_forgejo_workflow_is_not_an_app_change():
+    assert not classify_files([".forgejo/workflows/check.yml"]).app
+
+
 def test_backend_only_keeps_the_old_answer():
     assert classify_files(["ai-backend/src/utubot/app.py"]) == Classification(
         backend=True, app=False, release=False, extension=False, extension_release=False

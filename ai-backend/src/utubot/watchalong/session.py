@@ -282,7 +282,12 @@ class WatchSession:
 
     def system_text(self) -> str:
         p = self.persona
-        parts = [p["system_prompt"], render_traits(p["traits"]), RULES]
+        parts = [
+            f"Your name is {p['name']}.",
+            p["system_prompt"],
+            render_traits(p["traits"]),
+            RULES,
+        ]
         if p["language"] != "en":
             parts.append(f"Speak in the language with code {p['language']}.")
         title = self.title or "(unknown)"
@@ -1086,7 +1091,7 @@ class WatchSession:
         row = None
         while self.alive and self.d.now() < deadline:
             row = self.d.db.one("SELECT status, answer FROM research_tasks WHERE id=?", [task_id])
-            if row is None or row["status"] in ("done", "failed"):
+            if row is None or row["status"] in ("done", "failed", "cancelled"):
                 break
             await asyncio.sleep(wa.research_poll_s)
         if row is None or row["status"] != "done" or not row["answer"]:

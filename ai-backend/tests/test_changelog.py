@@ -161,6 +161,135 @@ def test_release_history_keeps_notes_and_time(tmp_path):
     assert entries[0]["at"] == 1795600800.0
 
 
+def test_the_sources_of_a_release_reach_the_changelog_endpoint(tmp_path):
+    cfg = make_cfg(tmp_path)
+    lines = ["New: films browse in rows", "Fixed: the cut menu keeps its place"]
+    sources = [
+        {"pr": 736, "pr_url": "https://forge.example.com/o/r/pulls/736", "task": "UTB-1261"},
+        None,
+    ]
+    picked = appsync.ReleaseInfo("0.3.5", 3005, lines, [], True, sources)
+    appsync.record_history(
+        cfg,
+        [{"tag_name": "utubot-v0.3.5", "published_at": "2026-11-25T10:00:00Z", "body": ""}],
+        False,
+        picked,
+    )
+    db = Database(cfg.db_path)
+    changes = changelog.history(db, "app")[0]["changes"]
+    assert [c["text"] for c in changes] == lines
+    assert changes[0]["pr"] == 736
+    assert changes[0]["task"] == "UTB-1261"
+    assert changes[0]["pr_url"] == "https://forge.example.com/o/r/pulls/736"
+    # The row is sourced, so every change carries the two keys; the second line's source is none.
+    assert changes[1]["pr"] is None and changes[1]["task"] is None and changes[1]["pr_url"] is None
+
+
+def test_a_sourced_release_keeps_every_line_as_written(repo):
+    db = Database(":memory:")
+    long_line = "Fixed: " + "x" * 133
+    assert len(long_line) == releasenotes.SOURCED_LINE_MAX
+    lines = [
+        "New: first",
+        "Fixed: second",
+        "Changed: third",
+        "New: fourth",
+        "Fixed: fifth",
+        "Changed: sixth",
+        "New: seventh",
+        long_line,
+    ]
+    sources = [{"pr": n} for n in range(1, 9)]
+    changelog.record_app_release(db, "0.3.5", lines, 1.0, overwrite=True, sources=sources)
+    changes = changelog.history(db, "app")[0]["changes"]
+    assert [c["text"] for c in changes] == lines
+    assert [c["pr"] for c in changes] == list(range(1, 9))
+    assert [c["task"] for c in changes] == [None] * 8
+    assert [c["pr_url"] for c in changes] == [None] * 8
+    before = changelog.history(db, "app")
+    assert changelog.rebuild(db, repo) == 0
+    assert changelog.history(db, "app") == before
+
+
+def test_an_unlabelled_sourced_line_is_stored_under_changed():
+    db = Database(":memory:")
+    changelog.record_app_release(
+        db, "0.3.5", ["films browse in rows"], 1.0, overwrite=True, sources=[{"pr": 1}]
+    )
+    change = changelog.history(db, "app")[0]["changes"][0]
+    assert change["text"] == "Changed: films browse in rows"
+    assert change["group"] == "other" and change["pr"] == 1
+
+
+def test_sourced_rows_survive_rebuild_unchanged(repo):
+    db = Database(":memory:")
+    lines = [f"New: line {n}" for n in range(1, 8)]
+    lines[-1] = "Fixed: " + "x" * 133
+    sources = [{"pr": n, "pr_url": f"https://forge.example.com/o/r/pulls/{n}"} for n in range(1, 8)]
+    changelog.record_app_release(db, "0.3.5", lines, 1.0, overwrite=True, sources=sources)
+    before = changelog.history(db, "app")
+    assert changelog.rebuild(db, repo) == 0
+    assert changelog.history(db, "app") == before
+
+
+def test_unsourced_rows_are_still_normalised_to_six_lines(repo):
+    db = Database(":memory:")
+    lines = [f"New: line {n}" for n in range(1, 9)]
+    changelog.record_app_release(db, "0.3.5", lines, 1.0, overwrite=True)
+    changes = changelog.history(db, "app")[0]["changes"]
+    assert len(changes) == 7 and changes[-1]["text"] == "+ 2 smaller fixes"
+    assert changelog.rebuild(db, repo) == 0
+
+
+async def test_app_releases_are_never_sent_to_the_polish_model():
+    from utubot.config import LLMTask
+
+    class Spy:
+        calls = 0
+
+        async def chat(self, *a, **k):
+            Spy.calls += 1
+            return "New: reworded"
+
+    db = Database(":memory:")
+    changelog.record_app_release(
+        db,
+        "0.3.5",
+        ["New: films row"],
+        1.0,
+        overwrite=True,
+        sources=[{"pr": 1, "pr_url": "https://forge.example.com/o/r/pulls/1"}],
+    )
+    assert await changelog.polish_latest_deploy(db, Spy(), LLMTask(model="fast")) is False
+    assert Spy.calls == 0
+
+
+async def test_the_changelog_route_returns_pr_task_and_pr_url(env):
+    changelog.record_app_release(
+        env.svc.db,
+        "0.3.9",
+        ["New: films browse in rows"],
+        1000.0,
+        overwrite=True,
+        sources=[
+            {"pr": 736, "task": "UTB-1261", "pr_url": "https://forge.example.com/o/r/pulls/736"}
+        ],
+    )
+    changelog.record_app_release(env.svc.db, "0.3.8", ["Fixed: it"], 900.0, overwrite=True)
+    app = (await env.client.get("/v1/changelog?kind=app")).json()
+    newest, older = app["entries"]
+    assert newest["version"] == "0.3.9"
+    assert newest["changes"][0] == {
+        "group": "features",
+        "text": "New: films browse in rows",
+        "pr": 736,
+        "task": "UTB-1261",
+        "pr_url": "https://forge.example.com/o/r/pulls/736",
+    }
+    assert older["changes"][0] == {"group": "fixes", "text": "Fixed: it", "pr": None}
+    assert "task" not in older["changes"][0] and "pr_url" not in older["changes"][0]
+
+
 def test_deploy_with_only_internal_commits_says_maintenance_only(repo):
     db = Database(":memory:")
     changelog.record_deploy(db, buildinfo.derive_version(repo), now=1.0)
@@ -245,6 +374,12 @@ async def test_polish_falls_back_on_error_and_accepts_good_rewrites():
     assert (
         await changelog.polish(Plain("Fixed: the TV no longer crashes"), task, lines) == lines
     )  # wrong count
-    good = "Fixed: the TV no longer crashes on resume\nNew: skip sponsor reads"
+    good = "Fixed: no crash on resume\nNew: skip reads"
     assert await changelog.polish(Plain(good), task, lines) == good.splitlines()
     assert await changelog.polish(Plain("blah\nblah"), task, lines) == lines
+    longer = (
+        "Fixed: stop the crash on resume and on every other screen (TV)\nNew: skip reads (cuts)"
+    )
+    assert await changelog.polish(Plain(longer), task, lines) == lines  # it may only shorten
+    other = "New: stop the crash (TV)\nNew: skip reads (cuts)"
+    assert await changelog.polish(Plain(other), task, lines) == lines  # the group never changes

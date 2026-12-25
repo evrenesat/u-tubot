@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { PAGES, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, SIGN_IN_LINK_REFUSED_TEXT, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -12,7 +12,7 @@ const SCHEMA = {
   schema_version: 1,
   groups: [{ id: "ai", title: "AI features", order: 10 }, { id: "cuts", title: "Cuts", order: 50 }],
   settings: [
-    S("ai.summary_panel", "Summary panel", "Show the side panel with a summary while you browse."),
+    S("ai.summary_panel", "Summary panel", "Show the side panel with a summary while you browse.", { help: "A side panel with a short summary of the focused video" }),
     S("ai.auto_cuts", "Apply ready cuts", "Apply a ready director's cut.", { confirm: true, confirm_text: "Apply cuts on all your TVs?" }),
     S("cuts.cut_mode", "Default cut mode", "Quick or watched.", { group: "cuts", type: "enum", default: "quick", choices: [{ value: "quick", label: "Quick" }, { value: "watched", label: "Watched" }] }),
     S("secrets.token", "A secret", "later", { phase: 3 }),
@@ -64,6 +64,14 @@ test("search finds a setting by title, a word of its description and its key", (
   assert.ok(matches(s, "side PANEL"));
   assert.ok(!matches(s, "captions"));
   assert.ok(matches(s, ""));
+});
+
+test("search finds a setting by its help text alone, case and partial words included", () => {
+  const s = SCHEMA.settings[0];
+  assert.ok(matches(s, "focused"));
+  assert.ok(matches(s, "FOCUSED video"));
+  assert.ok(matches(s, "focus"));
+  assert.ok(!matches(s, "focused captions"));
 });
 
 test("groups with no match fold away and later-phase keys are not shown", () => {
@@ -202,6 +210,7 @@ test("history wording and routes", () => {
   assert.equal(whoWhere({ via: "tv", device: "Den TV" }), "Den TV");
   assert.equal(whoWhere({ via: "admin", by: "root" }), "Admin: root");
   assert.equal(whoWhere({ via: "migration", device: "Den TV" }), "First sync of Den TV");
+  assert.equal(whoWhere({ via: "extension" }), "Extension or sign-in link");
   assert.deepEqual(parseRest(["ai.summary_panel"]), { tab: "my", focus: "ai.summary_panel" });
   assert.deepEqual(parseRest(["tv", "d1"]), { tab: "tv", id: "d1" });
   assert.deepEqual(parseRest(["history"]), { tab: "history" });
@@ -563,4 +572,51 @@ test("backendOptions names the engines behind each speech alias and keeps an unl
 
 test("the Voice backend setting lives on the Advanced page", () => {
   assert.equal(pageOf({ key: "voice.speech_alias", group: "voice", advanced: true }), "advanced");
+});
+
+// ---- a session made from a TV or phone link is refused (UTB-424-1, issue 282) -------------------
+
+function installStatusReply(status) {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const method = init.method || "GET";
+    calls.push({ url, method });
+    const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
+    if (url === "/v1/settings/schema") return reply(200, SCHEMA);
+    if (url.startsWith("/v1/me/settings/status")) return reply(status, { error: "forbidden" });
+    if (url === "/v1/me/settings") return reply(200, { version: 7, values: {} });
+    return reply(404, { error: "unexpected " + url });
+  };
+  return calls;
+}
+
+test("the settings page explains a refused sign-in link session", async () => {
+  clearStaged("my");
+  installStatusReply(403);
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  assert.equal(stop, undefined, "no poll is started for a refused page");
+  await settle();
+  const text = view.textContent;
+  assert.ok(text.includes(SIGN_IN_LINK_REFUSED_TEXT));
+  assert.ok(!text.includes("forbidden"));
+  assert.equal(buttons(view, "Try again").length, 0);
+});
+
+test("the settings page still shows a server error normally", async () => {
+  clearStaged("my");
+  installStatusReply(500);
+  const view = document.createElement("div");
+  await assert.rejects(render(view, { rest: [] }), (err) => err.status === 500);
+});
+
+test("the settings page still draws for a normal session", async () => {
+  clearStaged("my");
+  install();
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  assert.ok(rows(view).length > 0);
+  assert.ok(!view.textContent.includes(SIGN_IN_LINK_REFUSED_TEXT));
+  stop();
 });

@@ -19,6 +19,8 @@ import {
   personaHeader,
   reloadNotice,
   emptyForm,
+  feedbackChoices,
+  feedbackToast,
   formErrors,
   formFromPersona,
   mergeItems,
@@ -128,6 +130,21 @@ test("what the page does with a remark", () => {
   assert.equal(dropText({ state: "released" }), "");
 });
 
+test("the feedback buttons and their toasts", () => {
+  assert.deepEqual(
+    feedbackChoices().map((c) => c.value),
+    ["good", "late", "bad"]
+  );
+  assert.deepEqual(
+    feedbackChoices().map((c) => c.label),
+    ["Good", "Too late", "Not useful"]
+  );
+  assert.notEqual(feedbackToast("good"), feedbackToast("bad"));
+  assert.equal(feedbackToast("good"), "Noted, it will say more like that");
+  assert.equal(feedbackToast("late"), "Noted, it will say less like that");
+  assert.equal(feedbackToast("bad"), "Noted, it will say less like that");
+});
+
 test("items merge once by id in the server's order and the held back ones are set apart", () => {
   const a = { id: 1, seq: 1, state: "released", kind: "remark", role: "persona" };
   const b = { id: 2, seq: 2, state: "dropped", kind: "remark", role: "persona" };
@@ -165,6 +182,14 @@ test("the persona form is checked and turned into the server's body", () => {
   assert.equal(back.catchphrases, "c; d");
   assert.equal(back.traits.humor, 10);
   assert.equal(back.traits.warmth, 50);
+});
+
+test("the persona form's empty option is named honestly: Server default", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { FOLLOW_DEFAULT_LABEL } = await import("../../src/utubot/web/ui/js/phone/watchlogic.js");
+  assert.equal(FOLLOW_DEFAULT_LABEL, "Server default");
+  const source = readFileSync(new URL("../../src/utubot/web/ui/js/phone/watchalong.js", import.meta.url), "utf8");
+  assert.ok(!source.includes("Follow my setting"));
 });
 
 test("the confirmation says which job, which model and for how long", () => {

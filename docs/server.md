@@ -43,7 +43,7 @@ utubot user add NAME [--admin]      create a user, print a token once
 utubot user prime NAME on|off       put a user in the prime class or back to normal
 utubot user passwd NAME [--stdin]   set the web sign-in password (prompts twice; --stdin reads one line)
 utubot user pair NAME               one-time 6-digit code (15 minutes) for a TV
-utubot user devices [NAME]          list paired devices (id, user, name)
+utubot user devices [NAME]          list paired devices (id, user, name, extension version when reported)
 utubot user revoke DEVICE_ID        revoke one device token
 utubot app publish APK... --version-name V --version-code N [--changelog TEXT] [--abi ABI]
 utubot app sync-release [--repo OWNER/NAME] [--forge github|forgejo] [--prerelease] [--dry-run]
@@ -93,8 +93,10 @@ case).
 **`[usage]`**: per-feature cost/time telemetry behind the admin *Features* page: `price_usd_per_million` (a map from alias to
 dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no
 price), `window_days` (7: the look-back for calls, tokens, cost and median/p90 time), `keep_days` (30: how long per-call rows are
- kept). The same section also carries the per-user limits: `user_budget_usd` (a daily UTC cost ceiling for each user's own upstream;
- `0` = unlimited) and `user_requests_per_min` (a per-user request cap; `0` = follow the global limit). Either limit may also be set
+ kept). The same section also carries the per-user limits: `user_budget_usd` (a daily UTC cost ceiling for calls on each user's own
+ upstream only; `0` = unlimited) and `user_requests_per_min` (a per-user request cap; `0` = follow the global limit). Own-upstream calls
+ cost their tokens at `own_upstream_price_usd_per_million` (default `0`: unpriced, so the ceiling is never reached; set it to make the
+ ceiling work); calls on the server default are the owner's spend and are never counted against the ceiling. Either limit may also be set
  per user in `users.toml` (`user_budget_usd` / `user_requests_per_min`); a user's own value overrides the server-wide one, so an owner
  keeps the global key and issues a user a lower cap.
 
@@ -173,6 +175,15 @@ long between their starts), `min_text_chars` (a page under it counts as refused)
 Reading pages needs the optional extra: `uv sync --extra research` (trafilatura, Apache-2.0); without it every page reports
 `not installed`. Check the setup with `utubot research-probe "QUERY"` (below), which prints hosts, sizes, times and cache state and
 never page text.
+
+**`[taste]`**: taste profile — a compact summary of what the user has been watching, precomputed on the server for local models.
+The profile is personal data: it goes only to local model aliases and is never logged in full. `enabled` is the switch; `half_life_days`
+weights recent watching more than old watching (a title's weight halves every `half_life_days`). The window (`window_days`) limits which
+titles count towards genres, languages and trends; `trend_days` compares the last period with the one before to show what rose or fell.
+The brief (`brief_max_chars`) is a short plain-text summary cut on a sentence end. A title stopped between `abandon_min_frac` and the watched
+share, and not resumed in `abandon_days`, is abandoned. Title facts (genres, languages, cast) are fetched in the background: at most
+`meta_per_run` titles per pass, a failed fetch waits `meta_retry_s`, doubling up to `meta_retry_max_s`. The user may exclude titles or
+channels (`max_exclude`) and set their clock offset (`utc_offset_min`) for the time of day ("usually in the evening").
 
 **`[default_policy]`** and **`[[users]]`**: see [policy.md](policy.md). They also carry the defaults of the [per-user
 settings](#per-user-settings): `models`, `auto_transcribe`, `auto_transcribe_max_minutes`, `cut_mode`, `summary_delay_ms`, `update_checks`,
@@ -366,6 +377,13 @@ account is at `max_devices_per_user` it is refused without being spent, so revok
 Pairing is rate limited and locks an IP out after repeated wrong codes. At most `max_devices_per_user`
 devices per user. Each user makes their own codes and revokes their own TVs under *TVs* in the web UI.
 
+A paired browser also says which extension version it runs: the extension sends
+`X-Utubot-Extension-Version` on every call and the server keeps the last version and the time it was
+reported on that device (`device_tokens.ext_version`, `ext_seen_at`). `GET /v1/admin/browsers` (admin only)
+lists those browsers, newest report first, so a release can say whether the owner's browser has the new
+version yet; a TV and the phone are not in it, and `utubot user devices` prints `ext <version>` for a device
+that reported one.
+
 ## Web UI
 
 `GET /` serves a static, phone-first control page (plain HTML, CSS and ES modules under `ai-backend/src/utubot/web/`, no build step,
@@ -441,9 +459,18 @@ Failure text is the scrubbed exception, never a raw yt-dlp message. Jobs from be
 
 - **Password.** `utubot user passwd NAME` (or *Admin* / *Account* in the page) stores a scrypt hash (`[security] scrypt_n` 2^17, r 8, p 1: about 128 MiB and a few tenths of a second per
   hash, at most `scrypt_max_concurrent` at once). The parameters are part of each hash, so old hashes keep verifying and are hashed again with the
-  current cost at the user's next successful sign-in. At least `password_min_chars` (10) characters.
-- **Token.** The old way still works: paste the user token on the sign-in form. It is exchanged for a session; the page never keeps
-  the token. Device tokens (TVs) and `Authorization: Bearer` keep working for every endpoint, unchanged.
+  current cost at the user's next successful sign-in. At least `password_min_chars` (10) characters. `PUT /v1/me/password` refuses a
+  device-originated caller (a paired device's token, or a session a one-time web-login link made), so a TV's key cannot choose the password
+  that opens the browser-only routes; the user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
+  `PUT /v1/users/{name}/password`) refuse a device-originated caller the same way, so the admin surface cannot be used to choose one either.
+- **Token.** The old way still works: paste the user token on the sign-in form. It is exchanged for a session
+  (stored with `via "user-token"`, not device-originated); the page never keeps the token. A paired device's
+  token (a TV's key) pasted into the form also signs in, but its session is stored with `via "device-token"`
+  and is device-originated: the browser-only settings and secrets routes, `PUT /v1/me/password` and the
+  user-administration writes (`POST /v1/users`, `PUT /v1/users/{name}`,
+  `PUT /v1/users/{name}/password`) stay closed to it. The token itself keeps its own device channel and
+  `Authorization: Bearer` for every endpoint except those. An unknown token still answers `401` with the
+  generic token error.
 - **Tailscale identity.** With `[auth] tailscale_identity = true`, a safe request (`GET`, `HEAD`, `OPTIONS`) from a loopback peer
   that carries `Tailscale-User-Login` signs in as the local user that login maps to in `tailscale_users`, and the page gets a normal
   session cookie. The header is ignored from any other peer, unmapped logins and unknown local users are refused, and writes still
@@ -451,7 +478,10 @@ Failure text is the scrubbed exception, never a raw yt-dlp message. Jobs from be
 - **Session cookie.** `utubot_session`, `HttpOnly`, `SameSite=Lax`, `Secure` whenever the browser reached the service over HTTPS: the
   request itself is HTTPS, or the peer is in `[security] trusted_proxies` and sent `X-Forwarded-Proto: https`. The server stores only the
   SHA-256 of the session id. A session lasts 30 days from the last use (the cookie is re-issued at most hourly) and at most
-  `max_sessions_per_user` (20) exist per user. Changing a password signs the user out everywhere else.
+  `max_sessions_per_user` (20) exist per user. Changing a password signs the user out everywhere else. A session whose row stores
+  `via "token"` (made by pasting any token before the device-token split, whose origin the row cannot tell) counts as
+  device-originated from the first request after the deploy: the browser-only routes refuse it, and an owner who signed in with his
+  own user token signs in again (a password or Tailscale sign-in is unaffected).
 - **CSRF.** A write (`POST`, `PUT`, `DELETE`) authenticated by the cookie must carry the `X-CSRF-Token` header (a per-session value the
   page gets from sign-in or `GET /v1/auth/session`) and, when the browser sends `Origin`, the origin must be this server (the `Host`
   header or `server.public_base_url`). Requests with a bearer token need neither, since a browser never adds that header by itself.
@@ -527,7 +557,9 @@ A user can bring their own OpenAI-compatible upstream for their cuts and answers
 their key and budget instead of this server's. They store it with `PUT /v1/me/provider`
 (`{"base_url": "https://host/v1", "api_key": "..."}`), read what is stored with `GET /v1/me/provider`
 (host and a short key fingerprint, never the key, or `{"configured": false}`), and clear it with
-`DELETE /v1/me/provider` (back to the server default). The key is needed to make the call, so it is
+`DELETE /v1/me/provider` (back to the server default). `PUT` and `DELETE` require a browser session (cookie plus `X-CSRF-Token`) and answer
+`403 {"error":"forbidden"}` to every other credential: a paired device's token, a config-file token, or a session a one-time web-login link made.
+`GET` works with any token so a paired device can read the fingerprint. The key is needed to make the call, so it is
 stored on the server, never returned in a response or a log line, exactly like the `[llm.providers]`
 env-var keys. A base url that is not `http(s)://host` or an empty key is refused with `400`; a non-admin's base url must not point at a
 private, loopback or otherwise internal address (SSRF) or it is refused with `400` too, while admins may point at a LAN upstream. The key is
@@ -535,14 +567,17 @@ stored on the server; in the secret store (`[security] secrets_key_env`, default
 set, and stays as-is otherwise; the 0600 database file is the only protection in that case. The database file is owner-only (0600); keep
 backups of it equally private.
 
-Their calls still run under their own limits: `user_budget_usd` (`[usage]`, a daily UTC cost ceiling, `0` = unlimited) is checked before each
-send and a `UserBudgetError` surfaces as `429` with a `Retry-After`; `user_requests_per_min` (`[usage]`) caps their requests and also returns
-`429`. Either limit may be overridden for just one user in `users.toml` (`user_budget_usd` / `user_requests_per_min`), which caps only that
+Their calls still run under their own limits: `user_budget_usd` (`[usage]`, a daily UTC cost ceiling for calls on their own upstream,
+`0` = unlimited) is checked before each send and a `UserBudgetError` surfaces as `429` with a `Retry-After`; the ceiling counts own-upstream
+calls only, priced at `own_upstream_price_usd_per_million` (default `0`: unpriced, so an unpriced user is never blocked and the ceiling is
+never reached — set the price to make the ceiling work). `user_requests_per_min` (`[usage]`) caps their requests, on any upstream, and also
+returns `429`. Either limit may be overridden for just one user in `users.toml` (`user_budget_usd` / `user_requests_per_min`), which caps only that
 user. Background jobs claimed by the worker run with their owner bound, so the model calls they make are charged to that user's daily budget
 and run on their own upstream, not the server default. The router sends their calls to their upstream (the model is requested as before, any
-`provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none.
+`provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none. Shared captions use the server's model, not your upstream: a caption track is shared by everyone who watches the video, so its proofreading and translation are paid and done by the server.
 
-The admin page shows each user's own upstream and their cost/calls for the day, and over the last `[usage] window_days` days; both `GET /v1/users`
+The admin page shows each user's own upstream and their own-upstream cost/calls for the day (calls on the server default are the owner's
+spend and are not counted), and over the last `[usage] window_days` days; both `GET /v1/users`
 and `GET /v1/admin/users` include a `provider` (host + key fingerprint, or `{"configured": false}`), a `usage` (`{cost, calls, day}`) and a
 `usage_window` (`{cost, calls}`) per user.
 
@@ -803,6 +838,9 @@ bytes and duration, never the audio or the words. Wire details:
   "Speech is not configured on this server; type the cut instead." and `GET /v1/me` features
   carries `"speech": false`.
 - `GET /v1/speech/backends` (any signed-in user) lists the speech aliases modelgate offers (its `GET /v1/audio/models`, cached 30 s) with the engines behind each and whether the alias balances load; `listed` is false when modelgate cannot be asked (an older modelgate), and the list then holds only the alias in use. A user picks one in the web UI under Advanced, Voice backend (`voice.speech_alias`); the Services page can reuse the same route. Failover and balancing between engines happen inside modelgate, not here.
+- `[speech] stop_phrases` (default `["send it jarvis", "goodbye jarvis"]`) names the phrases that end a
+  hands-free capture: the last words of a transcript that match one of them (the name word tolerates
+  small spelling slips, `jarvus`) are removed by `stopphrase.strip_stop_phrase` before the text is used.
 - The upload has its own cap (`[speech] max_upload_bytes`, 8 MiB default) because the global
   `security.max_body_bytes` (256 KiB) covers JSON bodies only; oversize answers `413`
   `"request too large"` before the form is read.
@@ -864,13 +902,14 @@ yt-dlp path as every YouTube request; a film frame is seeked, never downloaded: 
 
 Voice questions that are accidental or partial are held: `POST /v1/me/research` and `POST /v1/me/watch/ask` answer `200 {"held": true, "text", "reason"}`
 with no task, no answer, and no speech, and the phone shows a quiet card with "Ask anyway" (the same text with `force: true`) and "Dismiss". Contract:
-`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone, short fragments, and a question (a question word or command verb first, or a
+`ai/CONTRACT.md` ("Intent gate"). Rules decide filler, a wake phrase alone, short fragments, a voice text longer than `tv_audio_max_chars`
+(400, about 70 words) that does not end with a question mark (held as the show's own dialogue, `tv_audio_suspect`), and a question (a question word or command verb first, or a
 question mark, with `min_words` words) with no model; a fast-tier call judges up to `judge_max_words` (8) words, with
 `judge_timeout_s` (3 s), and holds only a short text (up to `judge_hold_max_words`, 5) with no question or command cue.
 A failed or timed-out judgement is clear. Typed text and `force: true` are never gated.
 
-Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (8), `judge_hold_max_words` (5), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `question_words`
-and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
+Config `[intent]`: `enabled` (true), `min_words` (3), `judge_max_words` (8), `judge_hold_max_words` (5), `judge_timeout_s` (3.0), `judge_tier` ("fast"), `tv_audio_max_chars` (400),
+`question_words` and `command_verbs` (lists). Counts per day, kind and reason are in `intent_verdicts`; `GET /v1/admin/status` returns them as `intent` (7 days).
 The eval against the fixture is `ai-backend/scripts/eval_intent.py` (opt-in, calls the fast tier, not run in CI).
 
 ## Phone research
@@ -904,10 +943,13 @@ Tables `research_tasks`, `research_steps`, `research_urls` and `research_session
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
 
 The answer's language follows the question (`[research] answer_languages`, default `en tr de fr es it pt nl`): the speech recogniser's
-language when the phone sends it, else the typed question judged offline by the `lingua-language-detector` library (installed with the
+language when the phone sends it (a spoken question carries `question_language`, the plain code the recogniser heard; a code outside
+`answer_languages` is no instruction), else the typed question judged offline by the `lingua-language-detector` library (installed with the
 `research` extra, Apache-2.0, no network at runtime), else the user's last answer when the question is short or unclear, else
 `answer_default_lang` (default `en`). A language the library is not sure of, or one not listed, keeps that fallback; it is never forced into English.
-The spoken answer uses `tts_voices` (a map from language to voice, default `{en = "Jasper"}`); a language with no entry uses `tts_voice`
+The spoken answer uses `tts_voices` (a map from language to voice, with an entry for every answer language by default:
+`{en = "Jasper", tr = "Bella", de = "Luna", fr = "Bruno", es = "Rosie", it = "Hugo", pt = "Kiki", nl = "Leo"}` — the built-in voice names,
+which the built-in service speaks in English only, so set the voices your own service offers); a language with no entry uses `tts_voice`
 only for `answer_default_lang`, and any other language gets no spoken audio with the reason "no voice for <Language>".
 
 Answers also carry a long-form `document` (shown at `/phone/#/r/<id>`), tasks are grouped in sessions (one per video or film, one `other` per day;
@@ -916,7 +958,9 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
-Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the caller falls back to the plain fetch. Check a setup with `utubot reader-check <url>`.
+Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the browser does not read the page. Check a setup with `utubot reader-check <url>`.
+
+Which pages go to the browser (UTB-1656): `[research] browser_read_hosts` lists the host suffixes research reads through the browser instead of a plain fetch — the sites that need your session. Empty (the default) reads every page with plain HTTP. A page of a listed host the browser cannot read leaves the step "Could not read `<site>`"; only a page that is really behind a sign-in (the browser ended on a login page, or the snapshot is a login form) also leaves the answer one line per site, in the answer's language: "You need to sign in to `<site>` to read that page." A browser that is busy (it takes one task at a time), down, or does not allow the host says nothing about a sign-in.
 
 ## Watch along
 
@@ -1175,12 +1219,23 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 - `/app/update.json`, `/app/<file>.apk`
 - `/app/latest/<abi>.apk`: stable redirect to the newest file, for Downloader codes
 - `/app/info.json` and the Download section of `/`: version, links, checksums and your `[app] downloader_codes`
-- `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). Written next to the APK by the phone
-  publish tooling; served with `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
-  name, `sha256`, `size`) answers 404 like a missing one.
+- `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). `utubot app publish-phone
+  utubot-phone-0.2.0.apk --version-name 0.2.0 --version-code 3002` writes it next to the copied APK; it is served with
+  `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
+  name, `sha256`, `size`) answers 404 like a missing one. An optional `changelog` of "what is new" notes is served cleaned:
+  at most 8 non-empty strings of at most 200 characters, and left out when none is left.
 
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).
+
+### Extension updates
+
+Firefox updates the browser extension only from an update manifest on an https address you host. Two files live in
+`app_dir/ext/`: `updates.json` (the manifest) and the signed package `u-tubot-<version>.xpi`. The backend serves them at
+`GET /ext/updates.json` (with `Cache-Control: no-cache`, 404 `{"error":"no update published"}` when the manifest is absent)
+and `GET /ext/<filename>` (`application/x-xpinstall`, only names matching `^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$`); no
+listing, no upload, nothing outside that directory (see "Extension updates" in `ai/CONTRACT.md`). The extension's release
+script (checkpoint e07 of the browser-extension plan) writes both files.
 
 ## Backups
 

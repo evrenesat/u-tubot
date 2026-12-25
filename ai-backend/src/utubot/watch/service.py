@@ -47,6 +47,7 @@ from ..media_archive import MediaArchive
 from ..prompts import PromptStore
 from ..studio import step
 from ..transcripts import Transcript, TranscriptService
+from ..userproviders import cache_scope, own_upstream_active
 from ..youtube import YoutubeError, YoutubeGate
 from .describe import describe_scenes, is_watched_installed, tdt_cache_key, tdt_from_json
 from .film import FilmDownloadError, download_film
@@ -139,7 +140,7 @@ class WatchedBuilder:
     @staticmethod
     def cut_cache_key(video_id: str, version: str, model: str, thash: str, desc_key: str) -> str:
         return hashlib.sha256(
-            f"{video_id}|{version}|{model}|{thash}|watched|{desc_key}".encode()
+            f"{video_id}|{version}|{model}|{thash}|watched|{desc_key}{cache_scope()}".encode()
         ).hexdigest()
 
     # ---- video and grids -----------------------------------------------------------------------
@@ -286,7 +287,11 @@ class WatchedBuilder:
             raise LLMError(NO_VISION)
         desc_key = tdt_cache_key(self.cfg, entry["sha256"], task.model, thash)
         cuts.studio.note_descriptions(request_id, desc_key, entry["sha256"])
-        stored = self.db.one("SELECT * FROM scene_descriptions WHERE cache_key=?", [desc_key])
+        stored = (
+            None
+            if own_upstream_active()
+            else self.db.one("SELECT * FROM scene_descriptions WHERE cache_key=?", [desc_key])
+        )
         existing = tdt_from_json(stored["json"]) if stored else None
         if (
             stored is not None
@@ -354,6 +359,8 @@ class WatchedBuilder:
     ) -> None:
         task = self.cfg.llm.cuts_vision
         if task is None:
+            return
+        if own_upstream_active():
             return
         from .tdt import prompt_hash
 
@@ -564,7 +571,7 @@ class WatchedBuilder:
         self.db.execute(
             "INSERT OR REPLACE INTO cuts(cache_key,video_id,version,preset_id,prompt,model,"
             "transcript_hash,json,duration_s,kept_s,created_at,mode,source_kind,source_key,"
-            "release_key,release_duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "release_key,release_duration_ms,user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 cache_key,
                 video_id,
@@ -582,6 +589,7 @@ class WatchedBuilder:
                 src["key"],
                 src["release_key"],
                 src["release_duration_ms"],
+                row["user"] if own_upstream_active() else None,
             ],
         )
         self.db.execute(

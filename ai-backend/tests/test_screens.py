@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from tests.conftest import OTHER_TOKEN
 from tests.test_voice_api import anon_client, as_device, pair_device
 from utubot import screens
 from utubot.screens import ScreenRefused, validate_state
@@ -82,6 +83,90 @@ def test_state_keeps_known_fields_and_refuses_bad_ones():
         validate_state({"screen": "player", "position_s": -1})
 
 
+def test_next_keeps_its_two_fields_and_drops_an_object_with_neither():
+    state = validate_state({"screen": "film", "next": {"video_id": "abcdefghijk", "title": "Next"}})
+    assert state["next"] == {"video_id": "abcdefghijk", "title": "Next"}
+    assert validate_state({"screen": "film", "next": {"title": "Next"}})["next"] == {
+        "title": "Next"
+    }
+    assert "next" not in validate_state({"screen": "film", "next": {}})
+    assert "next" not in validate_state({"screen": "film", "next": {"title": None}})
+
+
+def test_a_bad_next_is_refused_like_the_other_fields():
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "film", "next": "next"})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "film", "next": {"video_id": "short"}})
+    with pytest.raises(ScreenRefused):
+        validate_state({"screen": "film", "next": {"title": 5}})
+
+
+def test_a_series_source_key_fills_the_imdb_season_and_episode():
+    state = validate_state(
+        {"screen": "film", "film": {"id": "fa1b2c3d4e5", "source_key": "imdb:tt0944947:S1E2"}}
+    )
+    assert state["film"] == {
+        "id": "fa1b2c3d4e5",
+        "source_key": "imdb:tt0944947:S1E2",
+        "imdb": "tt0944947",
+        "season": 1,
+        "episode": 2,
+    }
+
+
+def test_a_film_source_key_fills_the_imdb_only():
+    state = validate_state({"screen": "film", "film": {"source_key": "imdb:tt0111161"}})
+    assert state["film"] == {"source_key": "imdb:tt0111161", "imdb": "tt0111161"}
+
+
+def test_a_field_the_tv_sent_wins_over_the_source_key():
+    state = validate_state(
+        {
+            "screen": "film",
+            "film": {
+                "imdb": "tt0000001",
+                "season": 7,
+                "episode": 3,
+                "source_key": "imdb:tt0944947:S1E2",
+            },
+        }
+    )
+    assert state["film"]["imdb"] == "tt0000001"
+    assert state["film"]["season"] == 7 and state["film"]["episode"] == 3
+    assert state["film"]["source_key"] == "imdb:tt0944947:S1E2"
+
+
+def test_an_invalid_or_oversized_source_key_is_dropped_and_nothing_is_refused():
+    for key in ("nonsense", "imdb:tt0944947:S1E2 " + "x" * 500, 5, None, ["imdb:tt0944947"]):
+        state = validate_state({"screen": "film", "film": {"id": "fa1b2c3d4e5", "source_key": key}})
+        assert state["film"] == {"id": "fa1b2c3d4e5"}
+
+
+def test_a_film_without_a_source_key_is_stored_as_before():
+    assert validate_state(FILM)["film"] == {
+        "id": "f1",
+        "name": "A film",
+        "stream_url": "http://127.0.0.1/a.mp4",
+    }
+
+
+async def test_a_next_is_stored_and_read_back_as_it_was(env):
+    _, client = await tv(env)
+    resp = await client.post(
+        "/v1/device/screen",
+        json={"screen": "film", "next": {"video_id": "abcdefghijk", "title": "Next"}},
+    )
+    assert resp.status_code == 204
+    assert (await env.client.get("/v1/me/screen")).json()["state"]["next"] == {
+        "video_id": "abcdefghijk",
+        "title": "Next",
+    }
+    assert (
+        await client.post("/v1/device/screen", json={"screen": "film", "next": 5})
+    ).status_code == 400
+
+
 # ---- device state and auth ------------------------------------------------------------------
 
 
@@ -113,6 +198,49 @@ async def test_the_long_poll_wakes_when_the_tv_reports(env):
     answer = (await waiting).json()
     assert answer["rev"] == 2 and answer["state"]["title"] == "Next"
     assert time.monotonic() - started < 5
+
+
+async def test_the_long_poll_wakes_from_save_not_from_polling(env, monkeypatch):
+    monkeypatch.setattr(screens, "LONG_POLL_IDLE_S", 30.0)
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def report_later():
+        await asyncio.sleep(0.3)
+        await client.post("/v1/device/screen", json={**PLAYER, "title": "Next"})
+
+    started = time.monotonic()
+    waiting = asyncio.create_task(
+        env.client.get("/v1/me/screen", params={"have": 1, "wait_ms": 10000})
+    )
+    await report_later()
+    answer = (await waiting).json()
+    assert answer["rev"] == 2 and answer["state"]["title"] == "Next"
+    assert time.monotonic() - started < 2
+
+
+async def test_an_idle_waiter_reads_the_store_rarely(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    store = env.svc.screens
+    calls = {"n": 0}
+    real_latest, real_followed = store.latest, store.followed
+
+    def counting_latest(user, device=None):
+        calls["n"] += 1
+        return real_latest(user, device)
+
+    def counting_followed(user):
+        calls["n"] += 1
+        return real_followed(user)
+
+    monkeypatch.setattr(store, "latest", counting_latest)
+    monkeypatch.setattr(store, "followed", counting_followed)
+
+    held = (await client.get("/v1/me/screen", params={"have": 1, "wait_ms": 1000})).json()
+    assert held["rev"] == 1
+    assert calls["n"] <= 3
 
 
 async def test_nothing_reported_answers_a_null_state(env):
@@ -314,9 +442,79 @@ async def test_an_ask_about_a_video_goes_queued_then_done(env, grabs, monkeypatc
     assert accepted.json()["status"] == "queued"
     done = await wait_for_status(env, accepted.json()["id"], "done", "failed")
     assert done["status"] == "done" and done["answer"].startswith("A bridge at 1:13.")
-    assert done["frame_url"].startswith("/v1/me/screen/frame?device=")
+    assert done["frame_url"] == f"/v1/me/screen/asks/{done['id']}/frame"
     assert f"[Frame]({done['frame_url']})" in done["answer"]
+    assert (await client.get(done["frame_url"])).content == JPEG
     assert "1:13" in seen[0] and "A video" in seen[0]
+
+
+async def test_a_finished_ask_keeps_its_own_frame(env, monkeypatch):
+    """The link of an answer shows the picture it was answered about, not whatever is on the TV now."""
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    grabbed = []
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    async def frame(state, *, exact=False):
+        grabbed.append((state["video_id"], exact))
+        return JPEG + state["video_id"].encode()
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    monkeypatch.setattr(env.svc.screen_frames, "frame", frame)
+    ask_id = (
+        await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    ).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and grabbed == [("abcdefghijk", True)]
+    await client.post(
+        "/v1/device/screen", json={**PLAYER, "video_id": "zxcvbnmlkjh", "title": "Another video"}
+    )
+    stored = await client.get(done["frame_url"])
+    assert stored.status_code == 200 and stored.content == JPEG + b"abcdefghijk"
+    assert stored.headers["content-type"] == "image/jpeg"
+    assert stored.headers["cache-control"] == "private, max-age=86400"
+    assert done["frame_url"] == f"/v1/me/screen/asks/{ask_id}/frame"
+    listing = (await env.client.get("/v1/me/screen/asks")).json()["asks"]
+    assert "frame" not in done and all("frame" not in ask for ask in listing)
+
+
+async def test_an_ask_without_a_grabbable_frame_has_no_frame_link(env, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    async def frame(state, *, exact=False):
+        raise screens.FrameUnavailable(screens.FRAME_FAILED)
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    monkeypatch.setattr(env.svc.screen_frames, "frame", frame)
+    ask_id = (
+        await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    ).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and done["answer"] == "A bridge at 1:13."
+    assert done["frame_url"] is None and "[Frame](" not in done["answer"]
+
+
+async def test_another_users_ask_frame_is_404(env, grabs, monkeypatch):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+
+    async def answer(policy, video_id, question, meta, wait_ms, *, user=None):
+        return {"status": "ready", "answer": "A bridge at 1:13.", "transcript_status": "ok"}
+
+    monkeypatch.setattr(env.svc.content, "ask", answer)
+    ask_id = (
+        await env.client.post("/v1/me/screen/ask", json={"question": "Where is this?"})
+    ).json()["id"]
+    done = await wait_for_status(env, ask_id, "done", "failed")
+    assert done["status"] == "done" and done["frame_url"] is not None
+    other = as_device(env, OTHER_TOKEN)
+    assert (await other.get(done["frame_url"])).status_code == 404
 
 
 async def test_an_empty_question_asks_what_am_i_seeing(env, monkeypatch):

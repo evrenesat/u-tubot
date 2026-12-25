@@ -10,6 +10,7 @@ const requests = [];
 const listeners = {};
 const replies = new Map();
 let accepted = 0;
+let heldNext = null;
 
 const never = () => new Promise(() => {});
 const answerFor = (id) => replies.get(id) || { id, question: "Who is the keeper?", mode: "quick", status: "done", steps: [], answer: { spoken: "The film is about a lighthouse keeper.", blocks: [] }, seconds: 1, speech: "ready", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null };
@@ -22,6 +23,11 @@ function route(url, method, body) {
   if (path === "/v1/me/research/sessions") return { items: [], next: null };
   if (path === "/v1/me/research/sessions/77") return { id: "77", title: "Lighthouse talk", count: 0, tasks: [] };
   if (path === "/v1/me/research" && method === "POST") {
+    if (heldNext) {
+      const reason = heldNext;
+      heldNext = null;
+      return { held: true, text: body.question, reason };
+    }
     accepted += 1;
     return { id: String(accepted), mode: "quick", status: "working", held: false };
   }
@@ -42,7 +48,7 @@ const nodes = {};
 const element = (id) => (nodes[id] = nodes[id] || new Node("div"));
 globalThis.document = {
   ...globalThis.document,
-  getElementById: (id) => (["strip", "stage", "askbar", "phone"].includes(id) ? element(id) : null),
+  getElementById: (id) => (["strip", "stage", "askbar", "grace", "phone"].includes(id) ? element(id) : null),
   querySelector: () => null,
   querySelectorAll: () => [],
   documentElement: new Node("html"),
@@ -128,6 +134,7 @@ const heldTexts = () => allIn(stage()).filter((n) => n.tagName === "P" && n.clas
 await import("../../src/utubot/web/ui/js/phone/main.js");
 await flush();
 const phone = globalThis.window.utubotPhone;
+phone.setSendAfter(0);
 
 function hashTo(hash) {
   globalThis.location.hash = hash;
@@ -234,4 +241,64 @@ test("a reloaded follow-up rebuilds the thread line from its parent answer", asy
   assert.ok(thread, "the thread line is drawn after a reload of the follow-up");
   assert.equal(tags(thread, "STRONG")[0].textContent, "Who is the keeper?");
   assert.ok(allIn(thread).some((n) => n.textContent === "The keeper is a lighthouse man."), "the spoken line of the parent is shown");
+});
+
+test("a follow-up the server holds keeps its parent when Ask anyway is tapped", async () => {
+  const id = String(accepted + 1);
+  replies.set(id, { id, question: "Who is the keeper?", mode: "quick", status: "done", steps: [], answer: { spoken: "The keeper is a lighthouse man.", blocks: [] }, seconds: 1, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  hashTo("#/r/" + id);
+  await flush();
+  await flush();
+  const box = allIn(stage()).find((n) => n.tagName === "SECTION" && n.className === "followup");
+  assert.ok(box, "the follow-up box of the open answer is drawn");
+  requests.length = 0;
+  heldNext = "short";
+  tags(box, "TEXTAREA")[0].value = "and why is that";
+  tags(box, "BUTTON").find((n) => n.attributes["aria-label"] === "Send follow-up").dispatch("click");
+  await flush();
+  assert.ok(heldTexts().includes("and why is that"), "the held follow-up draws the card");
+  const card = allIn(stage()).find((n) => n.className === "held-card rise" && allIn(n).some((p) => p.className === "held-text" && p.textContent.slice(1, -1) === "and why is that"));
+  const askBtn = tags(card, "BUTTON").find((n) => n.textContent === "Ask anyway");
+  assert.ok(askBtn, "the held card has Ask anyway");
+  askBtn.dispatch("click");
+  await flush();
+  const posts = requests.filter((r) => r.method === "POST");
+  assert.equal(posts.length, 2, "the held send and the Ask anyway send");
+  assert.equal(posts[1].body.question, "and why is that");
+  assert.equal(posts[1].body.force, true);
+  assert.equal(posts[1].body.parent_id, id, "the held follow-up keeps the answer it was asked on");
+});
+
+test("a spoken question carries the language the recogniser heard, a typed one none, and Ask anyway keeps it", async () => {
+  hashTo("");
+  await flush();
+  requests.length = 0;
+  phone.ask("Bu köprü neden önemli?", "auto", { language: "tr", onset_ago_ms: 100, source: "voice" });
+  await flush();
+  const asked = requests.filter((r) => r.method === "POST");
+  assert.equal(asked.length, 1, "the spoken question is sent");
+  assert.equal(asked[0].body.question_language, "tr");
+  assert.equal(asked[0].body.source, "voice");
+
+  requests.length = 0;
+  phone.ask("Who is the keeper?", "auto");
+  await flush();
+  const typed = requests.filter((r) => r.method === "POST");
+  assert.equal(typed.length, 1);
+  assert.equal(typed[0].body.question_language, undefined, "a typed question carries no language");
+
+  requests.length = 0;
+  heldNext = "short";
+  phone.ask("neden önemli", "auto", { language: "tr", source: "voice" });
+  await flush();
+  assert.ok(heldTexts().includes("neden önemli"), "the held question draws the card");
+  const card = allIn(stage()).find((n) => n.className === "held-card rise" && allIn(n).some((p) => p.className === "held-text" && p.textContent.slice(1, -1) === "neden önemli"));
+  const askBtn = tags(card, "BUTTON").find((n) => n.textContent === "Ask anyway");
+  assert.ok(askBtn, "the held card has Ask anyway");
+  askBtn.dispatch("click");
+  await flush();
+  const posts = requests.filter((r) => r.method === "POST");
+  assert.equal(posts.length, 2, "the held send and the Ask anyway send");
+  assert.equal(posts[1].body.force, true);
+  assert.equal(posts[1].body.question_language, "tr", "Ask anyway keeps the language it was heard in");
 });

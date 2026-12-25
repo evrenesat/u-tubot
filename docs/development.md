@@ -31,6 +31,8 @@ contract changes together with `ai/CONTRACT.md`).
 
 ### Offline mode: a backend that never reaches YouTube
 
+Live YouTube checks: never poll or run a series from p100 or the server; at most 3 videos, once, minutes apart, and stop at the first 429 (the home address is shared with the owner's TV server).
+
 Tests, the emulator and E2E runs must not touch YouTube (owner rule, `AGENTS.md`). The real backend has an offline dev-proxy mode for
 that: every request to YouTube is refused before it is made, and answers come from what the server has locally — cached transcripts
 and metadata, and recorded fixtures ("cassettes", `ai-backend/fixtures/youtube/`).
@@ -92,7 +94,15 @@ without a real LLM or YouTube, run `uv run python tests/webui_demo.py temp/webui
 its first output line) and, for the screenshots in `docs/screenshots/webui/`,
 `NODE_PATH=<dir with playwright> node docs/screenshots/webui/capture.cjs http://127.0.0.1:8791 docs/screenshots/webui`
 (Playwright with Chromium; the script also fails on console errors and sideways scrolling at 360 px).
-Both browser scripts stop themselves: the whole run is budgeted below the shell timeout
+The stand view pictures in `docs/screenshots/phone-stand/` come from the same demo server with
+`NODE_PATH=<dir with playwright> node docs/screenshots/phone-stand/capture.cjs http://127.0.0.1:8791 docs/screenshots/phone-stand`:
+it pins the screen and research replies through `page.route` (nothing leaves for a third host), enters the stand with
+`window.utubotPhone.setStand(true)` and checks the block fits 70 % of the screen, the spoiler's markdown never reaches
+the stand, and the block moved between two pictures 10 s apart.
+The read-aloud selector of a plain browser tab is pictured in `docs/screenshots/phone-hear/` by the same kind of script
+(`docs/screenshots/phone-hear/capture.cjs`): it answers every `/v1` call itself, checks the row is built only without
+`UtubotNative.startVoice`, that a pick marks and sticks, and that nothing overflows at 1440 and 390 px.
+These browser scripts stop themselves: the whole run is budgeted below the shell timeout
 (`BROWSER_BUDGET_MS`, default 90 s — give the shell a longer timeout), and SIGTERM/SIGINT close the
 browser before exiting, so a killed run never leaves an orphaned headless Chromium behind.
 `scripts/webui_cuts_check.cjs` (the director's-cuts check) also resets the demo's cut knobs at the
@@ -128,6 +138,20 @@ export JAVA_HOME=/path/to/jdk-25 ANDROID_HOME=/path/to/android-sdk
 
 Debug APKs: `smarttubetv/build/outputs/apk/stutubot/debug/u-tubot_<version>_<abi>.apk`. The flavor is `stutubot`, application id
 `dev.utubot.tv`. Other flavors (`stbeta`, `ststable`) are Electric Eel's and must keep working.
+
+A preview build installs beside the release app instead of replacing it: `./gradlew :smarttubetv:assembleStutubotDebug -PappIdSuffix=.preview
+-PutubotVersionName=<series>.<patch>-<suffix>` gives the application id `dev.utubot.tv.preview` and the file
+`u-tubot_<version>_preview_<abi>.apk`, which the release scripts refuse, so a preview can never be published as a release. The suffix reaches the search
+provider's authority too (`dev.utubot.tv.preview`), the one install-time identifier the two apps must not share: the release app's authority is
+`dev.utubot.tv` instead of the SmartTube `org.smarttube` literal the two would otherwise both declare, which Android refuses (conflicting provider) and
+which collided with any SmartTube-family app on the device as well. The version name must start with
+`<major>.<minor>.<patch>` (`utubotVersionCodeOf` derives the code from it, `UTUBOT_VERSION_CODE` sets it), and an `appIdSuffix` that is not a leading dot followed
+by letters, digits and dots stops the build.
+
+What a preview of a branch would get — its version name, its version code and the two APK names per ABI, without building anything — is
+`scripts/utubot-preview --plan <branch> [--pr N] [--installed-patch N]`; the version goes one above the newest release tag and, when
+`--installed-patch` names the patch a TV already carries, above that too. The build and install pipeline around it is
+"Preview build of a branch" below.
 
 An end-to-end test (`UtubotBackendE2eTest`) runs against a real backend when `UTUBOT_E2E_URL` and `UTUBOT_E2E_CODE` are set. Run that
 backend in offline mode (above) so the E2E run cannot reach YouTube either; unknown videos then answer `offline` instead of a fetch.
@@ -209,11 +233,15 @@ extension's tests use these controls (all are local, no real service is contacte
 | `GET /__mock/requests[?clear=1]` | the logged requests: `method`, `path`, `query`, and whether `authorization`, `cookie` or `origin` was present (never a header value); `/__mock/*` calls are not logged |
 | `GET /__mock/setup?backend=URL` | `/setup.json` answers that `backend_url`; an empty value returns to the server's own base |
 | `GET /__mock/hold?path=PREFIX&seconds=S` | holds later requests whose path starts with `PREFIX` for `S` seconds (`seconds=0` clears); the stale-answer tests use it |
+| `GET /__mock/status?status=CODE[&retry_after=S][&count=N][&path=PREFIX]` | answers the next `N` matching requests (default `1`, default `PREFIX` `/v1/videos/`) with `CODE` and, when given, a `Retry-After` header; `status=0` clears. The failure walk uses it for the 403, 429 and 500 rows |
 | `GET /__mock/assess?video=ID&action=none\|mark\|hide[&label=TEXT][&status=ready\|pending][&answer=TEXT]` | one video's verdict; `?delay=S` delays every answer, `?fail=500` answers that status (`fail=0` clears) |
 | `GET /__mock/set?panel=ok\|400\|404` | the status of a `prompt=panel` summary; `?reason=private` adds that reason to a `failed` answer |
+| `GET /__mock/set?mode=pending[&can_transcribe=0]` | `pending` answers a bare `pending` every time (a client's poll cap is walked against it); `can_transcribe=0` makes a `needs_transcript` answer the real server's "No captions are available for this video." with no transcription offered |
+| `POST /v1/videos/ID/retry` | `{"ok":true,"cleared":{...}}` like the real server; a client's Retry ignores the outcome and asks again |
 | `POST /v1/prompts/import {"url"}`, `POST /v1/prompts/refresh`, `PUT /v1/prompts/default {"key"}` | an imported set (id = the URL's last path part), `{"ok":true}`, the changed default (`404` for an unknown key) |
 | `GET /__mock/processed?state=items\|empty\|fail` | `GET /v1/processed?limit=N` answers two canned videos with loopback thumbnails, nothing, or an error |
 | `GET /v1/films/library`, `/v1/films/states`, `/v1/films/progress`, `/v1/films/catalogs`, `/v1/films/ratings?ids=` | the Films section: six made-up titles (posters from `--films`, `scripts/emulator_mock_films.py`), empty states and progress, no Stremio account (no catalog rows), and the made-up scores of a title — the ratings service is never contacted |
+| `GET /v1/films/continue` | the Continue watching row: one film in progress and one series on its next episode, with an ETag (a re-validation answers `304`) |
 | `GET /__mock/ratings?on=1\|0` | the scores on or off; off answers what a server without the ratings service's key answers (`{"enabled":false,"items":[]}`), so no score is shown anywhere |
 
 `OPTIONS` answers `405` and is logged. The tests of the controls are in `ai-backend/tests/test_emulator_mock.py`; the TV recipes above
@@ -228,6 +256,18 @@ owner's pipeline (`realtime/config.example.toml` shows the settings).
 
 ### Extension build and tests
 
+Live YouTube checks: never poll or run a series from p100 or the server; at most 3 videos, once, minutes apart, and stop at the first 429 (the home address is shared with the owner's TV server).
+
+Two fixed commands gate every extension checkpoint (plan run 13, checkpoint e00). Both stop at the first failure and end
+with one line, `check: ok` or `e2e: ok`:
+
+```sh
+sh extension/scripts/check.sh                                      # deps, lint, unit tests, the three release builds, web-ext lint
+sh extension/scripts/e2e.sh test_harness.py test_refusing_proxy.py # the e2e suite; its arguments go to pytest (--shots from e04)
+```
+
+The steps behind `check.sh`, for reference:
+
 ```sh
 cd extension
 npm ci
@@ -235,6 +275,23 @@ npm run lint && npm test
 npm run build:firefox-unlisted                       # also firefox-listed, firefox-test, chromium, chromium-test
 web-ext lint --source-dir dist/firefox-unlisted --self-hosted
 ```
+
+The `firefox-unlisted` variant takes its update address from the environment (`UTUBOT_EXT_UPDATE_URL`, an https URL of
+your server's `updates.json`); no server name is written in the tree. Without the variable the build has no `update_url`
+and prints one warning line: it is a hand-loaded development build. The release script (checkpoint e07) packages and signs
+the unlisted build; its dry run sends nothing anywhere:
+
+```sh
+cd extension
+UTUBOT_EXT_UPDATE_URL=https://updates.example.com/ext/updates.json \
+  node scripts/release.mjs --dry-run --out release/dry    # unsigned zip + SHA256SUMS + updates.json, no signing
+node scripts/release.mjs                                  # signs (AMO_JWT_ISSUER and AMO_JWT_SECRET in the
+                                                          # environment only) and writes the same three files;
+                                                          # --publish-dir DIR copies them there, newest five kept
+```
+
+Missing signing keys without `--dry-run` end with exit code 2 and the line "Signing keys are not in the environment;
+nothing was signed". The keys are never read from an argument or a file and never printed.
 
 The e2e suite drives the `firefox-test` build in the pinned Firefox against fixture pages on `127.0.0.1`, the mock backend on
 `127.0.0.2` and `127.0.0.3`, and a refusing proxy as the only route out. The committed `tests/e2e/user.js` turns off every Firefox
@@ -249,7 +306,8 @@ uv run pytest -q                                 # CI: hosted runner, behind the
 ```
 
 `run-offline.sh` uses `unshare --net` and brings up `lo`; run it where network namespaces are permitted (root or the needed
-capability). If `unshare` is denied, do not run the suite outside a namespace: rely on CI's proxy guard instead. Selenium runs with
+capability). If `unshare` is denied, do not run the suite outside a namespace: rely on the proxy guard instead, which is what
+`scripts/e2e.sh` and CI do. Selenium runs with
 `SE_OFFLINE=true`, explicit `FIREFOX_BIN`/`GECKODRIVER_BIN`, and Firefox's `MOZ_DISABLE_NONLOCAL_CONNECTIONS=1` test mode so its
 remote-settings client skips the dummy server of `user.js`. No test opens YouTube.
 
@@ -309,6 +367,180 @@ After the first run the captions are in the app's storage (`files/utubot_caption
 (`run-as dev.utubot.tv cp`) and start the harness with a `file:///data/data/dev.utubot.tv/files/test.mp4` url to see them offered
 without a backend. Screenshots of such a run: `docs/screenshots/captions/`. The harness is not the app's screens: the saved subtitle
 choice is applied by `VideoStateController`, which only the unit tests (`UtubotCaptionsRestoreTest`) run.
+
+### One check command
+
+`sh scripts/check.sh --base origin/main` looks at what the branch changed (committed, uncommitted and new files) and runs the checks those files need,
+areas side by side, then prints `check: pass` or `check: fail` as its last line. Pull requests are checked by Conduktor's gate on p100
+(`--gate`, below), not by Forgejo: `.forgejo/workflows/check.yml` runs only every night (`--all` on `main`, runner `prx-ci-light` on VM 108) and by hand.
+
+- Options: `--base REF` (default `origin/main`), `--all` (ignore the diff), `--list` (print the steps and exit), `--heavy` (the Android gate, below), `--gate` (the pull request gate, below), `--result FILE` (JSON), `--files FILE` (read the changed names from a file). `CHECK_PYTEST_JOBS` sets the backend test processes (default 4).
+- Steps: scripts (`scripts/tests`, the happy-path shell tests, the watchdog tests); backend (`uv sync`, ruff check and format, `pytest -n`, the web
+  module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
+  changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests and phone screenshot checks (`--heavy` only).
+- The backend step runs only the test files a change can reach, found from the Python import graph (`scripts/check_select.py`). A change to the test
+  setup, dependencies, prompts, fixtures or the settings schema runs all of them. The step prints how many files it ran. Test databases skip fsync
+  (`no_database_fsync` in `ai-backend/tests/conftest.py`; the suite opens about 4000 databases and fsync was most of its run time); a test that checks the real
+  setting is marked `real_sync`.
+- A step ends as `fail`, `timeout` or `missing-tool` (all fail the check), `pass`, or `skipped-heavy`. Skipped steps are named on `NOT RUN:` lines and
+  counted in the last line, so a partial pass is never read as a full one. What the Forgejo run does not check: the app and phone Gradle tests, Kotlin,
+  the emulator suite (it stays the release check) and the pull request parity box (`utubot-parity.yml` reads the GitHub API).
+- The Android gate, `sh scripts/check.sh --base origin/main --heavy`: runs only the Gradle steps the changed files need (the app and the phone tests),
+  one after the other, and nothing else. When nothing heavy changed it ends at once with `check: pass (no heavy step needed)`. Each Gradle run holds the
+  host lease `android-build` (`conduktor-lease`, installed on p100) so two builds never share the host; it waits up to `CHECK_LEASE_WAIT_S` seconds
+  (default 300). Exit 75 and `check: no verdict` mean the lease was not free in time: run it again, nothing was judged. Exit 3 means `settings.gradle`
+  cannot find `SharedModules` or `MediaServiceCore` next to the checkout. `JAVA_HOME` and `ANDROID_HOME` default to `/opt/jdk-25` and `/opt/android-sdk`.
+  Conduktor's gate on the worker runs this command. Forgejo does not: `prx-ci-light` has no SDK.
+- The pull request gate, `sh scripts/check.sh --base origin/main --gate`: every step the change needs in one call. The light areas run side by side
+  without the lease; the Gradle steps run one after the other under the `android-build` lease beside them. It runs at `nice 10` and inside a budget of
+  `CHECK_PROCESS_BUDGET` test processes (default 4): the backend tests and the Gradle workers share it (2 and 2; the backend alone gets 4), Go runs that many
+  packages at once. A failed light step stops the Gradle steps that have not started. The failed steps are printed again just before the last line
+  (`FAILED: name` and their last 40 lines), because the end of the output is what Conduktor passes to the fix round. A failure beats "no verdict":
+  exit 75 only when nothing failed and the lease was busy; exit 3 and 1 as for `--heavy`. Conduktor's gate on the worker runs this command
+  (`[gate.repos."evrenesat/u-tubot"] ci = false`), so a pull request waits for no Forgejo run.
+- Which file needs which step: `scripts/utubot_ci_changes.py` (shared with the GitHub workflow) and `scripts/check_plan.py`.
+
+### Preview build of a branch (a fix reaches the owner's TV without a release)
+
+`scripts/utubot-preview BRANCH` is the fast fix cycle: it builds the branch as it is, walks the happy-path suite on that build and puts
+it on the owner's TVs, so a fix can be tried on the TV minutes after it is written instead of after review, merge and release. The release
+train below still covers merged builds; this never publishes anything and never touches the real app's data.
+
+```sh
+scripts/utubot-preview conduktor/UTB-1145                    # build, suite, install on every TV of adb-devices
+scripts/utubot-preview conduktor/UTB-1145 --no-install       # stop after the suite, say where the APK is
+scripts/utubot-preview conduktor/UTB-1145 --pr 657           # the version suffix is pr657 instead of sha<8>
+scripts/utubot-preview conduktor/UTB-1145 --skip-happy       # no suite; the install is then refused (exit 4)
+scripts/utubot-preview --plan conduktor/UTB-1145             # what it would get: no build, no device
+```
+
+- Options: `--pr N` (the suffix of the version name), `--base REF` (accepted, no diff is read), `--no-install`, `--skip-happy`,
+  `--devices FILE` (default the gitignored `adb-devices`), `--adb PATH` (to read the patch a TV already carries).
+- Stages, each timed: `checkout` (the branch head in a detached worktree `preview-<slug>` under `UTUBOT_PREVIEW_WORKTREES`, default the
+  repo's parent, because `settings.gradle` reads `SharedModules` and `MediaServiceCore` from the siblings), `build_x86`, `happy_path`,
+  `build_arm` and `install`. A run that installs nothing (`--no-install`, `--skip-happy`, no device list) stops after the suite, so the
+  TV build is not made. A stale worktree of that name is removed first, and only when git lists it directly inside that directory and it
+  is named `preview-*`; anything else refuses the run with exit 2 and is left alone.
+- Version: `<series>.<patch+1>-<suffix>`, the patch one above the newest release tag and above the patch a listed TV already carries, and
+  `UTUBOT_VERSION_NAME` / `UTUBOT_VERSION_CODE` are passed to Gradle, so Android takes the preview as an update of the second app.
+- Both Gradle runs hold the `android-build` host lease (`conduktor-lease --wait CHECK_LEASE_WAIT_S`, default 300) at `nice 10`, exactly as
+  the check gate does, and never `flock /tmp/utubot-android.lock`: that lock belongs to the happy-path suite, which takes it and the
+  emulator lock itself and is never started under one held here. A busy lease prints `preview: no verdict (build lease busy)` and exits 75
+  without retrying; a failed build exits 1 with its last 40 lines.
+- The x86 build carries the release application id (`dev.utubot.tv`) because that is the package the suite drives and signs off
+  (`scripts/happy_path/droid.py`); the TV build carries `.preview` (`-PappIdSuffix=.preview`, `dev.utubot.tv.preview`) and installs beside
+  the real app. The suite's pass file must name this version and the SHA-256 of that exact x86 APK (`HP_RESULTS=<home>/happy-path`), or
+  nothing is built for the TV and nothing is installed.
+- Install: `tv-install --preview <armeabi-v7a apk> --tested-apk <x86 apk>` per address of the device list, with `TV` the address and
+  `PASS_DIR` the suite's results directory. One TV that fails does not stop the others; each prints `<address>: installed | failed (exit N)`.
+  The app is never launched (`tv-install`'s rule, and the TCL is never opened at all).
+- `<home>` is `UTUBOT_PREVIEW_HOME` (default `<repo>/temp/preview`, gitignored): `apks/<branch slug>/` keeps the two APKs, `happy-path/`
+  the pass files and `timings.jsonl` one JSON line per run (branch, sha, version, the seconds of every stage, the result of every stage,
+  every device, the exit code and the last line) — also when a stage failed, so a cycle is read from the log instead of remembered.
+- The last line of every run is `preview: installed on N device(s)`, `preview: built, not installed (<reason>)` or `preview: failed at
+  <stage>`. Exit codes: 0 done, 1 a stage failed, 2 a bad argument or a refused worktree, 4 an install asked for without a suite,
+  75 the build lease was busy.
+- Outside the repository, once per host: `scripts/devices/install.sh` puts `tv-install` on it, and the TV addresses go into the gitignored
+  `adb-devices` (TV addresses only; a phone is installed by hand with `phone-install`, which has no preview mode).
+- Not here: the impact-based test selection (the check gate's `sh scripts/check.sh --base origin/main` does that), the phone app and the
+  Firefox extension, and any wiring that starts this from a push — it is run by hand, or by whoever decides to run it.
+
+### Release train (a release reaches the owner's devices without a model)
+
+`scripts/train/` is a timer-driven pipeline with no model in it. `train.py` is pure: the facts (the published releases, which versions have a
+pass file, the recorded gate runs, whether the `android-build` lease is free and for how long it has been held back, whether a suite worker is waiting
+or running, and every device with what it runs) go in, the next actions and the reasons come out. `driver.py` collects the facts, does the actions and
+writes the status. Install it from a main checkout on p100 with `scripts/train/install.sh` (as root; `--enable` also starts the 5-minute timer
+`utubot-train.timer`). It also installs `tv-install` and `phone-install` from `scripts/train/device-tools/` (the old copies stay as `.before-sync`).
+
+- One tick runs two tracks that never wait for each other (a second tick cannot start while one runs: `tick.lock`).
+  - Installs: promote a signed-off prerelease (`gh release edit --prerelease=false --latest`), then install the newest signed-off release on every device
+    that is on and behind, all at the same moment. This never waits for the suite: when 0.3.190 waits for the host, 0.3.189 still reaches every device.
+  - The suite: for the newest published release that has no pass (drafts are ignored, a prerelease counts; the releases in between are skipped), the tick starts
+    a detached worker (`systemd-run`, unit `utubot-train-gate-<version>-<time>`, so the suite outlives the tick) that holds `gate.lock`, waits for the
+    `android-build` lease and runs `scripts/happy_path_release.sh` of the release's own tag inside it. The release the worker tests is the newest one at the
+    moment the lease comes (`gate-target.json`, written by every tick). When the lease is free, the worker waits at most 2 minutes for it. When the lease is
+    busy (a worker's Gradle run holds it) the tick starts nothing and records since when; after 30 minutes (`train.PRIORITY_AFTER_MIN`) the suite is started
+    with priority: the worker runs `conduktor-lease --priority` (waiters without `--priority` do not start while its `.want` file is fresh; the holder is
+    never stopped) at nice -5 and waits up to an hour. The waiting is in the status: reason `gate_waiting_host` with the minutes and what holds the lease.
+    No run is recorded while it only waits.
+- A gate run ends `pass`, `fail` or `inconclusive`. Exit 0 plus a pass file is a pass. A fail file written by this run names the failed step; a build that
+  failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held), or an exit without a result file (the emulator never
+  booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A release is red when the same step failed twice, or
+  three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
+- Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
+  tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the phone build
+  of the newest release that carries one (`utubot-phone-<version>.apk`, fetched once into `/var/lib/utubot-train/phone/<version>/` and checked against the
+  SHA-256 `release.json` gives it). A phone's `wanted` and `installed` are that version, so a phone behind reads like a TV behind. A device that is off or in use is not a failure and is not parked: it is simply tried again every tick, so a device that comes on is installed within
+  5 minutes. Three real install failures in a row turn that device red; a device that goes off starts from zero again. One install per device at a time:
+  `tv-install` and `phone-install` hold a lock per device (`/run/lock/utubot-install/`) and a second one (the train, the old watchdog's `tv_behind`, or a
+  person) exits 6 at once; the train counts exit 6 as busy and tries again at the next tick. `/var/lib/utubot-train/state.json` holds one record per
+  device (installed, last error, last seen) and the busy-since time; the gate runs are in `gates.json`, which only the worker writes.
+- The status is one of `live`, `wait` or `red`. Live: the newest release is signed off, promoted, and no device that is on is still waiting for an
+  install. A device that is off or in use never keeps it from being live; it is a reason (below), and a device that has been off for more than a day is not
+  named at all. Wait: the suite has not passed yet, the release is not promoted, or an install is pending on a device that is on and no device of its kind
+  has the build. Red: the suite failed, or every reachable device of a kind keeps failing. `utubot-train status` prints it and exits 0, 75 or 1.
+- The last stdout line of `tick`, `status` and `await` is `train: <state>: <plain line> | <code>: <subject>, <code>: <subject>`; the part after ` | ` is
+  absent when there is no reason. Codes: `device_off` and `device_in_use` (subject: the device), `install_pending`, `install_failing` (device),
+  `gate_waiting_host` (version; `status.json` also has `minutes` and `holder`), `gate_running` (version), `not_promoted` (version). Conduktor reads these
+  to show a device that is off as a note, not as Stuck. A live line with no device on starts `train: live: 0.3.189 passed; no device has it yet`, so it
+  never reads as installed. `--json` prints the whole record (`reasons`, `gate`, `devices`) on one line.
+- Whether a TV is playing comes from the TV waker (`GET /state?tv=tcl|onn` on LXC 314, token in the vault item `tv-waker-token`, which the service gets
+  through `vault-run`; paused counts as idle). If the waker does not answer, the train uses `tv-install`'s own adb check. A phone counts as reachable
+  when `adb mdns services` lists it.
+- `utubot-train await [SHA] [--timeout S] [--first-seen EPOCH] [--json]` is the live check for one merged commit, for Conduktor's install step. It waits while
+  the status is `wait` and ends with the same exit codes. With a commit it also needs (`deploy_check.py`): the app, when the merge changed an app file
+  since the newest release, a release that contains the commit (red after 4 h: the build did not run); the backend, when `ai-backend/` changed since the
+  commit `/v1/health` reports, that `/v1/health` reports a commit that contains it (`utubot-cd` on the ops VM deploys main to `svc`, whose `/v1/health` the train reads; red after 3 h: CI red or a
+  rollback; a health commit the mirror does not know yet is a wait: the tick refreshes the mirror, and red needs 3 h of no known commit since it was first seen). A commit with neither kind of change is live at once. The commits are read from a world-readable mirror of main and the release tags that
+  each tick refreshes (`/var/lib/utubot-train/repo.git`, fetched from the public copy, so a commit may need a few minutes to appear).
+- The release workflow publishes a release as a prerelease and the train promotes it after the pass: the in-app updater and `utubot app sync-release`
+  skip prereleases, so a build the suite has not signed off never reaches a phone through the updater. The train must be running (`systemctl status
+  utubot-train.timer` on p100) or a release stays a prerelease.
+- Not in the train: the pass file is written by the suite; the old `utubot-watchdog` keeps its own gate and install duties until the train has done one
+  full release.
+
+### Extension release (a higher extension version reaches the owner's Firefox without a hand)
+
+`scripts/ext-release/` is a timer-driven pipeline with no model in it, in the style of the release train. `plan.py` is pure: the facts (the commit and
+`extension/version` on Forgejo main, its `conduktor/gate` status, the version `https://utubot.evren.io/ext/updates.json` serves, what the state file
+says about signing) go in, `idle`, `wait`, `refuse` or `run` and a plain line come out. `driver.py` collects the facts and does the steps. Install it from
+a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enable` also starts `utubot-ext-release.timer`, every 10 minutes, one
+`tick.lock`). State: `/var/lib/utubot-ext-release` (root only: `state.json`, `status.json`, `signed-versions.log`, `signed/<version>/`, the pinned Firefox in `tools/`, `logs/`).
+`touch /var/lib/utubot-ext-release/hold` pauses it.
+
+- A tick runs when the version on main is higher than the served one and that commit has `conduktor/gate` = `success`. Steps, in this order:
+  1. `checkout`: the forge's archive of exactly that commit (not a branch name), `extension/version` in it must be the version read.
+  2. `build`: `npm ci`, then `node scripts/release.mjs --dry-run` (esbuild build and web-ext lint, nothing signed).
+  3. `sign`: `sign.sh` under `vault-run "addons.mozilla.org api key"` and the inner `vault-run "addons.mozilla.org api user"`; the keys reach
+     `release.mjs` through the environment only (channel unlisted, never a public listing). The package is checked (Mozilla signature, version, gecko id,
+     `updates.json` hash) and kept in `signed/`.
+  4. `live_check`: `live_check.py` (e2e uv project, pinned Firefox 140 ESR, headless) installs the SIGNED package, pairs with the live server using a
+     fresh `utubot user pair owner` code (through the ops VM into svc), and presses Summarize on one YouTube watch page whose summary is cached
+     (a video with a stored transcript and cached summaries; `UTUBOT_LIVE_VIDEO` is preferred when it qualifies). It passes when the panel grows, the
+     server log shows an answered `GET /v1/videos/<id>/summary`, and the stored transcript of that video is unchanged (no new request to YouTube beyond
+     the page). The test device is revoked afterwards (only the one device that appeared). One video, once: never a loop against YouTube.
+  5. `publish`: the package is copied to `/var/lib/utubot/app/ext` on svc first and `updates.json` last, each through a temporary name, a hash check and
+     a rename; the newest five packages stay.
+  6. `verify`: the public download `https://utubot.evren.io/ext/u-tubot-<version>.xpi` is fetched and compared by sha256, and `updates.json` must serve
+     the version.
+- A version is signed once. Before Mozilla is called the line `started` goes into `signed-versions.log` in the state directory (append-only, fsynced,
+  never pruned; it also carries the commit and, when signing worked, `signed`). The package is written straight into `signed/<version>/` and reused
+  by every later run, also after a restart or a lost `state.json` (it is adopted from disk). A version with `started` and no kept package is
+  blocked: the tick answers `refuse`, sends one swarm line, and never calls Mozilla for it again until a person has looked at Mozilla and runs
+  `utubot-ext-release allow-resign VERSION`. Only a failure that provably came before the upload (exit 2 or 3 of `sign.sh`: no keys, wrong version) is
+  written as `aborted` and may be tried again. The tries of the last 24 h are counted from the ledger (at most 3). Before signing the tool reads the
+  gate status of the commit again, checks that `release.mjs` of that tree names the `unlisted` channel and no other, and refuses `0.1.0` in any
+  spelling. A failure after signing (live check, publish, verify) is retried after 30 minutes with the same file; the live check, which opens a
+  YouTube page, runs at most 3 times in 24 h. A version is built from the commit that was green when it first appeared; later commits on main with
+  the same version are not shipped (raise the version). When Mozilla holds a version whose package was lost, bump the version; `allow-resign` is only
+  for a version Mozilla does not hold.
+- Any failure ends the tick with `ext-release: <version> failed at <step>: <detail>` and one swarm line with that text to `conduktor-dev` (sent as agent
+  `utubot`); the same step is not reported again within 6 hours (a line the swarm did not take is sent again). A release sends one line too. Logs per step and run are in `logs/` (mode 0600, kept 14 days, key-like text and the pairing code are redacted; the pair call is not logged).
+- `utubot-ext-release tick --dry-run` reads and decides and prints the facts, the decision, what svc has and the video it would use; it signs, copies and
+  opens nothing. `utubot-ext-release status` prints the last status line (exit 0 idle or released, 75 wait, 1 failed or refused).
+  `utubot-ext-release live-check FILE [--no-video]` runs only the live check for an already signed package (a rehearsal; it pairs and revokes a device).
+- Run it under `vault-run forgejo-conduktor-bot --` (the forge token); the service does. Tests: `python3 -m unittest discover -s scripts/ext-release/tests`.
 
 ### Happy-path suite (the gate before a release reaches a TV)
 
@@ -454,7 +686,7 @@ one x86 TV emulator and one app build. The viewer picks the Trailer once on one 
 Trailer, and that film is played. The pair in `docs/screenshots/cuts/` is that film's player with its controls, the same run against the
 backend of `main` (the cut applied by itself: 1:48, inside the cut) and against the fix (uncut: 0:00, the Cuts menu row ready). Where a
 network namespace and root are not available (an agent's own worker, for one) the emulator runs as its own uid with a blackhole DNS server
-(`-dns-server 192.0.2.1`) instead: the backend stays `[youtube] offline`, the stubs are local and no screen of the run opens YouTube.
+(`-dns-server a documentation address`) instead: the backend stays `[youtube] offline`, the stubs are local and no screen of the run opens YouTube.
 
 ### Private builds with a baked backend
 
@@ -493,7 +725,8 @@ versionCode = major * 1000000 + minor * 1000 + patch        (0.3.7 -> 3007; 0.2.
 
 The `stutubot` flavor in `smarttubetv/build.gradle` reads `UTUBOT_VERSION_NAME` (or `-PutubotVersionName`) and derives the code;
 `UTUBOT_VERSION_CODE` / `-PutubotVersionCode` override it. A local build without a name is `<series>.0-dev`. Patch stays below
-1000 and minor below 1000 so the order holds.
+1000 and minor below 1000 so the order holds. The phone follows the same rule: `phone/build.gradle.kts` reads `utubot.version`
+and the same variable, so the phone carries no number of its own that can lag behind the releases.
 
 ### CI
 
@@ -507,6 +740,10 @@ deployment can wait for the green commit). A first job lists the changed files t
   app job or a release;
 - the **app** job (`:common:testStutubotDebugUnitTest` and a compile of the TV module, with the pinned sibling checkouts, JDK 25
   and the Gradle cache) runs when anything outside the documentation, backend, scripts and `.github/` changed;
+- the **phone** job (`cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug`, JDK 17 from `actions/setup-java` and the Gradle cache) runs
+  when anything under `phone/` changed. The module pins JDK 17 as its Gradle toolchain, the level its `compileOptions` ask for, so the build takes a
+  real JDK from the installations Gradle detects instead of the JVM that runs it: a host whose `java` is only a JRE (no `javac`) still builds.
+  `BuildToolchainTest` keeps the pin.
 - skipped jobs count as passed.
 
 The sibling commits are pinned in `.github/actions/android-env/action.yml`, shared by CI and the release workflow.
@@ -514,6 +751,32 @@ The sibling commits are pinned in `.github/actions/android-env/action.yml`, shar
 The phone voice end-to-end test (`phone/scripts/voice-e2e.sh`) is not in CI: it needs a real phone or an emulator with a debug build
 paired to a server. Run it by hand: `phone/scripts/voice-e2e.sh <serial> --all` (or one case with `<wav> <expected-substring>`); the
 contract is in `ai/CONTRACT.md` ("Phone voice end-to-end test"). The debug build's `Injected file` source reads the WAV in place of the microphone; the script restores the phone's previous microphone source on every exit. `phone/scripts/voice-e2e.sh --self-test` checks that restore with a fake adb (no device).
+A `--all` run where every case passed and none was skipped writes a pass file, `$PASS_DIR/e2e-pass-<versionCode>.txt` (`PASS_DIR` defaults to `$HOME/.cache/utubot-phone-e2e`), and a failed `--all` run removes the one of the build on the phone. The phone installer installs a build only when that file exists for its version code, so a build reaches the owner only after the real-phone test passed.
+
+### Phone screenshots
+
+The phone screens are pinned by JVM screenshot tests (Compose Preview Screenshot Testing) without an emulator: the previews in
+`phone/app/src/screenshotTest/` render to PNGs under layoutlib at 360 x 800 dp in the light and dark schemes (SettingsScreen at its
+whole scroll height as the debug build, so the preview forces `debuggable = true`; the dialogs render their content panel because
+layoutlib does not capture Dialog windows), and the references live in `phone/app/src/screenshotTestDebug/reference/`. The previews
+cover PairScreen (empty and error), SettingsScreen, ShellChrome for every microphone status label and its error line, ShellError,
+UpdateBanner, the two UpdatePrompt dialogs, MobileDataDialog and MicButton's recording and transcribing states.
+
+```sh
+cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotUpdate
+cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotCheck
+```
+
+`screenshotUpdate` writes the reference pictures after an intended screen change; `screenshotCheck` fails when a rendered screen
+differs from its reference. Both take the Android lock like every Gradle run on a shared host, start no emulator and touch no device.
+The phone Gradle step in `scripts/check_plan.py` (`check.sh --heavy` and `--gate`) runs `validateDebugScreenshotTest` beside
+`testDebugUnitTest`, so a changed screen fails the gate; `testDebugUnitTest` alone does not run the comparison.
+
+For before and after pictures in a pull request: the before picture is the reference picture of the base commit
+(`phone/app/src/screenshotTestDebug/reference/`), and the after picture is the one `screenshotCheck` renders
+(`phone/app/build/outputs/screenshotTest-results/preview/debug/rendered/`); attach both PNGs for the changed preview to the pull
+request body, naming which is before and which is after. Run `screenshotUpdate` after the intended change to write and commit the new
+reference.
 
 ### Releasing
 
@@ -522,14 +785,20 @@ tests, when they ran, did not fail), CI starts `.github/workflows/utubot-release
 earlier push whose release failed or was cancelled is picked up by the next push. Documentation, backend, `scripts/` and
 `.github/` changes alone never release.
 
-The release workflow resolves the next version, builds the signed per-ABI APKs, writes `release.json` and `SHA256SUMS`,
+The release workflow resolves the next version, builds the signed per-ABI APKs and the phone's signed APK
+(`utubot-phone-<version>.apk`, from `phone/` with its own unit tests and the same key), writes `release.json` and `SHA256SUMS`,
 creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only one release runs at a time.
 
-- **Notes**: the lines of the `## Unreleased` section of `CHANGELOG.md` that the previous release's notes do not already contain;
-  without any, the commit subjects since the previous tag (merge commits left out). Write user-facing bullets under `## Unreleased`
-  in your pull request; rename the section to the version when you start a new series. Notes can never fail a release.
-- **`release.json`**: `version_name`, `version_code`, `abis`, `files` (name, SHA-256, size per ABI), `changelog`,
-  `signing_cert_sha256`. A backend reads it with `utubot app sync-github` ([server.md](server.md#updates)).
+- **Notes**: the release notes are the `Changelog:` lines of the merged pull requests since the previous tag (the rule of
+  `AGENTS.md`), grouped under New, Fixed and Changed, each line ending with its pull request and task key (a link when the
+  release sets `UTUBOT_PR_URL_BASE` and `UTUBOT_TASK_URL_BASE`, plain text when it does not); a pull request without the
+  line falls back to its title, and a review round of a pull request in the same release adds no line of its own.
+  `release.json` carries the same lines without that suffix and `changelog_sources` (the pull request number, the task key
+  and the pull request's https address per line), read from the `.lines.json` file the notes step writes beside the notes;
+  notes can never fail a release.
+- **`release.json`**: `version_name`, `version_code`, `abis`, `files` (name, SHA-256, size per ABI), `phone` (the same for
+  the release's phone build, when it carries one), `changelog`,
+  `changelog_sources`, `signing_cert_sha256`. A backend reads it with `utubot app sync-github` ([server.md](server.md#updates)).
 - **By hand**: push a tag `utubot-vX.Y.Z` (or run the workflow with the input `tag`) to build and publish exactly that version; the
   Gradle build gets the name from the tag, the unit tests run first, and the numbers must agree with the APKs or the release stops.
   The tag must be the newest `utubot-v*` tag, its release must not exist yet, its commit must be on `main` and CI must have finished green
@@ -541,7 +810,8 @@ creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only o
 - Secrets needed: `UTUBOT_KEYSTORE_B64` (`base64 -w0` of the keystore), `UTUBOT_KEYSTORE_PASSWORD`, `UTUBOT_KEY_ALIAS`,
   `UTUBOT_KEY_PASSWORD`. The automatic path is guarded to this repository (`github.repository` in the CI workflow); for a fork or a
   private repository change that guard and the `runs-on` label.
-- Publish to your server with `utubot app sync-github` or by hand with `utubot app publish` ([server.md](server.md#updates)).
+- Publish to your server with `utubot app sync-github` or by hand with `utubot app publish` ([server.md](server.md#updates));
+  the phone build goes with `utubot app publish-phone`, which writes the feed the phone reads (`/app/phone.json`).
 
 Everything in `main` that CI accepts is shipped, so protect `main` (pull requests, required `u-tubot CI` checks).
 

@@ -23,6 +23,19 @@ backend address, token and the backend's version, for 3 days; failures and pendi
 The app itself (Electric Eel / SmartTube) talks to YouTube as before and checks for updates at the address from your setup (and
 fetches `setup.json` once when you import it). With no setup imported it contacts no u·tubot server.
 
+## Browser extension
+
+The Firefox extension talks to **your backend** only, over the address in its Import setup:
+
+- For the video you summarize: the video id, its title, channel and duration.
+- Pairing: the 6-digit code and the device name `Firefox (desktop)`.
+- The access token, in an `Authorization` header, only to the backend host; every request carries no cookies.
+
+YouTube cookies, your YouTube account and your watch history are never read and never sent. The extension adds no request
+to YouTube of its own: the page loads as it always did, and the summary comes from your server. The summary text is drawn
+inside a closed shadow root of the extension's own element on the page, so YouTube's own scripts cannot read it, and the
+backend address, the token and your user name never enter the page at all. Nothing goes to the authors.
+
 ## What the server stores
 
 In `data_dir` (SQLite and `users.toml`):

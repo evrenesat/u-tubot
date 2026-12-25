@@ -297,7 +297,7 @@ public class PlaybackTransportRowPresenter extends PlaybackRowPresenter {
         long calculateSeekIncrement() {
             if (mSeekIncrementMs == -1) {
                 mSeekStartTimeMs = System.currentTimeMillis();
-                mSeekIncrementMs = mPlayerData.getSeekIncrementMs();
+                mSeekIncrementMs = mPlayerData.boostedJumpMs(mPlayerData.getSeekIncrementMs());
             } else {
                 // increase seek speed by 1.5 every 1 second
                 long timePassed = System.currentTimeMillis() - mSeekStartTimeMs;

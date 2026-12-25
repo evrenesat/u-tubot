@@ -30,7 +30,18 @@ from starlette.datastructures import UploadFile
 from . import appchannel, buildinfo, changelog
 from .artifacts import KIND_NAMES, ArtifactCache
 from .assess import Assessor
-from .auth import CONFIG_TOKEN_ID, Auth, Forbidden, PairError, Principal, Unauthorized
+from .auth import (
+    CONFIG_TOKEN_ID,
+    EXTENSION_VERSION_HEADER,
+    SESSION_TOKEN_ID,
+    VIA_TAILSCALE,
+    VIA_WEB_LOGIN,
+    Auth,
+    Forbidden,
+    PairError,
+    Principal,
+    Unauthorized,
+)
 from .autocuts import AutoCuts
 from .batch import BatchQueue
 from .captions import events
@@ -70,7 +81,7 @@ from .inbox import (
     thumbnail_for,
 )
 from .intentgate import IntentGate
-from .ledger import LedgerService
+from .ledger import LEDGER_COMPONENTS, LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
@@ -106,6 +117,7 @@ from .models import (
     QueryMeta,
     SummaryAdhoc,
 )
+from .optional_parts import health_rows as optional_missing_rows
 from .playback.routes import install_playback_routes
 from .processed import ProcessedService
 from .prompts import (
@@ -145,6 +157,7 @@ from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
+from .taste_profile import TasteService
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
@@ -155,9 +168,6 @@ from .voice import VoiceService, install_voice_routes
 from .watchalong.routes import install_watchalong_routes
 from .watchalong.service import WatchAlongService
 from .webauth import (
-    SESSION_TOKEN_ID,
-    VIA_TAILSCALE,
-    VIA_WEB_LOGIN,
     WebAuth,
     WebLoginError,
     csrf_valid,
@@ -172,6 +182,7 @@ log = logging.getLogger("utubot.app")
 CACHE_SCHEMA = 1
 APK_RE = appchannel.APK_RE
 APK_MIME = "application/vnd.android.package-archive"
+EXT_XPI_RE = re.compile(r"^u-tubot-[0-9]+\.[0-9]+\.[0-9]+\.xpi$")
 LANG_RE = LANG_CODE_RE
 TRANSLATE_OFF = TRANSLATE_OFF_VALUES
 
@@ -242,11 +253,10 @@ TOKEN_CLIENT = "API token"
 DEVICE_CLIENT = "device"
 JOBS_LIMIT_DEFAULT = 50
 JOBS_LIMIT_MAX = 200
-# The components the ledger records a failure under. A client-supplied component outside this set is
-# folded to "client" so a wrong value cannot pollute the admin page's category breakdown.
-LEDGER_COMPONENTS = frozenset(
-    {"client", "job", "youtube", "llm", "transcript", "cut", "download", "sync", "assess"}
-)
+# The speech failures worth counting: an engine failure (status 500 and up) or a recording that was
+# too large (413). A 4xx like an empty upload is the phone's mistake, not a backend failure.
+SPEECH_LEDGER_MIN_STATUS = 500
+SPEECH_LEDGER_TOO_LARGE_STATUS = 413
 
 
 @dataclass
@@ -290,6 +300,7 @@ class Services:
     screen_frames: Any = None
     screen_asks: Any = None
     research: Any = None
+    taste: Any = None
     intent: Any = None
     watchalong: Any = None
     autocuts: Any = None
@@ -382,6 +393,7 @@ def build_services(
             gate,
             inbox,
             FilmSubtitles(cfg.films, films_transport, films_resolver),
+            ledger,
         ),
         episode_titles=EpisodeTitles(
             db, cfg.films.meta_url, cfg.films.timeout_s, films_transport, films_resolver
@@ -687,7 +699,7 @@ def create_app(
                 f"ses:{session.user.name}:{session.id_hash[:12]}",
                 cfg.security.rate_per_token_per_min,
             )
-            request.state.principal = Principal(session.user, SESSION_TOKEN_ID)
+            request.state.principal = Principal(session.user, SESSION_TOKEN_ID, session.via)
             if session.refreshed:
                 request.state.session_refresh = cookie
             return session.user
@@ -705,8 +717,18 @@ def create_app(
         svc.limiter.check(
             f"ses:{user.name}:{hash_session(token)[:12]}", cfg.security.rate_per_token_per_min
         )
-        request.state.principal = Principal(user, SESSION_TOKEN_ID)
+        request.state.principal = Principal(user, SESSION_TOKEN_ID, VIA_TAILSCALE)
         return user
+
+    def note_extension_version(request: Request) -> None:
+        """Keep the version of the extension this call comes from, so the server knows which build each
+        paired browser runs. A call without the header (a TV, the phone, the web UI) writes nothing, and so
+        does a caller that is not a paired device."""
+        version = request.headers.get(EXTENSION_VERSION_HEADER)
+        principal = getattr(request.state, "principal", None)
+
+        if version and principal is not None:
+            svc.auth.record_extension_version(principal.token_id, version)
 
     async def authenticated(request: Request, token: str | None) -> UserConfig:
         """Authenticate off the event loop, then bind the class and the caller the route sees.
@@ -715,6 +737,8 @@ def create_app(
         and the per-user limits run the request's calls on that person, wherever they execute.
         """
         user = await run_in_threadpool(authenticate, request, token)
+        if EXTENSION_VERSION_HEADER in request.headers:
+            await run_in_threadpool(note_extension_version, request)
         bind_class(user.klass)
         limit = cfg.per_user_requests_per_min(user.name)
         if limit > 0:
@@ -740,6 +764,18 @@ def create_app(
     async def admin_user(request: Request) -> UserConfig:
         user = await current_user(request)
         if not user.admin:
+            raise Forbidden
+        return user
+
+    async def browser_user(request: Request) -> UserConfig:
+        """The caller, only when the request came from a browser session (cookie + CSRF)."""
+        user = await current_user(request)
+        principal = getattr(request.state, "principal", None)
+        if (
+            principal is None
+            or principal.token_id != SESSION_TOKEN_ID
+            or svc.auth.is_device_originated(principal)
+        ):
             raise Forbidden
         return user
 
@@ -941,6 +977,7 @@ def create_app(
             "version": svc.build.version,
             "commit": svc.build.commit[:7],
             "cache_schema": CACHE_SCHEMA,
+            "optional_missing": optional_missing_rows(cfg),
         }
 
     def setup_payload() -> dict[str, Any]:
@@ -1085,7 +1122,7 @@ def create_app(
         return svc.user_providers.describe(user.name) or {"configured": False}
 
     @app.put("/v1/me/provider")
-    async def me_provider_set(body: ProviderBody, user: UserConfig = Depends(current_user)):
+    async def me_provider_set(body: ProviderBody, user: UserConfig = Depends(browser_user)):
         """Store the caller's own upstream. Their next model calls run on it instead of the owner's
         modelgate budget, still under their per-user daily budget and request cap; clearing it returns
         them to the server default. A non-admin base url must not resolve to a private or internal
@@ -1102,7 +1139,7 @@ def create_app(
         return {**doc, "configured": True}
 
     @app.delete("/v1/me/provider")
-    async def me_provider_clear(user: UserConfig = Depends(current_user)):
+    async def me_provider_clear(user: UserConfig = Depends(browser_user)):
         if svc.user_providers.remove(user.name):
             return {"ok": True}
         raise HTTPException(404, "no own upstream stored")
@@ -1162,6 +1199,14 @@ def create_app(
                 }
             )
         return {"users": out}
+
+    @app.get("/v1/admin/browsers")
+    async def admin_browsers(admin: UserConfig = Depends(admin_user)):
+        """The paired browsers: the extension version each last reported and the time it said so.
+
+        A TV, the phone and a browser that has not called since this revision are not in the list; they have
+        no reported version to compare with a release."""
+        return {"browsers": svc.auth.browsers()}
 
     @app.get("/v1/admin/status")
     async def admin_status(admin: UserConfig = Depends(admin_user)):
@@ -1361,6 +1406,25 @@ def create_app(
         if not path.is_file():
             raise HTTPException(404, "not found")
         return FileResponse(path, media_type=APK_MIME)
+
+    @app.get("/ext/updates.json")
+    async def ext_updates():
+        """The Firefox update manifest of the extension; a missing file is "no update published"."""
+        path = cfg.app_dir / "ext" / "updates.json"
+        if not path.is_file():
+            raise HTTPException(404, "no update published")
+        return FileResponse(
+            path, media_type="application/json", headers={"Cache-Control": "no-cache"}
+        )
+
+    @app.get("/ext/{filename}")
+    async def ext_file(filename: str):
+        if not EXT_XPI_RE.match(filename):
+            raise HTTPException(404, "not found")
+        path = cfg.app_dir / "ext" / filename
+        if not path.is_file():
+            raise HTTPException(404, "not found")
+        return FileResponse(path, media_type="application/x-xpinstall")
 
     @app.post("/v1/assess")
     async def assess(body: AssessRequest, user: UserConfig = Depends(current_user)):
@@ -1748,7 +1812,7 @@ def create_app(
         limit: int = Query(JOBS_LIMIT_DEFAULT, ge=1, le=JOBS_LIMIT_MAX),
         user: UserConfig = Depends(current_user),
     ):
-        """The caller's slow-pipeline videos, grouped waiting, processing and ready."""
+        """The caller's slow-pipeline videos, grouped waiting and processing."""
         return {"groups": svc.shelf.groups(user.name, limit)}
 
     @app.get("/v1/inbox")
@@ -2116,13 +2180,32 @@ def create_app(
             language = form.get("language")
         finally:
             await form.close()
-        text, heard = await svc.speech.transcribe_detected(
-            audio,
-            alias=user.policy.speech_alias,
-            filename=upload.filename or "recording",
-            content_type=upload.content_type or "application/octet-stream",
-            language=language if isinstance(language, str) else None,
-        )
+        try:
+            text, heard = await svc.speech.transcribe_detected(
+                audio,
+                alias=user.policy.speech_alias,
+                filename=upload.filename or "recording",
+                content_type=upload.content_type or "application/octet-stream",
+                language=language if isinstance(language, str) else None,
+            )
+        except SpeechError as exc:
+            # A real failure (an engine 5xx, or a too-large recording) is recorded; a 4xx like an
+            # empty upload is the phone's mistake, not a failure. A ledger fault never replaces the
+            # SpeechError the phone must get.
+            if (
+                exc.status >= SPEECH_LEDGER_MIN_STATUS
+                or exc.status == SPEECH_LEDGER_TOO_LARGE_STATUS
+            ):
+                try:
+                    svc.ledger.record(
+                        "speech",
+                        "speech",
+                        message=exc.message,
+                        client=client_of(request),
+                    )
+                except Exception:
+                    log.warning("could not record a speech failure in the ledger", exc_info=True)
+            raise
         return {"text": text, "language": heard}
 
     @app.get("/v1/speech/backends")
@@ -2169,7 +2252,9 @@ def create_app(
     svc.device_settings.secrets = svc.secrets
     svc.autocuts = AutoCuts(svc)
     svc.screen_frames = ScreenFrames(cfg, svc.gate, svc.screens)
-    svc.screen_asks = ScreenAsks(cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm)
+    svc.screen_asks = ScreenAsks(
+        cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm, frames=svc.screen_frames
+    )
     svc.intent = IntentGate(cfg, svc.db, svc.llm)
     svc.research = ResearchService(
         cfg,
@@ -2181,6 +2266,8 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
     )
+    svc.research.ledger = svc.ledger
+    svc.taste = TasteService(cfg, svc.db, svc.llm)
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,

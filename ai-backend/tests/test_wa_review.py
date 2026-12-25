@@ -12,6 +12,7 @@ import pytest
 from tests.test_wa_stream import TASK, client
 from tests.wa_helpers import HIGH, LOW, MARKER, VIDEO, captions, cfg, stage, talk  # noqa: F401
 from utubot.llm import LLMBusyError, LLMError
+from utubot.research import CANCELLED
 from utubot.userproviders import UserBudgetError
 from utubot.watchalong.watched import Watched
 
@@ -103,6 +104,15 @@ async def test_quiet_drops_what_was_waiting_and_schedules_nothing_new(env, stage
     sess._start_research("a web question", 31.0, reply_to=None, background=True)
     assert env.svc.db.one("SELECT COUNT(*) AS n FROM utterances")["n"] == before
     assert env.svc.db.one("SELECT COUNT(*) AS n FROM research_tasks")["n"] == 0
+
+
+async def test_a_cancelled_research_task_ends_the_persona_wait_at_once(env, stage):
+    await running(env, stage)
+    sess = stage.session()
+    task = env.svc.research.submit("owner", "who", "quick", None, no_future=True, background=True)
+    assert env.svc.research.cancel("owner", int(task["id"]))["status"] == CANCELLED
+    await asyncio.wait_for(sess._await_research(int(task["id"]), "who", 5.0, None), timeout=2)
+    assert env.svc.db.one("SELECT COUNT(*) AS n FROM utterances WHERE kind='research'")["n"] == 0
 
 
 async def test_an_answer_still_comes_while_quiet(env, stage):

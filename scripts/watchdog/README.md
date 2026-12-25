@@ -1,9 +1,11 @@
 # u·tubot watchdog
 
 Keeps u·tubot development moving between coordinator turns. Every 30 minutes it collects the
-state of the pipeline, lets Claude Haiku decide on a small set of safe actions, logs every action
-that props up the workflow as an automation candidate in Conduktor, and wakes the Utubot chat for
-anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
+state of the pipeline, runs the actions the findings ask for as fixed rules (the release gate, the
+TV install, the disk cleanup), lets Claude Haiku decide on the one action left to it (a comment),
+logs every action that props up the workflow as an automation candidate in Conduktor, and wakes the
+Utubot chat for anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572;
+rules not model choice: UTB-2384.
 
 ## How one run works
 
@@ -29,25 +31,30 @@ anything it cannot fix. Owner request: 1 Dec 2026, Conduktor record UTB-572.
 3. Haiku is called only when there are findings and they changed, or 2 h after the last call with
    findings, or every 6 h as a heartbeat. It gets `prompt.md`, the findings, its recent actions,
    what is already escalated and the snapshot, and answers with JSON.
-4. The executor checks each proposed action again and runs only these:
+4. Before the model is called, the fixed rules run the actions the `act` findings ask for
+   (`run_rules`, at most `MAX_ACTIONS_PER_RUN` = 3 per run), so a release is gated and the TV
+   installed even when the model is unreachable; a rule action that raises is escalated as
+   `action_failed:ACTION`. The model may only propose `comment`. The executor checks each action
+   again against the caller it came from and runs only these:
 
-   | action | what it does | guard |
-   |---|---|---|
-   | `run_release_gate` | happy-path suite for the newest release, then `tv-install --require-pass` (same steps as the merge helper) | newest release, no pass, nothing running, disk above reserve |
-   | `tv_install` | `tv-install --require-pass VERSION` | version passed, newer than the TV, nothing running |
-   | `storage_cleanup` | `storage-apt-autoclean` + `storage-docker-cache` services | disk under 25 GiB |
-   | `comment` | a short note on an open UTB record | open UTB record, max once per 6 h per record |
+   | action | what it does | started by | guard |
+   |---|---|---|---|
+   | `run_release_gate` | happy-path suite for the newest release, then `tv-install --require-pass` (same steps as the merge helper) | rule (`gate_missing:VERSION`) | newest release, no pass, nothing running, disk above reserve |
+   | `tv_install` | `tv-install --require-pass VERSION` | rule (`tv_behind:VERSION`) | version passed, newer than the TV, nothing running |
+   | `storage_cleanup` | `storage-apt-autoclean` + `storage-docker-cache` services | rule (`disk_low`) | disk under 25 GiB |
+   | `comment` | a short note on an open UTB record | model | open UTB record, max once per 6 h per record |
 
    Long actions start as transient systemd units (`utubot-gate-*`, `utubot-tv-install-*`), so a
    run never blocks. After it starts one, the next run calls the model again, so a failed action
-   is seen within 30 minutes. The gate runs at most twice per release; after that the finding
-   becomes `gate_failing:VERSION` and is escalated.
+   is seen within 30 minutes. The gate runs at most twice per release within 12 hours; after that the finding
+   becomes `gate_failing:VERSION` and is escalated. Old attempts expire so one busy night does not block a release for ever.
 5. Every executed action other than `comment` adds a comment to the held record
    "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
    pipeline should do by itself; fix the pipeline, then close the record.
 6. Escalation: a held UTB record "Watchdog escalation: TITLE" with why and evidence, plus one line
    in `escalations.jsonl`. The same key is not escalated again within 6 h. If the model fails two
-   runs in a row, the deterministic findings are escalated directly. If the run itself crashes
+   runs in a row, the findings that only a human can fix (`escalate`) are escalated directly; the
+   ones the rules own were already run in step 4. If the run itself crashes
    twice, a `watchdog_crash` line is written.
 
 ## Waking the Utubot chat

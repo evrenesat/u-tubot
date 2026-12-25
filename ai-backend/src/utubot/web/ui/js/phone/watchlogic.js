@@ -11,6 +11,7 @@ export const STRATEGIES = [
   { id: "live", label: "Live", hint: "Learns as the video plays" },
 ];
 export const FRAME_CHOICES = [15, 30, 60, 120, 300];
+export const FOLLOW_DEFAULT_LABEL = "Server default";
 export const TRAIT_KEYS = [
   ["humor", "Humour"],
   ["skepticism", "Scepticism"],
@@ -148,6 +149,19 @@ export function dropText(item) {
   }
   if (item.state === "text") return item.drop_reason === "no_gap_text" ? "shown as text: no quiet gap in the dialogue" : "Shown, not spoken";
   return "";
+}
+
+// The feedback buttons of a remark and what the toast says after each one.
+export function feedbackChoices() {
+  return [
+    { value: "good", label: "Good" },
+    { value: "late", label: "Too late" },
+    { value: "bad", label: "Not useful" },
+  ];
+}
+
+export function feedbackToast(value) {
+  return value === "good" ? "Noted, it will say more like that" : "Noted, it will say less like that";
 }
 
 export function personaHeader(session) {

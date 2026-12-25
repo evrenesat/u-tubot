@@ -309,6 +309,12 @@ Off unless `[research.browser] enabled = true`, `url` and `token_env` are set. R
   browser ports; a token for this client stored in the vault and deployed as the environment variable; if he picks the
   alternative, a second logged-out browser instance. Each is an infra task in the owner's operations repository, filed
   when the decision is recorded. No agent of this plan changes that machine.
+- **Where the browser read landed (UTB-1656):** not in this package. The phone research pipeline reads its pages
+  (`research.py::_read`) and a site that needs the owner's session is listed in `[research] browser_read_hosts` (host
+  suffixes, empty by default: every page is read with plain HTTP). Such a page goes to `web_reader.read_page` for a
+  viewer with `research_browser = true`, its snapshot is read by `page_outcome.classify`, and a page the browser could
+  not read is named in the answer ("You need to sign in to `<site>` to read that page."). `ai/CONTRACT.md`, "Phone
+  research: the pages a site needs a session for".
 
 ### 2.6 Caching (#147)
 

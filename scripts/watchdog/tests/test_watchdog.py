@@ -73,6 +73,66 @@ def test_latest_release_sees_github_release_after_flip():
     assert watchdog.latest_release(facts) == ("0.3.150", "x")
 
 
+def test_latest_release_ignores_drafts():
+    """A draft release must not be seen by latest_release even if it is newer."""
+    facts = {"forge": {"releases": [
+        {"tag": "utubot-v0.3.165", "draft": True, "published_at": None},
+        {"tag": "utubot-v0.3.170", "published_at": "t"}
+    ]}}
+    assert watchdog.latest_release(facts) == ("0.3.170", "t")
+
+
+def test_latest_release_ignores_a_draft_with_a_higher_version():
+    """A draft with a higher version number must be ignored."""
+    facts = {"forge": {"releases": [
+        {"tag": "utubot-v0.3.171", "draft": True, "published_at": None},
+        {"tag": "utubot-v0.3.170", "published_at": "t"}
+    ]}}
+    assert watchdog.latest_release(facts) == ("0.3.170", "t")
+
+
+def test_release_commit_skips_the_draft_with_the_same_tag():
+    """When two releases have the same tag, skip the draft one."""
+    facts = {"forge": {"releases": [
+        {"tag": "utubot-v0.3.152", "draft": True, "commit": "aaa"},
+        {"tag": "utubot-v0.3.152", "draft": False, "commit": "bbb"}
+    ]}}
+    assert watchdog.release_commit(facts, "utubot-v0.3.152") == "bbb"
+
+
+def test_forge_facts_keeps_the_draft_flag(monkeypatch, gh):
+    """The draft flag must be passed through from GitHub API to facts."""
+    gh_releases_with_draft = [
+        {"tag_name": "utubot-v0.3.150", "published_at": "2026-12-06T23:00:00Z", "assets": [], "draft": False},
+        {"tag_name": "utubot-v0.3.151", "published_at": None, "assets": [], "draft": True},
+    ]
+
+    def fake_run(cmd, timeout=None, env=None):
+        calls.append(cmd)
+        if cmd[:2] == ["gh", "api"]:
+            return json.dumps(gh_releases_with_draft)
+        if cmd[:2] == ["gh", "pr"] or cmd[:2] == ["gh", "run"]:
+            return "[]"
+        raise AssertionError(f"unexpected command {cmd}")
+
+    calls = []
+    monkeypatch.setattr(probe, "run", fake_run)
+    monkeypatch.setattr(probe, "forgejo_get", lambda path: None)
+    facts = probe.forge_facts()
+    assert facts["source"].startswith("github-readonly-fallback")
+    assert facts["releases"][0]["tag"] == "utubot-v0.3.150"
+    assert facts["releases"][0]["draft"] is False
+    assert facts["releases"][1]["tag"] == "utubot-v0.3.151"
+    assert facts["releases"][1]["draft"] is True
+
+
+def test_forge_facts_asks_github_for_enough_releases(monkeypatch, gh):
+    """The gh api command must ask for 30 releases to handle drafts."""
+    monkeypatch.setattr(probe, "forgejo_get", lambda path: None)
+    probe.forge_facts()
+    assert any("per_page=30" in " ".join(c) for c in gh)
+
+
 def test_release_gate_fetches_tag_from_github_remote(monkeypatch):
     commands = []
     monkeypatch.setattr(watchdog, "DRY_RUN", False)
@@ -277,3 +337,174 @@ def test_gate_facts_reports_a_held_android_lock(monkeypatch, tmp_path):
         holder.wait()
     assert facts["android_lock"] == "held", facts
     assert any(line.startswith(f"android lock {android}") for line in facts["gate_or_install_running"]), facts
+
+
+def test_two_recent_tries_raise_gate_failing():
+    """Two gate attempts within 12 hours trigger escalation."""
+    import datetime as dt
+    one_hour_ago = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": []},
+    }
+    state = {"gate_attempts": {"9.9.9": [one_hour_ago, one_hour_ago]}}
+    found = watchdog.findings(facts, state)
+    assert any(f["id"] == "gate_failing:9.9.9" and f["kind"] == "escalate" for f in found)
+
+
+def test_old_tries_expire():
+    """Gate attempts older than 12 hours do not count."""
+    import datetime as dt
+    thirteen_hours_ago = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=13)).isoformat()
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": []},
+    }
+    state = {"gate_attempts": {"9.9.9": [thirteen_hours_ago, thirteen_hours_ago]}}
+    found = watchdog.findings(facts, state)
+    assert any(f["id"] == "gate_missing:9.9.9" and f["kind"] == "act" for f in found)
+    assert not any(f["id"] == "gate_failing:9.9.9" for f in found)
+
+
+def test_old_int_state_is_dropped():
+    """An old integer gate_attempts value is treated as 0 tries."""
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": []},
+    }
+    state = {"gate_attempts": {"9.9.9": 2}}
+    found = watchdog.findings(facts, state)
+    assert any(f["id"] == "gate_missing:9.9.9" for f in found)
+    assert not any(f["id"] == "gate_failing:9.9.9" for f in found)
+
+
+def test_pass_clears_the_count():
+    """When a version passes, its gate_attempts entry is removed."""
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "2020-01-01T00:00:00Z"}]},
+        "gate": {"pass_versions": ["9.9.9"]},
+    }
+    state = {"gate_attempts": {"9.9.9": ["2026-12-01T10:00:00", "2026-12-01T11:00:00"]}}
+    watchdog.findings(facts, state)
+    assert "9.9.9" not in state.get("gate_attempts", {})
+
+
+def test_release_gate_stores_timestamps(monkeypatch):
+    """The act function stores ISO timestamps, not integers."""
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    facts = {
+        "forge": {"releases": [{"tag": "utubot-v9.9.9", "published_at": "x"}]},
+        "gate": {"gate_or_install_running": [], "pass_versions": []},
+        "host": {"p100_free_gib": 100},
+    }
+    state = {}
+    result = watchdog.act({"action": "run_release_gate", "version": "9.9.9"}, facts, [], state)
+    assert result == "started gate for 9.9.9"
+    attempts = state.get("gate_attempts", {}).get("9.9.9")
+    assert isinstance(attempts, list)
+    assert len(attempts) == 1
+    assert "T" in attempts[0] and ":" in attempts[0]
+
+
+GATE_FACTS = {
+    "forge": {"releases": [{"tag": "utubot-v0.3.150", "published_at": "x"}]},
+    "gate": {"gate_or_install_running": [], "pass_versions": []},
+    "host": {"p100_free_gib": 100},
+}
+
+
+def _no_model(monkeypatch):
+    def boom(*args, **kw):
+        raise AssertionError("ask_model must not be called")
+
+    monkeypatch.setattr(watchdog, "ask_model", boom)
+
+
+def test_rule_actions_table():
+    """Each act finding names one rule action, in the order the findings came; escalate findings are the model's and the human's."""
+    found = [
+        {"id": "gate_missing:0.3.170", "kind": "act", "text": "no pass"},
+        {"id": "tv_behind:0.3.170", "kind": "act", "text": "TV behind"},
+        {"id": "disk_low", "kind": "act", "text": "disk"},
+        {"id": "ci_red:x", "kind": "escalate", "text": "CI red"},
+    ]
+    assert watchdog.rule_actions(found) == [
+        {"action": "run_release_gate", "version": "0.3.170"},
+        {"action": "tv_install", "version": "0.3.170"},
+        {"action": "storage_cleanup"},
+    ]
+
+
+def test_run_rules_starts_the_gate_without_a_model(monkeypatch):
+    """A release is gated by rule, so an unreachable model no longer leaves it ungated (UTB-1337)."""
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    _no_model(monkeypatch)
+    found = [{"id": "gate_missing:0.3.150", "kind": "act", "text": "no pass"}]
+    assert watchdog.run_rules(found, dict(GATE_FACTS), {}) == ["started gate for 0.3.150"]
+    assert len(commands) == 1
+
+
+def test_model_may_not_start_a_gate(monkeypatch):
+    """The executor refuses a rule action from the model, so the two never mix."""
+    commands = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    result = watchdog.act({"action": "run_release_gate", "version": "0.3.150"}, dict(GATE_FACTS), [], {},
+                          allowed=watchdog.MODEL_ACTIONS)
+    assert result.startswith("refused")
+    assert commands == []
+
+
+def test_a_failed_rule_action_is_escalated(monkeypatch):
+    """A rule action that raises is escalated under its own key, exactly like a model action that fails."""
+    keys = []
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+
+    def boom(unit, cmd):
+        raise RuntimeError("systemd-run failed")
+
+    monkeypatch.setattr(watchdog, "systemd_run", boom)
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    monkeypatch.setattr(watchdog, "escalate", lambda state, esc, source: keys.append(esc["key"]))
+    found = [{"id": "gate_missing:0.3.150", "kind": "act", "text": "no pass"}]
+    assert watchdog.run_rules(found, dict(GATE_FACTS), {}) == ["failed run_release_gate: systemd-run failed"]
+    assert keys == ["action_failed:run_release_gate"]
+
+
+def test_a_run_gates_the_release_and_needs_no_model(monkeypatch, tmp_path, capsys):
+    """With the model unreachable the gate still starts and the gate_missing finding is not escalated (UTB-2384)."""
+    import datetime as dt
+    commands, esc_keys = [], []
+    published = (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=60)).isoformat(timespec="seconds")
+    facts = {"forge": {"releases": [{"tag": "utubot-v0.3.150", "published_at": published}]},
+             "gate": {"gate_or_install_running": [], "pass_versions": []}, "host": {"p100_free_gib": 100}}
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(watchdog, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(watchdog, "RUN_LOG", str(tmp_path / "runs.jsonl"))
+    monkeypatch.setattr(watchdog, "ESCALATIONS", str(tmp_path / "escalations.jsonl"))
+    monkeypatch.setattr(watchdog, "systemd_run", lambda unit, cmd: commands.append((unit, cmd)))
+    monkeypatch.setattr(watchdog, "automation_candidate", lambda *a: "KEY")
+    monkeypatch.setattr(probe, "collect", lambda: facts)
+
+    def unreachable(*args, **kw):
+        raise RuntimeError("modelgate is down")
+
+    def fake_escalate(state, esc, source):
+        esc_keys.append(esc["key"])
+        return f"escalated {esc['key']}"
+
+    monkeypatch.setattr(watchdog, "ask_model", unreachable)
+    monkeypatch.setattr(watchdog, "escalate", fake_escalate)
+    watchdog.save_state({"model_fails": watchdog.MODEL_FAILS_TO_ESCALATE - 1})
+    watchdog.main()
+    rec = json.loads(capsys.readouterr().out)
+    assert "started gate for 0.3.150" in rec["results"]
+    assert len(commands) == 1
+    assert esc_keys == ["model_unreachable"], "a gate that started is not escalated"

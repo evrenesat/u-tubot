@@ -23,6 +23,7 @@ from utubot.youtube import (
     YoutubeBlocked,
     YoutubeDelayed,
     YoutubeVideoError,
+    media_clients,
 )
 
 VID = "abcdefghijk"
@@ -521,7 +522,9 @@ async def test_a_403_on_the_media_url_fails_the_one_video_and_leaves_the_breaker
     await env.client.post(f"/v1/videos/{VID}/transcribe")
     await run_until(env, job_finished(env))
     job = job_row(env)
-    assert job["status"] == "failed" and job["attempts"] == 0 and len(calls) == 1
+    # The gate asks every player client before the refusal stands: one call each, then the video fails.
+    asked = media_clients(env.cfg.youtube.player_clients)
+    assert job["status"] == "failed" and job["attempts"] == 0 and len(calls) == len(asked)
     assert job["error"] == "YouTube refused the download for this video."
     assert env.svc.gate.healthy() and env.svc.gate.state() == "closed"
     env.fetcher.text = "[00:00] Plenty of captions here. " * 5
@@ -754,3 +757,78 @@ async def test_force_set_while_a_transcript_job_runs_wins(env):
     assert started["transcript_status"] == "transcribing"
     done = await wait_transcript(env, "ok")
     assert done["source"] == "asr"
+
+
+def test_extract_meta_keeps_channel_and_video_facts():
+    from utubot.transcripts import extract_meta
+
+    info = {
+        "id": VID,
+        "title": "Facts",
+        "channel": "Chan",
+        "channel_id": "UCchan",
+        "duration": 600,
+        "channel_follower_count": 1_700_000,
+        "view_count": 42_000,
+        "like_count": 900,
+        "upload_date": "20261101",
+        "channel_is_verified": True,
+        "chapters": [
+            {"start_time": 0, "title": "Intro", "end_time": 60},
+            {"start_time": 61.5, "title": "Main"},
+            {"start_time": "bad", "title": "skipped"},
+        ],
+        "categories": ["Science & Technology"],
+        "tags": [f"t{i}" for i in range(20)],
+    }
+    meta = extract_meta(info)
+    assert meta["subscriber_count"] == 1_700_000
+    assert meta["view_count"] == 42_000
+    assert meta["like_count"] == 900
+    assert meta["upload_date"] == "20261101"
+    assert meta["channel_verified"] is True
+    assert meta["chapters"] == [
+        {"start_s": 0.0, "title": "Intro"},
+        {"start_s": 61.5, "title": "Main"},
+    ]
+    assert meta["categories"] == ["Science & Technology"]
+    assert meta["tags"] == [f"t{i}" for i in range(15)]
+
+
+def test_extract_meta_without_extras_keeps_old_keys_and_none_values():
+    from utubot.transcripts import extract_meta
+
+    meta = extract_meta({"id": VID, "title": "Bare", "channel": "Chan"})
+    assert meta["channel"] == "Chan" and meta["title"] == "Bare"
+    assert meta["subscriber_count"] is None and meta["chapters"] is None
+    assert meta["categories"] is None and meta["tags"] is None
+    assert meta["is_live"] is False
+
+
+def test_extract_meta_chapters_are_capped_at_forty():
+    from utubot.transcripts import extract_meta
+
+    info = {"id": VID, "chapters": [{"start_time": i, "title": f"c{i}"} for i in range(60)]}
+    chapters = extract_meta(info)["chapters"]
+    assert len(chapters) == 40 and chapters[-1] == {"start_s": 39.0, "title": "c39"}
+
+
+async def test_meta_extras_survive_the_cache_round_trip(env):
+    from utubot.transcripts import extract_meta
+
+    meta = extract_meta(
+        {
+            "id": VID,
+            "title": "Cached",
+            "channel": "Chan",
+            "channel_follower_count": 5000,
+            "upload_date": "20260102",
+            "chapters": [{"start_time": 0, "title": "Start"}],
+        }
+    )
+    env.svc.transcripts.store_meta(VID, meta)
+    cached = env.svc.transcripts.cached_meta(VID)
+    assert cached["subscriber_count"] == 5000
+    assert cached["upload_date"] == "20260102"
+    assert cached["chapters"] == [{"start_s": 0.0, "title": "Start"}]
+    assert "view_count" not in cached

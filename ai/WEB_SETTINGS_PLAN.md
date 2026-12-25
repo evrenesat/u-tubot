@@ -249,7 +249,7 @@ the web promotes it.
 ## 5. Web UI
 
 - New page `#/settings`, in the wide navigation and under More on a phone. Tabs: **My settings**, one tab per TV (its
-  name; a phone shows a picker), **History**. A search box filters by title, description and key as you type; groups
+  name; a phone shows a picker), **History**. A search box filters by title, description, key and help text as you type; groups
   with no match fold away. Every row has a stable link (`#/settings/ai.summary_panel`).
 - A row: title, description, the control for its type, "Default: ..." with a reset, and the applied chips: "Applied on
   Living room, 12 s ago", "Waiting for Bedroom TV (last seen 14:02)", "Bedroom TV has its own value: 3 s" with "Use my
@@ -359,7 +359,7 @@ with the local test server already used by `UtubotClientTest`. Web: the Playwrig
   `superseded` answer applies the server value and shows the message once; server down, `404`, `401`, timeout and bad
   JSON leave every value as it was; first sync with every synced key set to a non-default value: all N of N values are
   the same after it, and the copy exists; no sync call on the main thread.
-- **T4 (web):** DOM tests of the page (`tests/js`): search by title, description and key; staging, review, discard;
+- **T4 (web):** DOM tests of the page (`tests/js`): search by title, description, key and help text; staging, review, discard;
   `409` keeps staged changes; chips for applied, waiting, own value and old app; History rows; no sideways scroll and
   no console error at 390 and 1440 px.
 - **T5:** the long poll answers within 1 s of a change and with "unchanged" at `wait_ms`; `updates.checks` off stops

@@ -1,0 +1,263 @@
+/* The u·tubot host on the page. Colours follow html[dark] — mirrored as the dark attribute on the host element by
+   host.js — and the page's --yt-spec-* custom properties, every one of them with a fixed fallback, so the host
+   keeps its shape on a page that carries none of them. */
+
+:host {
+  --utubot-surface: var(--yt-spec-general-background-a, #ffffff);
+  --utubot-chip: var(--yt-spec-badge-chip-background, #f2f2f2);
+  --utubot-text: var(--yt-spec-text-primary, #0f0f0f);
+  --utubot-muted: var(--yt-spec-text-secondary, #606060);
+  --utubot-border: #d9d9d9;
+  --utubot-accent: #4b3fe0;
+  --utubot-on-accent: #ffffff;
+  box-sizing: border-box;
+  display: block;
+  margin: 0 0 16px;
+  background: var(--utubot-surface);
+  border: 1px solid var(--utubot-border);
+  border-radius: 10px;
+  overflow: hidden;
+  color: var(--utubot-text);
+  font: 14px/1.45 system-ui, "Segoe UI", Arial, sans-serif;
+}
+
+:host([dark]) {
+  --utubot-surface: var(--yt-spec-general-background-a, #282828);
+  --utubot-chip: var(--yt-spec-badge-chip-background, #3f3f3f);
+  --utubot-text: var(--yt-spec-text-primary, #f1f1f1);
+  --utubot-muted: var(--yt-spec-text-secondary, #aaaaaa);
+  --utubot-border: #3f3f3f;
+  --utubot-accent: #c8f23a;
+  --utubot-on-accent: #101010;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+
+.symbol {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: #4b3fe0;
+}
+
+.symbol-play {
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-left: 7px solid #ffffff;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+
+.name {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.summarize {
+  margin-left: auto;
+  padding: 6px 16px;
+  border: none;
+  border-radius: 999px;
+  background: var(--utubot-accent);
+  color: var(--utubot-on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chevron {
+  padding: 6px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--utubot-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.body {
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--utubot-border);
+}
+
+.body[hidden] {
+  display: none;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--utubot-muted);
+  font-size: 13px;
+}
+
+/* The panel body (view.js): the short summary, the Summary view, the state line and the action row. The text of a
+   block scrolls inside the block past 60 vh, and every button takes the Tab focus with a visible outline. */
+
+.block {
+  padding: 8px 0 0;
+}
+
+.block + .block {
+  margin-top: 8px;
+  border-top: 1px solid var(--utubot-border);
+}
+
+.block-label,
+.block-heading {
+  color: var(--utubot-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.prompt {
+  padding: 4px 10px;
+  border: 1px solid var(--utubot-border);
+  border-radius: 999px;
+  background: var(--utubot-chip);
+  color: var(--utubot-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.prompt.selected {
+  border-color: var(--utubot-accent);
+  background: var(--utubot-accent);
+  color: var(--utubot-on-accent);
+  font-weight: 600;
+}
+
+.kept {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--utubot-border);
+  color: var(--utubot-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.block-body {
+  max-height: 60vh;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.block-text,
+.block-lead,
+.block-words {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.block-lead {
+  font-weight: 700;
+}
+
+.block-words {
+  color: var(--utubot-muted);
+}
+
+.block-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.block-source {
+  color: var(--utubot-muted);
+  font-size: 12px;
+}
+
+.state-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--utubot-border);
+  color: var(--utubot-muted);
+  font-size: 13px;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: utubot-dot 1.2s infinite ease-in-out;
+}
+
+.dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes utubot-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0 0;
+}
+
+.action {
+  padding: 6px 14px;
+  border: 1px solid var(--utubot-border);
+  border-radius: 999px;
+  background: var(--utubot-chip);
+  color: var(--utubot-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.action-copy {
+  margin-left: auto;
+}
+
+.prompt:focus-visible,
+.action:focus-visible {
+  outline: 2px solid var(--utubot-accent);
+  outline-offset: 2px;
+}

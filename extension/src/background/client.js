@@ -1,7 +1,7 @@
 /**
  * Blocking calls to the u-tubot backend over ai/CONTRACT.md. Every request carries `credentials: "omit"` and
- * `cache: "no-store"`; the bearer header is added only to a URL under the stored backend. Caption files are
- * fetched here and handed to the page as text.
+ * `cache: "no-store"`; the bearer header and the manifest version header are added only to a URL under the stored
+ * backend. Caption files are fetched here and handed to the page as text.
  */
 import { authorizationFor, isUnderBackend, stripTrailingSlash } from "./auth.js";
 import { addLiveFlag, addMeta, videoToJson } from "../shared/meta.js";
@@ -29,12 +29,20 @@ const MAX_ERROR_CHARS = 120;
 const LEDGER_PATH = "/ledger";
 const REPORT_WINDOW_MS = 60000;
 const MAX_REPORTS_PER_WINDOW = 10;
+/** How the server learns which extension version this browser runs (ai/CONTRACT.md, "Extension version"). */
+export const VERSION_HEADER = "X-Utubot-Extension-Version";
 
 export class HttpError extends Error {
-  constructor(code, message) {
+  /**
+   * `carriedToken` says the request went out with the bearer header: a 401 or 403 to a request that carried it is the
+   * server refusing this browser, not a browser that never paired (step e12, row 3 of the devlog entry of preview 0.0.13).
+   */
+  constructor(code, message, retryAfterSec = null, carriedToken = false) {
     super(message);
     this.name = "HttpError";
     this.code = code;
+    this.retryAfterSec = retryAfterSec;
+    this.carriedToken = Boolean(carriedToken);
   }
 
   isUnauthorized() {
@@ -44,6 +52,17 @@ export class HttpError extends Error {
   isPromptRejected() {
     return this.code === 400 || this.code === 404;
   }
+}
+
+function retryAfterSeconds(response) {
+  const header = response.headers?.get?.("Retry-After");
+
+  if (header === null || header === undefined) {
+    return null;
+  }
+
+  const seconds = Number(String(header).trim());
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
 function abbreviate(value) {
@@ -98,10 +117,13 @@ export function createFailureThrottle(now = () => Date.now()) {
   };
 }
 
-export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false } = {}) {
+export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { reportFailures = false, version = "", maxTimeoutMs = null } = {}) {
   const base = stripTrailingSlash(baseUrl);
   const bearer = (token ?? "").trim();
+  const reported = String(version ?? "").trim();
   const shouldReport = createFailureThrottle();
+  /** A ceiling every request keeps under, so a test build can watch a timeout without waiting for the real one. */
+  const ceiling = Number.isFinite(maxTimeoutMs) && maxTimeoutMs > 0 ? maxTimeoutMs : null;
 
   /** Fire and forget: the ledger is best effort and the report call is never itself reported. */
   function reportFailure(url, method, error) {
@@ -127,14 +149,20 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
 
   async function send(url, options = {}) {
     const headers = {};
+    const underBackend = isUnderBackend(base, url.href);
     const authorization = options.auth === false ? null : authorizationFor(base, bearer, url.href);
 
-    if (options.auth !== false && isUnderBackend(base, url.href) && !authorization) {
+    if (options.auth !== false && underBackend && !authorization) {
       throw new Error("No token");
     }
 
     if (authorization) {
       headers.Authorization = authorization;
+    }
+
+    // The server keeps the version each paired browser last reported, so every call to the backend carries it.
+    if (reported && underBackend) {
+      headers[VERSION_HEADER] = reported;
     }
 
     if (options.sessionId) {
@@ -146,7 +174,8 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
     }
 
     const controller = new AbortController();
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const wanted = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeoutMs = ceiling === null ? wanted : Math.min(wanted, ceiling);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
@@ -170,7 +199,7 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
           // keep the plain body
         }
 
-        throw new HttpError(response.status, `HTTP ${response.status}: ${abbreviate(String(detail))}`);
+        throw new HttpError(response.status, `HTTP ${response.status}: ${abbreviate(String(detail))}`, retryAfterSeconds(response), Boolean(authorization));
       }
 
       return response;
@@ -249,6 +278,10 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
       const url = withQuery(backendUrl(base, `/videos/${videoId}/summary`), { wait_ms: waitMs, prompt: promptKey });
       addMeta(url.searchParams, meta);
       return parseSummary(await json(url, { timeoutMs: waitMs + LONG_POLL_SLACK_MS }));
+    },
+
+    async retry(videoId) {
+      return json(backendUrl(base, `/videos/${videoId}/retry`), { method: "POST", body: {} });
     },
 
     async transcribe(videoId, meta) {

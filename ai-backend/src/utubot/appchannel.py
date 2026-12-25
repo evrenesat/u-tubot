@@ -22,6 +22,8 @@ HASH_CHUNK_BYTES = 1 << 20
 APK_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.apk$")
 PHONE_FEED_FILE = "phone.json"
 PHONE_PACKAGE = "dev.utubot.phone"
+PHONE_CHANGELOG_MAX_ITEMS = 8
+PHONE_CHANGELOG_MAX_CHARS = 200
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -163,6 +165,15 @@ def load_latest(cfg: Config) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def phone_changelog(value: object) -> list[str]:
+    """The "what is new" notes of a phone feed: at most `PHONE_CHANGELOG_MAX_ITEMS` non-empty strings, trimmed and
+    cut to `PHONE_CHANGELOG_MAX_CHARS`; anything else is dropped, never fatal."""
+    if not isinstance(value, list):
+        return []
+    notes = [note.strip() for note in value if isinstance(note, str) and note.strip()]
+    return [note[:PHONE_CHANGELOG_MAX_CHARS] for note in notes[:PHONE_CHANGELOG_MAX_ITEMS]]
+
+
 def load_phone_feed(cfg: Config) -> dict | None:
     """The phone's update feed, or None when it is missing or not the shape the phone expects."""
     path = cfg.app_dir / PHONE_FEED_FILE
@@ -181,7 +192,48 @@ def load_phone_feed(cfg: Config) -> dict | None:
         return None
     if not isinstance(feed.get("sha256"), str) or not SHA256_RE.fullmatch(feed["sha256"]):
         return None
+    notes = phone_changelog(feed.get("changelog"))
+    if notes:
+        feed["changelog"] = notes
+    else:
+        feed.pop("changelog", None)
     return feed
+
+
+def phone_apk_name(version_name: str) -> str:
+    """The name of a phone build: the one the release carries, the train installs and the feed points at."""
+    return f"utubot-phone-{version_name}.apk"
+
+
+def publish_phone(
+    cfg: Config, apk: Path, version_name: str, version_code: int, changelog: list[str]
+) -> Path:
+    """Copy a signed phone APK into app_dir and write phone.json, the phone's update feed.
+
+    The feed is what a phone reads to learn of a newer build, so it is written only from a real APK: its hash and size
+    are the ones of the file that sits next to it."""
+    if not apk.is_file() or apk.suffix != ".apk":
+        raise PublishError(f"{apk} is not an existing .apk file")
+    if type(version_code) is not int or version_code <= 0:
+        raise PublishError(f"versionCode must be a positive integer, got {version_code!r}")
+    app_dir = cfg.app_dir
+    app_dir.mkdir(parents=True, exist_ok=True)
+    name = phone_apk_name(version_name)
+    target = app_dir / name
+    shutil.copyfile(apk, target)
+    notes = phone_changelog(changelog)
+    feed: dict[str, object] = {
+        "package": PHONE_PACKAGE,
+        "versionCode": version_code,
+        "versionName": version_name,
+        "file": name,
+        "sha256": _sha256(target),
+        "size": target.stat().st_size,
+    }
+    if notes:
+        feed["changelog"] = notes
+    (app_dir / PHONE_FEED_FILE).write_text(json.dumps(feed, indent=2) + "\n", encoding="utf-8")
+    return app_dir / PHONE_FEED_FILE
 
 
 def public_info(cfg: Config) -> dict:

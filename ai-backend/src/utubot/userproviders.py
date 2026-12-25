@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -104,6 +106,29 @@ def current_user() -> str | None:
 
 def current_user_provider() -> UserProvider | None:
     return _CURRENT_PROVIDER.get()
+
+
+CACHE_SCOPE_MARK = "|user="
+
+
+def own_upstream_active() -> bool:
+    """True while the bound caller runs their calls on their own upstream."""
+    return current_user_provider() is not None
+
+
+@contextmanager
+def server_default_calls() -> Iterator[None]:
+    """Run the model calls inside the block on the server's own upstream; the caller stays bound."""
+    token = _CURRENT_PROVIDER.set(None)
+    try:
+        yield
+    finally:
+        _CURRENT_PROVIDER.reset(token)
+
+
+def cache_scope() -> str:
+    """ "" on the server default; `|user=<name>` for an own-upstream caller (a key suffix)."""
+    return f"{CACHE_SCOPE_MARK}{current_user() or '-'}" if own_upstream_active() else ""
 
 
 # --- the stored upstreams -----------------------------------------------------------------------

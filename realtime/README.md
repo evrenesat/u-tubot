@@ -5,15 +5,20 @@ One WebSocket per device carries the focus a TV reports, the commands a phone or
 stays the owner of accounts, consent and history; this service asks it who a token belongs to and files each finished command there.
 
 State of this checkpoint (2 of 13): sockets, `hello` with the backend check, the focus store, target choice, typed commands (`say`) understood by
-a phrase matcher with no model, `command` / `ack`, expiry, confirmation, several devices, offline answers, limits, statistics, a loopback
-benchmark. Not yet: audio, speech-to-text, the intent model, speech out, any client.
+a phrase matcher with no model, the voice remote's `next_episode` and `search` to the screen that is playing, `command` / `ack`, expiry,
+confirmation, several devices, offline answers, limits, statistics, a loopback benchmark. Not yet: audio, speech-to-text, the intent model,
+speech out, any client.
 
 ```
+sh run_go_tests.sh                          # vet + the race suite, from the repository root
 cd realtime
 go test -race -count=1 ./...
 go run ./cmd/utubot-rt bench                      # server's own time on loopback, fails over 20 ms at p99
 UTUBOT_RT_BACKEND_URL=http://127.0.0.1:8790 go run ./cmd/utubot-rt serve -config config.example.toml
 ```
+
+`run_go_tests.sh` is the same suite, and runs it with a toolchain already in the module cache when the go on PATH is older than
+`go.mod` asks and `GOTOOLCHAIN=auto` cannot fetch one.
 
 `GET /rt/v1/health` answers without a token; `GET /rt/v1/stats` needs `UTUBOT_RT_ADMIN_TOKEN` as a bearer token.
 `UTUBOT_RT_BACKEND_SECRET` is sent to the backend with its sign-in checks so they count in the backend's realtime bucket (the same

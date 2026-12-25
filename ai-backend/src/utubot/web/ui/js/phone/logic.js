@@ -6,15 +6,92 @@ export const AUTO = "auto";
 export const DEFAULT_QUESTION = "What am I seeing?";
 // Shown when the server understood no words in a voice turn; such a turn asks nothing.
 export const NO_WORDS_NOTICE = "I didn't catch any words";
+// Shown when the owner cancels a held question before its "Send after" time.
+export const CANCELLED_NOTICE = "Cancelled";
+// Shown when a second question arrives while one is still waiting its "Send after" time: the new one is the one sent.
+export const REPLACE_NOTICE = "The held question was replaced";
+// Shown while a question that is already on its way to the server is being cancelled.
+export const CANCELLING_NOTICE = "Cancelling";
+// Shown when the server would not cancel the answer.
+export const CANCEL_FAILED_NOTICE = "Could not cancel";
+// Shown when a spoken cancel or stop finds nothing to cancel: no held question, no running answer, nothing playing.
+export const NOTHING_TO_CANCEL_NOTICE = "Nothing to cancel";
 // What the voice turn understood, shown before its answer arrives.
 export const HEARD_MAX_CHARS = 140;
 export function heardNotice(text) {
   const said = String(text || "").trim();
   return `Heard: ${said.length > HEARD_MAX_CHARS ? said.slice(0, HEARD_MAX_CHARS).trimEnd() + "…" : said}`;
 }
+// The "Send after" hold: how long a question waits before it is sent, in whole seconds.
+export const SEND_AFTER_MIN_S = 0;
+export const SEND_AFTER_DEFAULT_S = 3;
+export const SEND_AFTER_MAX_S = 10;
+export const MS_PER_S = 1000;
+// The "Send after" setting: empty or bad is the default, anything else whole seconds clamped to the range.
+export function sendAfterOf(value) {
+  if (value === null || value === undefined || value === "") return SEND_AFTER_DEFAULT_S;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return SEND_AFTER_DEFAULT_S;
+  return Math.min(SEND_AFTER_MAX_S, Math.max(SEND_AFTER_MIN_S, n));
+}
+// The words a spoken turn may use to cancel: the whole text is "cancel" or "stop", any case, trailing spaces or . ! ? allowed.
+const CANCEL_WORD = /^(cancel|stop)[\s.!?]*$/i;
+export function isCancelWord(text) {
+  return CANCEL_WORD.test(String(text || "").trim());
+}
+// The statuses a research has reached its end: done, failed or cancelled.
+export function isFinished(status) {
+  return status === "done" || status === "failed" || status === "cancelled";
+}
+// The hold timer of the phone page: `begin` holds an item for `seconds` (0 sends at once), `cancel` takes it back,
+// and when the timer fires the hold is cleared before `send` runs, so a throwing send leaves nothing held.
+export function createGrace({ send, now = () => Date.now(), timer = setTimeout, clear = clearTimeout }) {
+  let held = null;
+  let handle = null;
+  return {
+    begin(item, seconds) {
+      if (handle !== null) clear(handle);
+      handle = null;
+      held = null;
+      const ms = sendAfterOf(seconds) * MS_PER_S;
+      if (ms <= 0) return false;
+      held = { item, due: now() + ms };
+      handle = timer(() => {
+        const got = held;
+        held = null;
+        handle = null;
+        if (got) send(got.item);
+      }, ms);
+      return true;
+    },
+    cancel() {
+      if (handle !== null) clear(handle);
+      handle = null;
+      const got = held;
+      held = null;
+      return got ? got.item : null;
+    },
+    current() {
+      return held ? held.item : null;
+    },
+    left() {
+      return held ? Math.max(0, Math.ceil((held.due - now()) / MS_PER_S)) : 0;
+    },
+  };
+}
 // How much of a spoken answer is read aloud: off, short (the direct answer), medium (the answer and the key facts), full (all of it).
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 export const DEFAULT_SPOKEN_DETAIL = "medium";
+
+// The page's own selector, for a plain browser tab where the phone app's Settings is not around: the short label of each
+// level and the one line that explains it, the same words as the phone app's Settings screen.
+export const HEAR_LABELS = { off: "Off", short: "Short", medium: "Medium", full: "Full" };
+export const HEAR_HELP = {
+  off: "Nothing is read aloud.",
+  short: "The direct answer.",
+  medium: "The answer and the key facts.",
+  full: "Reads the whole answer.",
+};
 
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
@@ -77,9 +154,45 @@ export function createAnswerModeStore(storage) {
   };
 }
 
-// The level the shell or the stored setting names; anything else is the default.
-export function spokenDetailOf(value) {
-  return SPOKEN_DETAILS.includes(value) ? value : DEFAULT_SPOKEN_DETAIL;
+export const SPOKEN_DETAIL_KEY = "utubot_spoken_detail";
+
+// The level the shell or the stored setting names. An unknown value keeps `last` (the level the page knew before, or the
+// default when it never knew one): a shell message that is garbled or arrives late never turns speech on.
+export function spokenDetailOf(value, last = DEFAULT_SPOKEN_DETAIL) {
+  if (SPOKEN_DETAILS.includes(value)) return value;
+  return SPOKEN_DETAILS.includes(last) ? last : DEFAULT_SPOKEN_DETAIL;
+}
+
+// `?spoken=off|short|medium|full` of the page address; anything else is not a level.
+export function spokenFromSearch(search) {
+  try {
+    const value = new URLSearchParams(search || "").get("spoken");
+    return SPOKEN_DETAILS.includes(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// The level the page starts with: the address (the shell passes it on every load), else the level it saved last time.
+export function startSpokenDetail(search, storage) {
+  const fromAddress = spokenFromSearch(search);
+  if (fromAddress) return fromAddress;
+  let saved = null;
+  try {
+    saved = storage && storage.getItem(SPOKEN_DETAIL_KEY);
+  } catch {
+    saved = null;
+  }
+  return spokenDetailOf(saved);
+}
+
+// Keeps the last known level in the page's storage; a storage that refuses keeps it for this page only.
+export function rememberSpokenDetail(storage, level) {
+  try {
+    if (storage && SPOKEN_DETAILS.includes(level)) storage.setItem(SPOKEN_DETAIL_KEY, level);
+  } catch {
+    /* the level lasts until reload */
+  }
 }
 
 export function speaksAnswers(level) {
@@ -89,6 +202,17 @@ export function speaksAnswers(level) {
 // The body of `POST /v1/me/research`: the spoken-answer level goes with every question.
 export function askBody(question, mode, spokenDetail, extra = {}) {
   return { question, mode, spoken_detail: spokenDetailOf(spokenDetail), ...extra };
+}
+
+// The language the recogniser heard a spoken question in (`meta.language`, what the shell hands over with the
+// transcript), as the plain code the server answers in (`tr-TR` is `tr`), or null when the shell said none. It rides
+// as `question_language`, so the server answers in the language the question was spoken in instead of guessing from
+// the transcribed words.
+const LANGUAGE_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/;
+
+export function spokenLanguage(meta) {
+  const value = meta && typeof meta.language === "string" ? meta.language.trim().toLowerCase() : "";
+  return LANGUAGE_CODE.test(value) ? value.split("-")[0] : null;
 }
 
 export function clock(seconds) {
@@ -342,8 +466,15 @@ export function heldSpeechPlan(heldMs, maxMs = HOLD_MAX_MS) {
 export const HELD_TTL_MS = 24 * 60 * 60 * 1000;
 export const HELD_KEEP = 5;
 
-export function addHeld(list, text, now) {
-  const card = { id: now + ":" + text, text: String(text || ""), at: now };
+export function addHeld(list, text, now, parentId = null, language = null) {
+  const card = {
+    id: now + ":" + text,
+    text: String(text || ""),
+    at: now,
+    parent: parentId || null,
+    // the language the recogniser heard, kept so "Ask anyway" sends the question the way it was asked
+    language: language || null,
+  };
   return [card, ...list.filter((c) => c.text !== card.text)].slice(0, HELD_KEEP);
 }
 
@@ -369,7 +500,6 @@ export const SPOILER_HIDE = "Spoiler: tap to hide";
 export function hasSpoiler(answer) {
   return (answer && answer.blocks || []).some((b) => b && b.type === "spoiler");
 }
-export const OWN_VOICE_MS = 120_000;
 export const BLANK_NOTICE = NO_WORDS_NOTICE;
 const IGNORED_REASON = {
   filler: "sounds like background noise",
@@ -377,6 +507,7 @@ const IGNORED_REASON = {
   short: "not a question",
   empty: "empty",
   wake: "empty",
+  tv_audio_suspect: "sounded like the show",
   "own-voice": "my own voice",
 };
 
@@ -390,6 +521,14 @@ export function normalizeSpeech(text) {
 
 export const OWN_VOICE_MIN_WORDS = 3;
 export const OWN_VOICE_SHARE = 0.8;
+export const OWN_VOICE_WINDOW = 1.5;
+const QUESTION_WORDS = new Set([
+  "what", "who", "whom", "whose", "where", "when", "why", "how", "which", "is", "are", "was", "were", "do", "does", "did",
+  "can", "could", "will", "would", "should", "shall", "may", "might", "have", "has", "had",
+]);
+// The speaking rate the echo window is estimated from, and the tail added after the estimated end of the speech.
+export const SPEECH_WORDS_PER_MIN = 160;
+export const OWN_VOICE_TAIL_MS = 15_000;
 
 function wordsOf(text) {
   return normalizeSpeech(text).split(" ").filter(Boolean);
@@ -406,13 +545,31 @@ function inOrderCount(a, b) {
   return prev[b.length];
 }
 
-// The page's own spoken answer, heard back as a turn: at least 3 words, and at least 80% of them appear in order in what it
-// said, within 120 s of the speech starting. Whole words only; a shorter turn is never the page's own voice.
+// How long the spoken text takes to say, plus the tail: the window in which its echo can still come back.
+export function ownVoiceWindowMs(text) {
+  return Math.ceil((wordsOf(text).length / SPEECH_WORDS_PER_MIN) * 60_000) + OWN_VOICE_TAIL_MS;
+}
+
+// The page's own spoken answer, heard back as a turn: at least 3 words, the heard words in order, and at least 80% of
+// them inside a nearby stretch of 1.5 x the heard words of what it said, while the speech and its tail last
+// (`ownVoiceWindowMs`, counted from when the audio started). Whole words only. A question (ends with "?" or starts with
+// a question word) is own voice only when every heard word is found in that stretch.
 export function isOwnVoice(heard, spoken, now) {
-  if (!spoken || now - spoken.at > OWN_VOICE_MS) return false;
+  if (!spoken || now - spoken.at > ownVoiceWindowMs(spoken.text)) return false;
   const words = wordsOf(heard);
   if (words.length < OWN_VOICE_MIN_WORDS) return false;
-  return inOrderCount(words, wordsOf(spoken.text)) >= OWN_VOICE_SHARE * words.length;
+  const said = wordsOf(spoken.text);
+  const question = isQuestion(heard);
+  const need = question ? words.length : OWN_VOICE_SHARE * words.length;
+  const span = Math.ceil(OWN_VOICE_WINDOW * words.length);
+  for (let start = 0; start < Math.max(1, said.length); start += 1) {
+    if (inOrderCount(words, said.slice(start, start + span)) >= need) return true;
+  }
+  return false;
+}
+
+function isQuestion(text) {
+  return /\?\s*$/.test(String(text || "").trim()) || QUESTION_WORDS.has(wordsOf(text)[0]);
 }
 
 // What the page does with a question before it asks: "blank" (nothing sent, the chip says so), "own-voice" (the page's own

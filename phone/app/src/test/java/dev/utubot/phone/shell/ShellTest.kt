@@ -3,6 +3,7 @@ package dev.utubot.phone.shell
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.ApiException
 import dev.utubot.phone.voice.Speaker
+import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.VoiceState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,8 +77,59 @@ class WebLoginTest {
 
     @Test
     fun phoneUrlIsUnderTheServer() {
-        assertEquals("https://u.example.com/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
-        assertEquals("http://10.0.0.5:8080/phone/?theme=auto", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+        assertEquals("https://u.example.com/phone/?theme=auto&spoken=medium", phoneUrl(UtubotApi.parseBaseUrl("u.example.com")!!).toString())
+        assertEquals("http://10.0.0.5:8080/phone/?theme=auto&spoken=medium", phoneUrl(UtubotApi.parseBaseUrl("http://10.0.0.5:8080")!!).toString())
+    }
+
+    @Test
+    fun phoneUrlCarriesTheSpokenLevelSoThePageStartsWithIt() {
+        val server = UtubotApi.parseBaseUrl("u.example.com")!!
+        assertEquals(
+            "https://u.example.com/phone/?theme=dark&spoken=off",
+            phoneUrl(server, dev.utubot.phone.ui.ThemeMode.Night, dev.utubot.phone.voice.SpokenDetail.Off).toString(),
+        )
+        assertEquals(
+            "https://u.example.com/phone/?theme=auto&spoken=full",
+            phoneUrl(server, spoken = dev.utubot.phone.voice.SpokenDetail.Full).toString(),
+        )
+    }
+
+    @Test
+    fun phoneUrlCarriesEveryLevel() {
+        val server = UtubotApi.parseBaseUrl("https://u.example.com")!!
+        SpokenDetail.entries.forEach { level ->
+            val url = phoneUrl(server, spoken = level)
+            assertEquals(level.param, url.queryParameter(SPOKEN_QUERY))
+            assertTrue(isPhonePage(url.toString(), server))
+        }
+    }
+
+    @Test
+    fun thePhonePageIsTheServersOwnPageUnderAnyPrefix() {
+        val plain = UtubotApi.parseBaseUrl("https://u.example.com")!!
+        val prefixed = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+        assertTrue(isPhonePage("https://u.example.com/phone/", plain))
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/", prefixed))
+        assertFalse(isPhonePage("https://u.example.com/phone/", prefixed))
+        assertFalse(isPhonePage("https://u.example.com/utubot/phone/", plain))
+    }
+
+    @Test
+    fun theQueryDoesNotDecideThePhonePage() {
+        val server = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/?theme=dark", server))
+        assertTrue(isPhonePage("https://u.example.com/utubot/phone/?theme=dark&from=qr", server))
+    }
+
+    @Test
+    fun aSignInPageIsNotThePhonePage() {
+        val plain = UtubotApi.parseBaseUrl("https://u.example.com")!!
+        val prefixed = UtubotApi.parseBaseUrl("https://u.example.com/utubot")!!
+        assertFalse(isPhonePage("https://u.example.com/", plain))
+        assertFalse(isPhonePage("https://u.example.com/web-login/wtl_abc", plain))
+        assertFalse(isPhonePage("https://u.example.com/utubot/", prefixed))
+        assertFalse(isPhonePage(null, plain))
+        assertFalse(isPhonePage("not a url", plain))
     }
 }
 
@@ -121,7 +173,7 @@ class BridgeTest {
         val gate = PlaybackGate { told += it }
         val cancels = mutableListOf<Int>()
         val speaker = RecordingSpeaker()
-        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate) { cancels += 1 }
+        val b = NativeBridge({ true }, speaker, this, { true }, {}, { VoiceState.Idle }, gate, onCancelVoice = { cancels += 1 })
         b.playbackStarted()
         b.playbackEnded()
         b.speak("hello")
@@ -133,7 +185,7 @@ class BridgeTest {
 
         val foreign = mutableListOf<Boolean>()
         val g2 = PlaybackGate { foreign += it }
-        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2) { cancels += 1 }
+        val f = NativeBridge({ false }, speaker, this, { true }, {}, { VoiceState.Idle }, g2, onCancelVoice = { cancels += 1 })
         f.playbackStarted()
         f.cancelVoice()
         assertTrue(foreign.isEmpty())
@@ -163,6 +215,12 @@ class BridgeTest {
     }
 
     @Test
+    fun standScriptIsFeatureDetected() {
+        assertEquals("window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(true)", standScript(true))
+        assertEquals("window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(false)", standScript(false))
+    }
+
+    @Test
     fun foreignPageGetsNothing() = runTest {
         val speaker = RecordingSpeaker()
         val started = mutableListOf<Int>()
@@ -183,6 +241,17 @@ class BridgeTest {
         bridge(true, speaker, this, mutableListOf(), canSpeak = false).speak("hello")
         advanceUntilIdle()
         assertTrue(speaker.spoken.isEmpty())
+    }
+
+    @Test
+    fun standExitCallsTheCallbackOnlyFromTheServerOrigin() = runTest {
+        val exits = mutableListOf<Int>()
+        val trusted = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "" }, {}, {}, { exits += 1 })
+        trusted.standExit()
+        assertEquals(1, exits.size)
+        val foreign = NativeBridge({ false }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "" }, {}, {}, { exits += 1 })
+        foreign.standExit()
+        assertEquals(1, exits.size)
     }
 }
 
@@ -210,6 +279,13 @@ class PageHandOffTest {
     }
 
     @Test
+    fun sendAfterReachesThePageAsSeconds() {
+        val scripts = mutableListOf<String>()
+        PagePort { scripts += it }.sendAfter(3)
+        assertEquals(listOf("window.utubotPhone && window.utubotPhone.setSendAfter && window.utubotPhone.setSendAfter(3)"), scripts)
+    }
+
+    @Test
     fun levelReachesThePageOnlyWhenItChanges() {
         val scripts = mutableListOf<String>()
         val port = PagePort { scripts += it }
@@ -220,6 +296,51 @@ class PageHandOffTest {
             listOf(
                 "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(0.5, 1)",
                 "window.utubotPhone && window.utubotPhone.setVoiceLevel && window.utubotPhone.setVoiceLevel(1.0, 1)",
+            ),
+            scripts,
+        )
+    }
+
+    @Test
+    fun theHeardLanguageRidesWithTheQuestionToThePage() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.transcript("  Bu köprü neden önemli?  ", "tr")
+        port.transcript("who is this", null)
+        port.transcript("who is this", "   ")
+        assertEquals(
+            listOf(
+                "window.utubotPhone && window.utubotPhone.ask(\"Bu köprü neden önemli?\", \"auto\", {\"language\":\"tr\"})",
+                "window.utubotPhone && window.utubotPhone.ask(\"who is this\", \"auto\")",
+                "window.utubotPhone && window.utubotPhone.ask(\"who is this\", \"auto\")",
+            ),
+            scripts,
+        )
+    }
+
+    @Test
+    fun aHeardLanguageIsPastedAsAJsonStringAndCannotBreakOutOfTheScript() {
+        val evil = "\"); alert(1); (\""
+        assertEquals(
+            "window.utubotPhone && window.utubotPhone.ask(\"who?\", \"auto\", {\"language\":" + jsString(evil) + "})",
+            askScript("who?", "auto", evil),
+        )
+    }
+
+    @Test
+    fun standReachesThePageOnlyWhenItChangesAndAgainAfterResend() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.stand(true)
+        port.stand(true)
+        port.stand(false)
+        port.resend()
+        port.stand(false)
+        assertEquals(
+            listOf(
+                "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(true)",
+                "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(false)",
+                "window.utubotPhone && window.utubotPhone.setStand && window.utubotPhone.setStand(false)",
             ),
             scripts,
         )

@@ -4,17 +4,17 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import dev.utubot.phone.data.AskStore
+import dev.utubot.phone.data.AppSettings
+import dev.utubot.phone.data.AppSettingsStore
 import dev.utubot.phone.data.Pairing
 import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.enrollLink
 import dev.utubot.phone.net.serverOf
 import dev.utubot.phone.qr.readQrFromImage
-import dev.utubot.phone.state.PhoneModel
-import dev.utubot.phone.state.PhoneUi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.update.NO_CONNECTION_TEXT
 import dev.utubot.phone.update.NotificationAction
@@ -42,23 +42,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private val pairingStore = PairingStore(application)
-    private val askStore = AskStore(application)
     private val voiceStore = VoiceSettingsStore(application)
-    private val model = PhoneModel(viewModelScope, { UtubotApi(it.baseUrl(), it.token) })
-
-    val ui: StateFlow<PhoneUi> = model.ui
+    private val appStore = AppSettingsStore(application)
 
     private val pairingError = MutableStateFlow<String?>(null)
     val pairErrorText: StateFlow<String?> = pairingError.asStateFlow()
@@ -67,6 +62,19 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val pairing: StateFlow<Pairing?> = paired.asStateFlow()
     private val loaded = MutableStateFlow(false)
     val isLoaded: StateFlow<Boolean> = loaded.asStateFlow()
+
+    private val settingsOpenFlow = MutableStateFlow(false)
+
+    /** True while Settings is drawn over the page; the page itself stays in the composition. */
+    val settingsOpen: StateFlow<Boolean> = settingsOpenFlow.asStateFlow()
+
+    fun openSettings() {
+        settingsOpenFlow.value = true
+    }
+
+    fun closeSettings() {
+        settingsOpenFlow.value = false
+    }
 
     private var pairJob: Job? = null
 
@@ -77,10 +85,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val askMic: StateFlow<Boolean> = micRequest.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            model.setAsks(askStore.asks.first())
-            model.ui.map { it.asks }.distinctUntilChanged().collect { askStore.save(it) }
-        }
         UpdateHub.attach(application)
         viewModelScope.launch {
             UpdateScheduler.schedulePeriodic(getApplication())
@@ -89,7 +93,10 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val saved = pairingStore.pairing.first()
             paired.value = saved
-            saved?.let { model.connect(it) }
+            // The page is drawn only once both stored settings arrived, so a cold start keeps one Activity and one theme.
+            voiceStore.settings.first()
+            val app = appStore.settings.first()
+            AppCompatDelegate.setDefaultNightMode(app.themeMode.nightMode)
             loaded.value = true
             openListening(ask = true)
         }
@@ -116,6 +123,10 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pair(server: String, code: String, device: String = "Phone") {
+        if (UtubotApi.isPlainHttp(server)) {
+            pairingError.value = "Use https. Plain http is not supported."
+            return
+        }
         val address = UtubotApi.parseBaseUrl(server)
         if (address == null) {
             pairingError.value = "Enter the server address, for example utubot.example.com"
@@ -140,8 +151,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun finishPairing(value: Pairing) {
         pairingStore.save(value)
         paired.value = value
-        model.connect(value)
-        model.resume()
         openListening(ask = true)
     }
 
@@ -150,7 +159,6 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             pairingStore.clear()
             paired.value = null
-            model.disconnect()
         }
     }
 
@@ -165,6 +173,15 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val before = voiceStore.settings.first().wakeWordEnabled
             voiceStore.save(value)
             if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
+        }
+    }
+
+    val appSettings: StateFlow<AppSettings> = appStore.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    fun saveAppSettings(value: AppSettings) {
+        viewModelScope.launch {
+            appStore.save(value)
             UpdateScheduler.schedulePeriodic(getApplication())
             UpdateScheduler.scheduleFirstCheck(getApplication())
         }
@@ -173,12 +190,13 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     /** Starts the wake word when the app opens (asking for the microphone first when it is missing); never twice. */
     fun openListening(ask: Boolean) {
         viewModelScope.launch {
-            val wake = voiceStore.settings.first().wakeWordEnabled
+            val stored = voiceStore.settings.first()
+            val wake = stored.wakeWordEnabled
             val granted = microphoneGranted(getApplication())
             if (ask && wake && paired.value != null && !granted) {
                 micRequest.value = true
             } else {
-                listening.sync(paired.value != null, wake, granted)
+                listening.sync(paired.value != null, wake, granted, VoiceHub.appVisible, stored.listenScope)
             }
         }
     }
@@ -211,7 +229,7 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             val cached = latest != null && withContext(Dispatchers.IO) {
                 UpdateDownloader.cachedIn(UpdateInstallReceiver.updatesDir(app), latest)
             }
-            val wifi = voiceStore.settings.first().wifiOnly
+            val wifi = appStore.settings.first().wifiOnly
             when (tapAction(wifi, UpdateScheduler.onUnmetered(app), cached)) {
                 TapAction.Ask -> {
                     pendingPass = PendingPass(installNow, path)
@@ -265,9 +283,21 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         return action
     }
 
-    fun backgrounded() = UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
+    /** The app left the screen: with the scope "only on screen" the wake word stops, the page's pause ends, the update bookkeeping stays. */
+    fun backgrounded() {
+        VoiceHub.appVisible = false
+        listening.hidden(VoiceHub.appVisible, voiceSettings.value.listenScope)
+        VoiceHub.pageLeft()
+        UpdateHub.backgrounded(updatePrefs(), System.currentTimeMillis())
+    }
 
-    fun foregrounded() = UpdateHub.foregrounded(updatePrefs())
+    /** The app came to the screen: listening starts as before, a stop the hide armed for a running capture is called off, and the
+     *  scope "only on screen" reads [VoiceHub.appVisible]. */
+    fun foregrounded() {
+        VoiceHub.appVisible = true
+        openListening(ask = false)
+        UpdateHub.foregrounded(updatePrefs())
+    }
 
     private fun updatePrefs() = getApplication<Application>().getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
 
@@ -287,13 +317,5 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun micTap() = VoiceService.tap(getApplication())
-
-    fun resume() = model.resume()
-
-    fun pause() = model.pause()
-
-    fun ask(question: String, onSent: () -> Unit = {}) = model.ask(question, onSent)
 }
-
-private fun Pairing.baseUrl() = UtubotApi.parseBaseUrl(server)!!
 

@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 public class PlayerData extends DataChangeBase implements PlayerConstants, ProfileChangeListener {
     static final String VIDEO_PLAYER_DATA = "video_player_data";
@@ -40,6 +41,8 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     public static final int SEEK_PREVIEW_SINGLE = 1;
     public static final int SEEK_PREVIEW_CAROUSEL_SLOW = 2;
     public static final int SEEK_PREVIEW_CAROUSEL_FAST = 3;
+    public static final int SEEK_BOOST_FACTOR = 10;
+    public static final long SEEK_BOOST_IDLE_MS = TimeUnit.MINUTES.toMillis(10);
     @SuppressLint("StaticFieldLeak")
     private static PlayerData sInstance;
     private final AppPrefs mPrefs;
@@ -86,6 +89,8 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     private boolean mIsDoubleRefreshRateEnabled;
     private boolean mIsSeekConfirmPlayEnabled;
     private int mSeekIncrementMs;
+    private boolean mSeekBoostEnabled; // transient: never persisted
+    private long mSeekBoostTouchedMs;
     private float mSubtitleScale;
     private float mPlayerVolume;
     private boolean mIsTooltipsEnabled;
@@ -784,6 +789,56 @@ public class PlayerData extends DataChangeBase implements PlayerConstants, Profi
     public void setSeekIncrementMs(int seekIncrementMs) {
         mSeekIncrementMs = seekIncrementMs;
         persistState();
+    }
+
+    /**
+     * The jump of one press: the base times {@link #SEEK_BOOST_FACTOR} while the boost is on, the base itself when it is off.
+     */
+    public static long effectiveSeekJumpMs(long baseMs, boolean boostEnabled) {
+        return boostEnabled && baseMs > 0 ? baseMs * SEEK_BOOST_FACTOR : baseMs;
+    }
+
+    /**
+     * The boost stays on while the player is used: it expires after {@link #SEEK_BOOST_IDLE_MS} without a seek.
+     */
+    public static boolean isSeekBoostActive(boolean enabled, long touchedMs, long nowMs) {
+        return enabled && nowMs - touchedMs <= SEEK_BOOST_IDLE_MS;
+    }
+
+    /**
+     * The jump of one forward or rewind press for a caller that has its own base. A press with the boost on keeps it on: the
+     * viewer who keeps seeking is not switched back mid-way.
+     */
+    public long boostedJumpMs(long baseMs) {
+        boolean boost = isSeekBoostEnabled();
+
+        if (boost) {
+            mSeekBoostTouchedMs = System.currentTimeMillis();
+        }
+
+        return effectiveSeekJumpMs(baseMs, boost);
+    }
+
+    /** Turns itself off when the idle rule says the boost expired. */
+    public boolean isSeekBoostEnabled() {
+        if (!isSeekBoostActive(mSeekBoostEnabled, mSeekBoostTouchedMs, System.currentTimeMillis())) {
+            mSeekBoostEnabled = false;
+        }
+
+        return mSeekBoostEnabled;
+    }
+
+    /**
+     * Temporary: not saved, so the next video (or the next launch) starts with the normal step.
+     */
+    public void setSeekBoostEnabled(boolean enabled) {
+        mSeekBoostEnabled = enabled;
+        mSeekBoostTouchedMs = System.currentTimeMillis();
+    }
+
+    /** A clear while off is harmless. */
+    public void clearSeekBoost() {
+        mSeekBoostEnabled = false;
     }
 
     public void setAfrSwitchTimeMs(long timeMillis) {

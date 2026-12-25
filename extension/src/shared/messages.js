@@ -9,6 +9,8 @@ export const PAGE_ONLY = new Set([
   "setup.apply",
   "pair",
   "backend.set",
+  "backend.clear",
+  "connection.read",
   "token.set",
   "health",
   "me",
@@ -26,6 +28,7 @@ export const PAGE_ONLY = new Set([
 export const CONTENT = new Set([
   "assess",
   "summary",
+  "summary.cached",
   "insight",
   "transcribe",
   "transcript",
@@ -37,6 +40,9 @@ export const CONTENT = new Set([
   "cuts.request",
   "cuts.follow",
   "settings.read",
+  "prompt.kept.read",
+  "prompt.kept.write",
+  "options.open",
   "open.take",
   "diagnostics.report",
 ]);

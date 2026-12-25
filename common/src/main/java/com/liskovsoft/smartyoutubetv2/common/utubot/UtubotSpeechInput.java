@@ -155,6 +155,7 @@ public final class UtubotSpeechInput {
     }
 
     private void startCapture() {
+        UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_MIC_START);
         mCaptureResult = new Capture.Result() {
             @Override
             public void onProgress(String message) {
@@ -189,6 +190,7 @@ public final class UtubotSpeechInput {
         Thread worker = new Thread(() -> {
             if (!mCancelled) {
                 mCapture.record(mMaxSeconds * MS_PER_SECOND, mEndSilenceMs, result);
+                UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_MIC_END);
             }
         }, "utubot-speech");
         worker.setDaemon(true);

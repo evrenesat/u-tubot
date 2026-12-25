@@ -28,6 +28,7 @@ from .settingsschema import SYNCED_PHASE, InvalidValue, Schema, check_value
 USER_DEVICE = ""
 APPLIED, SUPERSEDED, INVALID, NOT_REMOTE = "applied", "superseded", "invalid", "not_remote"
 VIA_WEB, VIA_TV, VIA_ADMIN, VIA_MIGRATION = "web", "tv", "admin", "migration"
+VIA_EXTENSION = "extension"
 SECONDS_PER_DAY = 86400
 LONG_POLL_STEP_S = 0.2
 MAX_REPORT_ENTRIES = 20
@@ -619,8 +620,9 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         return device_id
 
     def browser_only(request: Request) -> None:
-        """A paired TV's token must not read or change its sibling TVs' settings."""
-        if svc.auth.device_id_of(getattr(request.state, "principal", None)) is not None:
+        """A paired TV's token and a browser session minted through web-login (any device token can
+        mint one) are both refused: neither may read or change a sibling TV's settings."""
+        if svc.auth.is_device_originated(getattr(request.state, "principal", None)):
             raise Forbidden
 
     @app.get("/v1/settings/schema")

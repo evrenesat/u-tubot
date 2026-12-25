@@ -211,10 +211,10 @@ def back_once(activity, what):
 def player_up(what):
     droid_wait = droid.wait_activity("ModernPlaybackActivity", PLAYER_START_S)
     log("%s: player after %.1f s" % (what, droid_wait))
-    time.sleep(4)
-    state = shell("dumpsys media_session | grep -A12 'package=%s' | grep -m1 PlaybackState" % PKG)
-    if "PLAYING" not in state:
-        raise StepFailed("%s: the player is not playing (%s)" % (what, state.strip()[:120]))
+    # The picture runs is what this asserts, not how fast the player gets there: the first play of a release whose
+    # subtitle is not on the TV re-opens its source once for the subtitle it fetches while it plays (UTB-1654), so
+    # the playing state is waited for, not sampled at a fixed moment (UTB-1936).
+    droid.wait_playing(what)
     if not droid.frames_advance(3.0, "frames-" + what.replace(" ", "-")):
         raise StepFailed("%s: the picture did not change in 3 s" % what)
 

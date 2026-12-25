@@ -33,8 +33,10 @@ from fastapi.responses import JSONResponse, Response
 from .browser_headers import browser_headers
 from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
+from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
+from .screen_next import next_episode
 from .secretstore import SecretsUnavailable
 from .urlguard import (
     RD_PROXY_INVALID,
@@ -48,7 +50,15 @@ from .urlguard import (
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
 from .watch import ffmpeg
-from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate, classify_failure
+from .youtube import (
+    CLASS_MEDIA,
+    YoutubeError,
+    YoutubeGate,
+    classify_failure,
+    media_clients,
+    retry_forbidden,
+    with_client,
+)
 
 log = logging.getLogger("utubot.screens")
 
@@ -76,10 +86,23 @@ TV_SCREEN_TITLES = {
 ONSET_KEY = "_onset"
 FILM_EXACT_BUCKET_S = 0.5
 VISIBLE_MAX = 30
+BROWSE_ROWS_MAX = 12
+BROWSE_CARDS_MAX = 30
+BROWSE_CARDS_TOTAL_MAX = 150
+CARD_KIND_MAX_CHARS = 20
+CARD_YEAR_MIN = 1800
+CARD_YEAR_MAX = 2200
+CARD_RATING_MAX = 100.0
+CARD_PROGRESS_MAX = 100.0
+CARD_KINDS = ("video", "movie", "series", "channel", "playlist")
 TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
 IMDB_MAX_CHARS = 20
+FILM_SOURCE_KEY = "source_key"
+FILM_IMDB = "imdb"
+FILM_SEASON = "season"
+FILM_EPISODE = "episode"
 SUBTITLE_LINES_MAX = 40
 SUBTITLE_CHARS_MAX = 300
 EPISODE_MAX = 10**4
@@ -102,14 +125,17 @@ FILM_SEEK_HEAD_END = b"\r\n\r\n"
 FILM_SEEK_HEAD_TIMEOUT_S = 10.0
 HTTP_OK = 200
 HTTP_PARTIAL = 206
-LONG_POLL_STEP_S = 0.2
+LONG_POLL_IDLE_S = 2.0
 SECONDS_PER_DAY = 86400
 THUMBNAIL_URL = "https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
 WATCH_URL = "https://www.youtube.com/watch?v={}"
 YOUTUBE_FORMAT = "bv*[height<=720]/bv*/b"
 JPEG_QUALITY = "4"
 FFMPEG_THREADS = 1
-FRAME_ROUTE = "/v1/me/screen/frame?device={device}"
+ASK_FRAME_ROUTE = "/v1/me/screen/asks/{id}/frame"
+ASK_FRAME_MAX_AGE_S = SECONDS_PER_DAY
+# what an ask view shows: never the picture itself, so a list of asks drags no JPEG with it
+ASK_VIEW_COLUMNS = "id,status,question,answer,error,frame_url,device_id,created_at,updated_at"
 ASK_QUEUED, ASK_WORKING, ASK_DONE, ASK_FAILED = "queued", "working", "done", "failed"
 ASK_PENDING = "pending"
 ASK_POLL_S = 0.5
@@ -158,6 +184,126 @@ def _text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
     return value
 
 
+def _clip(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    """Text trimmed and cut to `limit`; None when nothing is left."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()[:limit]
+    return text or None
+
+
+def _card_text(value: Any, limit: int = TEXT_MAX_CHARS) -> str | None:
+    """Text kept as it came (no trim), cut to `limit`; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    return value[:limit] or None
+
+
+def _card_number(value: Any, low: float, high: float) -> float | None:
+    """A number inside `[low, high]`; a bool, a string or an out-of-range value is None."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    if not (low <= value <= high):
+        return None
+    return float(value)
+
+
+def _card_year(value: Any) -> int | None:
+    """A whole year inside `[CARD_YEAR_MIN, CARD_YEAR_MAX]`; anything else is None."""
+    number = _card_number(value, CARD_YEAR_MIN, CARD_YEAR_MAX)
+    if number is None or number != int(number):
+        return None
+    return int(number)
+
+
+def _card(value: Any) -> dict[str, Any] | None:
+    """One browse card as stored; a card with no title (or not an object) is None. A bad field is dropped, the
+    card kept; `video_id` is optional (a film or series card has none)."""
+    if not isinstance(value, dict):
+        return None
+    kind = _card_text(value.get("kind"), CARD_KIND_MAX_CHARS)
+    video_id = value.get("video_id")
+    if video_id is not None:
+        if not isinstance(video_id, str) or not VIDEO_ID_RE.match(video_id):
+            video_id = None
+    rating = _card_number(value.get("rating"), 0.0, CARD_RATING_MAX)
+    card = {
+        "kind": kind if kind in CARD_KINDS else None,
+        "video_id": video_id,
+        "id": _card_text(value.get("id"), ID_MAX_CHARS),
+        "title": _card_text(value.get("title")),
+        "subtitle": _card_text(value.get("subtitle")),
+        "year": _card_year(value.get("year")),
+        "rating": rating,
+        "progress": _card_number(value.get("progress"), 0.0, CARD_PROGRESS_MAX),
+        "thumbnail": _card_text(value.get("thumbnail"), URL_MAX_CHARS),
+    }
+    focused = value.get("focused")
+    card["focused"] = focused if isinstance(focused, bool) else None
+    return {k: v for k, v in card.items() if v is not None} or None
+
+
+def _browse_rows(value: Any) -> list[dict[str, Any]]:
+    """The browse rows as stored: at most `BROWSE_ROWS_MAX` rows of at most `BROWSE_CARDS_MAX` cards each and
+    `BROWSE_CARDS_TOTAL_MAX` cards in all (past a cap the report is refused with the limit named); a bad card field
+    is dropped, a card with no title goes before the cards are counted, a row left with no card is left out."""
+    if not isinstance(value, list):
+        raise ScreenRefused(400, "rows must be a list")
+    if len(value) > BROWSE_ROWS_MAX:
+        raise ScreenRefused(400, f"rows is a list of at most {BROWSE_ROWS_MAX} rows")
+    for row in value:
+        if not isinstance(row, dict):
+            raise ScreenRefused(400, "a browse row is an object")
+        cards = row.get("cards")
+        if cards is None:
+            continue
+        if not isinstance(cards, list):
+            raise ScreenRefused(400, "the cards of a browse row are a list")
+    rows: list[dict[str, Any]] = []
+    total = 0
+    for row in value:
+        cards = row.get("cards") or []
+        kept = [c for c in (_card(c) for c in cards) if c]
+        if len(kept) > BROWSE_CARDS_MAX:
+            raise ScreenRefused(400, f"the cards of a browse row are at most {BROWSE_CARDS_MAX}")
+        total += len(kept)
+        if total > BROWSE_CARDS_TOTAL_MAX:
+            raise ScreenRefused(
+                400, f"the browse cards are at most {BROWSE_CARDS_TOTAL_MAX} in all"
+            )
+        kept = kept[: min(BROWSE_CARDS_MAX, BROWSE_CARDS_TOTAL_MAX - (total - len(kept)))]
+        stored: dict[str, Any] = {"title": _clip(row.get("title")), "cards": kept}
+        focused = row.get("focused")
+        if isinstance(focused, bool):
+            stored["focused"] = focused
+        rows.append({k: v for k, v in stored.items() if v is not None})
+    return [row for row in rows if row.get("cards")]
+
+
+def _browse_section(value: Any) -> str | None:
+    """The section as text: a string kept (clipped), or the label of an object `{id, label}`; any other type is None."""
+    if isinstance(value, str):
+        return _clip(value)
+    if isinstance(value, dict):
+        return _clip(value.get("label"))
+    return None
+
+
+def _browse_detail(value: Any) -> dict[str, Any] | None:
+    """A film page's detail as stored: the valid fields only; an empty detail is None."""
+    if not isinstance(value, dict):
+        raise ScreenRefused(400, "detail must be an object")
+    season = value.get("season")
+    episode = value.get("episode")
+    detail = {
+        "title": _clip(value.get("title")),
+        "year": _card_year(value.get("year")),
+        "season": season if isinstance(season, int) and not isinstance(season, bool) else None,
+        "episode": episode if isinstance(episode, int) and not isinstance(episode, bool) else None,
+    }
+    return {k: v for k, v in detail.items() if v is not None} or None
+
+
 def _video_id(value: Any) -> str | None:
     text = _text(value, 32)
     if text is not None and not VIDEO_ID_RE.match(text):
@@ -171,6 +317,20 @@ def _episode_number(value: Any, name: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or not (0 <= value <= EPISODE_MAX):
         raise ScreenRefused(400, f"{name} must be a whole number")
     return value
+
+
+def _film_source(value: Any) -> tuple[str, str | None, int | None, int | None] | None:
+    """A film's source key and its `(imdb id, season, episode)`, or None when the TV sent nothing usable.
+
+    A key the server cannot parse is dropped like the other optional film facts: never an error, never stored.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        imdb, season, episode = parse_source_key(value)
+    except ValueError:
+        return None
+    return value, imdb, season, episode
 
 
 def _seconds(value: Any, name: str) -> float | None:
@@ -279,14 +439,32 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "id": _text(film.get("id"), ID_MAX_CHARS),
             "name": _text(film.get("name")),
             "stream_url": _text(film.get("stream_url"), URL_MAX_CHARS),
-            "imdb": _text(film.get("imdb"), IMDB_MAX_CHARS),
-            "season": _episode_number(film.get("season"), "season"),
-            "episode": _episode_number(film.get("episode"), "episode"),
+            FILM_IMDB: _text(film.get(FILM_IMDB), IMDB_MAX_CHARS),
+            FILM_SEASON: _episode_number(film.get(FILM_SEASON), FILM_SEASON),
+            FILM_EPISODE: _episode_number(film.get(FILM_EPISODE), FILM_EPISODE),
         }
         out["film"] = {k: v for k, v in out["film"].items() if v is not None}
+        source = _film_source(film.get(FILM_SOURCE_KEY))
+        if source is not None:
+            key, imdb, season, episode = source
+            out["film"][FILM_SOURCE_KEY] = key
+            for name, value in ((FILM_IMDB, imdb), (FILM_SEASON, season), (FILM_EPISODE, episode)):
+                if value is not None and out["film"].get(name) is None:
+                    out["film"][name] = value
         near = _subtitle_lines(film.get("subtitles_near"))
         if near:
             out["film"]["subtitles_near"] = near
+    nxt = doc.get("next")
+    if nxt is not None:
+        if not isinstance(nxt, dict):
+            raise ScreenRefused(400, "next must be an object")
+        kept = {
+            "video_id": _video_id(nxt.get("video_id")),
+            "title": _text(nxt.get("title")),
+        }
+        kept = {k: v for k, v in kept.items() if v is not None}
+        if kept:
+            out["next"] = kept
     paused = doc.get("paused")
     if paused is not None and not isinstance(paused, bool):
         raise ScreenRefused(400, "paused must be true or false")
@@ -311,6 +489,21 @@ def validate_state(doc: Any) -> dict[str, Any]:
             out["visible"].append(
                 {"video_id": _video_id(card.get("video_id")), "title": _text(card.get("title"))}
             )
+    section = _browse_section(doc.get("section"))
+    if section is not None:
+        out["section"] = section
+    row = _clip(doc.get("row"))
+    if row is not None:
+        out["row"] = row
+    filter_text = _clip(doc.get("filter"))
+    if filter_text is not None:
+        out["filter"] = filter_text
+    detail = _browse_detail(doc.get("detail")) if doc.get("detail") is not None else None
+    if detail is not None:
+        out["detail"] = detail
+    rows = _browse_rows(doc.get("rows")) if doc.get("rows") is not None else []
+    if rows:
+        out["rows"] = rows
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -389,6 +582,11 @@ class ScreenStore:
 
     def __init__(self, cfg: Config, db: Database, clock=time.time):
         self.cfg, self.db, self.clock = cfg, db, clock
+        self._changed: dict[str, asyncio.Event] = {}
+
+    def _event(self, user: str) -> asyncio.Event:
+        """The user's wake-up event, created on first use. One per user, set by `save` to wake long pollers."""
+        return self._changed.setdefault(user, asyncio.Event())
 
     def save(self, user: str, device_id: str, state: dict[str, Any]) -> int:
         state = dict(state)
@@ -417,6 +615,7 @@ class ScreenStore:
             [device_id, user, rev, now, body, changed_at, sampled_at],
         )
         self._prune(device_id, now)
+        self._event(user).set()
         return rev
 
     def prune_old(self) -> None:
@@ -647,15 +846,20 @@ class ScreenStore:
         def current() -> dict[str, Any] | None:
             return self.followed(user) if device is None else self.latest(user, device)
 
-        answer = current()
+        event = self._event(user)
         deadline = time.monotonic() + wait_s
-        while unchanged(answer):
+        while True:
+            event.clear()
+            answer = current()
+            if not unchanged(answer):
+                return answer
             remaining = deadline - time.monotonic()
             if remaining <= 0 or await disconnected():
-                break
-            await asyncio.sleep(min(LONG_POLL_STEP_S, remaining))
-            answer = current()
-        return answer
+                return answer
+            try:
+                await asyncio.wait_for(event.wait(), timeout=min(LONG_POLL_IDLE_S, remaining))
+            except TimeoutError:
+                pass
 
 
 class FrameCache:
@@ -771,9 +975,15 @@ def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> Str
         "format": fmt,
         "socket_timeout": cfg.screens.frame_timeout_s,
     }
+
+    def ask(player: str | None) -> Any:
+        with yt_dlp.YoutubeDL(with_client(opts, player)) as ydl:
+            return ydl.extract_info(WATCH_URL.format(video_id), download=False)
+
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(WATCH_URL.format(video_id), download=False)
+        info = retry_forbidden(
+            ask, media_clients(cfg.youtube.player_clients), cfg.youtube.forbidden_backoff_s
+        )
     except yt_dlp.utils.YoutubeDLError as exc:
         raise classify_failure(
             exc, cfg.youtube.network_retry_s, media=True, klass=CLASS_MEDIA
@@ -1168,10 +1378,19 @@ class ScreenAsks:
     """Questions about the screen as durable tasks: the screen state is stored with the question before any work."""
 
     def __init__(
-        self, cfg: Config, db: Database, auth, user_providers, content, llm, clock=time.time
+        self,
+        cfg: Config,
+        db: Database,
+        auth,
+        user_providers,
+        content,
+        llm,
+        frames: ScreenFrames | None = None,
+        clock=time.time,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.content, self.llm = user_providers, content, llm
+        self.frames = frames
         self.clock = clock
         self._tasks: list[asyncio.Task] = []
         self._queue: asyncio.Queue[int] | None = None
@@ -1202,7 +1421,14 @@ class ScreenAsks:
         """Queue again every ask a restart left `working`: this process is the only worker, so none is alive at start."""
         rows = self.db.all("SELECT id FROM screen_asks WHERE status=?", [ASK_WORKING])
         for row in rows:
-            self._set(int(row["id"]), ASK_QUEUED, error=None, answer=None, frame_url=None)
+            self._set(
+                int(row["id"]),
+                ASK_QUEUED,
+                error=None,
+                answer=None,
+                frame_url=None,
+                frame=None,
+            )
         return len(rows)
 
     def prune(self) -> None:
@@ -1255,8 +1481,9 @@ class ScreenAsks:
             return
         tokens = self._bind(user)
         try:
+            stored = await self._store_frame(ask_id, json.loads(row["screen"]))
             answer, frame_url = await asyncio.wait_for(
-                self._answer(user, row), timeout=self.cfg.screens.ask_timeout_s
+                self._answer(user, row, stored), timeout=self.cfg.screens.ask_timeout_s
             )
         except asyncio.CancelledError:
             raise
@@ -1283,9 +1510,9 @@ class ScreenAsks:
             live = None
         return bind_call(user.name, UserProvider(*live) if live else None)
 
-    async def _answer(self, user: UserConfig, row) -> tuple[str, str | None]:
+    async def _answer(self, user: UserConfig, row, stored: bool) -> tuple[str, str | None]:
         state = json.loads(row["screen"])
-        frame_url = FRAME_ROUTE.format(device=row["device_id"]) if _has_picture(state) else None
+        frame_url = ASK_FRAME_ROUTE.format(id=row["id"]) if stored else None
         if state.get("screen") == "player" and state.get("video_id"):
             text = await self._video_answer(user, row["question"], state)
         else:
@@ -1305,6 +1532,17 @@ class ScreenAsks:
         if frame_url:
             text = f"{text.rstrip()}\n\n[Frame]({frame_url})"
         return text, frame_url
+
+    async def _store_frame(self, ask_id: int, state: dict[str, Any]) -> bool:
+        """The picture of the ask's own screen, kept with the ask so its link shows it later, not today's screen."""
+        if self.frames is None or not _has_picture(state):
+            return False
+        try:
+            jpeg = await self.frames.frame(state, exact=True)
+        except (FrameUnavailable, YoutubeError):
+            return False
+        self.db.execute("UPDATE screen_asks SET frame=? WHERE id=?", [jpeg, ask_id])
+        return True
 
     async def _video_answer(self, user: UserConfig, question: str, state: dict[str, Any]) -> str:
         """The path of `POST /v1/videos/{id}/ask`, with the position and the title of the screen in the question."""
@@ -1427,6 +1665,10 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
         answer = await svc.screens.wait(
             user.name, chosen, have, wait_s, request.is_disconnected, have_device
         )
+        if answer is not None and "next" not in answer["state"]:
+            derived = next_episode(svc.db, answer["state"])
+            if derived is not None:
+                answer = {**answer, "state": {**answer["state"], "next": derived}}
         resp = JSONResponse(answer if answer is not None else {"state": None})
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -1491,14 +1733,30 @@ def install_screen_routes(app: FastAPI, d: Any) -> None:
     ):
         """Newest first; `after` is the id of the last ask seen, the list continues below it."""
         rows = svc.db.all(
-            "SELECT * FROM screen_asks WHERE user=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
+            f"SELECT {ASK_VIEW_COLUMNS} FROM screen_asks"
+            " WHERE user=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",
             [user.name, after, after or 0, limit],
         )
         return {"asks": [ask_view(r) for r in rows]}
 
     @app.get("/v1/me/screen/asks/{ask_id}")
     async def me_screen_ask_one(ask_id: int, user: UserConfig = Depends(current_user)):
-        row = svc.db.one("SELECT * FROM screen_asks WHERE id=? AND user=?", [ask_id, user.name])
+        row = svc.db.one(
+            f"SELECT {ASK_VIEW_COLUMNS} FROM screen_asks WHERE id=? AND user=?",
+            [ask_id, user.name],
+        )
         if row is None:
             raise HTTPException(404, "no such ask")
         return ask_view(row)
+
+    @app.get("/v1/me/screen/asks/{ask_id}/frame")
+    async def me_screen_ask_frame(ask_id: int, user: UserConfig = Depends(current_user)):
+        """The picture stored with the ask: what the TV showed when it was answered, whenever it is asked for."""
+        row = svc.db.one("SELECT frame FROM screen_asks WHERE id=? AND user=?", [ask_id, user.name])
+        if row is None or row["frame"] is None:
+            raise HTTPException(404, "no frame")
+        return Response(
+            bytes(row["frame"]),
+            media_type="image/jpeg",
+            headers={"Cache-Control": f"private, max-age={ASK_FRAME_MAX_AGE_S}"},
+        )

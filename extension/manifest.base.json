@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "u·tubot",
-  "description": "u·tubot on YouTube in the browser: summary of the playing video, HQ captions and director's cuts, paired with your own u·tubot server.",
+  "description": "u·tubot on YouTube in the browser: on-demand summaries of the video you watch, from your own u·tubot server.",
   "version": "0.1.0",
   "default_locale": "en",
   "icons": {
@@ -32,8 +32,13 @@
       "all_frames": false
     }
   ],
+  "options_ui": {
+    "page": "pages/options.html",
+    "open_in_tab": true
+  },
   "action": {
     "default_title": "u·tubot",
+    "default_popup": "pages/popup.html",
     "default_icon": {
       "48": "assets/icons/icon-48.png",
       "96": "assets/icons/icon-96.png",

@@ -132,6 +132,18 @@ public class UtubotStreamChoiceTest {
     }
 
     @Test
+    public void aStreamAtOnePointFiveTimesItsBitrateAboveTheLinkIsNotPlayableFirst() {
+        Limits link30 = new Limits(2160, 30_000_000L, Codec.H264, Codec.HEVC);
+        long film = 2 * 60 * 60;
+        Stream at22 = new Stream("[RD+] Film.2160p.HEVC.WEB-DL-A", "https://h/a", 2160, (long) (22_000_000L * film / 8));
+        Stream at15 = new Stream("[RD+] Film.2160p.HEVC.WEB-DL-B", "https://h/b", 2160, (long) (15_000_000L * film / 8));
+
+        assertFalse(UtubotStreamChoice.fitsBitrate(at22, link30, film));
+        assertTrue(UtubotStreamChoice.fitsBitrate(at15, link30, film));
+        assertEquals(Arrays.asList(at15, at22), UtubotStreamChoice.ranked(Arrays.asList(at22, at15), link30, film));
+    }
+
+    @Test
     public void withinAResolutionTheLargerFileWins() {
         Stream big = s("[RD+] Show.S01E22.1080p.WEB.x264-AAA", 1080, 4);
         Stream small = s("[RD+] Show.S01E22.1080p.WEB.x264-BBB", 1080, 2);
@@ -207,5 +219,45 @@ public class UtubotStreamChoiceTest {
 
         assertEquals(Arrays.asList(1, 1, 1, 1, 1080), score);
         assertEquals(Arrays.asList(0, 1, 1, 1, 1080), UtubotStreamChoice.playableScore(uncached("Show.1080p.x264", 1080, 2), TV, EPISODE_S));
+    }
+
+    @Test
+    public void owner_4kTvOn2GHzWifi_prefers1080() {
+        Stream uhd = s("[RD+] Movie.2160p.WEB.x265-GRP", 2160, 20);
+        Stream fhd = s("[RD+] Movie.1080p.BluRay.x264-NTb", 1080, 5);
+        UtubotFilmFormat.Device tv = fourKDevice(30_000_000L);
+        Limits limits = UtubotStreamChoice.limitsFor(tv);
+
+        assertEquals(30_000_000L, limits.bitsPerS);
+        assertEquals(Arrays.asList(fhd, uhd), UtubotStreamChoice.ranked(Arrays.asList(uhd, fhd), limits, EPISODE_S));
+    }
+
+    private static UtubotFilmFormat.Device fourKDevice(long linkBitsPerS) {
+        return new UtubotFilmFormat.Device() {
+            @Override
+            public boolean decodes(Codec codec) {
+                return true;
+            }
+
+            @Override
+            public int maxHeight() {
+                return 2160;
+            }
+
+            @Override
+            public boolean decodesDolbyVision() {
+                return false;
+            }
+
+            @Override
+            public boolean displaysHdr10() {
+                return true;
+            }
+
+            @Override
+            public long linkBitsPerS() {
+                return linkBitsPerS;
+            }
+        };
     }
 }

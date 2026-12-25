@@ -8,7 +8,9 @@ import com.liskovsoft.smartyoutubetv2.common.BuildConfig;
 import com.liskovsoft.smartyoutubetv2.common.R;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -40,10 +42,12 @@ public class UtubotSettings {
     private static final String KEY_ASSESS = "assess";
     private static final String KEY_MARK_ONLY = "mark_only";
     private static final String KEY_ANSWER_IN_MENU = "answer_in_menu";
+    private static final String KEY_CONTEXT_KEYS = "context_menu_keys";
     private static final String KEY_PANEL = "summary_panel";
     private static final String KEY_AUTO_CAPTIONS = "auto_captions";
     private static final String KEY_AUTO_CUTS = "auto_cuts";
     private static final String KEY_AUTO_TRAILER = "auto_trailer";
+    private static final String KEY_SUBTITLE_CASE = "subtitle_case";
     private static final String KEY_CUT_JUMP = "cut_jump";
     private static final String KEY_CUT_LEGEND_SHOWN = "cut_legend_shown";
     private static final String KEY_CUT_INDICATOR = "cut_indicator";
@@ -394,6 +398,45 @@ public class UtubotSettings {
         changed(KEY_MARK_ONLY);
     }
 
+    /**
+     * The remote keys that open the context menu of the focused card (see ContextKeys); all on by default. Stored as the key codes.
+     */
+    public Set<Integer> getContextMenuKeys() {
+        Set<String> stored = mPrefs.getStringSet(KEY_CONTEXT_KEYS, null);
+        Set<Integer> keys = new HashSet<>();
+
+        if (stored == null) {
+            keys.addAll(ContextKeys.DEFAULT_KEYS);
+            return keys;
+        }
+
+        for (String code : stored) {
+            try {
+                int keyCode = Integer.parseInt(code);
+
+                if (ContextKeys.isValidContextKey(keyCode)) {
+                    keys.add(keyCode);
+                }
+            } catch (NumberFormatException e) {
+                // Not a key code: ignored
+            }
+        }
+
+        return keys;
+    }
+
+    public void setContextMenuKeys(Set<Integer> keys) {
+        Set<String> stored = new HashSet<>();
+
+        for (int keyCode : keys) {
+            if (ContextKeys.isValidContextKey(keyCode) && !ContextKeys.ALWAYS_ON.contains(keyCode)) {
+                stored.add(String.valueOf(keyCode));
+            }
+        }
+
+        mPrefs.edit().putStringSet(KEY_CONTEXT_KEYS, stored).apply();
+    }
+
     public boolean isAnswerInMenuEnabled() {
         return isConfigured() && mPrefs.getBoolean(KEY_ANSWER_IN_MENU, true);
     }
@@ -445,6 +488,17 @@ public class UtubotSettings {
     public void setAutoTrailerEnabled(boolean enabled) {
         mPrefs.edit().putBoolean(KEY_AUTO_TRAILER, enabled).apply();
         changed(KEY_AUTO_TRAILER);
+    }
+
+    /** Subtitles written in capitals are shown and sent in sentence case (on by default; the other tracks are never changed) */
+    public boolean isSubtitleCaseEnabled() {
+        return mPrefs.getBoolean(KEY_SUBTITLE_CASE, true);
+    }
+
+    public void setSubtitleCaseEnabled(boolean enabled) {
+        mPrefs.edit().putBoolean(KEY_SUBTITLE_CASE, enabled).apply();
+        UtubotFilmSubtitleText.setEnabled(enabled);
+        changed(KEY_SUBTITLE_CASE);
     }
 
     public boolean isApplyReadyCutsEnabled() {
@@ -605,6 +659,8 @@ public class UtubotSettings {
                 return isApplyReadyCutsEnabled();
             case KEY_AUTO_TRAILER:
                 return isAutoTrailerEnabled();
+            case KEY_SUBTITLE_CASE:
+                return isSubtitleCaseEnabled();
             case KEY_WAIT_MS:
                 return getWaitMs();
             case KEY_UPDATE_CHECKS:
@@ -661,6 +717,9 @@ public class UtubotSettings {
                 break;
             case KEY_AUTO_TRAILER:
                 setAutoTrailerEnabled((Boolean) value);
+                break;
+            case KEY_SUBTITLE_CASE:
+                setSubtitleCaseEnabled((Boolean) value);
                 break;
             case KEY_WAIT_MS:
                 setWaitMs((Integer) value);

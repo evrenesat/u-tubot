@@ -9,10 +9,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import dev.utubot.phone.ui.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/** The one stored file the voice settings and the app settings ([dev.utubot.phone.data.AppSettingsStore]) read and write. */
 internal val Context.voiceStore: DataStore<Preferences> by preferencesDataStore(name = "utubot_voice")
 
 /** The longest one recording may run (the cap of `[listen] max_record_s`); 240 s of 16 kHz mono is 7.7 MB, under the 8 MiB upload limit. */
@@ -54,10 +54,33 @@ enum class Sensitivity(val label: String) {
     }
 }
 
+/** Where the wake word listens: always (the service outlives the screen), or only while the app is on screen. */
+enum class ListenScope(val param: String) {
+    Always("always"),
+    ForegroundOnly("foreground");
+
+    companion object {
+        val DEFAULT = Always
+
+        fun fromParam(value: String?): ListenScope = entries.firstOrNull { it.param == value } ?: DEFAULT
+    }
+}
+
 /** The input gain the user can pick (the Samsung microphone can be quiet); 1 is no gain. */
 const val MIN_INPUT_GAIN = 0.5f
 const val MAX_INPUT_GAIN = 4f
 const val DEFAULT_INPUT_GAIN = 1f
+
+/**
+ * How long a spoken or typed question waits before it is sent; 0 sends at once. The three numbers are the page's
+ * `SEND_AFTER_DEFAULT_S`, `SEND_AFTER_MIN_S` and `SEND_AFTER_MAX_S` (`ai-backend/src/utubot/web/ui/js/phone/logic.js`):
+ * the shell only passes the value on, the page clamps it the same way.
+ */
+const val DEFAULT_SEND_AFTER_S = 3
+const val MIN_SEND_AFTER_S = 0
+const val MAX_SEND_AFTER_S = 10
+
+fun clampSendAfter(seconds: Int): Int = seconds.coerceIn(MIN_SEND_AFTER_S, MAX_SEND_AFTER_S)
 
 /** How much of a spoken answer the phone reads aloud; Off reads nothing. */
 enum class SpokenDetail(val label: String, val param: String) {
@@ -82,15 +105,14 @@ data class VoiceSettings(
     val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
     val spokenDetail: SpokenDetail = SpokenDetail.DEFAULT,
-    val themeMode: ThemeMode = ThemeMode.Auto,
+    val sendAfterS: Int = DEFAULT_SEND_AFTER_S,
     val micSource: MicSource = MicSource.VoiceRecognition,
     val inputGain: Float = DEFAULT_INPUT_GAIN,
-    val autoUpdate: Boolean = true,
-    val wifiOnly: Boolean = true,
     val releaseMicForOtherApps: Boolean = true,
-) {
-    val wakeWordConfigured: Boolean get() = wakeWordEnabled
-}
+    val listenScope: ListenScope = ListenScope.DEFAULT,
+    val sleepAfterMin: Int = DEFAULT_SLEEP_AFTER_MIN,
+    val sleepAwakeWhileCharging: Boolean = false,
+)
 
 fun clampMaxRecord(seconds: Int): Int = seconds.coerceIn(MIN_MAX_RECORD_S, MAX_MAX_RECORD_S)
 
@@ -99,6 +121,9 @@ fun clampTimeout(seconds: Int): Int = seconds.coerceIn(MIN_PROMPT_TIMEOUT_S, MAX
 
 /** The Settings label of the prompt timeout: "Off" at 0, else the seconds. */
 fun promptTimeoutLabel(seconds: Int): String = if (seconds == 0) "Off" else "$seconds s"
+
+/** The Settings label of the send-after wait: "At once" at 0, else the seconds. */
+fun sendAfterLabel(seconds: Int): String = if (seconds == 0) "At once" else "$seconds s"
 
 fun clampInputGain(gain: Float): Float = gain.coerceIn(MIN_INPUT_GAIN, MAX_INPUT_GAIN)
 
@@ -120,15 +145,16 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
     private val maxRecord = intPreferencesKey("max_record_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val spoken = stringPreferencesKey("spoken_detail")
+    private val sendAfter = intPreferencesKey("send_after_s")
     private val timeout = intPreferencesKey("prompt_timeout_s")
     private val timeoutSet = booleanPreferencesKey("prompt_timeout_set")
-    private val theme = stringPreferencesKey("theme_mode")
     private val sourceKey = stringPreferencesKey("mic_source")
     private val gain = floatPreferencesKey("input_gain")
-    private val autoUpdateKey = booleanPreferencesKey("auto_update")
-    private val wifiOnlyKey = booleanPreferencesKey("update_wifi_only")
     /** Stored only when the user turned the release off; no value means the default (on). */
     private val micReleaseOff = booleanPreferencesKey("mic_release_off")
+    private val scopeKey = stringPreferencesKey("listen_scope")
+    private val sleepAfter = intPreferencesKey("sleep_after_min")
+    private val sleepAwakeCharging = booleanPreferencesKey("sleep_awake_charging")
 
     val settings: Flow<VoiceSettings> = store.data.map { prefs ->
         val defaults = VoiceSettings()
@@ -140,12 +166,13 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             spokenDetail = prefs[spoken]?.let { SpokenDetail.fromParam(it) }
                 ?: prefs[aloud]?.let { SpokenDetail.fromReadAloud(it) }
                 ?: defaults.spokenDetail,
-            themeMode = ThemeMode.fromParam(prefs[theme]),
+            sendAfterS = clampSendAfter(prefs[sendAfter] ?: defaults.sendAfterS),
             micSource = MicSource.fromParam(prefs[sourceKey], debuggable),
             inputGain = clampInputGain(prefs[gain] ?: defaults.inputGain),
-            autoUpdate = prefs[autoUpdateKey] ?: defaults.autoUpdate,
-            wifiOnly = prefs[wifiOnlyKey] ?: defaults.wifiOnly,
             releaseMicForOtherApps = prefs[micReleaseOff] != true,
+            listenScope = ListenScope.fromParam(prefs[scopeKey]),
+            sleepAfterMin = clampSleepAfter(prefs[sleepAfter] ?: defaults.sleepAfterMin),
+            sleepAwakeWhileCharging = prefs[sleepAwakeCharging] ?: defaults.sleepAwakeWhileCharging,
         )
     }
 
@@ -171,12 +198,13 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
             it[timeout] = clampTimeout(value.promptTimeoutS)
             it[timeoutSet] = true
             it[spoken] = value.spokenDetail.param
-            it[theme] = value.themeMode.param
+            it[sendAfter] = clampSendAfter(value.sendAfterS)
             it[sourceKey] = value.micSource.name
             it[gain] = clampInputGain(value.inputGain)
-            it[autoUpdateKey] = value.autoUpdate
-            it[wifiOnlyKey] = value.wifiOnly
             if (value.releaseMicForOtherApps) it.remove(micReleaseOff) else it[micReleaseOff] = true
+            it[scopeKey] = value.listenScope.param
+            it[sleepAfter] = clampSleepAfter(value.sleepAfterMin)
+            it[sleepAwakeCharging] = value.sleepAwakeWhileCharging
         }
     }
 }

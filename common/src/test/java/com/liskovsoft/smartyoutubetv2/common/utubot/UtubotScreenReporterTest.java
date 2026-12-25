@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 @RunWith(RobolectricTestRunner.class)
@@ -72,6 +75,20 @@ public class UtubotScreenReporterTest {
 
     private static JSONObject json(String body) throws Exception {
         return new JSONObject(body);
+    }
+
+    /** A poster card of the Films section, as {@link UtubotFilmsBrowse#card} builds it: a film id, no YouTube video */
+    private static Video filmPoster(String type, String id, String title, String thumbnail, float progress, String year, double imdb) {
+        Video video = new Video();
+        UtubotFilmCard film = new UtubotFilmCard(type, id, title, thumbnail, 0, 0, year);
+        film.imdb = imdb;
+        video.filmCard = film;
+        video.videoId = "film:" + id;
+        video.title = title;
+        video.cardImageUrl = thumbnail;
+        video.percentWatched = progress;
+
+        return video;
     }
 
     @Test
@@ -400,6 +417,124 @@ public class UtubotScreenReporterTest {
         assertEquals(1, threads.size());
         assertFalse(Thread.currentThread().getName().equals(threads.get(0)));
         assertEquals(1, mPoster.bodies.size());
+    }
+
+    @Test
+    public void aFilmCardIsTheFilmKindWithItsIdTitleThumbnailAndFilmSubtitle() {
+        Video poster = filmPoster("movie", "tt0111161", "The Shawshank Redemption", "https://img.example/p.jpg", -1, "1994", 9.3);
+
+        UtubotScreenState.Card card = UtubotScreenReporter.cardOf(poster);
+
+        assertEquals(UtubotScreenState.KIND_MOVIE, card.kind);
+        assertEquals("tt0111161", card.videoId);
+        assertEquals("The Shawshank Redemption", card.title);
+        assertEquals("https://img.example/p.jpg", card.thumbnail);
+        assertEquals("Film", card.subtitle);
+        assertEquals("1994", card.year);
+        assertEquals(93, card.rating, 0.0);
+        assertEquals(-1, card.progress);
+    }
+
+    @Test
+    public void aSeriesCardIsTheSeriesKindWithItsSubtitleFromTheKindNotTheChip() {
+        Video poster = filmPoster("series", "tt0944947", "Game of Thrones", "", 40, "2011", 0);
+        poster.secondTitle = "S02E05";
+
+        UtubotScreenState.Card card = UtubotScreenReporter.cardOf(poster);
+
+        assertEquals(UtubotScreenState.KIND_SERIES, card.kind);
+        assertEquals("tt0944947", card.videoId);
+        assertEquals("Series", card.subtitle);
+        assertEquals("2011", card.year);
+        assertEquals(-1, card.rating, 0.0);
+        assertEquals(40, card.progress);
+    }
+
+    @Test
+    public void aFilmRatingOnTheTenPointScaleIsSentOnTheHundredPointOne() {
+        Video poster = filmPoster("movie", "tt1", "One", "", -1, "2000", 8.1);
+
+        assertEquals(81, UtubotScreenReporter.cardOf(poster).rating, 0.0);
+    }
+
+    @Test
+    public void aFilmRatingAboveTenIsNoRating() {
+        Video poster = filmPoster("movie", "tt1", "One", "", -1, "2000", 11);
+
+        assertEquals(-1, UtubotScreenReporter.cardOf(poster).rating, 0.0);
+    }
+
+    @Test
+    public void aFilmCardWithNoRatingHasNoRating() {
+        Video poster = filmPoster("movie", "tt1", "One", "", -1, "", 0);
+
+        UtubotScreenState.Card card = UtubotScreenReporter.cardOf(poster);
+
+        assertEquals(-1, card.rating, 0.0);
+        assertEquals("", card.year);
+    }
+
+    @Test
+    public void aFilmCardWithNoIdIsNoCard() {
+        Video poster = filmPoster("movie", "", "One", "", -1, "2000", 0);
+
+        assertNull(UtubotScreenReporter.cardOf(poster));
+    }
+
+    @Test
+    public void aChannelCardIsTheChannelKindWithItsIdAndNoProgress() {
+        Video channel = new Video();
+        channel.channelId = "UCabcdefghijklmnopqrstuv";
+        channel.title = "A channel";
+        channel.cardImageUrl = "https://img.example/c.jpg";
+
+        UtubotScreenState.Card card = UtubotScreenReporter.cardOf(channel);
+
+        assertEquals(UtubotScreenState.KIND_CHANNEL, card.kind);
+        assertEquals("UCabcdefghijklmnopqrstuv", card.videoId);
+        assertEquals("A channel", card.title);
+        assertEquals("https://img.example/c.jpg", card.thumbnail);
+        assertEquals(-1, card.progress);
+    }
+
+    @Test
+    public void aPlaylistCardIsThePlaylistKindWithItsIdAndAuthor() {
+        Video playlist = new Video();
+        playlist.playlistId = "PLxyz";
+        playlist.title = "A list";
+        playlist.author = "Me";
+
+        UtubotScreenState.Card card = UtubotScreenReporter.cardOf(playlist);
+
+        assertEquals(UtubotScreenState.KIND_PLAYLIST, card.kind);
+        assertEquals("PLxyz", card.videoId);
+        assertEquals("A list", card.title);
+        assertEquals("Me", card.subtitle);
+        assertEquals(-1, card.progress);
+    }
+
+    @Test
+    public void aPlainVideoCardIsTheVideoKindWithProgressAndAuthor() {
+        Video video = new Video();
+        video.videoId = "abcdefghijk";
+        video.title = "A video";
+        video.cardImageUrl = "https://img.example/v.jpg";
+        video.author = "Channel name";
+        video.percentWatched = 42.4f;
+
+        UtubotScreenState.Card card = UtubotScreenReporter.cardOf(video);
+
+        assertEquals(UtubotScreenState.KIND_VIDEO, card.kind);
+        assertEquals("abcdefghijk", card.videoId);
+        assertEquals("A video", card.title);
+        assertEquals("https://img.example/v.jpg", card.thumbnail);
+        assertEquals("Channel name", card.subtitle);
+        assertEquals(42, card.progress);
+    }
+
+    @Test
+    public void noVideoIsNoCard() {
+        assertNull(UtubotScreenReporter.cardOf(null));
     }
 
     @Test

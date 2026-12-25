@@ -332,6 +332,7 @@ max_tokens = 2000
 # reader_wait_s = 20.0            # a browser read waits this long for the shared browser, then answers without that page
 # reader_timeout_s = 30.0         # one browser read is cut after this long
 # browser_snapshot_max_bytes = 262144  # research browser: a page snapshot larger than this is refused while it is read
+# browser_read_hosts = []          # host suffixes read through the research browser instead of a plain fetch (the sites that need your session, e.g. ["reddit.com"]); empty: every page is read with plain HTTP
 # search_max_bytes = 1048576
 # search_results = 6              # web results kept per query
 # search_images = 6               # image results kept per query (0 turns images off)
@@ -376,6 +377,12 @@ max_tokens = 2000
 # vision_transcript_before_s = 20 # YouTube transcript lines this far before the position go into the vision prompt
 # vision_transcript_after_s = 5
 # context_max_chars = 6000
+# context_share = 0.6             # the context budget: the answering alias's window times this share (accurate mode)
+# quick_context_share = 0.3       # the same share for a quick answer, so quick stays fast
+# answer_reserve_tokens = 8000    # tokens kept for the answer out of the budget
+# context_window_default = 100000 # the window of an alias that has no entry in context_windows
+# context_windows = { "utubot" = 1048576, "heavy" = 1048576 }  # alias -> context window in tokens; modelgate declared 1,048,576 for these aliases (UTB-1097). The real deployed values live in the owner's own config, not here.
+# max_other_episodes = 8          # other episodes of the same series whose captions the server holds, added after the title; 0 turns them off
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
 # screen_max_age_s = 600.0      # the TV's screen counts for a question only when it reported within this many seconds and the app is in front
@@ -387,7 +394,11 @@ max_tokens = 2000
 # question_max_chars = 1000
 # long_poll_max_ms = 25000
 # history_max = 100
-# spoken_max_chars = 400
+# spoken_max_chars = 400             # the limit of the short spoken answer
+# spoken_medium_max_chars = 700   # the short answer is `spoken_max_chars`; medium and full are built from the answer's blocks and cut at a sentence end at these lengths
+# spoken_full_max_chars = 6000
+# spoken_short_cues = ["briefly", "in short", "quickly", "kısaca"]   # words at the start or end of a question that set how much is read back for that question only
+# spoken_full_cues = ["in detail", "tell me everything", "read it all"]   # words at the start or end of a question that set how much is read back for that question only
 # text_max_chars = 3000
 # blocks_max = 14
 # items_max = 10
@@ -403,8 +414,8 @@ max_tokens = 2000
 # tts_enabled = false             # set true with tts_url; until then the page uses the phone's own voice. The spoken answer is made on the server (GET /v1/me/research/{id}/speech)
 # tts_url = "http://tts.example:8789/v1"   # OpenAI-compatible POST /audio/speech; English only; 429 = busy
 # tts_model = "kitten-tts-nano-0.8-int8"
-# tts_voice = "Jasper"            # the fallback voice when a language has none in tts_voices
-# tts_voices = { en = "Jasper" }  # voice per answer language (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo); a language without one gets no spoken answer
+# tts_voice = "Jasper"            # the voice of answer_default_lang when tts_voices has no entry for it; another language without one gets no spoken answer
+# tts_voices = { en = "Jasper", tr = "Bella", de = "Luna", fr = "Bruno", es = "Rosie", it = "Hugo", pt = "Kiki", nl = "Leo" }  # voice per answer language (Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo); every answer language has one by default, and the built-in service speaks English only, so set the voices your own service offers
 # answer_languages = ["en", "tr", "de", "fr", "es", "it", "pt", "nl"]   # the languages an answer is written in and detected in
 # answer_default_lang = "en"      # the answer language of a short question with no history
 # tts_key_file = "/etc/utubot/tts.key"   # bearer key, read at each use
@@ -412,7 +423,27 @@ max_tokens = 2000
 # tts_timeout_s = 30.0
 # tts_retry_wait_s = 2.0
 # tts_sentence_max_chars = 400
-# tts_max_chars = 2000
+# tts_max_chars = 6000
+
+# [taste]                        # taste profile: a compact summary of the user's watching, precomputed on the server for local models; personal data, never logged in full
+# enabled = true                 # the switch the owner or the user turns off
+# half_life_days = 30.0          # recent watching weighs more than old watching (a title's weight halves every half_life_days)
+# window_days = 90.0             # only titles touched in this window count towards genres, languages and trends
+# trend_days = 30.0              # what rose or fell: the last trend_days compared with the trend_days before
+# brief_max_chars = 600          # the plain-text brief is cut on a sentence end at this length
+# abandon_days = 14.0            # a title stopped between abandon_min_frac and the watched share, and not resumed in this many days, is abandoned
+# max_age_s = 86400.0            # the daily pass recomputes a profile older than this; a debounced recompute follows a finished film, a like or a Stremio import
+# debounce_s = 60.0              # ... and waits this long after the event before recomputing (0 = no wait)
+# top_n = 5                      # genres and languages named per list in the profile
+# list_n = 3                     # titles named per list in the profile and the brief; a share is named only when share_min titles share it
+# share_min = 2                  # ... at least this many titles to name a shared genre, language or kind
+# abandon_min_frac = 0.05        # a title stopped between this share of its length and the watched share, and not resumed, is abandoned
+# meta_per_run = 20              # the title facts (genres, languages, cast) are fetched in the background: at most this many titles per pass
+# meta_retry_s = 3600.0          # a failed fetch waits this long, doubling up to meta_retry_max_s
+# meta_retry_max_s = 604800.0    # ... and waits at most this long (7 days)
+# max_exclude = 500              # the user may exclude this many titles or channels from their profile
+# max_key_chars = 200            # an exclusion key (title id, channel id) is held to this length
+# utc_offset_min = 0             # the viewer's clock offset from UTC in minutes, for the time of day ("usually in the evening")
 
 # [researchmode]                 # research mode: answers about a video looked up on the open web, with sources (ai/RESEARCH_MODE_PLAN.md); off until enabled
 # enabled = false
@@ -586,6 +617,9 @@ max_tokens = 2000
 # timeout_s = 60.0
 # language = "en"                # optional hint for the transcriber; a client's `language` form field
                                  # (the TV sends its UI language) overrides it per request
+# stop_phrases = ["send it jarvis", "goodbye jarvis"]
+                                 # the last words of a transcript that end a hands-free capture
+                                 # (`thanks jarvis` is opt-in: Whisper invents `thank you` on silence)
 
 # Voice control (ai/VOICE_CONTROL_PLAN.md, checkpoint 1: consent, history, setup address). Off: the voice
 # routes answer 404 and clients see nothing new. Switching it on also needs the live server behind the proxy.
@@ -659,6 +693,7 @@ max_background_queue = 5           # tier-2 is not scheduled while this many bac
 # answers the common case, the rest resolve a 403 that is specific to one player.
 # player_clients = ["web", "android"]   # default; the rest are tried only on a 403
 # forbidden_backoff_s = 1.0             # wait this long (seconds) between player-client retries of a refused download
+# caption_clients = ["android", "android_vr", "web"]  # player clients asked for a video's metadata and captions, in order, until one gives caption text
 # yt-dlp needs a JavaScript runtime to unscramble some YouTube stream URLs (the "n challenge"). A service started
 # by systemd often has no `deno` on its PATH, so name it. The solver script is not part of yt-dlp itself:
 # allow its download once (it is cached) or install the `yt-dlp-ejs` package that matches your yt-dlp.
@@ -918,6 +953,7 @@ judge_max_words = 8
 judge_hold_max_words = 5
 judge_timeout_s = 3.0
 judge_tier = "fast"
+tv_audio_max_chars = 400       # a voice text longer than this without a final "?" is taken for the show's dialogue
 question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
 command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
 
@@ -960,10 +996,15 @@ no_text_job_cooldown_s = 600   # a video with no transcript queues one transcrip
 boundaries_max = 200         # the boundaries route answers at most this many candidates
 boundaries_span_max_s = 3600 # and reads a span at most this long
 
-# Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
-# alias with no price adds nothing to a user's budget. 0 = no limit.
+# Per-user limits (multi-user, issue 212). The cost ceiling counts calls on the user's own upstream
+# only: those calls cost their tokens at own_upstream_price_usd_per_million (0 = unpriced, so the
+# ceiling is never reached; set it to make the ceiling work), while calls on the server default are
+# the owner's spend and never count. The admin page's per-user usage shows own-upstream spend alone.
+# 0 = no limit.
 [usage]
-user_budget_usd = 0         # daily (UTC) cost ceiling per user
+user_budget_usd = 0         # daily (UTC) cost ceiling for calls on the user's own upstream only
+own_upstream_price_usd_per_million = 0  # USD per 1M prompt+completion tokens charged to a user for
+# calls on their own upstream; 0 = unpriced, so the ceiling is never reached
 user_requests_per_min = 0   # requests per user per minute; 0 = follow the global limit
 # Each user in users.toml may override just their own limits (leave null for the server value), so an
 # owner keeps the global key and issues a user a lower cap. See [users] below for the per-user shape.

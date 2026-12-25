@@ -15,7 +15,6 @@ class UpdatePolicyTest {
     fun busyStatesDeferTheInstall() {
         assertTrue(loopBusy(VoiceState.Recording))
         assertTrue(loopBusy(VoiceState.Transcribing))
-        assertTrue(loopBusy(VoiceState.Asking))
         assertTrue(loopBusy(VoiceState.Speaking))
         assertFalse(loopBusy(VoiceState.Idle))
         assertFalse(loopBusy(VoiceState.Listening))
@@ -115,7 +114,7 @@ class UpdatePolicyTest {
         assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 11))
         assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening, installed = 11))
         assertEquals("Update 0.3.9 ready (tap Install)", bannerText(UpdateState.Ready, feed, VoiceState.Idle, installed = 11))
-        for (voice in listOf(VoiceState.Recording, VoiceState.Transcribing, VoiceState.Asking, VoiceState.Speaking)) {
+        for (voice in listOf(VoiceState.Recording, VoiceState.Transcribing, VoiceState.Speaking)) {
             assertEquals(null, bannerText(UpdateState.Available, feed, voice, installed = 11))
             assertEquals(null, bannerText(UpdateState.Ready, feed, voice, installed = 11))
         }

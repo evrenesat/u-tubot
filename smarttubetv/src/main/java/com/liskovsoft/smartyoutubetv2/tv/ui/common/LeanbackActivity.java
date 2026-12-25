@@ -3,13 +3,17 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.common;
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.View;
 import android.widget.EditText;
 import android.view.WindowManager;
 
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotPanelController;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.ContextKeys;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRemoteTester;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.autoframerate.ModeSyncManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.GlobalKeyTranslator;
 import com.liskovsoft.smartyoutubetv2.common.misc.MotherActivity;
@@ -70,6 +74,57 @@ public abstract class LeanbackActivity extends MotherActivity {
         return false;
     }
 
+    /** The screens where a remote key opens the context menu of the focused card: not the player */
+    protected boolean isContextKeyScreen() {
+        return !(this instanceof PlaybackActivity);
+    }
+
+    /**
+     * An enabled context menu key opens the menu of the focused card, as a long OK press does: once per press, repeats used.
+     * The card's own handler runs even when the OK long press is turned off (the key then opens the menu of the card only
+     * through the card's key listener, see LongClickPresenter).
+     */
+    private boolean openContextMenuOfFocus(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+
+        // The cheap check comes first: a D-pad press or a letter never reads the settings
+        if (!ContextKeys.isValidContextKey(keyCode) || mUtubotPanel != null && mUtubotPanel.isSummaryViewOpen()) {
+            return false;
+        }
+
+        ContextKeys.Result result = ContextKeys.resolve(keyCode, event.getAction(), event.getRepeatCount(),
+                UtubotSettings.instance(this).getContextMenuKeys());
+
+        if (result == ContextKeys.Result.NONE) {
+            return false;
+        }
+
+        boolean opened = result == ContextKeys.Result.OPEN && openMenuOfView(getCurrentFocus());
+
+        if (!ContextKeys.isUsed(result, opened)) {
+            return false;
+        }
+
+        if (opened) {
+            getScreensaverManager().enable();
+        }
+
+        return true;
+    }
+
+    /**
+     * The focused card's long press handler, the same the OK long press runs. A text field is left alone (a long press selects text).
+     *
+     * @return the card opened its menu
+     */
+    static boolean openMenuOfView(View focus) {
+        if (focus == null || focus instanceof EditText) {
+            return false;
+        }
+
+        return focus.performLongClick();
+    }
+
     private static boolean isPlainLetterDown(KeyEvent event) {
         int code = event.getKeyCode();
 
@@ -83,12 +138,20 @@ public abstract class LeanbackActivity extends MotherActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         Log.d(TAG, event);
 
+        if (UtubotRemoteTester.onKeyEvent(event)) {
+            return true;
+        }
+
         if (mUtubotPanel != null && mUtubotPanel.dispatchKeyEvent(event)) {
             return true;
         }
 
         if (isBrowseScreen() && isPlainLetterDown(event) && !(getCurrentFocus() instanceof EditText)
                 && BrowsePresenter.instance(this).onLetterKey()) {
+            return true;
+        }
+
+        if (isContextKeyScreen() && UtubotSettings.isBuiltIn() && openContextMenuOfFocus(event)) {
             return true;
         }
 

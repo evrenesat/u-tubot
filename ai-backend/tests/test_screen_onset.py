@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.test_research import ask, finished, world  # noqa: F401  (the `world` fixture)
-from tests.test_screens import PLAYER, tv
+from tests.test_screens import PLAYER, grabs, tv  # noqa: F401  (the `grabs` fixture)
 from utubot.config import SCREEN_AGO_MAX_MS, SCREEN_STALE_S
 from utubot.screens import ScreenRefused, ScreenStore, digest, validate_state
 
@@ -243,7 +243,7 @@ async def test_a_bad_onset_is_ignored(env, world):  # noqa: F811
         assert "_onset" not in view["screen"]
 
 
-async def test_the_screen_ask_stores_the_resolved_state(env):
+async def test_the_screen_ask_stores_the_resolved_state(env, grabs):  # noqa: F811
     box = Box(env.clock.t)
     env.svc.screens.clock = box
     _, client = await tv(env)

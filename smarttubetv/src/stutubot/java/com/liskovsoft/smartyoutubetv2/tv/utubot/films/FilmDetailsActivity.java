@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
 import com.bumptech.glide.Glide;
 import android.widget.Toast;
 import com.liskovsoft.smartyoutubetv2.common.R;
@@ -91,6 +92,9 @@ public class FilmDetailsActivity extends Activity {
     private TextView mFacts;
     private LinearLayout mScoresRow;
     private int mSeason = 1;
+    /** The episode the card that opened this screen named (0 when it named none): a series row opens the episode it shows */
+    private int mWantedSeason;
+    private int mWantedEpisode;
     private boolean mFocusEpisode; // the first view of a series: focus the current or next episode, not the first
     private View mSelectedEpisodeCard;
     private Episode mEpisode;
@@ -141,6 +145,8 @@ public class FilmDetailsActivity extends Activity {
         mId = getIntent().getStringExtra(EXTRA_ID);
         mName = getIntent().getStringExtra(EXTRA_NAME);
         mPoster = getIntent().getStringExtra(EXTRA_POSTER);
+        mWantedSeason = getIntent().getIntExtra(UtubotFilmsBrowse.EXTRA_SEASON, 0);
+        mWantedEpisode = getIntent().getIntExtra(UtubotFilmsBrowse.EXTRA_EPISODE, 0);
         mProgress = new UtubotFilmsProgress(this);
         mDevice = new UtubotFilmDevice(this);
 
@@ -282,7 +288,8 @@ public class FilmDetailsActivity extends Activity {
 
         if (item.isSeries()) {
             mProgress.rememberEpisodes(item.id, item.episodes);
-            Episode resume = resumeEpisode(item);
+            Episode wanted = wantedEpisode(item);
+            Episode resume = wanted != null ? wanted : resumeEpisode(item);
             mEpisode = resume != null ? resume : UtubotFilmsCatalog.firstUnwatched(item.episodes, System.currentTimeMillis(), this::isWatched);
             mFocusEpisode = true;
             mSeason = mEpisode != null ? mEpisode.season : 1;
@@ -624,6 +631,22 @@ public class FilmDetailsActivity extends Activity {
 
     private String videoId() {
         return mItem.isSeries() ? (mEpisode == null ? mItem.id : mEpisode.videoId(mItem.id)) : mItem.id;
+    }
+
+    /** The episode the card that opened this screen named, when this series has it; null when it named none or not one of them */
+    @Nullable
+    private Episode wantedEpisode(Item item) {
+        if (mWantedSeason <= 0 || mWantedEpisode <= 0) {
+            return null;
+        }
+
+        for (Episode episode : item.episodes) {
+            if (episode.season == mWantedSeason && episode.number == mWantedEpisode) {
+                return episode;
+            }
+        }
+
+        return null;
     }
 
     private Episode resumeEpisode(Item item) {

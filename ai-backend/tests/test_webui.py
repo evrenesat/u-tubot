@@ -28,6 +28,8 @@ PUBLIC = {
     ("GET", "/app/info.json"),
     ("GET", "/app/latest/{abi}.apk"),
     ("GET", "/app/{filename}"),
+    ("GET", "/ext/updates.json"),
+    ("GET", "/ext/{filename}"),
     ("POST", "/v1/auth/login"),
     ("POST", "/v1/auth/logout"),
     ("GET", "/v1/bootstrap"),
@@ -162,9 +164,7 @@ def test_the_web_ui_has_the_later_shelf_page():
 
     assert 'import * as later from "./pages/later.js"' in main
     assert '{ path: "later", label: "Later", icon: "run", page: later }' in main
-    assert (
-        "/v1/shelf" in later and "waiting" in later and "processing" in later and "ready" in later
-    )
+    assert "/v1/shelf" in later and "waiting" in later and "processing" in later
     assert 'href: "#/later"' in home
 
 

@@ -176,8 +176,12 @@ def cmd_user_pair(args: argparse.Namespace) -> int:
 
 
 def cmd_user_devices(args: argparse.Namespace) -> int:
-    for dev in _auth(args).list_devices(args.name):
-        print(f"{dev['id']}  {dev['user']}  {dev['device']}")
+    auth = _auth(args)
+    reported = {row["id"]: row["ext_version"] for row in auth.browsers(args.name)}
+    for dev in auth.list_devices(args.name):
+        # The extension version a paired browser last reported, when it has reported one (UTB-1641).
+        version = f"  ext {reported[dev['id']]}" if dev["id"] in reported else ""
+        print(f"{dev['id']}  {dev['user']}  {dev['device']}{version}")
     return 0
 
 
@@ -231,6 +235,20 @@ def cmd_app_publish(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"published {args.version_name} ({args.version_code}); manifest: {manifest}")
+    return 0
+
+
+def cmd_app_publish_phone(args: argparse.Namespace) -> int:
+    cfg = load_config(args.config)
+    changelog = [line.strip() for line in args.changelog.splitlines() if line.strip()]
+    try:
+        feed = appchannel.publish_phone(
+            cfg, Path(args.apk), args.version_name, args.version_code, changelog
+        )
+    except appchannel.PublishError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"published phone {args.version_name} ({args.version_code}); feed: {feed}")
     return 0
 
 
@@ -711,6 +729,15 @@ def main(argv: list[str] | None = None) -> int:
     publish.add_argument("--version-code", type=int, required=True)
     publish.add_argument("--changelog", default="")
     publish.set_defaults(func=cmd_app_publish)
+    phone = app.add_parser(
+        "publish-phone",
+        help="publish a signed phone APK and write the phone's update feed (phone.json)",
+    )
+    phone.add_argument("apk")
+    phone.add_argument("--version-name", required=True)
+    phone.add_argument("--version-code", type=int, required=True)
+    phone.add_argument("--changelog", default="")
+    phone.set_defaults(func=cmd_app_publish_phone)
     for name, help_text in (
         (
             "sync-release",

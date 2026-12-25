@@ -33,6 +33,17 @@ def cost_for(cfg: Config, alias: str, prompt_tokens: int, completion_tokens: int
     return (prompt_tokens + completion_tokens) * price / 1_000_000
 
 
+def own_upstream_cost(cfg: Config, prompt_tokens: int, completion_tokens: int) -> float:
+    """The estimated USD cost of one call on a user's own upstream.
+
+    The server's price table does not know this provider, so the cost is tokens at the single
+    ``[usage] own_upstream_price_usd_per_million`` the owner sets. It is 0 until the owner prices it,
+    so the per-user budget counts own-upstream spending only once it is priced.
+    """
+    price = cfg.usage.own_upstream_price_usd_per_million
+    return (prompt_tokens + completion_tokens) * price / 1_000_000
+
+
 def median_p90(values: list[float]) -> tuple[float | None, float | None]:
     """Median and 95th percentile of a list of milliseconds; both null when there is no sample."""
     if not values:

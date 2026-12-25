@@ -8,8 +8,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenReporter;
@@ -30,6 +32,7 @@ import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -100,6 +103,7 @@ public class UtubotPanelControllerTest {
 
         if (video != null) {
             view.setTag(R.id.utubot_card_video, video);
+            view.setTag(R.id.utubot_screen_video, video);
         }
 
         return view;
@@ -190,6 +194,125 @@ public class UtubotPanelControllerTest {
         }
         assertTrue(ids.contains("aaaaaaaaaaa"));
         assertTrue(ids.contains("bbbbbbbbbbb"));
+    }
+
+    @Test
+    public void aFocusedFilmPosterIsReportedAsTheFocusedCardAndInItsRow() {
+        Video film = UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f);
+        film.videoId = null;
+        VideoGroup films = new VideoGroup();
+        films.setTitle("Popular - Movies");
+        film.setGroup(films);
+        View poster = focusable(mActivity, film);
+        mCards.addView(poster, new FrameLayout.LayoutParams(300, 200));
+        resume();
+        poster.requestFocus();
+        idle(0);
+
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertEquals(UtubotScreenState.KIND_MOVIE, snapshot.focused.kind);
+        assertEquals("tt0111161", snapshot.focused.videoId);
+        UtubotScreenState.Row row = null;
+
+        for (UtubotScreenState.Row candidate : snapshot.extras.rows) {
+            if ("Popular - Movies".equals(candidate.title)) {
+                row = candidate;
+            }
+        }
+
+        assertNotNull(row);
+        assertTrue(row.focused);
+        assertEquals("tt0111161", row.cards.get(0).videoId);
+    }
+
+    @Test
+    public void theRowsOnScreenKeepTheirCardsTitlesAndTheFocusedRow() {
+        VideoGroup films = new VideoGroup();
+        films.setTitle("Popular - Movies");
+        VideoGroup clips = new VideoGroup();
+        clips.setTitle("Popular - Series");
+        Video poster = UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f);
+        poster.setGroup(films);
+        Video clip = video("aaaaaaaaaaa", "Clip");
+        clip.setGroup(clips);
+        Video other = video("bbbbbbbbbbb", "Other");
+        other.setGroup(clips);
+        List<Video> visible = new ArrayList<>();
+        visible.add(poster);
+        visible.add(clip);
+        visible.add(other);
+
+        List<UtubotScreenState.Row> rows = UtubotPanelController.rowsOf(visible, other);
+
+        assertEquals(2, rows.size());
+        assertEquals("Popular - Movies", rows.get(0).title);
+        assertEquals(UtubotScreenState.KIND_MOVIE, rows.get(0).cards.get(0).kind);
+        assertEquals("tt0111161", rows.get(0).cards.get(0).videoId);
+        assertFalse(rows.get(0).focused);
+        assertEquals("Popular - Series", rows.get(1).title);
+        assertEquals(2, rows.get(1).cards.size());
+        assertTrue(rows.get(1).focused);
+    }
+
+    @Test
+    public void aCardWithNoRowIsARowOfItsOwn() {
+        List<Video> visible = new ArrayList<>();
+        visible.add(video("aaaaaaaaaaa", "Loose"));
+
+        List<UtubotScreenState.Row> rows = UtubotPanelController.rowsOf(visible, null);
+
+        assertEquals(1, rows.size());
+        assertTrue(rows.get(0).title.isEmpty());
+        assertFalse(rows.get(0).focused);
+    }
+
+    @Test
+    public void theSummaryTagStillIgnoresFilmPosters() {
+        Video film = UtubotFilmsBrowse.card("movie", "tt0111161", "Shawshank", "", "Film", 0f);
+        View poster = focusable(mActivity, null);
+        poster.setTag(R.id.utubot_screen_video, film);
+
+        assertEquals(null, UtubotPanelController.findVideo(poster));
+        assertSame(film, UtubotPanelController.findScreenVideo(poster));
+    }
+
+    @Test
+    public void aScreenWithNoCardsReportsNoRowsAndNoSection() {
+        resume();
+        mFirstCard.requestFocus();
+        idle(0);
+        assertFalse("the cards on screen give a row", UtubotScreenShare.snapshot().extras.rows.isEmpty());
+
+        // A card that leaves the screen takes the focus with it, and the report of the next focus sees the row gone
+        mCards.removeView(mFirstCard);
+        mSecondCard.requestFocus();
+        idle(0);
+        mCards.removeView(mSecondCard);
+        idle(0);
+
+        UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
+
+        assertTrue(snapshot.extras.rows.isEmpty());
+        assertEquals(null, snapshot.extras.section);
+    }
+
+    @Test
+    public void theSectionIsTheOneOfTheFirstCardsRow() {
+        resume();
+        BrowseSection films = new BrowseSection(28, "Films", BrowseSection.TYPE_GRID, 0);
+        Video card = video("ccccccccccc", "Poster");
+        VideoGroup.from(Collections.singletonList(card), films);
+        View poster = focusable(mActivity, card);
+        mCards.addView(poster, new FrameLayout.LayoutParams(300, 200));
+        poster.requestFocus();
+        idle(0);
+
+        UtubotScreenState.Section section = UtubotScreenShare.snapshot().extras.section;
+
+        assertNotNull(section);
+        assertEquals(28, section.id);
+        assertEquals("Films", section.label);
     }
 
     @Test

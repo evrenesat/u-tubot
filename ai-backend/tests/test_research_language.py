@@ -241,6 +241,7 @@ async def test_the_spoken_answer_uses_the_english_voice_and_never_the_turkish_te
 
 
 async def test_a_turkish_question_with_no_turkish_voice_gets_no_voice_and_the_reason(env, world):  # noqa: F811
+    env.svc.cfg.research.tts_voices = {"en": "Jasper"}  # the owner's map, without Turkish
     world.replies = [json.dumps(TURKISH_ANSWER)]
     task = (await ask(env, "Bu köprü neden önemli?"))["id"]
     view = await finished(env, task)

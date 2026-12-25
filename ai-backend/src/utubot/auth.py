@@ -20,6 +20,36 @@ TOKEN_PREFIX = "utb_"
 ENROLLMENT_PREFIX = "etrk_"
 PAIR_SALT = "utubot-pair:"
 CONFIG_TOKEN_ID = "config"
+SESSION_TOKEN_ID = "session"
+VIA_PASSWORD = "password"
+# The value every token sign-in stored BEFORE the device-token split: the row does not say
+# whose token was pasted, so it is treated as device-originated.
+VIA_TOKEN = "token"
+VIA_TAILSCALE = "tailscale"
+VIA_WEB_LOGIN = "web-login"
+VIA_DEVICE_TOKEN = "device-token"
+VIA_USER_TOKEN = "user-token"
+KIND_DEVICE = "device"
+KIND_SESSION = "session"
+KIND_CONFIG = "config"
+DEVICE_ORIGINATED_VIAS = frozenset({VIA_WEB_LOGIN, VIA_DEVICE_TOKEN, VIA_TOKEN})
+# The extension sends the version of its manifest with every call (ai/CONTRACT.md, "Extension version").
+EXTENSION_VERSION_HEADER = "X-Utubot-Extension-Version"
+MAX_EXTENSION_VERSION_CHARS = 64
+EXTENSION_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+-]*$")
+
+
+def clean_extension_version(value: str | None) -> str:
+    """The version a browser reported as it is kept, or `""` when what arrived is not a version.
+
+    A manifest version is short digits and separators (`0.3.1`, `0.3.1-1`); anything else is dropped rather
+    than stored, so no junk reaches the admin listing, a log line or the database."""
+    text = (value or "").strip()
+
+    if not text or len(text) > MAX_EXTENSION_VERSION_CHARS:
+        return ""
+
+    return text if EXTENSION_VERSION_RE.match(text) else ""
 
 
 class Unauthorized(Exception):
@@ -46,6 +76,7 @@ class PairError(Exception):
 class Principal:
     user: UserConfig
     token_id: str
+    via: str | None = None
 
 
 def hash_token(token: str) -> str:
@@ -429,10 +460,80 @@ class Auth:
         row = self.db.one("SELECT id FROM device_tokens WHERE id=?", [principal.token_id])
         return row["id"] if row else None
 
+    def principal_kind(self, principal: Principal | None) -> str | None:
+        """The kind a route can branch on: `KIND_DEVICE`, a paired TV's token, which keeps its own
+        device channel and the user's own routes; `KIND_SESSION`, a browser cookie, which may use the
+        browser-only settings and secrets routes when a password or a Tailscale sign-in made it;
+        `KIND_CONFIG`, a config or user token, which is treated as a browser. None with no principal."""
+        if principal is None:
+            return None
+        if principal.token_id == CONFIG_TOKEN_ID:
+            return KIND_CONFIG
+        if principal.token_id == SESSION_TOKEN_ID:
+            return KIND_SESSION
+        return KIND_DEVICE
+
+    def is_web_login_session(self, principal: Principal | None) -> bool:
+        """A browser session whose stored `via` is device-originated (a one-time web-login link, a
+        pasted paired device's token, or a token pasted before the split): it is not a password
+        sign-in, so it does not get the browser powers (`is_device_originated`)."""
+        return (
+            principal is not None
+            and principal.token_id == SESSION_TOKEN_ID
+            and principal.via in DEVICE_ORIGINATED_VIAS
+        )
+
+    def is_device_originated(self, principal: Principal | None) -> bool:
+        """A caller the browser-only settings and secrets routes refuse: a paired TV's token, or a
+        browser session device-originated by its stored `via` (web-login, a pasted device token, or
+        the old token value). A config or user token and a password or Tailscale sign-in are not
+        device-originated."""
+        if principal is None:
+            return False
+        if principal.token_id == SESSION_TOKEN_ID:
+            return self.is_web_login_session(principal)
+        if principal.token_id == CONFIG_TOKEN_ID:
+            return False
+        return self.device_id_of(principal) is not None
+
     def list_devices(self, user: str | None = None) -> list[dict]:
         sql = "SELECT id,user,device,created_at,last_used FROM device_tokens"
         rows = self.db.all(
             sql + (" WHERE user=?" if user else "") + " ORDER BY created_at", [user] if user else []
+        )
+        return [dict(r) for r in rows]
+
+    def record_extension_version(self, token_id: str, version: str) -> bool:
+        """Note the extension version a paired browser runs and when it last said so.
+
+        Only a paired device's token has a row to write, and only a plain version is kept; the last report
+        is the one that stands. True when a row was written."""
+        clean = clean_extension_version(version)
+
+        if not clean:
+            return False
+
+        return (
+            self.db.execute_rc(
+                "UPDATE device_tokens SET ext_version=?, ext_seen_at=? WHERE id=?",
+                [clean, time.time(), token_id],
+            )
+            > 0
+        )
+
+    def browsers(self, user: str | None = None) -> list[dict]:
+        """The paired browsers: the device tokens that have reported an extension version, newest report first.
+
+        A TV, the phone and a browser that has not called since the columns were added are not in it: they
+        have no reported version to compare with a release. The device rows of `list_devices` stay as they
+        were, so no client that reads them sees a new key."""
+        sql = (
+            "SELECT id,user,device,ext_version,ext_seen_at,created_at,last_used FROM device_tokens"
+            " WHERE ext_version<>''"
+        )
+        rows = self.db.all(
+            sql + (" AND user=?" if user else "") + " ORDER BY ext_seen_at DESC",
+            [user] if user else [],
         )
         return [dict(r) for r in rows]
 

@@ -20,17 +20,26 @@ dependencies = [
 asr = ["faster-whisper>=1.0", "av>=12,<16"]
 diarization = ["pyannote.audio>=4.0.7"]
 watched = ["pillow>=12.1.1"]
-research = ["trafilatura>=2.0", "lingua-language-detector>=2.2"]
+research = [
+    "trafilatura>=2.0",
+    "lingua-language-detector>=2.2",
+    "json-repair>=0.30",
+]
 
 [project.scripts]
 utubot = "utubot.cli:main"
 
 [dependency-groups]
 dev = [
+    "json-repair>=0.30",
+    "lingua-language-detector>=2.2",
     "pillow>=12.1.1",
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-rerunfailures>=16.7",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.7",
+    "trafilatura>=2.0",
 ]
 
 [build-system]
@@ -50,6 +59,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "youtube_fixture: test replays a recorded YouTube cassette and may touch YouTube hosts (disables the no-YouTube guard for that test)",
+    "real_sync: test opens its databases with the real SQLite synchronous setting (the suite turns fsync off for the others)",
 ]
 
 [tool.ruff]

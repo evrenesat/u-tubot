@@ -11,8 +11,21 @@ fun microphoneGranted(context: Context): Boolean =
 
 /** The pure rule for when the voice service should be started by the app. */
 object ListeningLauncher {
-    fun shouldStart(paired: Boolean, wakeEnabled: Boolean, micGranted: Boolean, alreadyRunning: Boolean): Boolean =
-        paired && wakeEnabled && micGranted && !alreadyRunning
+    fun shouldStart(
+        paired: Boolean,
+        wakeEnabled: Boolean,
+        micGranted: Boolean,
+        alreadyRunning: Boolean,
+        appVisible: Boolean,
+        scope: ListenScope,
+    ): Boolean = paired && wakeEnabled && micGranted && !alreadyRunning && mayRun(scope, appVisible)
+
+    /** True when a running service has to give the wake word up: it listens only on screen and the app left it. */
+    fun shouldStop(running: Boolean, appVisible: Boolean, scope: ListenScope): Boolean =
+        running && scope == ListenScope.ForegroundOnly && !appVisible
+
+    /** True while the service may listen: with the scope "always" at any time, otherwise only with the app on screen. */
+    fun mayRun(scope: ListenScope, appVisible: Boolean): Boolean = scope == ListenScope.Always || appVisible
 }
 
 /** The voice service as the app sees it: whether it runs, how to start it, and how to end the wake word. */
@@ -20,13 +33,21 @@ interface VoiceControl {
     val running: Boolean
     fun start()
     fun stopWakeWord()
+
+    /** The app is on screen again: a stop the hide armed for a capture that still runs is called off. */
+    fun keepWakeWord()
 }
 
 /** Starts and stops listening from the app's state; the service itself ignores a second start. */
 class ListeningController(private val voice: VoiceControl) {
-    /** Starts listening when the app opens or the permission comes; never starts a second time. */
-    fun sync(paired: Boolean, wakeEnabled: Boolean, micGranted: Boolean) {
-        if (ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, voice.running)) voice.start()
+    /** Starts listening when the app opens or the permission comes; never starts a second time. A running service whose stop the
+     *  hide armed is called off, so the wake word lives on while the app is on screen. */
+    fun sync(paired: Boolean, wakeEnabled: Boolean, micGranted: Boolean, appVisible: Boolean, scope: ListenScope) {
+        if (ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, voice.running, appVisible, scope)) {
+            voice.start()
+        } else if (appVisible && voice.running) {
+            voice.keepWakeWord()
+        }
     }
 
     /** Turning the wake word on starts listening at once; off stops it (after a capture the user started, if one runs). */
@@ -35,6 +56,11 @@ class ListeningController(private val voice: VoiceControl) {
             !wakeEnabled -> if (voice.running) voice.stopWakeWord()
             paired && micGranted -> voice.start()
         }
+    }
+
+    /** The app left the screen: with the scope "only on screen" the wake word stops, through the same stop that lets a capture finish. */
+    fun hidden(appVisible: Boolean, scope: ListenScope) {
+        if (ListeningLauncher.shouldStop(voice.running, appVisible, scope)) voice.stopWakeWord()
     }
 }
 
@@ -48,5 +74,8 @@ class ServiceVoiceControl(private val context: Context) : VoiceControl {
     }
     override fun stopWakeWord() {
         VoiceService.wakeOff(context)
+    }
+    override fun keepWakeWord() {
+        VoiceService.keepWakeWord(context)
     }
 }

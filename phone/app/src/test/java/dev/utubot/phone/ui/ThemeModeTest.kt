@@ -13,9 +13,9 @@ class ThemeModeTest {
 
     @Test
     fun modeMapsToQueryValue() {
-        assertEquals("https://u.example.com/phone/?theme=auto", phoneUrl(server, ThemeMode.Auto).toString())
-        assertEquals("https://u.example.com/phone/?theme=light", phoneUrl(server, ThemeMode.Day).toString())
-        assertEquals("https://u.example.com/phone/?theme=dark", phoneUrl(server, ThemeMode.Night).toString())
+        assertEquals("https://u.example.com/phone/?theme=auto&spoken=medium", phoneUrl(server, ThemeMode.Auto).toString())
+        assertEquals("https://u.example.com/phone/?theme=light&spoken=medium", phoneUrl(server, ThemeMode.Day).toString())
+        assertEquals("https://u.example.com/phone/?theme=dark&spoken=medium", phoneUrl(server, ThemeMode.Night).toString())
     }
 
     @Test

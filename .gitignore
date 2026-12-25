@@ -88,3 +88,6 @@ adb-devices
 
 temp-*
 .kotlin/
+
+# the extension screenshots a --shots run regenerates beyond the four the tree names
+docs/screenshots/extension/r1/

@@ -12,6 +12,10 @@ export function createFollowUp({ now = () => Date.now() } = {}) {
     clear() {
       pending = null;
     },
+    // A recording runs as long as the user lets it; the window starts again when it ends and transcription begins.
+    renew() {
+      if (pending) pending.at = now();
+    },
     // `openId` is the answer on screen (null on any other page). Always forgets the mark.
     take(openId) {
       const mine = pending;
