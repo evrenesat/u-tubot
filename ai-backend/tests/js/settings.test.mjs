@@ -302,10 +302,14 @@ const SECRET_SCHEMA = {
   ],
 };
 
-test("secret state shows the last four characters of a token and only the host of an address", () => {
+test("secret state shows the last four characters of a token, only the host of an address and nothing of a proxy login", () => {
   assert.equal(secretState({ set: false }, "films_rd_token"), "Not set");
   assert.equal(secretState({ set: true, last4: "4f2a" }, "films_rd_token"), "Set, ends in 4f2a");
   assert.equal(secretState({ set: true, last4: "addon.example.org" }, "films_addon_url"), "Set, host addon.example.org");
+  assert.equal(secretState({ set: true, last4: "home.example.org" }, "films_rd_proxy_url"), "Set, host home.example.org");
+  assert.equal(secretState({ set: true, last4: "" }, "films_rd_proxy_user"), "Set");
+  assert.equal(secretState({ set: true, last4: "" }, "films_rd_proxy_password"), "Set");
+  assert.equal(secretState({ set: true, last4: "" }, "films_rd_token"), "Set");
   assert.deepEqual(secretSettings(SECRET_SCHEMA).map((s) => s.key), ["secrets.films_rd_token", "secrets.films_addon_url"]);
 });
 

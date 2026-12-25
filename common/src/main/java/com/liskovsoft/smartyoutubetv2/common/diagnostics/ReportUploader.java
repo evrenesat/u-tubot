@@ -176,7 +176,41 @@ public final class ReportUploader {
 
     /** The proxy login: masked at any length (see {@link ReportRedaction#redactWithLogins}), so it goes apart from the other secrets */
     private static String[] loginsOf(UtubotSettings settings) {
-        return new String[]{settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword()};
+        return proxyLogins(settings.getFilmsRdProxyUrl(), settings.getFilmsRdProxyUser(), settings.getFilmsRdProxyPassword());
+    }
+
+    /**
+     * What of the proxy is a secret on its own: the user and the password, the login the address carries itself
+     * ({@code socks5://user:password@host:port}, which is kept even when the separate user is empty), and the bare host. A message may
+     * quote a piece of the address rather than all of it, so each part is masked wherever it appears.
+     */
+    @VisibleForTesting
+    static String[] proxyLogins(@Nullable String url, @Nullable String user, @Nullable String password) {
+        List<String> logins = new ArrayList<>();
+
+        addLogin(logins, user);
+        addLogin(logins, password);
+        addLogin(logins, embeddedLoginOf(url));
+        addLogin(logins, UtubotRdProxy.hostOf(url));
+
+        return logins.toArray(new String[0]);
+    }
+
+    /** The {@code user:password@} of an address, or null when it carries none */
+    @Nullable
+    private static String embeddedLoginOf(@Nullable String url) {
+        String text = url == null ? "" : url.trim();
+        int scheme = text.indexOf("://");
+        String rest = scheme < 0 ? text : text.substring(scheme + 3);
+        int at = rest.indexOf('@');
+
+        return at < 0 ? null : rest.substring(0, at + 1);
+    }
+
+    private static void addLogin(List<String> logins, @Nullable String login) {
+        if (login != null && !login.isEmpty()) {
+            logins.add(login);
+        }
     }
 
     private static String[] secretsOf(UtubotSettings settings) {

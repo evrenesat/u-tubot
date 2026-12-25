@@ -134,18 +134,22 @@ public class ExoMediaSourceFactory {
     }
 
     public MediaSource fromProgressiveUrl(String url, @androidx.annotation.Nullable SourceWrapper wrapper) {
-        return buildMediaSource(Uri.parse(url), null, wrapper, buildRealDebridDataSourceFactory(url));
+        return buildMediaSource(Uri.parse(url), null, wrapper, buildRealDebridDataSourceFactory());
     }
 
     /**
-     * The data source of a stream that is Real-Debrid's (or comes from the stream add-on, which redirects to it), when a Real-Debrid
-     * proxy is set: its own OkHttp client through the proxy, which never connects direct. Null when the stream is read as usual.
+     * The data source of a film stream when a Real-Debrid proxy is set: its own OkHttp client through the proxy, which never connects
+     * direct. Null when the stream is read as usual (no proxy set: YouTube and the u·tubot backend are never here).
+     *
+     * <p>The settings are built before the proxy is read: {@link UtubotSettings} hands the stored address to {@link UtubotRdProxy}, so
+     * the process default is never read as "no proxy" on the first film of a run.
      */
     @androidx.annotation.Nullable
-    private DataSource.Factory buildRealDebridDataSourceFactory(String url) {
+    private DataSource.Factory buildRealDebridDataSourceFactory() {
+        UtubotSettings.instance(mContext);
         UtubotRdProxy.Config proxy = UtubotRdProxy.current();
 
-        if (!proxy.routes(url, UtubotSettings.instance(mContext).getFilmsAddonUrl())) {
+        if (!proxy.routes()) {
             return null;
         }
 
