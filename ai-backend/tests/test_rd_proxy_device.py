@@ -345,3 +345,14 @@ async def test_the_history_names_the_tv_a_key_kept_for_one_tv_belongs_to(env):
     assert entries[0]["key"] == f"secrets.films_rd_proxy_url@{home_id}"
     assert entries[0]["title"] == "Real-Debrid proxy address (Her TV)"
     assert "direct" not in str(entries[0])
+
+
+async def test_a_config_token_is_told_whether_its_user_has_a_proxy(env):
+    for path in ("/v1/device/settings", "/v1/device/secrets"):
+        answer = await env.client.get(path)
+        assert answer.status_code == 400 and answer.json()["code"] == "no_device"
+    env.svc.device_settings.secrets.set("owner", "films_rd_proxy_url", USER_PROXY, via="cli")
+    for path in ("/v1/device/settings", "/v1/device/secrets"):
+        answer = await env.client.get(path)
+        assert answer.status_code == 400 and answer.json()["code"] == "no_device_proxy"
+        assert "user-level" not in answer.text

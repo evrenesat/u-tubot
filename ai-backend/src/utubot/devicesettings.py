@@ -21,7 +21,7 @@ from . import appchannel
 from .auth import Forbidden
 from .config import Config, UserConfig
 from .db import Database
-from .secretstore import DEVICE_SEP, NOT_SET_UP, InvalidSecret, SecretsUnavailable
+from .secretstore import DEVICE_SEP, NOT_SET_UP, RD_PROXY_URL, InvalidSecret, SecretsUnavailable
 from .settings import SettingsError, SettingsService, configured_models, resolved_fields
 from .settingsschema import SYNCED_PHASE, InvalidValue, Schema, check_value
 
@@ -607,6 +607,8 @@ SETTINGS_OFF = "web settings are not switched on on this server"
 CODE_SETTINGS_OFF = "settings_off"
 CODE_SECRETS_NOT_SET_UP = "secrets_not_set_up"
 CODE_SECRETS_UNREADABLE = "secrets_unreadable"
+CODE_NO_DEVICE = "no_device"
+CODE_NO_DEVICE_PROXY = "no_device_proxy"
 
 
 def coded(status: int, message: str, code: str) -> HTTPException:
@@ -628,10 +630,12 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         if not cfg.settings_sync.enabled:
             raise coded(404, SETTINGS_OFF, CODE_SETTINGS_OFF)
 
-    def device_of(request: Request) -> str:
+    def device_of(request: Request, user: UserConfig) -> str:
         device_id = svc.auth.device_id_of(getattr(request.state, "principal", None))
         if device_id is None:
-            raise HTTPException(400, NO_DEVICE)
+            # A TV with a config token can be given no proxy: it may go direct only while its user has none
+            proxied = ds.secrets is not None and RD_PROXY_URL in ds.secrets.names(user.name)
+            raise coded(400, NO_DEVICE, CODE_NO_DEVICE_PROXY if proxied else CODE_NO_DEVICE)
         return device_id
 
     def browser_only(request: Request) -> None:
@@ -656,7 +660,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         user: UserConfig = Depends(current_user),
     ):
         on()
-        device_id = device_of(request)
+        device_id = device_of(request, user)
         answer = ds.pull(user.name, device_id, have, schema)
         channel = channel_at_start = appchannel.channel_code(cfg.app_dir)
         wait_s = min(wait_ms or 0, cfg.settings_sync.long_poll_max_ms) / 1000.0
@@ -682,7 +686,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
     @app.post("/v1/device/settings")
     async def device_settings_post(request: Request, user: UserConfig = Depends(current_user)):
         on()
-        device_id = device_of(request)
+        device_id = device_of(request, user)
         limit = cfg.settings_sync.max_body_bytes
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > limit:
@@ -765,7 +769,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         user: UserConfig = Depends(current_user),
     ):
         on()
-        device_id = device_of(request)
+        device_id = device_of(request, user)
         st = store()
         rev = st.rev(user.name)
         names = list(secret_names())
@@ -793,7 +797,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
     ):
         """A TV keeps its own token on the server, once it asked its owner (D2). The server's value wins."""
         on()
-        device_id = device_of(request)
+        device_id = device_of(request, user)
         st, known_name = store(), known(name)
         if known_name in st.names(user.name):
             raise HTTPException(409, "the server already has this secret")

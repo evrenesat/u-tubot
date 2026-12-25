@@ -813,6 +813,24 @@ public class UtubotSettingsSyncTest {
     }
 
     @Test
+    public void aTvWithAFixedServerKeyPlaysFilmsUntilItsUserHasAProxy() {
+        mSettings.setRdProxyKnown(false);
+        mServer.status = 400;
+        mServer.statusCode = "no_device";
+
+        mSync.syncOnce();
+        assertFalse("the server keeps nothing for a TV that is not paired", UtubotRdProxy.current().isSet());
+
+        mServer.statusCode = "no_device_proxy";
+        mSync.syncOnce();
+        assertTrue("it cannot be given the proxy, so it must not go direct", UtubotRdProxy.current().isSet());
+
+        mServer.statusCode = "";
+        mSync.syncOnce();
+        assertTrue("a 400 without a code lifts nothing", UtubotRdProxy.current().isSet());
+    }
+
+    @Test
     public void theLongPollHearsSettingsOffToo() {
         syncFirst();
         mSettings.setRdProxyKnown(false);

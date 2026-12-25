@@ -58,6 +58,10 @@ public final class UtubotSettingsSync {
      */
     static final String CODE_SECRETS_NOT_SET_UP = "secrets_not_set_up";
     static final String CODE_SETTINGS_OFF = "settings_off";
+    /** This TV's key belongs to no paired device: the server keeps nothing for it, and its user has no proxy */
+    static final String CODE_NO_DEVICE = "no_device";
+    /** The same, but its user has a proxy this TV cannot be given: it must be paired before it plays films */
+    static final String CODE_NO_DEVICE_PROXY = "no_device_proxy";
     /** What a server from before the codes answers with web settings switched off */
     private static final String OLD_SETTINGS_OFF_TEXT = "web settings are not switched on on this server";
     private static final long PROXY_CHECK_EVERY_MS = 10 * 60_000L;
@@ -242,6 +246,8 @@ public final class UtubotSettingsSync {
                     return mStatus = Status.OFF;
                 }
 
+                noteNoDevice(e);
+
                 return mStatus = Status.FAILED;
             } catch (IOException | JSONException | RuntimeException e) {
                 return mStatus = Status.FAILED;
@@ -368,6 +374,19 @@ public final class UtubotSettingsSync {
         if (CODE_SETTINGS_OFF.equals(e.serverCode) || (e.getMessage() != null && e.getMessage().contains(OLD_SETTINGS_OFF_TEXT))) {
             mIsOff = true;
             markSecretsKnown();
+        }
+    }
+
+    /**
+     * A TV that uses a fixed key from the server's configuration is refused by every settings route, so nothing else would ever lift its
+     * block. The round still counts as failed and is asked again, so a proxy set later blocks this TV instead of leaving it direct.
+     */
+    private void noteNoDevice(UtubotClient.HttpException e) {
+        if (CODE_NO_DEVICE.equals(e.serverCode)) {
+            markSecretsKnown();
+        } else if (CODE_NO_DEVICE_PROXY.equals(e.serverCode)) {
+            mState.edit().remove(STATE_SECRETS_KNOWN).apply();
+            mSettings.setRdProxyKnown(false);
         }
     }
 
