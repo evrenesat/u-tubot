@@ -494,6 +494,25 @@ max_tokens = 2000
 # fps_tolerance = 0.01             # subtitle and stream frame rates may differ by this fraction
 # apply_tolerance_ms = 30000       # a film cut applies to a stream this close in length
 
+# Subtitle auto-sync: the text anchors of a few sampled windows are fitted to one verdict for the whole
+# file (new cue time = scale * old + offset_ms); the sync job listens to the film through the seek proxy.
+# The first nine keys are the fit's rules, the last five the job's limits.
+# [films.sync]
+# min_anchors = 12                   # fewer anchors than this in all windows: uncertain, nothing changes
+# min_windows = 2                    # fewer windows with anchors than this: uncertain
+# inlier_share = 0.7                 # this share of the anchors on one line: the line is accepted
+# tolerance_s = 0.5                  # an anchor counts on the line within this of it
+# scale_gain = 0.2                   # a frame-rate ratio wins over scale 1 only by this share, from 3+ windows
+# cut_spread_s = 1.5                 # the window medians this far apart: a different cut, not a shift
+# dead_band_ms = 250                 # an offset below this is nothing: in sync
+# max_offset_s = 600                 # an offset above this is not a sync: uncertain
+# max_median_error_ms = 250          # a shift is confident only up to this median error
+# max_bytes = 2147483648             # the film bytes one sync job may read (2 GiB)
+# window_timeout_s = 45.0            # one audio window's ffmpeg run
+# job_timeout_s = 180.0              # the whole sync job
+# max_jobs = 1                       # at most this many sync jobs at a time
+# evidence_max_files = 200           # window recordings kept as evidence of the last sync
+
 # The scores of a title (IMDb out of ten, Rotten Tomatoes in percent) shown on the films cards and details,
 # asked by IMDb id from one public ratings service and kept on the server. The service needs an API key:
 # `api_key_env` names the environment variable that holds it (never the key itself, and never in this file).

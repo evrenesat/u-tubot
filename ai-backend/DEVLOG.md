@@ -78,6 +78,36 @@
   doubling retry then stop, the private-address redirect refused and recorded, bad JSON a failure, a
   catalogue miss a recorded failure, the daily pass filling then recomputing, the genres reaching the
   profile, and a failing facts pass not stopping the recompute. No test contacts YouTube.
+## 2026-12-25 (UTB-2462: from anchors to a verdict: the subtitle-sync fit, `subsync_fit.py`)
+
+- Why (plan run 15, checkpoint a1): the text anchors of the sampled windows (`subsync.py`, UTB-856) and the
+  audio windows (`subsync_audio.py`, UTB-857) existed, but nothing turned them into an answer for the viewer.
+  This is the pure fit: what the windows said in, one verdict out. No route, no job, no client piece yet (a2, a3).
+- New `src/utubot/subsync_fit.py` (pure stdlib, no I/O): `fit(windows, cfg)` takes one inner list of
+  `TextAnchor` per window and returns a frozen `SyncResult` (`verdict`, `offset_ms`, `scale`, `confidence`,
+  `anchors`, `windows`, `median_error_ms`, `message()`). The line is `new cue time = scale * old + offset_ms`,
+  so at scale 1 the offset is minus the median `delta`. The rules run in the plan's order: fewer than
+  `min_anchors` anchors or `min_windows` windows with anchors, `uncertain`; `inlier_share` of the deltas within
+  `tolerance_s` of zero, `in_sync`; scale 1 kept unless a `films.FRAME_RATE_PAIRS` direction (both ways) beats
+  its share by `scale_gain` with anchors from at least 3 windows; when no candidate sits on a line at
+  `inlier_share`, the per-window medians more than `cut_spread_s` apart give `different_cut`, else `uncertain`;
+  the dead band (scale 1, `|offset| < dead_band_ms`) gives `in_sync`; beyond `max_offset_s`, `uncertain`; else
+  `shift`, `high` only up to `max_median_error_ms`. `confidence` is `high` only for `shift` and `in_sync`.
+- Config: `FilmSyncConfig` (`[films.sync]`, the `sync` field of `FilmsConfig`) with the plan's defaults
+  (12, 2, 0.7, 0.5, 0.2, 1.5, 250, 600, 250) and the sync job's five keys already defined so checkpoint a2
+  adds no config (`max_bytes` 2 GiB, `window_timeout_s` 45, `job_timeout_s` 180, `max_jobs` 1,
+  `evidence_max_files` 200). Every key documented in `config.example.toml`.
+- Assumptions for the reviewer: the plan's section-4 message lines live on the Conduktor side and are not in
+  the repo, so `message()` returns one plain line per verdict case, five in all (in sync; plain shift; shift
+  at another frame rate; different cut; uncertain), to be swapped for the plan's exact wording if it differs;
+  the rule-4 "per-window medians" are measured at the chosen scale; `anchors` and `windows` are counts;
+  the dead band and `max_offset_s` compare the offset's magnitude.
+- Tests: `tests/test_subsync_fit.py` (21): every rule and its boundary (12 anchors / 2 windows exactly,
+  `inlier_share` reached, `scale_gain` not reached, the 3-window gate), both frame-rate directions, the dead
+  band, the max offset, the loose line, the frozen result, the documented example keys, and the convention
+  end to end from real `text_anchors` (cues 2.4 s ahead of the words, offset -2400 ms).
+  `sh scripts/check.sh --base origin/main`: pass (the backend suite's one flaky `test_youtube_offline.py`
+  test passed on its retry; this change touches no YouTube code).
 
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 

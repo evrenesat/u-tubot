@@ -1256,6 +1256,42 @@ class FilmRatingsConfig(BaseModel):
     timeout_s: float = Field(default=10.0, gt=0.0)
 
 
+class FilmSyncConfig(BaseModel):
+    """Subtitle auto-sync (`subsync_fit.py`): the verdict rules of the fit and the sync job's limits.
+
+    The fit turns the text anchors of a few sampled windows into one verdict for the whole file
+    (new cue time = `scale * old + offset_ms`); the job listens to the film through the seek proxy
+    under `max_bytes` and keeps the last windows as evidence.
+    """
+
+    # Fewer anchors than this in all windows, or fewer windows with anchors: uncertain, nothing changes.
+    min_anchors: int = Field(default=12, ge=1)
+    min_windows: int = Field(default=2, ge=1)
+    # This share of the anchors on one line: the line is accepted (in sync, or a shift worth applying).
+    inlier_share: float = Field(default=0.7, gt=0.0, le=1.0)
+    # An anchor counts on the line within this of it.
+    tolerance_s: float = Field(default=0.5, gt=0.0)
+    # A frame-rate ratio replaces scale 1 only when its share beats it by this, with anchors from at least 3 windows.
+    scale_gain: float = Field(default=0.2, ge=0.0, le=1.0)
+    # The per-window medians this far apart: a different cut of the film, not a shift.
+    cut_spread_s: float = Field(default=1.5, gt=0.0)
+    # An offset below this is nothing to change (the dead band around zero).
+    dead_band_ms: int = Field(default=250, ge=0)
+    # An offset above this is not a sync of this file.
+    max_offset_s: float = Field(default=600.0, gt=0.0)
+    # A shift is confident (and applied) only up to this median error.
+    max_median_error_ms: int = Field(default=250, ge=0)
+    # The film bytes one sync job may read through the proxy (2 GiB).
+    max_bytes: int = Field(default=2 * 1024 * 1024 * 1024, ge=1024)
+    # One audio window's ffmpeg run, and the whole sync job.
+    window_timeout_s: float = Field(default=45.0, gt=0.0)
+    job_timeout_s: float = Field(default=180.0, gt=0.0)
+    # At most this many sync jobs at a time.
+    max_jobs: int = Field(default=1, ge=1)
+    # Window recordings kept as evidence of the last sync.
+    evidence_max_files: int = Field(default=200, ge=1)
+
+
 class FilmsConfig(BaseModel):
     """Film cuts: the transcript of a film comes from its subtitles, found by IMDb id.
 
@@ -1312,6 +1348,8 @@ class FilmsConfig(BaseModel):
     stremio: StremioConfig = Field(default_factory=StremioConfig)
     # The scores of a title (IMDb, Rotten Tomatoes) shown on the films cards and details (`film_ratings.py`).
     ratings: FilmRatingsConfig = Field(default_factory=FilmRatingsConfig)
+    # Subtitle auto-sync (`subsync_fit.py`): the fit of the window anchors and the sync job's limits.
+    sync: FilmSyncConfig = Field(default_factory=FilmSyncConfig)
 
     def source_urls(self) -> list[str]:
         """Every subtitles source in the order it is asked, without repeats: `subtitles_url` first."""
