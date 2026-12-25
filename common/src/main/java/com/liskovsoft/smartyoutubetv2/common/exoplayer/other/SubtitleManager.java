@@ -20,6 +20,7 @@ import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
 import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase.OnDataChange;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitleText;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +33,7 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     private final AppPrefs mPrefs;
     private final PlayerData mPlayerData;
     private CharSequence subsBuffer;
+    private UtubotFilmSubtitleText.Reader mCase;
 
     public static class SubtitleStyle {
         public final int nameResId;
@@ -72,8 +74,14 @@ public class SubtitleManager implements TextOutput, OnDataChange {
     @Override
     public void onCues(List<Cue> cues) {
         if (mSubtitleView != null) {
-            mSubtitleView.setCues(forceCenterAlignment(cues));
+            mSubtitleView.setCues(toShow(cues));
         }
+    }
+
+    List<Cue> toShow(List<Cue> cues) {
+        mCase = UtubotFilmSubtitleText.reader(mCase);
+
+        return forceCenterAlignment(mCase.cues(cues));
     }
 
     public void show(boolean show) {
