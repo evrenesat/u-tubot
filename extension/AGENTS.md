@@ -20,7 +20,9 @@ root `AGENTS.md`.
   failure degrades to "nothing shown", never a broken page.
 - Tests never contact YouTube or any other real service: unit tests on Node; end-to-end tests in real Firefox against the
   hand-written stand-in pages under `tests/fixtures/site/` and the mock backend `scripts/emulator_mock_backend.py` on loopback,
-  behind the refusing proxy. The owner alone opens real YouTube.
+  behind the refusing proxy. The coordinator may open one real video page per release in a clean Firefox profile not signed
+  in to any Google account (owner yes, 23 Dec), once, minutes apart, stopping at the first 429; workers and tests never
+  contact YouTube.
 - Build with `npm run build:<variant>`; lint with `npm run lint`; unit tests with `npm test`; `web-ext lint` on a built variant.
   The end-to-end suite is `tests/e2e` (uv project, Selenium and the pinned Firefox and geckodriver of `tests/e2e/tools.lock`).
 - Each checkpoint updates `DEVLOG.md`. Commits follow `<type>/<scope>: <imperative summary>` with no AI attribution.

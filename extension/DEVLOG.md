@@ -1,5 +1,39 @@
 # u·tubot browser extension devlog
 
+## 2026-12-25 (checkpoint s06: the docs and the visual pack)
+
+- `docs/install.md` gains **Browser extension (Firefox on the computer)**: install from the server's link, Import
+  setup, Pair with code, where Summarize and the toolbar popup are, how updates arrive (by themselves, about once a
+  day; `Check for updates` in about:addons forces it) and how to remove it. `docs/privacy.md` gains **Browser
+  extension**: what leaves the browser and only to the user's own server (video id, title, channel, duration, pairing
+  code, device name, token), that YouTube cookies, account and history are never read or sent, that the summary text is
+  drawn inside the host's closed shadow root (`src/content/ui/host.js`, `attachShadow({ mode: "closed" })`) which
+  YouTube's scripts cannot read, and that nothing goes to the authors.
+- `extension/README.md`: what release 1 does, the two scripts (`scripts/check.sh`, `scripts/e2e.sh`) and the release
+  script (`scripts/release.mjs`, with `scripts/ext-release/` behind it). `ai/BROWSER_EXTENSION_PLAN.md`: a status box
+  at the top (release 1 = on-demand summaries on desktop Firefox, built by `plans/extension-r1.md`; the release wiring
+  of sections 9 and 12 and decisions 20 and 21 are replaced by the release script and the server's `/ext` routes; the
+  rest stays the reference), the matrix rows release 1 delivers marked `R1`, and the decision 7 text corrected to
+  `MAX_SUMMARIES` 500. `plans/extension-r1.md` and `plans/extension-later.md` join the tree: they sat on
+  `docs/extension-plans`, and the checkpoint's success commands test them on the branch.
+- `docs/screenshots/extension/r1/README.md` (new): one table of every scene the `--shots` run writes — light and dark,
+  both widths for the watch-page scenes, plus the before picture. All 24 pictures regenerated from the final code with
+  `sh extension/scripts/e2e.sh --shots test_shots.py` (24 passed) and committed past the directory's ignore rule so
+  the table resolves.
+- The full run showed a race: the temporary add-on's `onInstalled` opens the options page in a new tab, and during the
+  first shot test that tab can take the window over, so `before-1440-light.png` came out as the options page. Rerunning
+  that scene alone gives the right picture (its pixels match the previously committed one); `test_shots.py` and
+  `conftest.py` are not this checkpoint's files and stay as they are.
+- No version bump: nothing here changes the package.
+- Evidence: `sh extension/scripts/check.sh` (`check: ok`), `sh extension/scripts/e2e.sh --shots test_shots.py`
+  (24 passed), the success `grep`s and `test -s` on the six paths. No test contacted YouTube or any other service.
+- Assumptions: the install link is written as `https://utubot.example.com/ext/u-tubot-<version>.xpi`, the server's real
+  route (`GET /ext/<file>`), not the plan decision's `https://<your server>/ext/latest`, which the backend does not
+  serve; `working-indicator` and `extension-version` are marked `R1` because the shipped code does what their desktop
+  column says on the surfaces release 1 has (the toolbar badge is explicitly out, the s02 decision), while
+  `identity-about` is not marked (About moved to a follow-up in s05); the whole picture set is committed, not only the
+  seven the tree already named, so the README's table resolves on the forge.
+
 ## 2026-12-25 (checkpoint s05: the settings page tests the connection after pairing, and Advanced is by hand)
 
 - The connection test after the pairing and the Test button say `Connected: backend <address>, user <user>` — the TV's
