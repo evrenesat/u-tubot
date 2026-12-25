@@ -99,6 +99,20 @@ public class VideoLoaderController extends BasePlayerController {
     private Disposable mEpisodeAction;
     private Disposable mFilmProxyAction;
     /**
+     * The proxy route the open film's source was built on (see {@link #loadFilm}): a config that no longer reads like it means the film
+     * must be loaded again, so its reader is never left on the old route beside the new one. Null when no film is open.
+     */
+    @Nullable
+    private UtubotRdProxy.Config mFilmRoute;
+    /** Reloads the open film through {@link #loadFilm} from where the viewer is; see {@link #reloadFilmForNewRoute}. */
+    private final Runnable mReloadFilmForNewRoute = this::reloadFilmForNewRoute;
+    /**
+     * Told when the proxy config changes route while a film plays (see {@link UtubotRdProxy#addRouteChangeListener}): it posts the
+     * reload on the main thread, as the settings sync sets the config on a background one. Registered while a film loads and plays,
+     * dropped with the rest of the actions.
+     */
+    private final Runnable mWatchProxyRoute = () -> Utils.post(mReloadFilmForNewRoute);
+    /**
      * Fetched while the engine starts (see prefetchFormatInfo), for the video in mPrefetchVideoId
      */
     private Observable<MediaItemFormatInfo> mPrefetchedFormatInfo;
@@ -475,6 +489,10 @@ public class VideoLoaderController extends BasePlayerController {
         }
 
         disposeActions();
+        // The proxy config can change route while this film plays (the server's answer arrives, or the owner changes it): the film is
+        // then loaded again from its position, so no reader of the old route stays open beside the new one (two addresses on one
+        // Real-Debrid account at the same time)
+        UtubotRdProxy.addRouteChangeListener(mWatchProxyRoute);
         mFormatVideoId = video.videoId;
         mFormatClient = UtubotFilmPlay.SOURCE_KIND;
         mFormatProtocol = PlayerFailure.PROTOCOL_PROGRESSIVE;
@@ -491,6 +509,7 @@ public class VideoLoaderController extends BasePlayerController {
         // The settings are built before the proxy is read, so the process default is never read as "no proxy" (see ExoMediaSourceFactory)
         UtubotSettings.instance(getContext());
         UtubotRdProxy.Config proxy = UtubotRdProxy.current();
+        mFilmRoute = proxy; // the route this film's source is opened on: a config that no longer reads like it reloads the film
 
         if (!proxy.routes()) {
             getPlayer().openProgressiveUrl(film.streamUrl);
@@ -514,6 +533,30 @@ public class VideoLoaderController extends BasePlayerController {
                         MessageHelpers.showLongMessage(getContext(), UtubotFilmLog.blockedMessage());
                     }
                 }, error -> Log.e(TAG, "Real-Debrid proxy check failed: %s", error.getClass().getSimpleName()));
+    }
+
+    /**
+     * The proxy config changed route while this film plays (see {@link UtubotRdProxy#addRouteChangeListener}): its source was built on
+     * the old one — direct, or another address — so it is loaded again through {@link #loadFilm} from where the viewer is, and no reader
+     * of the old route stays open beside the new one. Runs on the main thread; a film that is no longer open, or a config that reads
+     * like the route its source was built on (a stale notice), changes nothing.
+     */
+    private void reloadFilmForNewRoute() {
+        Video video = getVideo();
+        PlaybackView player = getPlayer();
+
+        if (player == null || video == null || !video.isFilm() || video.film == null) {
+            return;
+        }
+
+        UtubotRdProxy.Config route = mFilmRoute;
+
+        if (route != null && route.readsLike(UtubotRdProxy.current())) {
+            return;
+        }
+
+        video.film = video.film.atPosition(player.getPositionMs());
+        getMainController().onNewVideo(video);
     }
 
     /**
@@ -952,7 +995,8 @@ public class VideoLoaderController extends BasePlayerController {
     private void disposeActions() {
         MediaServiceManager.instance().disposeActions();
         RxHelper.disposeActions(mFormatInfoAction, mMusicAutoplayAction, mFilmProxyAction);
-        Utils.removeCallbacks(mReloadVideo, mLoadNext, mRestartEngine, mMetadataSync);
+        UtubotRdProxy.removeRouteChangeListener(mWatchProxyRoute);
+        Utils.removeCallbacks(mReloadVideo, mLoadNext, mRestartEngine, mMetadataSync, mReloadFilmForNewRoute);
     }
 
     public void restartEngine() {

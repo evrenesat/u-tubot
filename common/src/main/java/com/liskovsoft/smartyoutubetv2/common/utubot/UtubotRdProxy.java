@@ -9,7 +9,9 @@ import java.net.Proxy;
 import java.net.Socket;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Credentials;
@@ -51,6 +53,12 @@ public final class UtubotRdProxy {
 
     private static volatile Config sCurrent = Config.NONE;
     /**
+     * Told when the config changes route (see {@link Config#readsLike}): a film that plays was opened on the old route and must be
+     * loaded again from its position (see VideoLoaderController). Held strongly, for the life of the process; told on the thread that
+     * set the config.
+     */
+    private static final List<Runnable> sRouteListeners = new CopyOnWriteArrayList<>();
+    /**
      * The web proxy's {@link java.net.Authenticator}, published by {@code ProxyManager} when it installs one. The Real-Debrid SOCKS
      * login chains to it, so setting a Real-Debrid proxy never drops the web proxy's login. Android has no {@code Authenticator.getDefault()},
      * so the previous default cannot be read here; it is handed over instead.
@@ -66,8 +74,29 @@ public final class UtubotRdProxy {
         return sCurrent;
     }
 
+    /**
+     * Told when the config changes route — not set to set, or the address changes (the login is not part of the route, see
+     * {@link Config#readsLike}): a film that plays was opened on the old route and is loaded again from its position. Told on the
+     * thread that set the config; the listener moves the player itself when it must.
+     */
+    public static void addRouteChangeListener(Runnable listener) {
+        sRouteListeners.add(listener);
+    }
+
+    public static void removeRouteChangeListener(Runnable listener) {
+        sRouteListeners.remove(listener);
+    }
+
     static void setCurrent(Config config) {
-        sCurrent = config == null ? Config.NONE : config;
+        Config next = config == null ? Config.NONE : config;
+        Config previous = sCurrent;
+        sCurrent = next;
+
+        if (!previous.readsLike(next)) {
+            for (Runnable listener : sRouteListeners) {
+                listener.run();
+            }
+        }
     }
 
     /** {@code ProxyManager} calls this with the Authenticator it installs for the web proxy's login; null clears it */
@@ -234,6 +263,23 @@ public final class UtubotRdProxy {
         /** Whether a proxy is set (Real-Debrid traffic is then never direct) */
         public boolean isSet() {
             return mSet;
+        }
+
+        /**
+         * Whether two configs read Real-Debrid traffic the same way: both not set, or both set with the same proxy address (its type
+         * included). The login is not part of it: a film that plays keeps its route while the server rotates the login, and a reload
+         * for that would restart the film as the secrets arrive one by one.
+         */
+        public boolean readsLike(@Nullable Config other) {
+            if (other == null || mSet != other.mSet) {
+                return false;
+            }
+
+            if (!mSet) {
+                return true;
+            }
+
+            return mProxy == null ? other.mProxy == null : mProxy.equals(other.mProxy);
         }
 
         /** The proxy of this config; a stand-in that never connects when the address cannot be read; null when none is set */

@@ -67,6 +67,21 @@ public final class UtubotFilmPlay {
         return film;
     }
 
+    /**
+     * The same play of the same stream from another point: what the player learned of it stays — the release's length, its frame rate,
+     * the subtitle language and the catalogue — and the start is the position given. A reload of this stream (the proxy route changed
+     * under an open film) keeps the viewer's place instead of jumping back to where the play was opened.
+     */
+    public UtubotFilmPlay atPosition(long positionMs) {
+        UtubotFilmPlay film = new UtubotFilmPlay(progressId, type, titleId, name, poster, season, episode, streamUrl, streamName, positionMs, sizeBytes);
+        film.setCatalogue(mYear, mEpisodeTitle);
+        film.mReleaseDurationMs = mReleaseDurationMs;
+        film.mStreamFps = mStreamFps;
+        film.mSubtitleLanguage = mSubtitleLanguage;
+
+        return film;
+    }
+
     /** What the catalogue says for the player's title: the film's year and the episode's title; either may be empty */
     public void setCatalogue(@Nullable String year, @Nullable String episodeTitle) {
         mYear = year == null ? "" : year.trim();

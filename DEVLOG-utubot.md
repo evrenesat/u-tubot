@@ -1,3 +1,27 @@
+## 2026-12-25 (UTB-2555: a film that is already playing switches to the proxy too)
+
+- Why: found in the final review of PR 717, not a merge stop. `ExoMediaSourceFactory.fromProgressiveUrl` reads `UtubotRdProxy.current()`
+  once, when the film source is built, and `FilmCacheSession` keeps the same upstream. When the proxy value arrives, changes, or a direct
+  marker is removed while a film is open, new requests use the proxy but the open film keeps reading direct until it ends: two addresses on
+  one Real-Debrid account at the same time (the live order — values set on the server before the new app reaches the TV — avoids it).
+- `UtubotRdProxy` now tells its listeners when the config changes route: not set to set, or the address changes (`Config.readsLike`; the
+  login is not part of the route, as the secrets arrive one by one and a film must not restart for each of them). `VideoLoaderController`
+  registers one while a film loads and plays (`loadFilm`, dropped with the other actions in `disposeActions`) and reloads that film through
+  `loadFilm` from where the viewer is: `UtubotFilmPlay.atPosition` keeps what the player learned of the release (its length, frame rate,
+  subtitle language, catalogue) and moves the start, so the reload resumes at the position and the cuts stay on the same release. The old
+  source is replaced (`resetPlayerState` stops it before the new one opens), so no direct reader stays open beside the proxied one; a config
+  that reads like the route the open source was built on — a refresh of an unchanged config, a stale notice — changes nothing.
+- Tests: `UtubotRdProxyTest` +2 (the route change tells the open film and an unchanged config tells no one; a new login alone is not a new
+  route), `VideoLoaderControllerTest` +2 (the film is reloaded from its position when the route changes under it — a loopback proxy answers,
+  so the start passes; no reload for the same address or a rotated login), `ExoMediaSourceFactoryProxyTest` +1 (the film rebuilt after the
+  proxy arrives reads through it and the origin sees nothing more), `UtubotFilmPlayTest` +1 (`atPosition` keeps the release and starts where
+  the viewer is). The two film tests that predate this change now dispose their controllers (`onEngineReleased`), so the route listener a
+  film's load registers never outlives its test.
+- Assumption: a login-only change is not a route change — the task's build section says "between not set and set, or the address changes";
+  the open film keeps its proxy connection while the server rotates the login.
+- Parity: box ticked — films are TV only (`ai/CONTRACT.md`, "Clients": the extension has no film player), so there is nothing to switch on
+  that side; no wire change, `ai/CONTRACT.md` unchanged. The hook in `VideoLoaderController` is listed in `ai/APP_INTEGRATION.md`.
+
 ## 2026-12-25 (UTB-2478: the settings-sync half of the safe-by-default proxy; a gateway error no longer sends a TV direct)
 
 - Why: two homes share one Real-Debrid account and the next warning can be a permanent ban, so the TV in the other home must send every

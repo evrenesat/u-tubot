@@ -95,6 +95,25 @@ public class ExoMediaSourceFactoryProxyTest {
         }
     }
 
+    /**
+     * The film that plays when the proxy arrives (UTB-2555): its first source read the origin direct; the reload builds it again on the
+     * route the config holds now, and from then on the origin sees nothing more — every request goes through the proxy.
+     */
+    @Test
+    public void aFilmRebuiltAfterTheProxyArrivesReadsThroughItAndTheOriginSeesNothingMore() throws Exception {
+        open("http://127.0.0.1:" + mOrigin.getPort() + "/film.mkv"); // no proxy set: read direct
+        assertTrue("the origin saw the first read", awaitOriginHit());
+
+        useProxy("http://127.0.0.1:" + mProxy.getPort(), "", "");
+        mProxied.clear();
+        int originHits = mOriginHits.get();
+
+        open("http://127.0.0.1:" + mOrigin.getPort() + "/film.mkv"); // the reload: built on the route the config holds now
+
+        assertTrue("the proxy saw the rebuilt source's request", awaitProxied());
+        assertEquals("the origin saw nothing more", originHits, mOriginHits.get());
+    }
+
     @Test
     public void anHttpsFilmStreamSendsAConnectThatCarriesTheLoginTheProxyDemands() throws Exception {
         TinyConnectProxy proxy = new TinyConnectProxy("owner", "pw");
@@ -157,5 +176,13 @@ public class ExoMediaSourceFactoryProxyTest {
         }
 
         return !mProxied.isEmpty();
+    }
+
+    private boolean awaitOriginHit() throws InterruptedException {
+        for (long until = System.currentTimeMillis() + WAIT_MS; System.currentTimeMillis() < until && mOriginHits.get() == 0; ) {
+            Thread.sleep(20);
+        }
+
+        return mOriginHits.get() > 0;
     }
 }

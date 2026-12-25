@@ -162,4 +162,28 @@ public class UtubotFilmPlayTest {
         assertEquals("Heat 1080p|9000", other.releaseKey());
         assertEquals(33 * MINUTE, other.resumeFrom(mProgress));
     }
+
+    /**
+     * A reload of the same stream (the proxy route changed under an open film): it starts from where the viewer is, and what the player
+     * learned of the release stays with it.
+     */
+    @Test
+    public void atPositionKeepsTheReleaseAndStartsWhereTheViewerIs() {
+        UtubotFilmPlay film = film(0);
+        film.setReleaseDurationMs(5_400_000);
+        film.setStreamFps(25f);
+        film.setSubtitleLanguage("de");
+        film.setCatalogue("1995", "A title of its own");
+
+        UtubotFilmPlay reloaded = film.atPosition(42 * MINUTE);
+
+        assertEquals(42 * MINUTE, reloaded.startMs);
+        assertEquals("the same release: its cuts stay", film.videoId(), reloaded.videoId());
+        assertEquals("https://host/key/file.mkv", reloaded.streamUrl);
+        assertEquals(5_400_000, reloaded.releaseDurationMs());
+        assertEquals(25f, reloaded.streamFps(), 0f);
+        assertEquals("de", reloaded.subtitleLanguage());
+        assertEquals(film.displayTitle(), reloaded.displayTitle());
+        assertEquals(42 * MINUTE, reloaded.resumeFrom(mProgress));
+    }
 }

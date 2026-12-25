@@ -12,6 +12,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailure;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.PlayerFailureLog;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
@@ -488,14 +489,19 @@ public class VideoLoaderControllerTest {
 
         Method load = VideoLoaderController.class.getDeclaredMethod("loadVideo", Video.class);
         load.setAccessible(true);
-        load.invoke(controller, film);
 
-        assertTrue(calls.contains("openProgressiveUrl:https://host/key/file.mkv"));
-        assertFalse(calls.contains("openDash"));
-        assertEquals(film.videoId, getField(controller, "mFormatVideoId"));
-        assertEquals("progressive", getField(controller, "mFormatProtocol"));
-        assertTrue(controller.onNextClicked());
-        assertTrue(controller.onPreviousClicked());
+        try {
+            load.invoke(controller, film);
+
+            assertTrue(calls.contains("openProgressiveUrl:https://host/key/file.mkv"));
+            assertFalse(calls.contains("openDash"));
+            assertEquals(film.videoId, getField(controller, "mFormatVideoId"));
+            assertEquals("progressive", getField(controller, "mFormatProtocol"));
+            assertTrue(controller.onNextClicked());
+            assertTrue(controller.onPreviousClicked());
+        } finally {
+            controller.onEngineReleased(); // drops the route listener this film's load registered, so no later config change reaches it
+        }
     }
 
     /**
@@ -512,6 +518,7 @@ public class VideoLoaderControllerTest {
 
         UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
         settings.setFilmsRdProxyUrl("http://127.0.0.1:" + port);
+        TestController controller = null;
 
         try {
             Video film = Video.fromFilm(new UtubotFilmPlay("tt1", "movie", "tt1", "Heat", null, 0, 0,
@@ -522,7 +529,7 @@ public class VideoLoaderControllerTest {
                         calls.add(method.getName() + (args != null && args.length == 1 && args[0] instanceof String ? ":" + args[0] : ""));
                         return method.getReturnType() == boolean.class ? false : null;
                     });
-            TestController controller = new TestController(film) {
+            controller = new TestController(film) {
                 {
                     setAltContext(RuntimeEnvironment.getApplication());
                 }
@@ -545,8 +552,125 @@ public class VideoLoaderControllerTest {
             assertTrue(calls.toString(), calls.stream().noneMatch(call -> call.startsWith("openProgressiveUrl")));
             assertEquals(RuntimeEnvironment.getApplication().getString(R.string.utubot_rd_proxy_unreachable), ShadowToast.getTextOfLatestToast());
         } finally {
+            if (controller != null) {
+                controller.onEngineReleased(); // drops the route listener before the config goes back to unset, so that change reaches no one
+            }
+
             settings.setFilmsRdProxyUrl("");
         }
+    }
+
+    /**
+     * The proxy config changes route while a film plays (the server's answer arrives): its source is built again through loadFilm from
+     * where the viewer is, so no direct reader stays open beside the proxied one (two addresses on one Real-Debrid account).
+     */
+    @Test
+    public void aFilmIsReloadedFromItsPositionWhenTheProxyRouteChangesUnderIt() throws Exception {
+        TinyHttpServer proxy = new TinyHttpServer(); // answers, so the film start's proxy check passes
+
+        try {
+            UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+            settings.setFilmsRdProxyUrl("");
+            Video film = Video.fromFilm(new UtubotFilmPlay("tt1", "movie", "tt1", "Heat", null, 0, 0,
+                    "https://cdn.example.invalid/d/file.mkv", "Heat 2160p DV HDR", 0, 0));
+            List<String> calls = Collections.synchronizedList(new ArrayList<>());
+            FilmController controller = new FilmController(film, recordingPlayer(calls));
+
+            try {
+                Method load = VideoLoaderController.class.getDeclaredMethod("loadVideo", Video.class);
+                load.setAccessible(true);
+                load.invoke(controller, film);
+                assertEquals(1, opens(calls)); // opened direct: no proxy set
+
+                settings.setFilmsRdProxyUrl("http://127.0.0.1:" + proxy.getPort());
+                assertTrue(calls.toString(), awaitOpens(calls, 2)); // the reload: posted on the main thread, the proxy check answered there
+
+                assertEquals(42_000L, film.film.startMs); // from where the viewer is
+            } finally {
+                controller.onEngineReleased(); // drops the route listener, even when an assertion failed
+            }
+        } finally {
+            proxy.stop();
+            UtubotSettings.instance(RuntimeEnvironment.getApplication()).setFilmsRdProxyUrl("");
+        }
+    }
+
+    /**
+     * The settings publish the proxy on every change of theirs, even one that leaves the route as it is (the same address again, a
+     * login rotated): a film that plays is not reloaded for those.
+     */
+    @Test
+    public void aFilmIsNotReloadedWhenTheProxyConfigDoesNotChangeRoute() throws Exception {
+        TinyHttpServer proxy = new TinyHttpServer();
+
+        try {
+            UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+            String url = "http://127.0.0.1:" + proxy.getPort();
+            settings.setFilmsRdProxyUrl(url); // not set to set: the film opens on it, and the proxy answers
+            Video film = Video.fromFilm(new UtubotFilmPlay("tt1", "movie", "tt1", "Heat", null, 0, 0,
+                    "https://cdn.example.invalid/d/file.mkv", "Heat 2160p DV HDR", 0, 0));
+            List<String> calls = Collections.synchronizedList(new ArrayList<>());
+            FilmController controller = new FilmController(film, recordingPlayer(calls));
+
+            try {
+                Method load = VideoLoaderController.class.getDeclaredMethod("loadVideo", Video.class);
+                load.setAccessible(true);
+                load.invoke(controller, film);
+                assertTrue(calls.toString(), awaitOpens(calls, 1));
+
+                settings.setFilmsRdProxyUrl(url); // the same address again: no route change
+                settings.setFilmsRdProxyUser("owner"); // a login rotated: not part of the route
+
+                for (int i = 0; i < 10; i++) {
+                    shadowOf(Looper.getMainLooper()).idle();
+                    Thread.sleep(20);
+                }
+
+                assertEquals("no reload for a config that did not change route: " + calls, 1, opens(calls));
+            } finally {
+                controller.onEngineReleased();
+            }
+        } finally {
+            proxy.stop();
+            UtubotSettings.instance(RuntimeEnvironment.getApplication()).setFilmsRdProxyUrl("");
+        }
+    }
+
+    /**
+     * A film's player: it records what it is asked to open, says the engine is initialized (so a reload goes through the loader again)
+     * and holds the viewer's position.
+     */
+    private static PlaybackView recordingPlayer(List<String> calls) {
+        return (PlaybackView) Proxy.newProxyInstance(PlaybackView.class.getClassLoader(), new Class<?>[]{PlaybackView.class},
+                (proxy, method, args) -> {
+                    if ("isEngineInitialized".equals(method.getName())) {
+                        return true;
+                    } else if ("getPositionMs".equals(method.getName())) {
+                        return 42_000L;
+                    } else if ("openProgressiveUrl".equals(method.getName())) {
+                        calls.add("openProgressiveUrl:" + args[0]);
+                    }
+
+                    return method.getReturnType() == boolean.class ? false : null;
+                });
+    }
+
+    private static int opens(List<String> calls) {
+        synchronized (calls) {
+            return (int) calls.stream().filter(call -> call.startsWith("openProgressiveUrl")).count();
+        }
+    }
+
+    /** Waits for {@code count} film opens, idling the main thread between checks: a reload and the proxy check's answer are posted there */
+    private static boolean awaitOpens(List<String> calls, int count) throws InterruptedException {
+        for (int i = 0; i < 200 && opens(calls) < count; i++) {
+            shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(20);
+        }
+
+        shadowOf(Looper.getMainLooper()).idle();
+
+        return opens(calls) >= count;
     }
 
     private static class TestController extends VideoLoaderController {
@@ -559,6 +683,36 @@ public class VideoLoaderControllerTest {
         @Override
         public Video getVideo() {
             return mVideo;
+        }
+    }
+
+    /**
+     * A film's controller: the main controller sends a reload back into the loader (as the player does), so loadFilm runs again.
+     */
+    private static class FilmController extends TestController {
+        private final PlaybackView mPlayer;
+
+        private FilmController(Video video, PlaybackView player) {
+            super(video);
+            setAltContext(RuntimeEnvironment.getApplication());
+            mPlayer = player;
+        }
+
+        @Override
+        public PlaybackView getPlayer() {
+            return mPlayer;
+        }
+
+        @Override
+        protected PlayerEventListener getMainController() {
+            return (PlayerEventListener) Proxy.newProxyInstance(PlayerEventListener.class.getClassLoader(),
+                    new Class<?>[]{PlayerEventListener.class}, (proxy, method, args) -> {
+                        if ("onNewVideo".equals(method.getName())) {
+                            onNewVideo((Video) args[0]); // the reload goes through the loader again, as in the player
+                        }
+
+                        return method.getReturnType() == boolean.class ? false : null;
+                    });
         }
     }
 

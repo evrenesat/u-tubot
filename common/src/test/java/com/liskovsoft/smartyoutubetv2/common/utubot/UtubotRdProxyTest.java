@@ -125,6 +125,54 @@ public class UtubotRdProxyTest {
         assertFalse(UtubotRdProxy.Config.NONE.routes());
     }
 
+    /**
+     * The open film is told when the config changes route — not set to set, or the address changes — and no one is told for a refresh
+     * of the config it already reads (the settings publish the proxy on every change of theirs).
+     */
+    @Test
+    public void aRouteChangeTellsTheOpenFilmAndAnUnchangedConfigTellsNoOne() throws Exception {
+        AtomicInteger changes = new AtomicInteger();
+        Runnable listener = changes::incrementAndGet;
+        UtubotRdProxy.addRouteChangeListener(listener);
+
+        try {
+            UtubotRdProxy.setCurrent(homeProxy()); // not set to set: the route changed
+            assertEquals(1, changes.get());
+            UtubotRdProxy.setCurrent(UtubotRdProxy.Config.of("http://127.0.0.1:" + mProxyServer.getPort(), "", "")); // the same address again
+            assertEquals(1, changes.get());
+            UtubotRdProxy.setCurrent(closedProxy()); // another address: the route changed
+            assertEquals(2, changes.get());
+            UtubotRdProxy.setCurrent(UtubotRdProxy.Config.BLOCKED); // set, pointing at nothing: the route changed
+            assertEquals(3, changes.get());
+            UtubotRdProxy.setCurrent(UtubotRdProxy.Config.NONE); // set to not set: the route changed
+            assertEquals(4, changes.get());
+        } finally {
+            UtubotRdProxy.removeRouteChangeListener(listener);
+        }
+    }
+
+    /**
+     * The login is not part of the route: the secrets arrive one by one, and a film that plays is not restarted for each of them.
+     */
+    @Test
+    public void aNewLoginAloneIsNotANewRoute() {
+        AtomicInteger changes = new AtomicInteger();
+        Runnable listener = changes::incrementAndGet;
+        UtubotRdProxy.addRouteChangeListener(listener);
+
+        try {
+            String url = "http://127.0.0.1:" + mProxyServer.getPort();
+            UtubotRdProxy.setCurrent(UtubotRdProxy.Config.of(url, "owner", "pw"));
+            assertEquals(1, changes.get());
+            UtubotRdProxy.setCurrent(UtubotRdProxy.Config.of(url, "", "")); // the login fields emptied
+            assertEquals(1, changes.get());
+            UtubotRdProxy.setCurrent(UtubotRdProxy.Config.of("http://owner:pw@127.0.0.1:" + mProxyServer.getPort(), "", "")); // the login inside the address
+            assertEquals(1, changes.get());
+        } finally {
+            UtubotRdProxy.removeRouteChangeListener(listener);
+        }
+    }
+
     @Test
     public void theAddressIsReadAsHttpOrSocksWithAPort() {
         Proxy http = UtubotRdProxy.Config.of("http://home.example:3128", "", "").proxy();
