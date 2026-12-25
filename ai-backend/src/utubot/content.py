@@ -22,7 +22,7 @@ from .prompts import (
 )
 from .transcribe import OK, Transcription
 from .transcripts import Transcript, TranscriptService, fmt_ts
-from .userproviders import UserBudgetError, cache_scope, own_upstream_active
+from .userproviders import CACHE_SCOPE_MARK, UserBudgetError, cache_scope, own_upstream_active
 
 MAP_SYSTEM = (
     "You condense one part of a long video transcript into terse factual notes. Keep concrete "
@@ -234,7 +234,11 @@ class ContentService:
         }
 
     def _title_question(self, video_id: str) -> str:
-        row = self.db.one("SELECT json FROM triage WHERE video_id=? LIMIT 1", [video_id])
+        # A scoped row belongs to one own-upstream caller, never the summary question of another user.
+        row = self.db.one(
+            "SELECT json FROM triage WHERE video_id=? AND instr(topics_hash, ?)=0",
+            [video_id, CACHE_SCOPE_MARK],
+        )
         return (json.loads(row["json"]).get("title_question") or "") if row else ""
 
     async def _generate(

@@ -1,3 +1,17 @@
+## 2026-12-25 (UTB-2056: review r1 — the scoped triage read in the summary, and Retry after an own-upstream failure)
+
+- `content.py`: `_title_question` reads `WHERE video_id=? AND instr(topics_hash, CACHE_SCOPE_MARK)=0`, the same guard
+  `batch.py` already had. Without it a server-default `GET /v1/videos/<id>/summary` could pick an own-upstream
+  caller's scoped triage row (`LIMIT 1`, no ordering) and put their `title_question` in the shared prompt — the leak
+  the scope was added to stop, through `_focus`/`_generate`.
+- `assess.py`: the tier2 key is `(cache_scope(), video.video_id)` instead of `video.video_id + cache_scope()`. The
+  video id stays the key's second item, so `TaskRegistry.forget_video` (the Retry button, `artifacts.retry`) clears a
+  scoped failure like a bare one; the scope still keeps one caller's failure from suppressing the next's.
+- Tests: `tests/test_own_upstream_cache_assess.py` gains three (the summary title question skips a scoped row, the
+  shared panel prompt carries no scoped question, Retry clears an own-upstream and a server analysis failure). All
+  three fail on the previous revision. Full backend suite 4238 pass, `ruff check`/`ruff format --check` clean,
+  `sh scripts/check.sh --base origin/main` ends `check: pass`.
+
 ## 2026-12-25 (UTB-2022: "Follow my setting" is renamed to what it follows)
 
 - `web/ui/js/phone/watchlogic.js`: new export `FOLLOW_DEFAULT_LABEL = "Server default"`.
@@ -144,6 +158,15 @@
   throws on read and on write) and `tests/js/phone-off.test.mjs` (the real page with `?spoken=off`: the manual player, its text
   and button, one read per tap in the phone's own voice, no audio source from the server, an answer with no spoken line says
   nothing). `node --test tests/js/*.mjs` passes 283 of 283.
+## 2026-12-25 (UTB-423-3: own-upstream triage and deep analysis stay out of the shared caches)
+
+- `assess.py`: imports `cache_scope`/`own_upstream_active`; new `OWN_DEEP_MAX = 200` and `self._own_deep` (own-upstream deep analyses live in memory, the `deep` table has no room for a caller).
+- Triage keys all carry the scope: `_enqueue` `qkey` and the `_pending`/`_pending_topics`/`_flush`/`_flush_later` annotations become `tuple[str, str | None, str]`; `_cached_triage`, the `_inflight` key in `assess` and the matching `_run_batch` pop keys, the `_run_batch` INSERT and the `reassess_subscribed` INSERT use `thash + cache_scope()` (the server key stays `thash`, so a batch a user queues never takes another's videos).
+- Deep analysis: `_deep` returns `self._own_deep.get((video_id, cache_scope()))` on own-upstream (never the table); `_deep_analysis` stores into `_own_deep` (cleared at `OWN_DEEP_MAX`, like `ASK_CACHE_MAX`) and skips the `INSERT INTO deep` on own-upstream; the tier2 running/failure/start key becomes `video_id + cache_scope()`.
+- `batch.py`: `_title_question` reads `WHERE video_id=? AND instr(topics_hash, CACHE_SCOPE_MARK)=0`, so a scoped triage row is never the title question of another user.
+- Failure paths unchanged: an own-upstream triage or analysis that fails stores nothing and `_run_batch` still swallows and releases its futures.
+- Docs: `ai/CONTRACT.md` — one sentence on the UTB-423-2 bullet naming triage and the deep analysis.
+- Tests: new `tests/test_own_upstream_cache_assess.py` (own-upstream triage not stored for others and not read from the shared row, deep analysis kept in memory and bounded, the title question skips a scoped row, the server triage key unchanged). `test_own_upstream_cache_assess.py`, `test_assess.py`, `test_assess_context.py`, `test_transcript_flow.py`, `test_batch.py` pass; `ruff check` and `ruff format --check` clean.
 
 ## 2026-12-24 (UTB-1085-1: the server accepts the browse context)
 
