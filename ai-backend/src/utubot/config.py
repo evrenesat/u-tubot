@@ -1980,6 +1980,10 @@ class UsageConfig(BaseModel):
     # own provider key overrides the owner's modelgate budget for their cuts/answers; these cap how
     # much and how fast they may spend, shared with the owner on the admin page. 0 = no limit.
     user_budget_usd: float = Field(0, ge=0)  # daily (UTC) cost ceiling per user; 0 = unlimited
+    # Price in US dollars per 1M prompt+completion tokens charged to a user for calls on their own
+    # upstream (the server's price table does not know that provider). 0 means not priced, so the
+    # budget never fills; set it to make the ceiling count own-upstream spending.
+    own_upstream_price_usd_per_million: float = Field(0, ge=0)
     user_requests_per_min: int = Field(
         0, ge=0
     )  # model calls per user per minute; 0 = follow the global limit

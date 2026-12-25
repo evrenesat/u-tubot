@@ -994,10 +994,15 @@ no_text_job_cooldown_s = 600   # a video with no transcript queues one transcrip
 boundaries_max = 200         # the boundaries route answers at most this many candidates
 boundaries_span_max_s = 3600 # and reads a span at most this long
 
-# Per-user limits (multi-user, issue 212). Cost is estimated from tokens and the alias price below, so an
-# alias with no price adds nothing to a user's budget. 0 = no limit.
+# Per-user limits (multi-user, issue 212). The cost ceiling counts calls on the user's own upstream
+# only: those calls cost their tokens at own_upstream_price_usd_per_million (0 = unpriced, so the
+# ceiling is never reached; set it to make the ceiling work), while calls on the server default are
+# the owner's spend and never count. The admin page's per-user usage shows own-upstream spend alone.
+# 0 = no limit.
 [usage]
-user_budget_usd = 0         # daily (UTC) cost ceiling per user
+user_budget_usd = 0         # daily (UTC) cost ceiling for calls on the user's own upstream only
+own_upstream_price_usd_per_million = 0  # USD per 1M prompt+completion tokens charged to a user for
+# calls on their own upstream; 0 = unpriced, so the ceiling is never reached
 user_requests_per_min = 0   # requests per user per minute; 0 = follow the global limit
 # Each user in users.toml may override just their own limits (leave null for the server value), so an
 # owner keeps the global key and issues a user a lower cap. See [users] below for the per-user shape.

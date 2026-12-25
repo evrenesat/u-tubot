@@ -31,6 +31,36 @@
   the middle of a long answer, and an empty spoken text.
 - Verified: `node --test tests/js/ignored.test.mjs tests/js/askanyway.test.mjs` (27 pass),
   `node --test tests/js/*.mjs` (328 pass), `uv run ruff check`.
+## 2026-12-25 (UTB-2344: the per-user daily budget counts only calls on a user's own upstream, and prices them)
+
+- Why (issue 281, owner): the budget did not mean what the docs say — `user_budget_usd` applied to every
+  caller and the cost came from the server's price table, so a call on an own upstream (alias `self:<model>`,
+  never priced) added 0 and never reached the ceiling. Assumption for this slice: the docs are right and the
+  code changes — the budget is the daily ceiling for calls on the user's own upstream; calls on the server
+  default are the owner's spend and are not counted against it.
+- `config.py`: `[usage] own_upstream_price_usd_per_million` (default 0) — the price in US dollars per 1M
+  prompt+completion tokens charged to a user for calls on their own upstream; 0 means not priced, so the
+  budget never fills.
+- `feature.py`: `own_upstream_cost()` next to `cost_for` — the call's tokens at that one price.
+- `llm.py` (`complete` and `stream_complete`): refuse only when the caller's own upstream is active
+  (`own_upstream_active()`); the cost is `own_upstream_cost` for an own-upstream call and `cost_for`
+  otherwise (the feature telemetry record keeps using this `cost`, so an own-upstream row now carries the
+  priced or zero cost instead of null); `user_usage.add` runs only for own-upstream calls.
+  `user_requests_per_min` is untouched: it still caps every caller. A refused call raises before the send
+  (`UserBudgetError` -> 429 with `Retry-After`), nothing is recorded and there is no retry; an unpriced
+  own-upstream user is never blocked.
+- Docs: `config.example.toml`, `docs/server.md` and `ai/CONTRACT.md` now say the ceiling counts calls on
+  the user's own upstream only, that those calls cost `own_upstream_price_usd_per_million` (default 0:
+  unpriced, so no ceiling is ever reached; set it to make the ceiling work) and that the admin page's
+  per-user usage therefore shows own-upstream spend only.
+- Tests: `test_the_budget_is_enforced_before_a_send` now asserts an owner with no own upstream is not
+  refused (200 on the insight route) and is refused (429 with `retry-after`) once an own upstream is
+  stored; added `test_an_own_upstream_call_is_priced_and_counted`,
+  `test_a_server_default_call_is_not_counted_against_the_user` and
+  `test_the_streaming_path_obeys_the_same_rule`. `test_complete_enforces_the_budget_per_user` passes
+  unchanged.
+- Not in this slice: per-user price per model; the per-user budget for the server default (the owner pays
+  it; per-feature cost telemetry stays in `feature_calls`).
 
 ## 2026-12-25 (UTB-2313: the plain backend test command has json-repair, the last missing research test import)
 

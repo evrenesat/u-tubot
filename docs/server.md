@@ -93,8 +93,10 @@ case).
 **`[usage]`**: per-feature cost/time telemetry behind the admin *Features* page: `price_usd_per_million` (a map from alias to
 dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no
 price), `window_days` (7: the look-back for calls, tokens, cost and median/p90 time), `keep_days` (30: how long per-call rows are
- kept). The same section also carries the per-user limits: `user_budget_usd` (a daily UTC cost ceiling for each user's own upstream;
- `0` = unlimited) and `user_requests_per_min` (a per-user request cap; `0` = follow the global limit). Either limit may also be set
+ kept). The same section also carries the per-user limits: `user_budget_usd` (a daily UTC cost ceiling for calls on each user's own
+ upstream only; `0` = unlimited) and `user_requests_per_min` (a per-user request cap; `0` = follow the global limit). Own-upstream calls
+ cost their tokens at `own_upstream_price_usd_per_million` (default `0`: unpriced, so the ceiling is never reached; set it to make the
+ ceiling work); calls on the server default are the owner's spend and are never counted against the ceiling. Either limit may also be set
  per user in `users.toml` (`user_budget_usd` / `user_requests_per_min`); a user's own value overrides the server-wide one, so an owner
  keeps the global key and issues a user a lower cap.
 
@@ -565,14 +567,17 @@ stored on the server; in the secret store (`[security] secrets_key_env`, default
 set, and stays as-is otherwise; the 0600 database file is the only protection in that case. The database file is owner-only (0600); keep
 backups of it equally private.
 
-Their calls still run under their own limits: `user_budget_usd` (`[usage]`, a daily UTC cost ceiling, `0` = unlimited) is checked before each
-send and a `UserBudgetError` surfaces as `429` with a `Retry-After`; `user_requests_per_min` (`[usage]`) caps their requests and also returns
-`429`. Either limit may be overridden for just one user in `users.toml` (`user_budget_usd` / `user_requests_per_min`), which caps only that
+Their calls still run under their own limits: `user_budget_usd` (`[usage]`, a daily UTC cost ceiling for calls on their own upstream,
+`0` = unlimited) is checked before each send and a `UserBudgetError` surfaces as `429` with a `Retry-After`; the ceiling counts own-upstream
+calls only, priced at `own_upstream_price_usd_per_million` (default `0`: unpriced, so an unpriced user is never blocked and the ceiling is
+never reached — set the price to make the ceiling work). `user_requests_per_min` (`[usage]`) caps their requests, on any upstream, and also
+returns `429`. Either limit may be overridden for just one user in `users.toml` (`user_budget_usd` / `user_requests_per_min`), which caps only that
 user. Background jobs claimed by the worker run with their owner bound, so the model calls they make are charged to that user's daily budget
 and run on their own upstream, not the server default. The router sends their calls to their upstream (the model is requested as before, any
 `provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none. Shared captions use the server's model, not your upstream: a caption track is shared by everyone who watches the video, so its proofreading and translation are paid and done by the server.
 
-The admin page shows each user's own upstream and their cost/calls for the day, and over the last `[usage] window_days` days; both `GET /v1/users`
+The admin page shows each user's own upstream and their own-upstream cost/calls for the day (calls on the server default are the owner's
+spend and are not counted), and over the last `[usage] window_days` days; both `GET /v1/users`
 and `GET /v1/admin/users` include a `provider` (host + key fingerprint, or `{"configured": false}`), a `usage` (`{cost, calls, day}`) and a
 `usage_window` (`{cost, calls}`) per user.
 

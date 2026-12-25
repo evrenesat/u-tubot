@@ -7,9 +7,11 @@ import httpx
 import pytest
 
 from tests.conftest import OTHER_TOKEN, PASSWORD, TOKEN, anon_client
+from tests.test_wa_stream import sse
 from utubot import secretstore as ss
+from utubot.config import Config, LLMTask
 from utubot.db import Database
-from utubot.llm import INTERACTIVE
+from utubot.llm import INTERACTIVE, LLMClient
 from utubot.userproviders import (
     KEY_HASH_PREFIX,
     USER_PROVIDER,
@@ -434,11 +436,16 @@ async def test_device_token_can_read_the_upstream(env):
 
 async def test_the_budget_is_enforced_before_a_send(env):
     env.cfg.usage.user_budget_usd = 0.001
-    # owner already spent past their ceiling, so the next call is refused before it is sent
+    # owner already spent past their ceiling, but with no own upstream the call runs on the server
+    # default (the owner's spend), so it is not refused.
     env.svc.db.execute(
         "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,1.0,1)",
         [PerUserUsage.today()],
     )
+    r = await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert r.status_code == 200
+    # with their own upstream stored, the same request is refused before it is sent
+    env.svc.user_providers.set("owner", "https://models.example.com/v1", "pk-owner")
     r = await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
     assert r.status_code == 429
     assert r.headers["retry-after"].isdigit() and int(r.headers["retry-after"]) > 0
@@ -465,6 +472,94 @@ async def test_complete_enforces_the_budget_per_user(env):
         assert done is not None
     finally:
         unbind_call(bound2)
+
+
+def _chat_with_usage(request: httpx.Request) -> httpx.Response:
+    """A chat answer carrying its token usage, so a test can price the call it follows."""
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+        },
+    )
+
+
+async def test_an_own_upstream_call_is_priced_and_counted(env):
+    env.cfg.usage.own_upstream_price_usd_per_million = 1000.0
+    llm = LLMClient(
+        env.cfg, transport=httpx.MockTransport(_chat_with_usage), db=Database(":memory:")
+    )
+    messages = [{"role": "user", "content": "hello"}]
+    bound = bind_call("owner", UserProvider("https://models.example.com/v1", "pk-owner"))
+    try:
+        await llm.complete(env.cfg.llm.analysis, messages, priority=INTERACTIVE)
+    finally:
+        unbind_call(bound)
+    cost, calls = llm.user_usage.daily("owner")
+    assert calls == 1
+    assert cost == pytest.approx((1000 + 500) * 1000.0 / 1_000_000)
+    # with the price left at 0 the call still counts, but adds no cost
+    env.cfg.usage.own_upstream_price_usd_per_million = 0.0
+    bound = bind_call("partner", UserProvider("https://models.example.com/v1", "pk-partner"))
+    try:
+        await llm.complete(env.cfg.llm.analysis, messages, priority=INTERACTIVE)
+    finally:
+        unbind_call(bound)
+    cost, calls = llm.user_usage.daily("partner")
+    assert calls == 1 and cost == 0
+
+
+async def test_a_server_default_call_is_not_counted_against_the_user(env):
+    messages = [{"role": "user", "content": "hello"}]
+    # the call runs on the server default (the owner's spend): nothing lands in user_usage
+    bound = bind_call("partner", None)
+    try:
+        done = await env.svc.llm.complete(env.cfg.llm.analysis, messages, priority=INTERACTIVE)
+        assert done is not None
+    finally:
+        unbind_call(bound)
+    assert env.svc.llm.user_usage.daily("partner") == (0.0, 0)
+
+
+async def test_the_streaming_path_obeys_the_same_rule(tmp_path):
+    cfg = Config()
+    cfg.llm.providers["default"].base_url = "http://mock/v1"
+    cfg.usage.user_budget_usd = 0.001
+    db = Database(tmp_path / "t.db")
+    db.execute(
+        "INSERT INTO user_usage(user,day,cost,calls) VALUES('owner',?,1.0,1)",
+        [PerUserUsage.today()],
+    )
+    llm = LLMClient(
+        cfg,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Hi"}}]}))
+        ),
+        db=db,
+    )
+    task = LLMTask(model="watch-talk", max_tokens=50, feature="watch_talk")
+    messages = [{"role": "user", "content": "hi"}]
+    # owner is past their ceiling on their own upstream: the streamed call is refused before the send
+    bound = bind_call("owner", UserProvider("https://models.example.com/v1", "pk-owner"))
+    try:
+        with pytest.raises(UserBudgetError):
+            await llm.stream_complete(task, messages, model="watch-talk", priority=INTERACTIVE)
+    finally:
+        unbind_call(bound)
+    # bound with no upstream the same call runs on the server default and is not refused
+    bound = bind_call("owner", None)
+    try:
+        got = await llm.stream_complete(task, messages, model="watch-talk", priority=INTERACTIVE)
+    finally:
+        unbind_call(bound)
+    assert got.text == "Hi"
 
 
 async def test_admin_users_report_per_user_usage_and_provider(env):

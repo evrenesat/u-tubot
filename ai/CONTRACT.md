@@ -608,9 +608,11 @@ The extension sends the bearer token from its background context only, to the ba
   `GET /v1/bootstrap`, `POST /v1/bootstrap`, and for the web UI `GET /`, `GET /ui/*`
    (static files, no data), `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /web-login/<token>`. Everything else needs a bearer token or a session cookie. Rate limits return `429
    {"error":"rate limited"}` with `Retry-After`. Bodies over 256 KiB return 413.
-- A user's own daily cost budget (`[usage] user_budget_usd`, `0` = unlimited) is checked before each of their calls; a call past it is refused with
-  `429 {"error": ...}` and a `Retry-After` (seconds to the next UTC day). `[usage] user_requests_per_min` (`0` = follow the global limit) caps their
-  requests the same way. A user's own upstream (see `/v1/me/provider`) is where their calls run; without one they use the server default.
+- A user's own daily cost budget (`[usage] user_budget_usd`, `0` = unlimited) is checked before each of their calls on their own upstream; a call past it is refused with
+  `429 {"error": ...}` and a `Retry-After` (seconds to the next UTC day). Own-upstream calls cost their tokens at `[usage] own_upstream_price_usd_per_million`
+  (default `0`: unpriced, so the budget is never reached and an unpriced user is never blocked); calls on the server default are the owner's spend, are never
+  counted against the budget and are never refused by it. `[usage] user_requests_per_min` (`0` = follow the global limit) caps their
+  requests the same way, on any upstream. A user's own upstream (see `/v1/me/provider`) is where their calls run; without one they use the server default.
   Each user in `users.toml` may override just their own limits with `user_budget_usd` / `user_requests_per_min` (leave `null` for the server value),
   so an owner keeps the global key and issues a user a lower cap. Background jobs claimed by the worker run with their owner bound, so the model
   calls they make are charged to that user's daily budget; transcript and captions jobs run as their owner but their proofreading and translation use the server's models, because the track is shared. The user's own provider key is
