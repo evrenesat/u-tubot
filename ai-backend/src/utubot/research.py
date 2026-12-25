@@ -1340,10 +1340,10 @@ def validate_answer(
     lang: str = "en",
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
-    the sources and images the writer was given; citations must point at a links item; a field that is the reply's
-    own JSON is a problem, so no JSON is shown or spoken. `known` is the viewer's own
-    words, the runs a spoiler may repeat outside its block; it defaults to `question`, the resolved one. `lang` is
-    the answer language, for the line a repair puts where a leak was."""
+    the sources and images the writer was given; citations must point at a links item; a field that is the reply's own
+    JSON is a problem, so no JSON is shown or spoken. `known` is the viewer's own words, the runs a spoiler may repeat
+    outside its block; it defaults to `question`, the resolved one. `lang` is the answer language, for the line a
+    repair puts where a leak was."""
     problems: list[str] = []
     if not isinstance(doc, dict):
         return None, ["the reply must be a JSON object with spoken and blocks"]
