@@ -35,8 +35,7 @@ from ..youtube import (
     YoutubeVideoError,
     classify_failure,
     media_clients,
-    retry_forbidden,
-    with_client,
+    with_player_client,
     ytdlp_runtime_options,
 )
 from . import events, gate, reference
@@ -309,13 +308,15 @@ async def download_audio(
     max_bytes: int,
     network_retry_s: float = 60.0,
     extra_opts: dict[str, Any] | None = None,
-    player_clients: list[str] | None = None,
-    forbidden_backoff_s: float = 1.0,
 ) -> Path:
     """The original-language audio at the lowest bitrate through yt-dlp (see `formats.py`).
 
     `fmt` is yt-dlp's own selector, used only when no usable format was recognised. `started` is
     called when the first bytes arrive.
+
+    One player client per call: the caller runs this through the gate with `players`, so the client
+    this attempt asks comes from `with_player_client` and a refusal is the gate's to retry. The yt-dlp
+    error of the attempt is classified here, because the gate retries on the classified error.
     """
 
     def _hook(_status: dict[str, Any]) -> None:
@@ -337,8 +338,8 @@ async def download_audio(
             **(extra_opts or {}),
         }
 
-        def run(player: str | None) -> Path:
-            with yt_dlp.YoutubeDL(with_client(opts, player)) as ydl:
+        try:
+            with yt_dlp.YoutubeDL(with_player_client(opts)) as ydl:
                 build = getattr(ydl, "build_format_selector", None)
                 if build is not None:
                     fallback.append(build(fmt))
@@ -350,15 +351,6 @@ async def download_audio(
                     raise YoutubeVideoError(REASON_TOO_LONG)
                 events.note(**chosen_format(info))
                 return path
-
-        # A 403 or a "no such format" of one player client is retried with the next client before the failure is
-        # classified once: yt-dlp's default clients first, then android_vr, then the configured ones.
-        try:
-            return retry_forbidden(
-                run,
-                media_clients(["web", "android"] if player_clients is None else player_clients),
-                forbidden_backoff_s,
-            )
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(exc, network_retry_s, media=True, klass=CLASS_MEDIA) from None
 
@@ -465,8 +457,6 @@ class CaptionPipeline:
                 max_bytes=cfg.captions.max_download_bytes,
                 network_retry_s=cfg.youtube.network_retry_s,
                 extra_opts=ytdlp_runtime_options(cfg.youtube),
-                player_clients=cfg.youtube.player_clients,
-                forbidden_backoff_s=cfg.youtube.forbidden_backoff_s,
             )
         )
 
@@ -520,7 +510,12 @@ class CaptionPipeline:
                 return path, notes
 
             src, notes = await self.gate.run_started(
-                fetch, priority, key=f"audio:{video_id}", classes=MEDIA_CLASSES
+                fetch,
+                priority,
+                key=f"audio:{video_id}",
+                classes=MEDIA_CLASSES,
+                players=media_clients(self.cfg.youtube.player_clients),
+                forbidden_backoff_s=self.cfg.youtube.forbidden_backoff_s,
             )
             with events.stage(events.ARCHIVE) as st:
                 stored = await asyncio.to_thread(

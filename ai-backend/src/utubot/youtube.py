@@ -480,7 +480,8 @@ def _as_classes(klass: str | Iterable[str] | None, default: Iterable[str]) -> tu
 
 def _retryable_via_player(exc: BaseException) -> bool:
     """True when the next player client may serve the same request: a 403 refusal of a blocked request
-    (`YoutubeBlocked`) or of a download (`YoutubeVideoError`).
+    (`YoutubeBlocked`), of a download (`YoutubeVideoError`), or a download format this client has none
+    of (`REASON_NO_AUDIO_FORMAT`: another client, or another day, may give one).
 
     A rate limit, a bot check, a gone, private, members-only or age-restricted video, a network error
     and everything else are about YouTube or this video, not about the client that answered: they
@@ -488,7 +489,10 @@ def _retryable_via_player(exc: BaseException) -> bool:
     """
     if isinstance(exc, YoutubeBlocked):
         return exc.reason == REASON_FORBIDDEN
-    return isinstance(exc, YoutubeVideoError) and exc.reason == REASON_FORBIDDEN_MEDIA
+    return isinstance(exc, YoutubeVideoError) and exc.reason in (
+        REASON_FORBIDDEN_MEDIA,
+        REASON_NO_AUDIO_FORMAT,
+    )
 
 
 class YoutubeGate:
@@ -851,7 +855,7 @@ class YoutubeGate:
         key: str | None,
         classes: tuple[str, ...],
         klass: str | None,
-        players: Sequence[str],
+        players: Sequence[str | None],
         backoff_s: float,
         retryable: Callable[[BaseException], bool],
     ) -> T:
@@ -896,7 +900,7 @@ class YoutubeGate:
         classes: Sequence[str] = FETCH_CLASSES,
         klass: str | None = None,
         *,
-        players: Sequence[str] = (),
+        players: Sequence[str | None] = (),
         forbidden_backoff_s: float = 0.0,
     ) -> T:
         """Run one YouTube operation in a paced slot and feed its outcome to the breakers.
@@ -907,7 +911,8 @@ class YoutubeGate:
 
         With `players` the operation is one a refused player client may not serve: every client is a
         try of its own (`current_player()` inside `fn`, `with_player_client` for its options) and a
-        403 refusal waits `forbidden_backoff_s` before the next. With none, it runs once, as before.
+        refusal waits `forbidden_backoff_s` before the next. `None` in `players` is yt-dlp's own
+        default client set. With none, it runs once, as before.
         """
         return await self._gated(
             fn,
@@ -928,7 +933,7 @@ class YoutubeGate:
         classes: Sequence[str] = MEDIA_CLASSES,
         klass: str | None = None,
         *,
-        players: Sequence[str] = (),
+        players: Sequence[str | None] = (),
         forbidden_backoff_s: float = 0.0,
     ) -> T:
         """Gate only the start of a long transfer.

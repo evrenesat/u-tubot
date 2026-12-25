@@ -88,6 +88,39 @@
 - `web/ui/js/phone/logic.js`: `IGNORED_REASON` gains `tv_audio_suspect: "sounded like the show"`.
 - Tests: `tests/test_intent.py` — rules (the 520-character text is held; the same text with `?` is clear by `question-mark`; 300 characters is still `long`; a 60-character text is held with `tv_audio_max_chars=50`) and route (`held` with `tv_audio_suspect`, no task, no judge call, no research, no speech; `force: true` creates the task); `tests/js/ignored.test.mjs` — the chip text.
 - Docs: `docs/server.md` ("Intent gate", the `[intent]` key list) and `ai/CONTRACT.md` (Intent gate addendum: the rule and the reason code; the acknowledged-input mapping).
+## 2026-12-25 (UTB-2317: the caption audio's refused download is retried by the gate, one paced slot per player client)
+
+- `captions/pipeline.py`: `download_audio` loses `player_clients`, `forbidden_backoff_s` and its
+  `retry_forbidden` walk. One attempt asks the player client the gate set (`with_player_client`) and
+  classifies its own yt-dlp error inside the attempt (`classify_failure(..., media=True,
+  klass=CLASS_MEDIA)`), because the gate retries on the classified error. The error that finally
+  reaches a caller is the classified one, so the job's failure text and reason are unchanged.
+- `captions/pipeline.py`: `AudioPipeline` passes `players=media_clients(cfg.youtube.player_clients)`
+  and `forbidden_backoff_s=` to `gate.run_started`, so every player client is its own paced start, the
+  wait between two is on the gate's clock (never `time.sleep`), and the breakers hear the outcome once:
+  an intermediate refusal opens nothing and adds no strike. The downloader lambda lost the two
+  arguments; `Downloader` is unchanged.
+- `youtube.py`: `_retryable_via_player` also retries `REASON_NO_AUDIO_FORMAT`. Since #855 a client's
+  missing download format classifies as that reason, and the gate's rule is what decides the walk —
+  without it the gate would stop retrying the text the old sleeping retry walked (#855's fix would be
+  lost on this path).
+- Not done here, and why: `retry_forbidden`, `is_forbidden_error` and `each_player` stay. The plan
+  (checked against `08e0db8d`) predates three merges. #855 gave `retry_forbidden` two more callers —
+  `screens.youtube_stream` and `watch.video.download_video`, the stream address and the watched video
+  that UTB-513-3/4 own — so deleting it here would break them. UTB-841 replaced the metadata request's
+  `retry_forbidden` with `each_player` over `[youtube] caption_clients`: that walk asks the next client
+  when one lists no caption track, not only when one refuses, which the gate's refusal-only `players=`
+  retry cannot express, so passing `players=` there would undo UTB-841. `is_forbidden_error` is also
+  what `each_player` decides with. The deletion belongs to the slice that moves the last caller.
+- Tests: `tests/test_audio_fallback.py` (two: a refusal on the first player client is retried with the
+  next, the job ends `ready`, two paced gate waits and no `youtube_forbidden` count; every client
+  refused fails the job as before, with the breaker untouched), `tests/test_gate_player_retry.py` (a
+  missing format is retried with the next player), `tests/test_youtube_retry.py` (the classified
+  refusals are the retryable ones; a gone, private or rate-limited answer is not),
+  `tests/test_media_client_order.py` (the audio walk is now driven through the gate, as production
+  does), `tests/test_transcript_flow.py` (the 403 test expects one call per player client),
+  `tests/test_cuts_api.py` (its two forbidden-download polls move the gate's clock with the poll and
+  wait for the captions message, not for the state alone: the job now takes three gate waits to fail).
 
 ## 2026-12-25 (UTB-2258: shared caption tracks always proofread and translate on the server's own models)
 

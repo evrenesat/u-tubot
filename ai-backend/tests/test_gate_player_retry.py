@@ -15,6 +15,7 @@ from utubot.youtube import (
     CURRENT_PLAYER,
     REASON_FORBIDDEN,
     REASON_FORBIDDEN_MEDIA,
+    REASON_NO_AUDIO_FORMAT,
     REASON_RATE_LIMITED,
     REASON_UNAVAILABLE,
     STATE_CLOSED,
@@ -117,6 +118,26 @@ async def test_the_breaker_is_told_once():
         await finish(task, clock, 1.0)
     assert gate.snapshot()[CLASS_METADATA]["strikes"] == 1
     assert gate.state(CLASS_METADATA) == STATE_OPEN and gate.state(CLASS_CAPTIONS) == STATE_CLOSED
+
+
+async def test_a_missing_download_format_is_retried_with_the_next_player():
+    """#855: a client with no usable format is not a refusal, but another client may still have one."""
+    clock = RecordingClock()
+    gate = make_gate(clock)
+    seen: list[str | None] = []
+
+    async def fn():
+        seen.append(current_player())
+        if len(seen) == 1:
+            raise YoutubeVideoError(REASON_NO_AUDIO_FORMAT, CLASS_MEDIA)
+        return "audio"
+
+    task = asyncio.create_task(
+        gate.run(fn, classes=(CLASS_MEDIA,), players=PLAYERS, forbidden_backoff_s=1.0)
+    )
+    assert await finish(task, clock, 1.0) == "audio"
+    assert seen == list(PLAYERS) and clock.slept == [1.0]
+    assert gate.state(CLASS_MEDIA) == STATE_CLOSED
 
 
 async def test_a_rate_limit_is_not_retried():

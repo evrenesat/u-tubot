@@ -1,5 +1,6 @@
 """A media download asks yt-dlp's own default clients first, then android_vr, then the configured ones; a client's "no such format"
-goes on to the next, and when none has one the viewer is not told that YouTube refused."""
+goes on to the next, and when none has one the viewer is not told that YouTube refused. The walk is the gate's: one paced slot per
+player client."""
 
 from __future__ import annotations
 
@@ -12,12 +13,14 @@ from utubot import screens
 from utubot.captions import pipeline as pipeline_mod
 from utubot.captions.pipeline import download_audio
 from utubot.config import Config
+from utubot.llm import BACKGROUND
 from utubot.watch import video as video_mod
 from utubot.youtube import (
     CLASS_MEDIA,
     REASON_FORBIDDEN_MEDIA,
     REASON_NO_AUDIO_FORMAT,
     YoutubeBlocked,
+    YoutubeGate,
     YoutubeVideoError,
     classify_failure,
     media_clients,
@@ -78,20 +81,35 @@ def ydl(monkeypatch):
 
 def cfg() -> Config:
     config = Config()
+    config.youtube.min_interval_s = 0.0
+    config.youtube.jitter_s = 0.0
     config.youtube.forbidden_backoff_s = 0.0
     return config
 
 
 async def audio(tmp_path):
-    return await download_audio(
-        VID,
-        tmp_path,
-        lambda: None,
-        fmt="bestaudio/best",
-        max_duration_s=MAX_DURATION_S,
-        max_bytes=1 << 30,
-        player_clients=["web", "android"],
-        forbidden_backoff_s=0.0,
+    """The audio download the way the caption pipeline runs it: the gate walks the player clients,
+    one paced slot each, and `download_audio` asks the client the gate set."""
+    config = cfg()
+    gate = YoutubeGate(config.youtube, None)
+
+    async def fetch(started):
+        return await download_audio(
+            VID,
+            tmp_path,
+            started,
+            fmt="bestaudio/best",
+            max_duration_s=MAX_DURATION_S,
+            max_bytes=1 << 30,
+        )
+
+    return await gate.run_started(
+        fetch,
+        BACKGROUND,
+        key=VID,
+        classes=(CLASS_MEDIA,),
+        players=media_clients(config.youtube.player_clients),
+        forbidden_backoff_s=config.youtube.forbidden_backoff_s,
     )
 
 

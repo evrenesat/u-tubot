@@ -23,6 +23,7 @@ from utubot.youtube import (
     YoutubeBlocked,
     YoutubeDelayed,
     YoutubeVideoError,
+    media_clients,
 )
 
 VID = "abcdefghijk"
@@ -521,7 +522,9 @@ async def test_a_403_on_the_media_url_fails_the_one_video_and_leaves_the_breaker
     await env.client.post(f"/v1/videos/{VID}/transcribe")
     await run_until(env, job_finished(env))
     job = job_row(env)
-    assert job["status"] == "failed" and job["attempts"] == 0 and len(calls) == 1
+    # The gate asks every player client before the refusal stands: one call each, then the video fails.
+    asked = media_clients(env.cfg.youtube.player_clients)
+    assert job["status"] == "failed" and job["attempts"] == 0 and len(calls) == len(asked)
     assert job["error"] == "YouTube refused the download for this video."
     assert env.svc.gate.healthy() and env.svc.gate.state() == "closed"
     env.fetcher.text = "[00:00] Plenty of captions here. " * 5

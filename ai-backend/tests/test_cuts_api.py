@@ -69,6 +69,20 @@ async def wait_ready(env, request_id: str, *, wait_ms: int = 5000):
     return r.json()
 
 
+async def until_state(env, request_id: str, states: tuple[str, ...], *, timeout: float = 10.0):
+    """Poll a cut until it reaches one of `states`, moving the gate's clock along: a refused download
+    walks the player clients, and each step's wait is on the gate's clock."""
+    deadline = time.monotonic() + timeout
+    doc: dict = {}
+    while time.monotonic() < deadline:
+        doc = await wait_ready(env, request_id, wait_ms=200)
+        if doc["state"] in states:
+            return doc
+        await env.clock.advance(1.0)
+        await asyncio.sleep(env.cfg.cuts.poll_s)
+    return doc
+
+
 class TestCreateAndBuild:
     async def test_preset_builds_to_ready(self, cuts_env):
         segs = set_transcript(cuts_env.fetcher)
@@ -1473,13 +1487,18 @@ class TestChannelModes:
 
 
 async def _waiting_for_captions(env, request_id: str, *, wait_s: float = 5.0) -> dict:
-    """Poll a cut until it is waiting for the TV's captions (or `wait_s` passes)."""
+    """Poll a cut until it waits for the TV's captions (or `wait_s` passes).
+
+    It waits for the message, not just the state: a cut is `needs_transcript` while the transcript
+    job runs too. The clock moves with the poll, because the refusal walks the player clients through
+    the gate and each step's wait is on the gate's clock."""
     deadline = time.monotonic() + wait_s
     doc = {"state": "building"}
     while time.monotonic() < deadline:
         doc = (await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": 200})).json()
-        if doc["state"] == "needs_transcript":
+        if doc["state"] == "needs_transcript" and doc.get("error") == FORBIDDEN_CAPTIONS_MESSAGE:
             return doc
+        await env.clock.advance(1.0)
         await asyncio.sleep(env.cfg.cuts.poll_s)
     return doc
 
@@ -1591,7 +1610,7 @@ class TestForbiddenTranscriptFallback:
         request_id = r.json()["request_id"]
 
         # It waits briefly for the TV's captions, then fails the way a refused transcript fails.
-        doc = await wait_ready(cuts_env, request_id, wait_ms=5000)
+        doc = await until_state(cuts_env, request_id, ("failed", "ready"))
         assert doc["state"] == "failed"
         assert "no captions" in doc["error"].lower()
         assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1

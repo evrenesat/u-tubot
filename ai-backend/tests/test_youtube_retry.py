@@ -6,6 +6,10 @@ import pytest
 import yt_dlp
 
 from utubot.youtube import (
+    REASON_RATE_LIMITED,
+    YoutubeBlocked,
+    _retryable_via_player,
+    classify_failure,
     is_forbidden_error,
     retry_forbidden,
 )
@@ -124,3 +128,34 @@ def test_refusals_of_a_download_classify_as_a_refusal_and_gone_ones_as_unavailab
         media=True,
     )
     assert gone.reason == REASON_UNAVAILABLE
+
+
+def test_the_classified_refusals_are_the_retryable_ones():
+    """What the gate walks the player clients on: the two client-specific refusal texts, and nothing
+    else. A removed or private video is about the video, so it is never retried."""
+    from utubot.youtube import REASON_FORBIDDEN_MEDIA, REASON_NO_AUDIO_FORMAT
+
+    refused = classify_failure(
+        yt_dlp.utils.DownloadError(
+            "ERROR: [youtube] abc: This content isn't available, try again later."
+        ),
+        60.0,
+        media=True,
+    )
+    no_format = classify_failure(
+        yt_dlp.utils.DownloadError(
+            "ERROR: [youtube] abc: Requested format is not available. Use --list-formats"
+        ),
+        60.0,
+        media=True,
+    )
+    assert refused.reason == REASON_FORBIDDEN_MEDIA and _retryable_via_player(refused)
+    assert no_format.reason == REASON_NO_AUDIO_FORMAT and _retryable_via_player(no_format)
+    for said in (
+        "ERROR: Private video. Sign in if you've been granted access",
+        "ERROR: Video unavailable. This video has been removed by the uploader",
+        "ERROR: HTTP Error 429: Too Many Requests",
+    ):
+        problem = classify_failure(yt_dlp.utils.DownloadError(said), 60.0, media=True)
+        assert not _retryable_via_player(problem), said
+    assert not _retryable_via_player(YoutubeBlocked(REASON_RATE_LIMITED, 30.0))
