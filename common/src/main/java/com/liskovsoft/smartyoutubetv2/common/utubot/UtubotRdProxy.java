@@ -13,7 +13,6 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Credentials;
-import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -98,21 +97,6 @@ public final class UtubotRdProxy {
         }
 
         return false;
-    }
-
-    /**
-     * The host of an address, or null when it has none. Read with OkHttp's lenient parser: {@link java.net.URI}
-     * rejects the pipe, braces and spaces the add-on hint and release names carry.
-     */
-    @Nullable
-    public static String hostOf(@Nullable String url) {
-        if (url == null) {
-            return null;
-        }
-
-        HttpUrl parsed = HttpUrl.parse(url.trim());
-
-        return parsed == null ? null : parsed.host();
     }
 
     /** The Real-Debrid request failed because of the proxy, not because of Real-Debrid; the message is fixed and holds no address */

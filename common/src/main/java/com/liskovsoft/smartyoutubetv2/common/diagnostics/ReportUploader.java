@@ -187,24 +187,44 @@ public final class ReportUploader {
     @VisibleForTesting
     static String[] proxyLogins(@Nullable String url, @Nullable String user, @Nullable String password) {
         List<String> logins = new ArrayList<>();
+        String authority = authorityOf(url);
+        int at = authority.indexOf('@');
 
         addLogin(logins, user);
         addLogin(logins, password);
-        addLogin(logins, embeddedLoginOf(url));
-        addLogin(logins, UtubotRdProxy.hostOf(url));
+        addLogin(logins, at < 0 ? null : authority.substring(0, at + 1));
+        addLogin(logins, hostOf(authority));
 
         return logins.toArray(new String[0]);
     }
 
-    /** The {@code user:password@} of an address, or null when it carries none */
-    @Nullable
-    private static String embeddedLoginOf(@Nullable String url) {
+    /** Everything after the scheme of an address, up to its path; "" when it has none */
+    private static String authorityOf(@Nullable String url) {
         String text = url == null ? "" : url.trim();
         int scheme = text.indexOf("://");
         String rest = scheme < 0 ? text : text.substring(scheme + 3);
-        int at = rest.indexOf('@');
+        int end = rest.length();
 
-        return at < 0 ? null : rest.substring(0, at + 1);
+        for (char stop : new char[]{'/', '?', '#'}) {
+            int index = rest.indexOf(stop);
+
+            if (index >= 0) {
+                end = Math.min(end, index);
+            }
+        }
+
+        return rest.substring(0, end);
+    }
+
+    /** The host of an authority, without its login and its port; null when it has none */
+    @Nullable
+    private static String hostOf(String authority) {
+        int at = authority.lastIndexOf('@');
+        String host = at < 0 ? authority : authority.substring(at + 1);
+        int colon = host.indexOf(':');
+        String name = colon < 0 ? host : host.substring(0, colon);
+
+        return name.isEmpty() ? null : name;
     }
 
     private static void addLogin(List<String> logins, @Nullable String login) {

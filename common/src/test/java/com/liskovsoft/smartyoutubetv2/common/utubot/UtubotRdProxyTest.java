@@ -126,15 +126,6 @@ public class UtubotRdProxyTest {
     }
 
     @Test
-    public void theHostIsReadLenientlyFromTheAddressesTheAppCarries() {
-        assertEquals("torrentio.strem.fun", UtubotRdProxy.hostOf("https://torrentio.strem.fun/debridoptions=nodownloadlinks|realdebrid={token}"));
-        assertEquals("4.download.real-debrid.com", UtubotRdProxy.hostOf("https://4.download.real-debrid.com/d/[RD] my film.mkv"));
-        assertEquals("home.example", UtubotRdProxy.hostOf("socks5://owner:pw@home.example:1080"));
-        assertNull(UtubotRdProxy.hostOf("not an address"));
-        assertNull(UtubotRdProxy.hostOf(null));
-    }
-
-    @Test
     public void theAddressIsReadAsHttpOrSocksWithAPort() {
         Proxy http = UtubotRdProxy.Config.of("http://home.example:3128", "", "").proxy();
         Proxy socks = UtubotRdProxy.Config.of(" socks5://10.0.0.2:1080/ ", "", "").proxy();
@@ -201,6 +192,33 @@ public class UtubotRdProxyTest {
 
         assertEquals(1, new UtubotRealDebridClient(addon(), SECRET, proxy).streams("tt1").size());
         assertEquals(1, asked.get());
+    }
+
+    @Test
+    public void anHttpsAddonGoesThroughAConnectThatCarriesTheLoginTheProxyDemands() throws Exception {
+        TinyConnectProxy proxy = new TinyConnectProxy("owner", "pw");
+
+        try {
+            UtubotRdProxy.Config config = UtubotRdProxy.Config.of("http://127.0.0.1:" + proxy.getPort(), "owner", "pw");
+            UtubotRealDebridClient client = new UtubotRealDebridClient("https://addon.example.invalid", SECRET, config);
+
+            try {
+                client.streams("tt1");
+                fail("the tunnel is closed after the CONNECT: nothing can be read through it");
+            } catch (IOException expected) {
+                // the proxy answered the CONNECT; the handshake behind it had no server
+            }
+
+            assertTrue("the proxy saw " + proxy.attempts(), proxy.awaitAttempts(2, 5_000));
+            List<TinyConnectProxy.Attempt> attempts = proxy.attempts();
+            assertEquals("CONNECT", attempts.get(0).method);
+            assertEquals("addon.example.invalid:443", attempts.get(0).target);
+            assertEquals("the proxy asks first", "", attempts.get(0).authorization);
+            assertEquals(okhttp3.Credentials.basic("owner", "pw"), attempts.get(1).authorization);
+            assertEquals(0, mOriginHits.get());
+        } finally {
+            proxy.stop();
+        }
     }
 
     @Test

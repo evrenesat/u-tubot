@@ -50,6 +50,22 @@ public class ReportUploaderTest {
         assertFalse(text, text.contains("7xk"));
     }
 
+    /**
+     * A message may quote a piece of the proxy address rather than all of it: the bare host and a login the address carries itself are
+     * masked too, however short.
+     */
+    @Test
+    public void theProxyHostAndALoginTheAddressCarriesAreMaskedToo() throws Exception {
+        String[] logins = ReportUploader.proxyLogins("http://ow:7xk@home.example:3128", "", "");
+        List<String> events = Collections.singletonList("11-28 12:00:00.000 rd.proxy refused ow:7xk@ at home.example:3128");
+
+        JSONObject report = ReportUploader.assemble(new JSONObject(), new JSONObject(), Collections.emptyList(), events, logins);
+
+        String text = report.toString();
+        assertFalse(text, text.contains("home.example"));
+        assertFalse(text, text.contains("7xk"));
+    }
+
     @Test
     public void aTooLargeReportDropsTheOldestEventsFirst() throws Exception {
         List<String> events = new ArrayList<>();
