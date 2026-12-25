@@ -1,3 +1,28 @@
+## 2026-12-25 (UTB-2234: the gate retries a refused download with the next player client, each try paced)
+
+- `youtube.py`: `CURRENT_PLAYER` (a context variable, default None), `current_player()` and
+  `with_player_client(opts)` — the options of the operation the gate is running, with the player
+  client merged into any `extractor_args` the caller already has, and unchanged when no player is set.
+  Only the gate sets the variable, so no caller and no fake has to carry a player argument.
+- `youtube.py`: `YoutubeGate.run` and `run_started` take keyword-only `players` and
+  `forbidden_backoff_s`. With no `players` nothing changes (one attempt, `current_player()` is None);
+  with them every client is one try in its own paced slot (`_paced`), the player is set around the
+  call (before the transfer task is made in `run_started`, so the task and its thread see it), and a
+  retryable refusal (`_retryable_via_player`: a `YoutubeBlocked` 403 or a `YoutubeVideoError`
+  media 403) leaves the slot and waits `forbidden_backoff_s` on the gate clock — never `time.sleep` —
+  before the next try asks for its own slot and pacing. A rate limit, a bot check, a gone, private or
+  unavailable video, a network error and everything else surface at once, and a `YoutubeCooldown` from
+  a later attempt propagates as it is.
+- `youtube.py`: the breakers hear the outcome once, at the end (`_gated`): a success reports ok, a
+  final refusal reports as before, an intermediate refusal opens nothing and adds no strike. When
+  every player is refused the last error is raised. `run_started` retries only a refusal before
+  `started()`, and awaits the task of the attempt that started (`tasks[-1]`, not the first).
+- Not yet used by a caller: `retry_forbidden` and its two callers stay until UTB-513-2/3/4 move them.
+- Tests: `tests/test_gate_player_retry.py` (ten: no players runs once with no player, a refusal is
+  retried after the backoff, every try is paced, the breaker is told once, a rate limit and a private
+  video are not retried, the last error is raised, `run_started` retries only before the transfer
+  starts, cancelling during the backoff frees the slot, `with_player_client` merges options).
+
 ## 2026-12-25 (UTB-407-1: a cut that fails shows up in the admin error ledger)
 
 - `cuts.py`: `CutService.__init__` takes `ledger: LedgerService | None`; `_fail` records one row in the
