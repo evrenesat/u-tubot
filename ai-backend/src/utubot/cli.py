@@ -133,7 +133,7 @@ def cmd_user_secret_set(args: argparse.Namespace) -> int:
 
 def cmd_device_secret_set(args: argparse.Namespace) -> int:
     """Keep a secret for one TV only (by its device id); the value comes from stdin, never from the command line."""
-    from .secretstore import InvalidSecret
+    from .secretstore import RD_PROXY_DIRECT, RD_PROXY_URL, InvalidSecret
     from .settingsschema import default_schema
 
     cfg, _db, auth, store = _secret_store(args)
@@ -161,7 +161,13 @@ def cmd_device_secret_set(args: argparse.Namespace) -> int:
         done = store.delete_for_device(device["user"], args.device_id, name, via="cli", by="cli")
         print(f"{name} {'cleared' if done else 'was not set'} for device {args.device_id}")
         return 0
-    value = sys.stdin.readline().rstrip("\r\n")
+    if args.direct:
+        if name != RD_PROXY_URL:
+            print(f"error: --direct is for {RD_PROXY_URL} only", file=sys.stderr)
+            return 1
+        value = RD_PROXY_DIRECT
+    else:
+        value = sys.stdin.readline().rstrip("\r\n")
     try:
         store.set_for_device(device["user"], args.device_id, name, value, via="cli", by="cli")
     except InvalidSecret as exc:
@@ -744,6 +750,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     device_secret_set.add_argument(
         "--clear", action="store_true", help="remove the value kept for this TV (no stdin)"
+    )
+    device_secret_set.add_argument(
+        "--direct",
+        action="store_true",
+        help="films_rd_proxy_url only: this TV goes direct although the user has a proxy (no stdin); --clear removes it",
     )
     device_secret_set.set_defaults(func=cmd_device_secret_set)
     secrets_cmd = sub.add_parser("secrets", help="secret storage").add_subparsers(

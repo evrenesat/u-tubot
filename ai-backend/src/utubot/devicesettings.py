@@ -599,6 +599,16 @@ class DeviceSettings:
 
 
 SETTINGS_OFF = "web settings are not switched on on this server"
+CODE_SETTINGS_OFF = "settings_off"
+CODE_SECRETS_NOT_SET_UP = "secrets_not_set_up"
+CODE_SECRETS_UNREADABLE = "secrets_unreadable"
+
+
+def coded(status: int, message: str, code: str) -> HTTPException:
+    """An error a TV can tell from a gateway's: the body names the server's own condition in `code`."""
+    return HTTPException(status, {"error": message, "code": code})
+
+
 NO_DEVICE = "this route is for a paired TV; a browser session or config token has no device"
 NOT_JSON = "body must be JSON"
 
@@ -611,7 +621,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
 
     def on() -> None:
         if not cfg.settings_sync.enabled:
-            raise HTTPException(404, SETTINGS_OFF)
+            raise coded(404, SETTINGS_OFF, CODE_SETTINGS_OFF)
 
     def device_of(request: Request) -> str:
         device_id = svc.auth.device_id_of(getattr(request.state, "principal", None))
@@ -699,7 +709,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
 
     def store():
         if ds.secrets is None or not ds.secrets.available:
-            raise HTTPException(503, NOT_SET_UP)
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
         return ds.secrets
 
     def known(name: str) -> str:
@@ -754,7 +764,7 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
         st = store()
         rev = st.rev(user.name)
         names = list(secret_names())
-        held = set(st.names(user.name)) | set(st.device_names(user.name, device_id))
+        held = st.held(user.name, device_id)
         have_names = [n for n in names if n in held]
         if have is not None and have == rev:
             body: dict[str, Any] = {"rev": rev, "unchanged": True, "set": have_names}
@@ -762,7 +772,11 @@ def install_settings_routes(app: FastAPI, d: Any) -> None:
             try:
                 delivered = st.deliver(user.name, device_id, names)
             except SecretsUnavailable as exc:
-                raise HTTPException(503, str(exc)) from exc
+                raise coded(
+                    503,
+                    str(exc),
+                    CODE_SECRETS_NOT_SET_UP if str(exc) == NOT_SET_UP else CODE_SECRETS_UNREADABLE,
+                ) from exc
             body = {"rev": rev, "secrets": delivered, "set": have_names}
         resp = JSONResponse(body)
         resp.headers["Cache-Control"] = "no-store"

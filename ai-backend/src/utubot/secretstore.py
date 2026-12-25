@@ -42,6 +42,9 @@ RD_PROXY_SCHEMES = ("http", "socks5", "socks5h")
 DEVICE_SEP = "@"
 # Delivered with the values, never stored: "1" when this TV must use the proxy (an address is set for it), else "0".
 RD_PROXY_REQUIRED = "films_rd_proxy_required"
+# The reserved value of `films_rd_proxy_url` kept for ONE TV: that TV goes direct although the user has a proxy.
+RD_PROXY_DIRECT = "direct"
+RD_PROXY_DIRECT_HINT = "(direct)"
 PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".home", ".internal", ".ts.net")
 VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION = "web", "tv", "cli", "migration"
 
@@ -109,6 +112,8 @@ def check_rd_proxy_url(value: str) -> str:
 
 def hint_of(name: str, value: str) -> str:
     """What the page may show: the last 4 characters of a token, only the host of an address, nothing of a login."""
+    if name == RD_PROXY_URL and value == RD_PROXY_DIRECT:
+        return RD_PROXY_DIRECT_HINT
     if name == RD_PROXY_URL:
         return check_rd_proxy_url(value)
     if name in RD_PROXY_LOGIN:
@@ -118,7 +123,7 @@ def hint_of(name: str, value: str) -> str:
     return value[-HINT_CHARS:]
 
 
-def check_secret(name: str, value: Any) -> str:
+def check_secret(name: str, value: Any, *, device_level: bool = False) -> str:
     if not isinstance(value, str):
         raise InvalidSecret("must be text")
     if name == PROVIDER_KEY:  # kept exactly as given: its hash is shown to the user
@@ -128,7 +133,10 @@ def check_secret(name: str, value: Any) -> str:
     value = value.strip()
     if not value or len(value) > MAX_VALUE_CHARS or any(c.isspace() for c in value):
         raise InvalidSecret(f"must be one word of at most {MAX_VALUE_CHARS} characters")
-    if name == RD_PROXY_URL:
+    if name == RD_PROXY_URL and value == RD_PROXY_DIRECT:
+        if not device_level:
+            raise InvalidSecret("direct can only be set for one TV, never for a user")
+    elif name == RD_PROXY_URL:
         check_rd_proxy_url(value)
     elif name in RD_PROXY_LOGIN:
         return value  # a short proxy user or password is normal
@@ -185,8 +193,8 @@ class SecretStore:
     ) -> dict[str, Any]:
         """Store a secret. `quiet` is for a secret no TV is given (the AI provider key): no revision change."""
         aes = self._need()
-        base = name.partition(DEVICE_SEP)[0]
-        value = check_secret(base, value)
+        base, sep, _ = name.partition(DEVICE_SEP)
+        value = check_secret(base, value, device_level=bool(sep))
         hint = hint_of(base, value)
         existed = self._row(user, name) is not None
         nonce = os.urandom(NONCE_BYTES)
@@ -326,21 +334,46 @@ class SecretStore:
             )
         ]
 
+    def is_direct(self, user: str, device_id: str) -> bool:
+        """This TV was marked to go direct; read from the hint, so it needs no decryption."""
+        row = self._row(user, self.device_key(RD_PROXY_URL, device_id))
+        return row is not None and row["last4"] == RD_PROXY_DIRECT_HINT
+
     def effective(self, user: str, device_id: str, name: str) -> str | None:
-        """What this TV is given for `name`: its own value, else the user's."""
+        """What this TV is given for `name`: its own value, else the user's. A TV marked direct is given no
+        proxy address, user or password, whatever the user holds."""
+        if name in (RD_PROXY_URL, *RD_PROXY_LOGIN) and self.is_direct(user, device_id):
+            return None
         own = self.get(user, self.device_key(name, device_id))
         return own if own is not None else self.get(user, name)
 
+    def held(self, user: str, device_id: str) -> set[str]:
+        """The names this TV is given a value for (no decryption)."""
+        names = set(self.names(user)) | set(self.device_names(user, device_id))
+        if self.is_direct(user, device_id):
+            names -= {RD_PROXY_URL, *RD_PROXY_LOGIN}
+        return names
+
     def rd_proxy_assignments(self) -> int:
-        """How many addresses are kept (for a user or for one TV): a count, nothing else."""
+        """How many addresses are kept (for a user or for one TV, a direct marker is none): a count only."""
         row = self.db.one(
-            "SELECT COUNT(*) AS n FROM user_secrets WHERE key=? OR key LIKE ?",
-            [RD_PROXY_URL, f"{RD_PROXY_URL}{DEVICE_SEP}%"],
+            "SELECT COUNT(*) AS n FROM user_secrets WHERE (key=? OR key LIKE ?) AND last4!=?",
+            [RD_PROXY_URL, f"{RD_PROXY_URL}{DEVICE_SEP}%", RD_PROXY_DIRECT_HINT],
         )
         return int(row["n"]) if row else 0
 
     def rd_proxy_required(self, user: str, device_id: str) -> bool:
-        return self.effective(user, device_id, RD_PROXY_URL) is not None
+        return RD_PROXY_URL in self.held(user, device_id)
+
+    def rd_proxy_route(self, user: str, device_id: str) -> tuple[str, str]:
+        """How this TV is told to reach Real-Debrid: ("proxy"|"direct", why), no value."""
+        if self.is_direct(user, device_id):
+            return "direct", "device marker"
+        if self._row(user, self.device_key(RD_PROXY_URL, device_id)) is not None:
+            return "proxy", "device value"
+        if self._row(user, RD_PROXY_URL) is not None:
+            return "proxy", "user value"
+        return "direct", "nothing set"
 
     def delivered_to(self, user: str, devices: dict[str, str]) -> list[dict[str, Any]]:
         rows = self.db.all(

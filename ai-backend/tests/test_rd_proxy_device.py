@@ -168,7 +168,7 @@ def test_the_cli_assigns_from_stdin_and_never_prints_or_takes_the_value(env, mon
     monkeypatch.setattr(cli, "load_config", lambda _path: env.cfg)
     monkeypatch.setattr(sys, "stdin", io.StringIO(PROXY + "\n"))
     args = cli.argparse.Namespace(
-        config=None, device_id=device_id, name="films_rd_proxy_url", clear=False
+        config=None, device_id=device_id, name="films_rd_proxy_url", clear=False, direct=False
     )
     assert cli.cmd_device_secret_set(args) == 0
     assert PROXY not in capsys.readouterr().out
@@ -177,7 +177,7 @@ def test_the_cli_assigns_from_stdin_and_never_prints_or_takes_the_value(env, mon
     with pytest.raises(SystemExit):
         cli.main(["device", "secret", "set", device_id, "films_rd_proxy_url", PROXY])
     clear = cli.argparse.Namespace(
-        config=None, device_id=device_id, name="films_rd_proxy_url", clear=True
+        config=None, device_id=device_id, name="films_rd_proxy_url", clear=True, direct=False
     )
     assert cli.cmd_device_secret_set(clear) == 0
     assert env.svc.secrets.device_names("owner", device_id) == []
@@ -188,4 +188,141 @@ async def test_the_admin_status_counts_the_assignments_but_names_none(env, monke
     her_id, _ = await setup_tv(env, "Her TV")
     await assign(env, her_id, "films_rd_proxy_url", PROXY)
     doc = (await env.client.get("/v1/admin/status")).json()
-    assert doc["rd_proxy"] == {"state": "off", "tv_assignments": 1}
+    assert doc["rd_proxy"]["state"] == "off" and doc["rd_proxy"]["tv_assignments"] == 1
+
+
+HOME_PROXY_LOGIN = ("films_rd_proxy_user", "films_rd_proxy_password")
+
+
+async def set_user_proxy(env):
+    for name, value in (
+        ("films_rd_proxy_url", USER_PROXY),
+        ("films_rd_proxy_user", LOGIN_USER),
+        ("films_rd_proxy_password", LOGIN_PASSWORD),
+    ):
+        assert (
+            await env.client.put(f"/v1/me/secrets/{name}", json={"value": value})
+        ).status_code == 200
+
+
+async def test_a_user_value_covers_every_tv_including_one_paired_later(env):
+    _, first = await setup_tv(env, "Old TV")
+    await set_user_proxy(env)
+    again_id, again = await setup_tv(env, "Old TV, paired again")
+    for tv in (first, again):
+        got = (await fetch(tv))["secrets"]
+        assert got["films_rd_proxy_url"] == USER_PROXY and got["films_rd_proxy_required"] == "1"
+        assert got["films_rd_proxy_user"] == LOGIN_USER
+    route = env.svc.secrets.rd_proxy_route("owner", again_id)
+    assert route == ("proxy", "user value")
+
+
+async def test_a_direct_marker_makes_one_tv_direct_and_the_other_stay_proxied(env):
+    home_id, home_tv = await setup_tv(env, "Home TV")
+    _, her_tv = await setup_tv(env, "Her TV")
+    await set_user_proxy(env)
+    marked = await assign(env, home_id, "films_rd_proxy_url", "direct")
+    assert marked.status_code == 200
+    home = (await fetch(home_tv))["secrets"]
+    assert home == {"films_rd_proxy_required": "0"}
+    assert (await fetch(her_tv))["secrets"]["films_rd_proxy_required"] == "1"
+    again = await fetch(home_tv, have=(await fetch(home_tv))["rev"])
+    assert "films_rd_proxy_url" not in again["set"] and "films_rd_proxy_user" not in again["set"]
+
+
+async def test_clearing_the_marker_returns_the_tv_to_the_user_proxy(env):
+    home_id, home_tv = await setup_tv(env, "Home TV")
+    await set_user_proxy(env)
+    await assign(env, home_id, "films_rd_proxy_url", "direct")
+    before = (await fetch(home_tv))["rev"]
+    cleared = await env.client.delete(f"/v1/admin/devices/{home_id}/secrets/films_rd_proxy_url")
+    assert cleared.status_code == 200
+    answer = await fetch(home_tv, have=before)
+    assert answer["secrets"]["films_rd_proxy_url"] == USER_PROXY
+    assert answer["secrets"]["films_rd_proxy_required"] == "1"
+
+
+async def test_a_user_level_direct_is_refused_everywhere(env):
+    _, tv = await setup_tv(env, "Home TV")
+    web = await env.client.put("/v1/me/secrets/films_rd_proxy_url", json={"value": "direct"})
+    assert web.status_code == 400
+    from_tv = await tv.put("/v1/device/secrets/films_rd_proxy_url", json={"value": "direct"})
+    assert from_tv.status_code in (400, 403, 404)
+    assert env.svc.secrets.get("owner", "films_rd_proxy_url") is None
+    with pytest.raises(ss.InvalidSecret):
+        env.svc.secrets.set("owner", "films_rd_proxy_url", "direct", via="cli")
+
+
+async def test_the_device_value_wins_and_the_marker_is_not_an_address(env):
+    home_id, _ = await setup_tv(env, "Home TV")
+    await assign(env, home_id, "films_rd_proxy_url", "direct")
+    assert env.svc.secrets.rd_proxy_required("owner", home_id) is False
+    assert env.svc.secrets.rd_proxy_assignments() == 0
+    await assign(env, home_id, "films_rd_proxy_url", PROXY)
+    assert env.svc.secrets.rd_proxy_route("owner", home_id) == ("proxy", "device value")
+
+
+async def test_forgetting_a_device_removes_its_marker(env):
+    home_id, _ = await setup_tv(env, "Home TV")
+    await set_user_proxy(env)
+    await assign(env, home_id, "films_rd_proxy_url", "direct")
+    env.svc.device_settings.forget_device(home_id)
+    assert env.svc.secrets.device_names("owner", home_id) == []
+    assert env.svc.secrets.rd_proxy_route("owner", home_id) == ("proxy", "user value")
+
+
+async def test_the_admin_status_lists_every_tv_as_proxy_or_direct_without_a_value(env):
+    home_id, home_tv = await setup_tv(env, "Home TV")
+    her_id, her_tv = await setup_tv(env, "Her TV")
+    await set_user_proxy(env)
+    await assign(env, home_id, "films_rd_proxy_url", "direct")
+    await her_tv.post(
+        "/v1/device/settings",
+        json={"schema_version": 3, "changes": [], "report": {"rd_proxy_required": "yes"}},
+    )
+    text = (await env.client.get("/v1/admin/status")).text
+    for secret in (USER_PROXY, "user-level.example", LOGIN_USER, LOGIN_PASSWORD):
+        assert secret not in text
+    rows = {
+        r["id"]: r for r in (await env.client.get("/v1/admin/status")).json()["rd_proxy"]["devices"]
+    }
+    assert rows[home_id]["route"] == "direct" and rows[home_id]["why"] == "device marker"
+    assert rows[home_id]["name"] == "Home TV" and rows[home_id]["reported_support"] is False
+    assert rows[her_id]["route"] == "proxy" and rows[her_id]["why"] == "user value"
+    assert rows[her_id]["reported_support"] is True
+    one = (await env.client.get(f"/v1/admin/devices/{home_id}/rd-proxy")).json()
+    assert one["route"] == "direct" and one["required"] is False
+
+
+def test_the_cli_marks_a_tv_direct_and_clears_the_marker(env, monkeypatch, capsys):
+    env.svc.db.execute(
+        "INSERT INTO device_tokens(id,user,device,token_sha256,created_at,last_used) VALUES(?,?,?,?,?,?)",
+        ["cli1111device", "owner", "CLI TV", "y" * 64, 0, 0],
+    )
+    monkeypatch.setattr(cli, "load_config", lambda _path: env.cfg)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    mark = cli.argparse.Namespace(
+        config=None, device_id="cli1111device", name="films_rd_proxy_url", clear=False, direct=True
+    )
+    assert cli.cmd_device_secret_set(mark) == 0
+    assert env.svc.secrets.is_direct("owner", "cli1111device")
+    bad = cli.argparse.Namespace(
+        config=None, device_id="cli1111device", name="films_rd_proxy_user", clear=False, direct=True
+    )
+    assert cli.cmd_device_secret_set(bad) == 1
+    clear = cli.argparse.Namespace(
+        config=None, device_id="cli1111device", name="films_rd_proxy_url", clear=True, direct=False
+    )
+    assert cli.cmd_device_secret_set(clear) == 0
+    assert not env.svc.secrets.is_direct("owner", "cli1111device")
+
+
+async def test_own_server_errors_carry_a_code_a_gateway_page_does_not(env):
+    _, tv = await setup_tv(env, "Home TV")
+    env.cfg.settings_sync.enabled = False
+    off = await tv.get("/v1/device/secrets")
+    assert off.status_code == 404 and off.json()["code"] == "settings_off"
+    env.cfg.settings_sync.enabled = True
+    env.svc.device_settings.secrets._aes = None
+    unset = await tv.get("/v1/device/secrets")
+    assert unset.status_code == 503 and unset.json()["code"] == "secrets_not_set_up"

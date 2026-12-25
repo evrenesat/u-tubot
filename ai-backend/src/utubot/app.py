@@ -62,7 +62,12 @@ from .content import ContentService
 from .cuts import CUT_JSON_RULES, CUT_SYSTEM, CutRefused, CutService
 from .db import MAX_CHANNEL_ID_CHARS, Database
 from .devicereports import DeviceReports, install_report_routes
-from .devicesettings import DeviceSettings, install_settings_routes
+from .devicesettings import (
+    CODE_SECRETS_NOT_SET_UP,
+    DeviceSettings,
+    coded,
+    install_settings_routes,
+)
 from .episode_titles import EpisodeTitles
 from .feature import feature_run
 from .film_continue_routes import install_film_continue_routes
@@ -595,6 +600,8 @@ def create_app(
 
     @app.exception_handler(HTTPException)
     async def _http(_r: Request, exc: HTTPException):
+        if isinstance(exc.detail, dict) and "error" in exc.detail:
+            return JSONResponse(exc.detail, status_code=exc.status_code)
         return error(exc.status_code, str(exc.detail))
 
     @app.exception_handler(RequestValidationError)
@@ -1232,7 +1239,7 @@ def create_app(
         body and is never returned; the TV takes it with its next secrets fetch, without a prompt."""
         device = device_of_admin(device_id)
         if not svc.secrets.available:
-            raise HTTPException(503, NOT_SET_UP)
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
         try:
             svc.secrets.set_for_device(
                 device["user"],
@@ -1252,7 +1259,7 @@ def create_app(
     ):
         device = device_of_admin(device_id)
         if not svc.secrets.available:
-            raise HTTPException(503, NOT_SET_UP)
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
         if not svc.secrets.delete_for_device(
             device["user"], device_id, device_secret_name(name), via="admin", by=admin.name
         ):
@@ -1264,7 +1271,7 @@ def create_app(
         """Whether this TV is told to use the Real-Debrid proxy and what it reported back (never a value)."""
         device = device_of_admin(device_id)
         if not svc.secrets.available:
-            raise HTTPException(503, NOT_SET_UP)
+            raise coded(503, NOT_SET_UP, CODE_SECRETS_NOT_SET_UP)
         user = device["user"]
         delivered = svc.secrets.delivered_to(user, {device_id: device["device"]})
         state = svc.device_settings._state_view(svc.device_settings._state(device_id))
@@ -1273,11 +1280,39 @@ def create_app(
             "name": device["device"],
             "assigned_to_device": svc.secrets.device_names(user, device_id),
             "required": svc.secrets.rd_proxy_required(user, device_id),
+            **rd_proxy_device_row(device, state),
             "delivered_at": delivered[0]["at"] if delivered else None,
             "last_sync_at": state.get("last_sync_at"),
             "app_version": state.get("app_version"),
             "report": state.get("report", {}),
         }
+
+    def rd_proxy_device_row(device: dict, state: dict) -> dict[str, Any]:
+        """Per TV: proxy or direct and why, and whether its app reported the setting yet (never a value)."""
+        route, why = svc.secrets.rd_proxy_route(device["user"], device["id"])
+        return {
+            "route": route,
+            "why": why,
+            "reported_support": "rd_proxy_required" in (state.get("report") or {}),
+        }
+
+    def rd_proxy_devices() -> list[dict[str, Any]]:
+        if not svc.secrets.available:
+            return []
+        rows = []
+        for device in svc.auth.list_devices():
+            state = svc.device_settings._state_view(svc.device_settings._state(device["id"]))
+            rows.append(
+                {
+                    "id": device["id"],
+                    "name": device["device"],
+                    "user": device["user"],
+                    **rd_proxy_device_row(device, state),
+                    "applied": (state.get("report") or {}).get("rd_proxy_applied"),
+                    "check": (state.get("report") or {}).get("rd_proxy_check"),
+                }
+            )
+        return rows
 
     @app.get("/v1/admin/status")
     async def admin_status(admin: UserConfig = Depends(admin_user)):
@@ -1291,6 +1326,7 @@ def create_app(
                 "tv_assignments": svc.secrets.rd_proxy_assignments()
                 if svc.secrets.available
                 else 0,
+                "devices": rd_proxy_devices(),
             },
         }
 
