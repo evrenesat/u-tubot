@@ -10,6 +10,7 @@ question and the screen come after it. Sizes are estimated with the project's `c
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from .transcripts import fmt_ts
@@ -31,6 +32,8 @@ BUDGET_NOTE = "The captions of this title do not fit the context budget: answer 
 CUT_NOTE = "(the oldest captions before the position are left out: the budget ends there)"
 FENCE = "```"
 JOIN = "\n\n"
+# the `[mm:ss]` / `[h:mm:ss]` label a row carries: not a word of the title, so never part of a run
+TS_LABEL_RE = re.compile(r"^\s*\[\d+:\d{2}(?::\d{2})?\]\s*", re.M)
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,18 @@ class Episode:
     title: str
     lines: list[CaptionLine] = field(default_factory=list)
     later: bool = False
+
+
+@dataclass(frozen=True)
+class StableCaptions:
+    """The stable block of the context and the two halves of it the spoiler rule needs: `text` is what the writer
+    sees, `after` the caption lines of the spoiler zones (after the position, and the later episodes), `seen` the
+    lines the viewer has already seen (before the position, and the earlier episodes). Both halves are empty when
+    the block carries no spoiler zone."""
+
+    text: str = ""
+    after: str = ""
+    seen: str = ""
 
 
 def budget_chars(window: int, share: float, reserve_tokens: int, chars_per_token: float) -> int:
@@ -99,12 +114,18 @@ def after_block(lines: list[CaptionLine], budget: int) -> str:
     return f"{AFTER_HEAD}\n{FENCE}\n" + "\n".join(kept) + f"\n{FENCE}"
 
 
+def episode_head(episode: Episode) -> str:
+    """The heading of an episode block. The one source of it: `episode_block` writes it and `stable_captions` slices
+    the zone under it, so the two can never drift apart."""
+    return (LATER_HEAD if episode.later else OTHER_HEAD).format(
+        code=episode.code, title=episode.title
+    )
+
+
 def episode_block(episode: Episode, budget: int) -> str:
     """One other episode: its heading and as many of its lines (earliest first) as the budget allows. A later episode
     is a spoiler: its lines sit inside a fence, the fence counted in the budget as in `after_block`."""
-    head = (LATER_HEAD if episode.later else OTHER_HEAD).format(
-        code=episode.code, title=episode.title
-    )
+    head = episode_head(episode)
     used = len(head) + 1 + (len(FENCE) + 1 + len(FENCE) + 1 if episode.later else 0)
     kept: list[str] = []
     for line in episode.lines:
@@ -120,24 +141,36 @@ def episode_block(episode: Episode, budget: int) -> str:
     return f"{head}\n" + "\n".join(kept)
 
 
-def stable_context(
+def _zone(block: str, head: str, fenced: bool) -> str:
+    """The caption lines of one block of the stable context, without its heading and its fence."""
+    body = block[len(head) + 1 :]
+    if fenced:
+        body = body.removeprefix(f"{FENCE}\n").removesuffix(f"\n{FENCE}")
+    return body
+
+
+def stable_captions(
     before: list[CaptionLine],
     after: list[CaptionLine],
     episodes: list[Episode],
     budget: int,
     max_other: int,
-) -> str:
-    """The title's captions and the other episodes within `budget` characters, in fill order. Deterministic for the
-    same inputs, so the text is the same on every question about the same title."""
+) -> StableCaptions:
+    """The title's captions and the other episodes within `budget` characters, in fill order, as `StableCaptions`.
+    Deterministic for the same inputs, so the text is the same on every question about the same title."""
     parts: list[str] = []
+    hidden: list[str] = []
+    seen: list[str] = []
     left = budget
     head = before_block(before, left)
     if head:
         parts.append(head)
+        seen.append(_zone(head, BEFORE_HEAD, False))
         left -= len(head) + len(JOIN)
     tail = after_block(after, left)
     if tail:
         parts.append(tail)
+        hidden.append(_zone(tail, AFTER_HEAD, True))
         left -= len(tail) + len(JOIN)
     for episode in episodes[:max_other]:
         if left <= 0:
@@ -145,5 +178,32 @@ def stable_context(
         block = episode_block(episode, left)
         if block:
             parts.append(block)
+            (hidden if episode.later else seen).append(
+                _zone(block, episode_head(episode), episode.later)
+            )
             left -= len(block) + len(JOIN)
-    return JOIN.join(parts)
+    text = JOIN.join(parts)
+    if not hidden:  # nothing after the position was sent: nothing of it can be hidden
+        return StableCaptions(text)
+    return StableCaptions(text, JOIN.join(hidden), JOIN.join(seen))
+
+
+def hidden_runs(after_text: str, seen_text: str, size: int) -> frozenset[str]:
+    """The `size`-word runs of `after_text` (casefolded, `\\w+` words, `[mm:ss]` labels dropped) that `seen_text` does
+    not hold: the words the writer got from the spoiler zones and the viewer has not seen before. A run in `seen_text`
+    (the lines before the position, the earlier episodes, the question, the screen) gives nothing away and is not one.
+    `after_text` shorter than `size` words gives the empty set."""
+    if size < 1:
+        return frozenset()
+    runs = _word_runs(after_text, size)
+    if not runs:
+        return frozenset()
+    known = set(_word_runs(seen_text, size))
+    return frozenset(run for run in runs if run not in known)
+
+
+def _word_runs(text: str, size: int) -> list[str]:
+    """The `size`-word runs of `text`, without the `[mm:ss]` labels of the caption rows: the times are not words of the
+    title, and left in they would split a run that crosses two caption lines and never match the answer."""
+    words = re.findall(r"\w+", TS_LABEL_RE.sub("", text).casefold())
+    return [" ".join(words[i : i + size]) for i in range(max(0, len(words) - size + 1))]

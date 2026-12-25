@@ -17,6 +17,7 @@ import logging
 import re
 import shutil
 import time
+from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -47,8 +48,10 @@ from .research_context import (
     NO_CAPTIONS_NOTE,
     CaptionLine,
     Episode,
+    StableCaptions,
     budget_chars,
-    stable_context,
+    hidden_runs,
+    stable_captions,
 )
 from .research_lang import (
     OTHER,
@@ -162,6 +165,10 @@ SERIES_ROWS_SQL = (
 )
 SPEECH_FALLBACK_SENTENCES = 2  # only for the short line built when the writer gave none
 SPOILER_NGRAM = 5
+# The hidden set is every run of the whole remainder of the title, so a run of ordinary dialogue that happens to be
+# exclusive to it is more likely there than in a spoiler block the writer made; one word longer than SPOILER_NGRAM
+# keeps a false cut rare (UTB-2514, review r0 finding 3) and still catches the review's own six-word example.
+HIDDEN_NGRAM = SPOILER_NGRAM + 1
 LOG_INDENT = 2
 TEXT_TYPES = ("text/html", "application/xhtml", "text/plain")
 IMAGE_MAGIC = (
@@ -1400,11 +1407,14 @@ def validate_answer(
     repair_leaks: bool = False,
     known: str = "",
     lang: str = "en",
+    hidden: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
     the sources and images the writer was given; citations must point at a links item. `known` is the viewer's own
     words, the runs a spoiler may repeat outside its block; it defaults to `question`, the resolved one. `lang` is
-    the answer language, for the line a repair puts where a leak was."""
+    the answer language, for the line a repair puts where a leak was. `hidden` are the runs of the captions after
+    the position (`research_context.hidden_runs`): they are a spoiler whether or not the writer made a block of
+    them, so they count like the words of its spoiler blocks."""
     problems: list[str] = []
     if not isinstance(doc, dict):
         return None, ["the reply must be a JSON object with spoken and blocks"]
@@ -1457,10 +1467,12 @@ def validate_answer(
     if problems:
         return None, problems
     secret_known = known or question
-    if spoiler_leaks(answer, document, secret_known):
+    secret = _secret_phrases(answer, secret_known, hidden)
+    leaks = _leaves(secret, answer, document)
+    if leaks:
         if not repair_leaks:
-            return None, spoiler_leaks(answer, document, secret_known)
-        answer, document = redact_spoiler_leaks(answer, document, secret_known, lang)
+            return None, leaks
+        answer, document = _redact(secret, answer, document, lang)
     answer[DOCUMENT_KEY] = document
     return answer, []
 
@@ -1474,26 +1486,83 @@ def _spoiler_phrases(text: str) -> list[str]:
     return [" ".join(words[i : i + size]) for size in sizes if size for i in range(n - size + 1)]
 
 
-def _shows(phrases: set[str], text: str) -> bool:
-    words = " ".join(re.findall(r"\w+", text.casefold()))
-    return any(f" {phrase} " in f" {words} " for phrase in phrases)
+def _by_length(phrases: Iterable[str]) -> dict[int, set[str]]:
+    """The runs grouped by their word count, so a text can be tested by generating its own runs and looking them up."""
+    by_size: dict[int, set[str]] = {}
+    for phrase in phrases:
+        if phrase:
+            by_size.setdefault(phrase.count(" ") + 1, set()).add(phrase)
+    return by_size
 
 
-def _secret_phrases(answer: dict[str, Any], known: str = "") -> set[str]:
-    """The word runs of the answer's spoiler blocks, less those the viewer already said (the question names the
-    title, the episode and what they ask about, so repeating it outside the spoiler gives nothing away)."""
-    hidden = [b["markdown"] for b in answer["blocks"] if b["type"] == SPOILER_TYPE]
-    secret = {phrase for text in hidden for phrase in _spoiler_phrases(text)}
-    return {phrase for phrase in secret if not _shows({phrase}, known)} if known else secret
+def _runs(phrases: Iterable[str]) -> dict[int, frozenset[str]]:
+    """`phrases` grouped by their word count and frozen: the shape `_shows` reads."""
+    return {size: frozenset(group) for size, group in _by_length(phrases).items() if group}
+
+
+def _shows(runs: dict[int, frozenset[str]], text: str) -> bool:
+    """True when one of the runs shows in `text`, as whole words. The runs of the text are generated and looked up, so
+    the cost follows the length of the text and not the size of the set: `hidden` holds every run of the captions after
+    the position, which for a whole title is 100k+, and a text is tested against them once per sentence."""
+    words = re.findall(r"\w+", text.casefold())
+    for size, phrases in runs.items():
+        for start in range(len(words) - size + 1):
+            if " ".join(words[start : start + size]) in phrases:
+                return True
+    return False
+
+
+def _known_runs(known: str, sizes: Iterable[int]) -> set[str]:
+    """The runs of `known` (the question, the viewer's own words) at the lengths the secret uses."""
+    words = re.findall(r"\w+", known.casefold())
+    return {
+        " ".join(words[start : start + size])
+        for size in sizes
+        for start in range(len(words) - size + 1)
+    }
+
+
+def _secret_phrases(
+    answer: dict[str, Any], known: str = "", hidden: frozenset[str] = frozenset()
+) -> dict[int, frozenset[str]]:
+    """The word runs that must not show outside a spoiler block, by their length: those of the answer's own spoiler
+    blocks, and `hidden`, the runs of the captions after the position, less those the viewer already said (the question
+    names the title, the episode and what they ask about, so repeating it outside the spoiler gives nothing away)."""
+    by_size = _by_length(
+        phrase
+        for b in answer["blocks"]
+        if b["type"] == SPOILER_TYPE
+        for phrase in _spoiler_phrases(b["markdown"])
+    )
+    for phrase in hidden:
+        if phrase:
+            by_size.setdefault(phrase.count(" ") + 1, set()).add(phrase)
+    if known:
+        held = _known_runs(known, by_size)
+        by_size = {
+            size: {phrase for phrase in group if phrase not in held}
+            for size, group in by_size.items()
+        }
+    return {size: frozenset(group) for size, group in by_size.items() if group}
 
 
 def spoiler_leaks(
-    answer: dict[str, Any], document: dict[str, Any] | None, known: str = ""
+    answer: dict[str, Any],
+    document: dict[str, Any] | None,
+    known: str = "",
+    hidden: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Problems when words of a spoiler block show outside it: in the spoken line, any other block, the article or a
-    spoiler warning. A long spoiler counts by its `SPOILER_NGRAM`-word runs, so a short common phrase does not trip
-    it; a short spoiler counts whole. Runs that `known` (the question) already holds do not count."""
-    secret = _secret_phrases(answer, known)
+    """Problems when words of a spoiler block, or of the captions after the position (`hidden`), show outside a
+    spoiler block: in the spoken line, any other block, the article or a spoiler warning. A long spoiler counts by
+    its `SPOILER_NGRAM`-word runs, so a short common phrase does not trip it; a short spoiler counts whole. Runs that
+    `known` (the question) already holds do not count."""
+    return _leaves(_secret_phrases(answer, known, hidden), answer, document)
+
+
+def _leaves(
+    secret: dict[int, frozenset[str]], answer: dict[str, Any], document: dict[str, Any] | None
+) -> list[str]:
+    """The one problem `spoiler_leaks` reports, for a secret already built: nothing public may show it."""
     if not secret:
         return []
     public = [answer["spoken"], (document or {}).get("markdown") or ""]
@@ -1504,13 +1573,13 @@ def spoiler_leaks(
             public.append(" ".join(str(v) for v in block.values()))
     if any(_shows(secret, text) for text in public):
         return [
-            "a spoiler's words must stay only in its spoiler block: not in spoken, text, document, card, quote,"
-            " or the warning"
+            "the words of the captions after the viewer's position, and of a spoiler block, must stay only inside a"
+            " spoiler block: not in spoken, text, document, card, quote, or the warning"
         ]
     return []
 
 
-def _without_leaks(text: str, secret: set[str]) -> str:
+def _without_leaks(text: str, secret: dict[int, frozenset[str]]) -> str:
     """The text without the sentences (or, for markdown, the lines' sentences) that show a spoiler run."""
     kept = [part for part in SENTENCE_SPLIT_RE.split(text) if not _shows(secret, part)]
     return " ".join(part.strip() for part in kept if part.strip())
@@ -1521,11 +1590,22 @@ def redact_spoiler_leaks(
     document: dict[str, Any] | None,
     known: str = "",
     lang: str = "en",
+    hidden: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Keep a good answer whose public parts repeat words of its spoiler: the leaking sentences go, the spoiler block
-    stays, and a block, warning or spoken line left empty is replaced (UTB-1238: rejecting such an answer twice threw
-    the spoiler, the actual answer, away). The replacements are in `lang`, the answer's language."""
-    secret = _secret_phrases(answer, known)
+    """Keep a good answer whose public parts repeat words of its spoiler, or of the captions after the position
+    (`hidden`): the leaking sentences go, the spoiler block stays, and a block, warning or spoken line left empty is
+    replaced (UTB-1238: rejecting such an answer twice threw the spoiler, the actual answer, away). The replacements
+    are in `lang`, the answer's language."""
+    return _redact(_secret_phrases(answer, known, hidden), answer, document, lang)
+
+
+def _redact(
+    secret: dict[int, frozenset[str]],
+    answer: dict[str, Any],
+    document: dict[str, Any] | None,
+    lang: str,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """`redact_spoiler_leaks` for a secret already built, so one build serves the check and the repair."""
     blocks: list[dict[str, Any]] = []
     for block in answer["blocks"]:
         kind = block["type"]
@@ -1548,7 +1628,7 @@ def redact_spoiler_leaks(
     fixed = {**answer, "spoken": spoken, "blocks": blocks}
     if document is not None and _shows(secret, document.get("markdown") or ""):
         document = {**document, "markdown": document_from_blocks(fixed, Found(), "")["markdown"]}
-    if spoiler_leaks(fixed, document, known):
+    if _leaves(secret, fixed, document):
         # a run that crosses a sentence or paragraph boundary survives the per-sentence cut: then nothing public
         # that still shows it stays
         if _shows(secret, fixed["spoken"]):
@@ -1876,14 +1956,14 @@ def fallback_answer(
     spoken_text = None
     if isinstance(parsed.doc, dict):
         blocks = parsed.doc.get("blocks") if isinstance(parsed.doc.get("blocks"), list) else []
-        hidden = {
+        hidden = _runs(
             phrase
             for b in blocks
             if isinstance(b, dict)
             and b.get("type") == SPOILER_TYPE
             and isinstance(b.get("markdown"), str)
             for phrase in _spoiler_phrases(b["markdown"])
-        }
+        )
         pieces = [
             b.get("markdown") or b.get("text")
             for b in blocks
@@ -2866,7 +2946,7 @@ class ResearchService:
                 state, quick, self._write_alias(quick), no_future=bool(row["no_future"])
             )
             if about_screen
-            else ""
+            else StableCaptions()
         )
         answer = await self._write(
             task_id,
@@ -3276,20 +3356,21 @@ class ResearchService:
 
     async def _stable_captions(
         self, state: dict[str, Any], quick: bool, alias: str, *, no_future: bool
-    ) -> str:
-        """The whole captions of the playing title, within the answering alias's share of its context window. The text
+    ) -> StableCaptions:
+        """The whole captions of the playing title, within the answering alias's share of its context window, as
+        `StableCaptions`: the text for the writer and the two halves of it the spoiler rule reads. The text
         depends only on the title and the position bucket, so every question in one bucket shares its prefix and the
         provider's prompt cache can reuse it. `no_future` (watch-along) never carries a line after the pause."""
         rc = self.cfg.research
         if (state.get("screen") or "") not in ("player", "film"):
-            return ""
+            return StableCaptions()
         video = (
             state.get("video_id")
             if state.get("screen") == "player"
             else (state.get("film") or {}).get("id")
         )
         if not video:
-            return ""
+            return StableCaptions()
         window = rc.context_windows.get(alias, rc.context_window_default)
         share = rc.quick_context_share if quick else rc.context_share
         budget = budget_chars(
@@ -3304,9 +3385,9 @@ class ResearchService:
         )
         episodes = await self._series_episodes(state, no_future=no_future)
         if not before and not after and not episodes:
-            return NO_CAPTIONS_NOTE
-        text = stable_context(before, after, episodes, budget, rc.max_other_episodes)
-        return text if text else BUDGET_NOTE
+            return StableCaptions(NO_CAPTIONS_NOTE)
+        block = stable_captions(before, after, episodes, budget, rc.max_other_episodes)
+        return block if block.text else StableCaptions(BUDGET_NOTE)
 
     async def _series_episodes(
         self, state: dict[str, Any], *, no_future: bool = False
@@ -3787,11 +3868,14 @@ class ResearchService:
         known: str = "",
         names: tuple[str, ...] = (),
         *,
-        stable: str = "",
+        stable: StableCaptions = StableCaptions(),
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
         terms = terms or []
+        # the runs of the captions after the position the viewer has not seen: a spoiler with or without a block
+        # (the question and the screen are what the viewer already knows, so a run in them is not one)
+        hidden = hidden_runs(stable.after, f"{stable.seen}\n{context}\n{question}", HIDDEN_NGRAM)
         languages = tuple(rc.answer_languages)
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
             update={"max_tokens": rc.write_max_tokens}
@@ -3808,11 +3892,11 @@ class ResearchService:
             {
                 "role": "user",
                 "content": _write_prompt(
-                    question, context, description, found, quick, stable=stable
+                    question, context, description, found, quick, stable=stable.text
                 ),
             },
         ]
-        self._log_prompt(task_id, messages, stable)
+        self._log_prompt(task_id, messages, stable.text)
 
         raw: str | None = None
         answer: dict[str, Any] | None = None
@@ -3841,6 +3925,7 @@ class ResearchService:
                         repair_leaks=attempt == 1,
                         known=known,
                         lang=lang,
+                        hidden=hidden,
                     )
                 except (TypeError, AttributeError, KeyError):
                     answer, problems = None, ["the reply had the wrong shape"]

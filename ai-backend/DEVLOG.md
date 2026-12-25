@@ -147,6 +147,48 @@
   end to end from real `text_anchors` (cues 2.4 s ahead of the words, offset -2400 ms).
   `sh scripts/check.sh --base origin/main`: pass (the backend suite's one flaky `test_youtube_offline.py`
   test passed on its retry; this change touches no YouTube code).
+## 2026-12-25 (UTB-2485: an answer may not repeat the after-position captions outside a spoiler block)
+
+- Why (owner, 7 Dec 19:55, UTB-1097): the writer now sees the whole title, and the spoiler rule (UTB-1014,
+  `SPOILER_RULE`) says anything after the viewer's position may only appear in a spoiler block. The server check
+  (`spoiler_leaks` over `_secret_phrases`) compared only the words of the answer's own spoiler blocks with its
+  public parts, so a model that wrote the after-position twist in the spoken line or in a text block and made no
+  spoiler block at all was not caught. With the 3000 characters near the position that gap was small; with the
+  whole title in front of the writer it is the main risk. This slice makes the server check it, not only ask for it.
+- `src/utubot/research_context.py`: `hidden_runs(after_text, seen_text, size)` — the `size`-word runs (casefolded,
+  `\w+`, as `_spoiler_phrases`, and with the `[mm:ss]` row labels stripped, so a run that crosses two caption rows
+  is one run) of the after text that the seen text does not hold; `StableCaptions(text, after, seen)`;
+  `stable_captions(...)` builds the block and its two halves (the fenced zones; the lines before the position and
+  the earlier episodes), each without its heading and its fence, the episode heading coming from the one
+  `episode_head(...)`. `stable_context(...)` is gone: it had no caller outside the tests, which read `.text` now.
+- `src/utubot/research.py`: `_stable_captions` returns `StableCaptions`; `_write` builds
+  `hidden = hidden_runs(stable.after, stable.seen + "\n" + context + "\n" + question, HIDDEN_NGRAM)` once per
+  write call — the question and the screen are what the viewer knows, so a run in them is not a spoiler — and
+  passes it to `validate_answer`, which builds the secret once (`_secret_phrases(answer, known, hidden)`) and hands
+  it to both the check (`_leaves`) and the repair (`_redact`), so one build serves the attempt.
+  `_secret_phrases` groups the runs by length and `_shows` generates the runs of the (short) public text and looks
+  them up, so the cost follows the length of the text and not the size of the hidden set: at the review's middle
+  budget (370k characters, 55k runs, a 200k character article) the check and the repair together took 0.06 s,
+  where scanning every run of the set against every text took seconds and stalled the worker's event loop.
+  The problem text the writer gets on a leak names the captions after the position as well. The rest is as before:
+  the spoiler blocks stay out of the public parts, the first attempt asks the writer again, the second cuts the
+  leaking sentences and gives an empty spoken line the standard spoiler line, and there is no third try. `hidden`
+  defaults to the empty set in all four, so a call without it behaves exactly as it did.
+- No new setting. The hidden run is `HIDDEN_NGRAM` (6), one word longer than the `SPOILER_NGRAM` (5) the spoiler
+  blocks use: the hidden set is every run of the whole remainder of the title, so a phrase of ordinary dialogue
+  that happens to be exclusive to it would otherwise cut an answer that never meant to spoil (review r0 finding 3).
+- Tests: `tests/test_research_context.py` — the pure run set (a run also seen before the position is not hidden, a
+  five-word text gives nothing at `HIDDEN_NGRAM` and does at `SPOILER_NGRAM`), a twist split over two caption rows
+  is still hidden and its leak is caught, no run holds a timestamp digit, a twist in the spoken line without a
+  spoiler block is a leak, the same twist inside a spoiler block is not, a run the viewer already said is not, a
+  run also found before the position is not, the check and the repair stay under 2 s on a whole title of hidden
+  runs, and through the `world` fixture: two leaking replies are cut and the answer is `done`, one leaking reply is
+  asked again, and a watch-along question has no hidden runs. `sh scripts/check.sh --base origin/main`: pass
+  (backend 121 of 223 files, the rest cannot see this change).
+- Not verified: how often a real model repeats a six-word run by accident (a false cut). The `research prompt:`
+  log of UTB-1097-2 and the stored answers show it after a week of use; if answers are cut too often, raise
+  `HIDDEN_NGRAM` in a follow-up.
+- Parity: server only. `ai/CONTRACT.md`, the "whole captions in the context" addendum, carries the rule.
 
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 
