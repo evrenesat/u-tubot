@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse, Response
 from .browser_headers import browser_headers
 from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
+from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE
 from .prompts import TASK_SUMMARY
 from .screen_next import next_episode
@@ -90,6 +91,10 @@ TEXT_MAX_CHARS = 300
 URL_MAX_CHARS = 4000
 ID_MAX_CHARS = 200
 IMDB_MAX_CHARS = 20
+FILM_SOURCE_KEY = "source_key"
+FILM_IMDB = "imdb"
+FILM_SEASON = "season"
+FILM_EPISODE = "episode"
 SUBTITLE_LINES_MAX = 40
 SUBTITLE_CHARS_MAX = 300
 EPISODE_MAX = 10**4
@@ -306,6 +311,20 @@ def _episode_number(value: Any, name: str) -> int | None:
     return value
 
 
+def _film_source(value: Any) -> tuple[str, str | None, int | None, int | None] | None:
+    """A film's source key and its `(imdb id, season, episode)`, or None when the TV sent nothing usable.
+
+    A key the server cannot parse is dropped like the other optional film facts: never an error, never stored.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        imdb, season, episode = parse_source_key(value)
+    except ValueError:
+        return None
+    return value, imdb, season, episode
+
+
 def _seconds(value: Any, name: str) -> float | None:
     if value is None:
         return None
@@ -412,11 +431,18 @@ def validate_state(doc: Any) -> dict[str, Any]:
             "id": _text(film.get("id"), ID_MAX_CHARS),
             "name": _text(film.get("name")),
             "stream_url": _text(film.get("stream_url"), URL_MAX_CHARS),
-            "imdb": _text(film.get("imdb"), IMDB_MAX_CHARS),
-            "season": _episode_number(film.get("season"), "season"),
-            "episode": _episode_number(film.get("episode"), "episode"),
+            FILM_IMDB: _text(film.get(FILM_IMDB), IMDB_MAX_CHARS),
+            FILM_SEASON: _episode_number(film.get(FILM_SEASON), FILM_SEASON),
+            FILM_EPISODE: _episode_number(film.get(FILM_EPISODE), FILM_EPISODE),
         }
         out["film"] = {k: v for k, v in out["film"].items() if v is not None}
+        source = _film_source(film.get(FILM_SOURCE_KEY))
+        if source is not None:
+            key, imdb, season, episode = source
+            out["film"][FILM_SOURCE_KEY] = key
+            for name, value in ((FILM_IMDB, imdb), (FILM_SEASON, season), (FILM_EPISODE, episode)):
+                if value is not None and out["film"].get(name) is None:
+                    out["film"][name] = value
         near = _subtitle_lines(film.get("subtitles_near"))
         if near:
             out["film"]["subtitles_near"] = near

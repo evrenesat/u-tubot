@@ -102,6 +102,55 @@ def test_a_bad_next_is_refused_like_the_other_fields():
         validate_state({"screen": "film", "next": {"title": 5}})
 
 
+def test_a_series_source_key_fills_the_imdb_season_and_episode():
+    state = validate_state(
+        {"screen": "film", "film": {"id": "fa1b2c3d4e5", "source_key": "imdb:tt0944947:S1E2"}}
+    )
+    assert state["film"] == {
+        "id": "fa1b2c3d4e5",
+        "source_key": "imdb:tt0944947:S1E2",
+        "imdb": "tt0944947",
+        "season": 1,
+        "episode": 2,
+    }
+
+
+def test_a_film_source_key_fills_the_imdb_only():
+    state = validate_state({"screen": "film", "film": {"source_key": "imdb:tt0111161"}})
+    assert state["film"] == {"source_key": "imdb:tt0111161", "imdb": "tt0111161"}
+
+
+def test_a_field_the_tv_sent_wins_over_the_source_key():
+    state = validate_state(
+        {
+            "screen": "film",
+            "film": {
+                "imdb": "tt0000001",
+                "season": 7,
+                "episode": 3,
+                "source_key": "imdb:tt0944947:S1E2",
+            },
+        }
+    )
+    assert state["film"]["imdb"] == "tt0000001"
+    assert state["film"]["season"] == 7 and state["film"]["episode"] == 3
+    assert state["film"]["source_key"] == "imdb:tt0944947:S1E2"
+
+
+def test_an_invalid_or_oversized_source_key_is_dropped_and_nothing_is_refused():
+    for key in ("nonsense", "imdb:tt0944947:S1E2 " + "x" * 500, 5, None, ["imdb:tt0944947"]):
+        state = validate_state({"screen": "film", "film": {"id": "fa1b2c3d4e5", "source_key": key}})
+        assert state["film"] == {"id": "fa1b2c3d4e5"}
+
+
+def test_a_film_without_a_source_key_is_stored_as_before():
+    assert validate_state(FILM)["film"] == {
+        "id": "f1",
+        "name": "A film",
+        "stream_url": "http://127.0.0.1/a.mp4",
+    }
+
+
 async def test_a_next_is_stored_and_read_back_as_it_was(env):
     _, client = await tv(env)
     resp = await client.post(

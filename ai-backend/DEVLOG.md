@@ -31,6 +31,27 @@
   is built only without `UtubotNative.startVoice`, the words are the phone Settings words, a pick is remembered page-local
   and sent as `spoken_detail`, the extension's tab is the `phone-research` row "Same", the TV has no research page. The
   UTB-682-5 "Not in this slice" line and the "Page:" line now point at it.
+## 2026-12-25 (UTB-2273: The server keeps the film's source key, so the series and the episode are known)
+
+- `screens.py` `validate_state`: a film's `source_key` is kept when `films.parse_source_key` accepts it
+  (`_film_source`), and fills `imdb`, `season` and `episode` from it where the TV sent nothing (a sent value
+  always wins; a film key fills `imdb` only). A key that does not parse, or a value that is not a string, is
+  dropped like the other optional film facts: the state is stored, nothing is refused. The four key names are
+  constants (`FILM_SOURCE_KEY`, `FILM_IMDB`, `FILM_SEASON`, `FILM_EPISODE`).
+- `research.py` `_context`: the kept episode list is looked up by `film.source_key` first and `film.id` second,
+  so a real TV (whose `film.id` is the derived `f...` id) gets `Season:`, `Episode:`, `Episode name:`,
+  `Previous episode:` and `Next episode:` in the context, and the states that carry the key as `id` still work.
+- Side effect on a real TV: `playback_subject.subject_of` now keys a series episode
+  `film:imdb:<tt>:<season>:<episode>` instead of `film:<film.id>`, so the watch-along subject (and what keys on
+  it) is the same across releases of one episode — what `_episode_key` was written for. `public_state` keeps
+  `source_key` (an IMDb id is not secret) and still hides `stream_url`.
+- Contract: `ai/CONTRACT.md` ("Screen state, frame and asks"), the paragraph of the film's release facts.
+- Tests: `tests/test_screens.py` (five: a series key fills the three facts, a film key fills `imdb` only, a sent
+  value wins over the key, an invalid or oversized key is dropped and nothing is refused, a state without a key
+  is stored as before), `tests/test_research_resolve.py` (one: a real TV's film id and source key get the
+  episode lines).
+- Not in this slice: using the key to find other episodes (UTB-1097-4). `screen_next.next_episode` still reads
+  the title from `film.id`, so the derived `next` of `GET /v1/me/screen` stays empty for a real TV.
 
 ## 2026-12-25 (UTB-2234: the gate retries a refused download with the next player client, each try paced)
 

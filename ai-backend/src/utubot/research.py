@@ -75,6 +75,7 @@ from .research_spoken import (
 from .researchmode.urls import host_matches
 from .screens import (
     AWAY,
+    FILM_SOURCE_KEY,
     ONSET_KEY,
     SCREENS,
     FrameCache,
@@ -3050,7 +3051,12 @@ class ResearchService:
             if isinstance(season, int) and isinstance(episode, int):
                 lines.append(f"Season: {season}")
                 lines.append(f"Episode: {episode}")
-                lines += self._episode_lines(film.get("id"), season, episode, no_future=no_future)
+                lines += self._episode_lines(
+                    film.get(FILM_SOURCE_KEY) or film.get("id"),
+                    season,
+                    episode,
+                    no_future=no_future,
+                )
             if state.get("position_s") is not None:
                 total = state.get("duration_s")
                 lines.append(
