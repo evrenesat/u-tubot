@@ -194,6 +194,9 @@ public final class UtubotScreenState {
         public final double speed;
         /** The film's subtitle lines read so far (any order); empty when none */
         public final List<Line> subtitles;
+        /** The video that plays next on the app's own playlist; null when it is not known (a film never carries one) */
+        @Nullable
+        public final Card next;
 
         public Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
                         @Nullable UtubotFilmPlay film) {
@@ -202,11 +205,11 @@ public final class UtubotScreenState {
 
         public Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
                         @Nullable UtubotFilmPlay film, double speed) {
-            this(videoId, title, positionS, durationS, paused, film, speed, Collections.<Line>emptyList());
+            this(videoId, title, positionS, durationS, paused, film, speed, Collections.<Line>emptyList(), null);
         }
 
         private Playback(@Nullable String videoId, @Nullable String title, double positionS, double durationS, boolean paused,
-                         @Nullable UtubotFilmPlay film, double speed, List<Line> subtitles) {
+                         @Nullable UtubotFilmPlay film, double speed, List<Line> subtitles, @Nullable Card next) {
             this.videoId = videoId;
             this.title = title;
             this.positionS = Math.max(0, positionS);
@@ -215,18 +218,23 @@ public final class UtubotScreenState {
             this.film = film;
             this.speed = speed > 0 ? speed : DEFAULT_SPEED;
             this.subtitles = subtitles;
+            this.next = next;
         }
 
         public Playback at(double positionS, double durationS, boolean paused) {
-            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles);
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles, next);
         }
 
         public Playback at(double positionS, double durationS, boolean paused, double speed) {
-            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles);
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles, next);
         }
 
         public Playback withSubtitles(List<Line> lines) {
-            return new Playback(videoId, title, positionS, durationS, paused, film, speed, lines);
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, lines, next);
+        }
+
+        public Playback withNext(@Nullable Card next) {
+            return new Playback(videoId, title, positionS, durationS, paused, film, speed, subtitles, next);
         }
     }
 
@@ -496,12 +504,25 @@ public final class UtubotScreenState {
         } else {
             putText(doc, "video_id", playback.videoId);
             putLimitedText(doc, "title", playback.title);
+            putNext(doc, playback.next);
         }
 
         doc.put("position_s", playback.positionS);
         doc.put("duration_s", playback.durationS);
         doc.put("paused", playback.paused);
         doc.put("speed", playback.speed);
+    }
+
+    /** The video that plays next: sent only when its id is the youtube form the backend takes, its title limited like the other titles */
+    private static void putNext(JSONObject doc, @Nullable Card next) throws JSONException {
+        if (next == null || !YOUTUBE_ID.matcher(next.videoId).matches()) {
+            return;
+        }
+
+        JSONObject out = new JSONObject();
+        out.put("video_id", next.videoId);
+        putLimitedText(out, "title", next.title);
+        doc.put("next", out);
     }
 
     private static JSONObject card(Card card, boolean withThumbnail, boolean focused) throws JSONException {
