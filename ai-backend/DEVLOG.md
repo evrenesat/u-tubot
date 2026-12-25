@@ -1,3 +1,8 @@
+## 2026-12-25 (UTB-2441: release lines in plain words, corrections of the stored history)
+
+- `releasenotes.resolve`/`explain` take the files a commit changed (all internal: no line, even with a `Changelog:` line) and the title fallback keeps a whole readable sentence or gives none (`to_line(whole=True)`); `scripts/utubot_release.py` reads each commit's files and logs the pull requests without a line.
+- `changelog_corrections.json` (by pull request number: version, line or null, and `was`, the line the old title rule gave) is applied by `changelog.rebuild` to every stored app row and by `record_app_release` to new ones; idempotent, corrected rows carry the source keys so a later rebuild leaves them alone. Tests: `test_changelog.py`, `test_releasenotes.py`, `test_release_script.py`, `test_ci_changes.py`.
+
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 
 - Why (issue 284, task UTB-407 slice 4): a voice recording that cannot be turned into text (the speech

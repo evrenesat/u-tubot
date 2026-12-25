@@ -1,3 +1,9 @@
+## 2026-12-25 (UTB-2441: "What's new" lists everything since the last update, in plain words)
+
+- Why: after 0.3.239 the TV showed "What's new in 0.3.239 / Other / - Changed: One command builds a branch, runs the happy path on it, and puts it on the TV..." (a developer-tool change, cut off with "..."). Nothing in the release notes was written for the owner: no recent merge carried a `Changelog:` line, so the notes fell back to a title clipped at 90 characters.
+- What: a title is a release line only when it is a whole readable sentence (internal prefixes stripped, never cut, 200 characters at most); a commit whose files are all internal gives no line (the release script reads each commit's files); the run log names every pull request without a line. The TV pop-up shows every version since the last seen one under New, Fixed and Changed (each line once, without its label prefix), is not shown when nothing is visible, and still records the installed version; empty versions say "No visible changes" in Settings > Updates > What's new. `changelog_corrections.json` backfills plain lines for the pull requests merged since 22 Dec (and drops the developer notes) in the stored history.
+- Assumption: `scripts/` already counted as non-app in `utubot_ci_changes.py`, so PR 972 did not start its release by classification: the push saw app files of the earlier, not yet tagged release in the range since the newest tag. Not changed here. Release-affecting scripts: `scripts/utubot_release.py` and `scripts/utubot_ci_changes.py` only.
+
 ## 2026-12-25 (UTB-2415: the grace period and the cancel are complete on main; the stuck flow item is a conductor matter, not a repo one)
 
 - Why: UTB-2415 was a find-and-fix on a stuck flow item (PR #636) whose title names the phone's "Send after" grace period. The flow looped on a repeated transient forge error in the conductor's merge stage, not on a code defect.

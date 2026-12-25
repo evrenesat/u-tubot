@@ -1,0 +1,1455 @@
+{
+ "about": "Owner-facing lines for pull requests merged without a Changelog line, keyed by pull request number. line is null when the owner cannot notice the change. version is the first release that holds the change (null: not released yet). was lists the line the old title rule gave, so a stored row that never learned its pull request is still found. Applied by changelog.rebuild and changelog.record_app_release.",
+ "prs": {
+  "767": {
+   "version": "0.3.173",
+   "line": null,
+   "was": []
+  },
+  "771": {
+   "version": "0.3.175",
+   "line": {
+    "group": "Fixed",
+    "text": "The phone app no longer polls the server and downloads a picture every few seconds in the background for nothing"
+   },
+   "was": [
+    "New: C1: stop and delete the leftover native screen model (flow)"
+   ]
+  },
+  "775": {
+   "version": "0.3.187",
+   "line": {
+    "group": "Changed",
+    "text": "Film subtitles on or off is now one global choice; a film's own memory only picks the language when they are on"
+   },
+   "was": [
+    "Fixed: on/off is one global state, the per-title memory only picks the... (subtitles)"
+   ]
+  },
+  "780": {
+   "version": "0.3.196",
+   "line": null,
+   "was": [
+    "Changed: UTB-1325: Useful changelogs: one owner-facing line per change, with its source"
+   ]
+  },
+  "781": {
+   "version": "0.3.194",
+   "line": {
+    "group": "Fixed",
+    "text": "An account with older saved settings now opens the same modern search screen as the others"
+   },
+   "was": [
+    "Changed: Daughter's account opens a different YouTube search screen that returns..."
+   ]
+  },
+  "787": {
+   "version": "0.3.174",
+   "line": null,
+   "was": []
+  },
+  "789": {
+   "version": "0.3.176",
+   "line": null,
+   "was": [
+    "New: Baseline: one check script, one e2e script, the suite green again on... (flow)"
+   ]
+  },
+  "791": {
+   "version": "0.3.174",
+   "line": null,
+   "was": []
+  },
+  "792": {
+   "version": "0.3.175",
+   "line": null,
+   "was": []
+  },
+  "794": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "795": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "796": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "797": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "798": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "799": {
+   "version": "0.3.176",
+   "line": null,
+   "was": [
+    "New: Background: typed errors, the Retry call, Retry-After, a cache-only... (flow)"
+   ]
+  },
+  "800": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "801": {
+   "version": "0.3.178",
+   "line": null,
+   "was": [
+    "New: Backend: serve the extension's update file and signed package (flow)"
+   ]
+  },
+  "802": {
+   "version": "0.3.179",
+   "line": {
+    "group": "Fixed",
+    "text": "On the phone a spoken follow-up stays in the conversation of the answer it was asked on, even after a long recording or Ask anyway"
+   },
+   "was": [
+    "Changed: Phone: a follow-up question stays inside the conversation of the answer it..."
+   ]
+  },
+  "803": {
+   "version": "0.3.176",
+   "line": {
+    "group": "Fixed",
+    "text": "The phone app pauses its page in the background when the wake word is off, and a server under a sub-path now loads"
+   },
+   "was": [
+    "New: C2: the page is paused in the background and destroyed when the screen is... (flow)"
+   ]
+  },
+  "804": {
+   "version": "0.3.176",
+   "line": null,
+   "was": [
+    "New: Shared: the TV's state wording and countdown, and the strings file (flow)"
+   ]
+  },
+  "805": {
+   "version": "0.3.178",
+   "line": null,
+   "was": [
+    "New: Content: the u·tubot host on a live-like watch page, and the screenshot tool (flow)"
+   ]
+  },
+  "806": {
+   "version": "0.3.176",
+   "line": null,
+   "was": [
+    "New: Release tooling: update address from the environment, a release script... (flow)"
+   ]
+  },
+  "807": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "808": {
+   "version": "0.3.177",
+   "line": {
+    "group": "Fixed",
+    "text": "Pairing the phone app with an address typed as plain http now says \"Use https. Plain http is not supported.\""
+   },
+   "was": [
+    "New: C6: one route model, a smaller Activity, and the native chrome as its own... (flow)"
+   ]
+  },
+  "809": {
+   "version": "0.3.176",
+   "line": null,
+   "was": []
+  },
+  "810": {
+   "version": "0.3.179",
+   "line": null,
+   "was": [
+    "New: Shared: the summary state machine (port of UtubotPanelModel) (flow)"
+   ]
+  },
+  "811": {
+   "version": "0.3.179",
+   "line": null,
+   "was": [
+    "New: Backend: serve the extension's update file and signed package (flow)"
+   ]
+  },
+  "812": {
+   "version": "0.3.180",
+   "line": null,
+   "was": [
+    "Fixed: Voice UX v2: explicit start and stop, no silence endpoint, streaming while talking"
+   ]
+  },
+  "813": {
+   "version": "0.3.183",
+   "line": {
+    "group": "New",
+    "text": "In the Firefox extension the YouTube panel shows a short and a long summary, a prompt list and a clear line for every state"
+   },
+   "was": [
+    "New: Content: the summary view (short and long summary, prompt list, every... (flow)"
+   ]
+  },
+  "814": {
+   "version": "0.3.181",
+   "line": null,
+   "was": [
+    "New: C7a: app settings get their own class over the same stored file (flow)"
+   ]
+  },
+  "815": {
+   "version": "0.3.181",
+   "line": null,
+   "was": [
+    "Changed: Answers use real context"
+   ]
+  },
+  "816": {
+   "version": "0.3.181",
+   "line": {
+    "group": "Fixed",
+    "text": "The Later list now shows only work that is still waiting or processing; finished items no longer repeat there"
+   },
+   "was": [
+    "Changed: UTB-588: Later shows done items; Later/Inbox/Processed overlap"
+   ]
+  },
+  "817": {
+   "version": "0.3.182",
+   "line": {
+    "group": "Changed",
+    "text": "Watch-along personas now know their own name, and each trait slider gives five distinct levels instead of three"
+   },
+   "was": [
+    "Changed: [owner ask] Watch-along options work as advertised; no remark without..."
+   ]
+  },
+  "818": {
+   "version": "0.3.184",
+   "line": {
+    "group": "Fixed",
+    "text": "On the phone, the microphone and wake word come back after you type a question"
+   },
+   "was": [
+    "Changed: Phone checkpoints 3-13"
+   ]
+  },
+  "819": {
+   "version": "0.3.183",
+   "line": null,
+   "was": [
+    "Changed: Phone app: version, 'what is new' and update state visible in the app and in..."
+   ]
+  },
+  "820": {
+   "version": "0.3.183",
+   "line": null,
+   "was": []
+  },
+  "821": {
+   "version": "0.3.192",
+   "line": null,
+   "was": []
+  },
+  "822": {
+   "version": "0.3.186",
+   "line": {
+    "group": "New",
+    "text": "Watch-along remarks get a Good button; Good makes it say more like that, Too late and Not useful make it say less"
+   },
+   "was": [
+    "Changed: UTB-1487: [owner ask] Watch-along options work as advertised; no remark without"
+   ]
+  },
+  "823": {
+   "version": "0.3.184",
+   "line": {
+    "group": "New",
+    "text": "The phone app's update section lists what is new in the available version when the update feed carries notes"
+   },
+   "was": [
+    "Changed: UTB-1488: Phone app: version, 'what is new' and update state visible in the app"
+   ]
+  },
+  "824": {
+   "version": "0.3.186",
+   "line": null,
+   "was": [
+    "Changed: UTB-1489: Phone MVP follow-ups: answer frame snapshot, long-poll wake-up, film f"
+   ]
+  },
+  "825": {
+   "version": "0.3.185",
+   "line": null,
+   "was": [
+    "Changed: UTB-1490: Watch progress is not shared between the owner's three TVs, Stremio or"
+   ]
+  },
+  "826": {
+   "version": "0.3.186",
+   "line": null,
+   "was": [
+    "Changed: UTB-1486: Answers use real context (channel, transcript, subscriptions), not a d"
+   ]
+  },
+  "827": {
+   "version": "0.3.191",
+   "line": {
+    "group": "New",
+    "text": "In the Firefox extension the u·tubot bar sits above the side list of a YouTube watch page and follows you to the next video"
+   },
+   "was": [
+    "New: Content: the site layer for the watch page (video, navigation inside... (flow)"
+   ]
+  },
+  "828": {
+   "version": "0.3.186",
+   "line": null,
+   "was": [
+    "Changed: UTB-1521: The phone can cancel a waiting or running answer (server route and..."
+   ]
+  },
+  "829": {
+   "version": "0.3.190",
+   "line": {
+    "group": "Fixed",
+    "text": "A paired TV's key can no longer open a web session on the server to reach Settings, saved keys, passwords or user admin"
+   },
+   "was": [
+    "Fixed: Security: a TV's key can no longer open a browser session that reaches Settings..."
+   ]
+  },
+  "830": {
+   "version": "0.3.189",
+   "line": null,
+   "was": [
+    "Changed: UTB-1324: TCL TV: Stremio and Netflix lose sound until reboot (u·tubot suspected)"
+   ]
+  },
+  "831": {
+   "version": "0.3.186",
+   "line": null,
+   "was": []
+  },
+  "832": {
+   "version": "0.3.189",
+   "line": null,
+   "was": [
+    "Changed: The release notes are the PR authors' own lines, grouped, each with its PR..."
+   ]
+  },
+  "834": {
+   "version": "0.3.190",
+   "line": {
+    "group": "New",
+    "text": "Firefox extension options page: Import setup from your server address, and an Allow on YouTube button when access is missing"
+   },
+   "was": [
+    "New: Options page: Import setup with the permission flows"
+   ]
+  },
+  "835": {
+   "version": "0.3.189",
+   "line": null,
+   "was": []
+  },
+  "836": {
+   "version": "0.3.192",
+   "line": {
+    "group": "New",
+    "text": "The server's admin page shows a Missing parts card when an optional part, such as research or speech recognition, is not installed"
+   },
+   "was": [
+    "Changed: UTB-1567: A missing part of the server is shown, never skipped in silence"
+   ]
+  },
+  "837": {
+   "version": "0.3.190",
+   "line": {
+    "group": "Fixed",
+    "text": "Cancelling an answer also stops and clears its spoken voice"
+   },
+   "was": [
+    "Fixed: UTB-1577: Cancelling an answer also stops and clears its spoken voice"
+   ]
+  },
+  "838": {
+   "version": "0.3.190",
+   "line": null,
+   "was": []
+  },
+  "839": {
+   "version": "0.3.190",
+   "line": null,
+   "was": [
+    "Changed: a reader for the writer's reply that never turns JSON into words, and never..."
+   ]
+  },
+  "840": {
+   "version": "0.3.192",
+   "line": null,
+   "was": [
+    "Changed: UTB-1601: a pure reader that makes the short, medium and full spoken text of..."
+   ]
+  },
+  "843": {
+   "version": "0.3.192",
+   "line": null,
+   "was": [
+    "Changed: UTB-1604: One rule turns an ALL-CAPS subtitle track into sentence case"
+   ]
+  },
+  "844": {
+   "version": "0.3.192",
+   "line": null,
+   "was": [
+    "Changed: UTB-1609: check.py proves the YouTube, host, token and key box of the PR template"
+   ]
+  },
+  "845": {
+   "version": "0.3.192",
+   "line": null,
+   "was": [
+    "Fixed: two independent tracks, a bounded wait for the host, reasons for a... (train)"
+   ]
+  },
+  "847": {
+   "version": "0.3.193",
+   "line": null,
+   "was": [
+    "Fixed: a backend commit the mirror does not know is a wait, not a red (train)"
+   ]
+  },
+  "848": {
+   "version": "0.3.194",
+   "line": {
+    "group": "Fixed",
+    "text": "The phone's answer page now repairs itself and reloads after a crash, a load error or a network drop"
+   },
+   "was": [
+    "New: C3: the page repairs itself after a renderer kill, a load error or a... (flow)"
+   ]
+  },
+  "850": {
+   "version": "0.3.194",
+   "line": {
+    "group": "Fixed",
+    "text": "A phone question you cancelled no longer counts as part of the conversation for the next follow-up question"
+   },
+   "was": [
+    "Changed: UTB-1629: A cancelled question is no part of the conversation"
+   ]
+  },
+  "852": {
+   "version": "0.3.194",
+   "line": null,
+   "was": []
+  },
+  "853": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Changed",
+    "text": "The server's Updates page now shows each change line as written, with links to its pull request and task"
+   },
+   "was": []
+  },
+  "854": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Fixed",
+    "text": "A paired device's token pasted into the web sign-in form no longer opens the browser-only Settings page"
+   },
+   "was": [
+    "Fixed: a device token pasted into the web sign-in form no longer becomes a full..."
+   ]
+  },
+  "856": {
+   "version": "0.3.195",
+   "line": {
+    "group": "Fixed",
+    "text": "An answer the model wrote badly now shows plain sentences instead of raw JSON"
+   },
+   "was": [
+    "Changed: UTB-1648: an answer the model wrote badly shows plain sentences, never its JSON"
+   ]
+  },
+  "858": {
+   "version": "0.3.196",
+   "line": null,
+   "was": [
+    "Changed: UTB-1641: The u·tubot server learns which extension version a paired browser runs"
+   ]
+  },
+  "859": {
+   "version": "0.3.196",
+   "line": {
+    "group": "New",
+    "text": "In the Firefox extension, a summary you already have opens by itself when the YouTube page opens, with no new request"
+   },
+   "was": [
+    "New: A summary you already have shows by itself when the page opens (e09, the rest) (flow)"
+   ]
+  },
+  "860": {
+   "version": "0.3.195",
+   "line": null,
+   "was": [
+    "Changed: UTB-1630: The link estimate as tested pure logic (what speed the TV's link..."
+   ]
+  },
+  "861": {
+   "version": "0.3.198",
+   "line": {
+    "group": "New",
+    "text": "The server's devices page shows each device's app version and the newest phone build, so a phone that is behind is plain to see"
+   },
+   "was": [
+    "Changed: Phone builds reach the phones, and he is told when a phone is behind"
+   ]
+  },
+  "862": {
+   "version": "0.3.197",
+   "line": {
+    "group": "New",
+    "text": "Research can read sites that need your sign-in through your browser and tells you in the answer when a site wants a sign-in"
+   },
+   "was": [
+    "Changed: Research through his own browser, and tell him when a site needs a sign-in"
+   ]
+  },
+  "863": {
+   "version": "0.3.196",
+   "line": null,
+   "was": [
+    "Changed: The phone page logic for \"Send after\""
+   ]
+  },
+  "864": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Fixed",
+    "text": "The phone no longer beeps and records a question when no page can take it, and keeps a question for a few seconds"
+   },
+   "was": [
+    "New: C4: no recording when no page can answer; a transcript waits a short time... (flow)"
+   ]
+  },
+  "865": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Changed",
+    "text": "The server's Settings page now says why it is closed when you signed in from a TV or phone link"
+   },
+   "was": [
+    "Changed: the Settings page says why it is closed when the sign-in came from a TV or..."
+   ]
+  },
+  "866": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Fixed",
+    "text": "A series watched on another TV or in Stremio now shows in Continue watching on this TV, on the episode you left"
+   },
+   "was": [
+    "Changed: UTB-1661: Continue watching: the TV must show a finished series again (request 1)"
+   ]
+  },
+  "867": {
+   "version": "0.3.196",
+   "line": null,
+   "was": [
+    "Changed: Long voice questions"
+   ]
+  },
+  "868": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Changed",
+    "text": "The settings history on the server's web page now says \"Extension or sign-in link\" instead of always \"Web\""
+   },
+   "was": [
+    "Changed: UTB-1726: the settings history names the credential that wrote a change, not..."
+   ]
+  },
+  "869": {
+   "version": "0.3.196",
+   "line": {
+    "group": "New",
+    "text": "The phone app's Settings has a search field, and the web Settings search now also matches the help text under each setting"
+   },
+   "was": [
+    "Changed: Settings search on the phone app, and the cache settings in it"
+   ]
+  },
+  "870": {
+   "version": "0.3.198",
+   "line": {
+    "group": "New",
+    "text": "The Firefox extension's toolbar popup now shows the same summary as the page for the YouTube tab you are on"
+   },
+   "was": [
+    "New: The toolbar popup shows the same summary for the tab you are on (e14) (flow)"
+   ]
+  },
+  "871": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Fixed",
+    "text": "A question spoken on the phone is now answered, in text and speech, in the language it was asked in"
+   },
+   "was": [
+    "Changed: UTB-1663: Answer language: the phone voice path sends the question language..."
+   ]
+  },
+  "872": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Changed",
+    "text": "Every phone setting saves the moment you change it, and the Save button is gone from Settings"
+   },
+   "was": [
+    "New: C7c: every setting saves at once; the Save button goes (flow)"
+   ]
+  },
+  "873": {
+   "version": "0.3.196",
+   "line": null,
+   "was": []
+  },
+  "874": {
+   "version": "0.3.198",
+   "line": {
+    "group": "Fixed",
+    "text": "A film or episode no longer pauses for a second a few seconds after starting when its subtitle is already on the TV"
+   },
+   "was": [
+    "Changed: UTB-1654: Loading pause a few seconds into every episode: finish what is left..."
+   ]
+  },
+  "875": {
+   "version": "0.3.196",
+   "line": {
+    "group": "Changed",
+    "text": "Only a signed-in browser session can set or clear a user's own upstream on the server; a paired TV's key is refused"
+   },
+   "was": [
+    "Changed: UTB-1765: Only a browser session can set or clear a user's own upstream"
+   ]
+  },
+  "876": {
+   "version": "0.3.196",
+   "line": null,
+   "was": []
+  },
+  "877": {
+   "version": "0.3.198",
+   "line": {
+    "group": "New",
+    "text": "On the phone, a spoken or typed question shows a \"Heard\" bar with a Cancel button and a countdown before it is sent"
+   },
+   "was": [
+    "Changed: After a spoken or typed question the phone shows \"Heard"
+   ]
+  },
+  "878": {
+   "version": "0.3.207",
+   "line": {
+    "group": "Changed",
+    "text": "On the TV a film now reads ahead by its bitrate, up to 10 minutes, and starts once about 20 seconds are buffered"
+   },
+   "was": []
+  },
+  "879": {
+   "version": "0.3.199",
+   "line": {
+    "group": "Fixed",
+    "text": "With the spoken answer set to Off, the server no longer makes a voice for the answer, repeated questions included"
+   },
+   "was": [
+    "Changed: UTB-1793: with the spoken answer set to Off, the server makes no voice at all"
+   ]
+  },
+  "880": {
+   "version": "0.3.198",
+   "line": {
+    "group": "Changed",
+    "text": "Summaries and answers made with your own AI provider are no longer saved in the caches other users share"
+   },
+   "was": [
+    "Fixed: A user's own upstream no longer fills the shared summary, insight, answer and..."
+   ]
+  },
+  "881": {
+   "version": "0.3.201",
+   "line": {
+    "group": "New",
+    "text": "On the phone, Settings has Listen only while u·tubot is on screen, which stops the wake word when the app is not shown"
+   },
+   "was": [
+    "New: C5: listening scope: Always, or only while u·tubot is on screen (flow)"
+   ]
+  },
+  "882": {
+   "version": "0.3.197",
+   "line": {
+    "group": "Changed",
+    "text": "The spoken answer starts with the answer itself and is never cut in the middle of a sentence"
+   },
+   "was": [
+    "Changed: the spoken line starts with the answer itself and is never cut in the middle..."
+   ]
+  },
+  "883": {
+   "version": "0.3.197",
+   "line": {
+    "group": "New",
+    "text": "The TV player log now lists every subtitle track of a film file, and says when the file has none"
+   },
+   "was": [
+    "Changed: The player log lists every subtitle track of the film file, and says when..."
+   ]
+  },
+  "884": {
+   "version": "0.3.200",
+   "line": {
+    "group": "Fixed",
+    "text": "On the phone, a Cancel pressed early no longer drops the next question, and the Heard bar is read out once per question"
+   },
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  },
+  "885": {
+   "version": "0.3.197",
+   "line": null,
+   "was": [
+    "Changed: A cue reader applies the case rule to what the player shows, one reader per..."
+   ]
+  },
+  "886": {
+   "version": "0.3.197",
+   "line": null,
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  },
+  "887": {
+   "version": "0.3.201",
+   "line": null,
+   "was": [
+    "Changed: The rules for which remote keys open a card's menu"
+   ]
+  },
+  "888": {
+   "version": "0.3.198",
+   "line": null,
+   "was": [
+    "Changed: UTB-1657: Voice remote: a spoken command on the phone acts on the TV"
+   ]
+  },
+  "890": {
+   "version": "0.3.200",
+   "line": null,
+   "was": [
+    "Changed: UTB-1899: The rule for a temporary \"x10\" seek jump (pure logic in the player..."
+   ]
+  },
+  "891": {
+   "version": "0.3.200",
+   "line": null,
+   "was": [
+    "Changed: The server accepts what the TV is browsing"
+   ]
+  },
+  "892": {
+   "version": "0.3.202",
+   "line": null,
+   "was": [
+    "Changed: The server can compute a taste profile from a user's film progress, states..."
+   ]
+  },
+  "893": {
+   "version": "0.3.203",
+   "line": null,
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  },
+  "894": {
+   "version": "0.3.203",
+   "line": null,
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  },
+  "895": {
+   "version": "0.3.201",
+   "line": null,
+   "was": [
+    "New: Fix the failed install of: Loading pause a few seconds into every episode... (flow)"
+   ]
+  },
+  "896": {
+   "version": "0.3.205",
+   "line": {
+    "group": "Changed",
+    "text": "Firefox extension errors are plain lines, e.g. \"Pair with your server first\" or \"Your server refused this browser. Pair again.\""
+   },
+   "was": [
+    "New: Plain lines for every way the connection can fail (e12, rows 1 to 8) (flow)"
+   ]
+  },
+  "897": {
+   "version": "0.3.210",
+   "line": null,
+   "was": [
+    "New: S1: the stand policy as one pure function (flow)"
+   ]
+  },
+  "898": {
+   "version": "0.3.205",
+   "line": null,
+   "was": [
+    "Changed: UTB-1966: A TV setting \"Normalise ALL-CAPS subtitles\" (on by default, this TV..."
+   ]
+  },
+  "899": {
+   "version": "0.3.204",
+   "line": {
+    "group": "New",
+    "text": "On the phone, a Cancel button stops a running answer and shows a clear \"Cancelled\" state"
+   },
+   "was": [
+    "Changed: UTB-1960: A Cancel button on a running answer, and a clear \"Cancelled\" state"
+   ]
+  },
+  "900": {
+   "version": "0.3.208",
+   "line": {
+    "group": "Fixed",
+    "text": "The phone answer page starts with the right spoken-answer level and stays silent when it is set to Off"
+   },
+   "was": [
+    "Changed: the phone answer page starts with the spoken-answer level and stays silent..."
+   ]
+  },
+  "901": {
+   "version": "0.3.206",
+   "line": null,
+   "was": [
+    "Changed: UTB-1965: The log says which subtitle formats the picker leaves out, and why"
+   ]
+  },
+  "902": {
+   "version": "0.3.205",
+   "line": {
+    "group": "Changed",
+    "text": "Answers on the phone now show the text of the level you asked for (short, medium or full), not always the short line"
+   },
+   "was": [
+    "Changed: an answer carries its short, medium and full spoken text, and the task shows..."
+   ]
+  },
+  "903": {
+   "version": "0.3.214",
+   "line": null,
+   "was": [
+    "Fixed: UTB-1959: A user's own upstream no longer fills the shared triage and..."
+   ]
+  },
+  "904": {
+   "version": "0.3.212",
+   "line": {
+    "group": "New",
+    "text": "Settings > u·tubot > Remote: choose which colour keys (yellow, green) open the menu of the focused card"
+   },
+   "was": [
+    "Changed: UTB-1980: Settings, u·tubot, Remote: choose which colour keys open the menu"
+   ]
+  },
+  "905": {
+   "version": "0.3.211",
+   "line": null,
+   "was": [
+    "Changed: The answer writer sees the section, the rows and the cards the owner is..."
+   ]
+  },
+  "906": {
+   "version": "0.3.208",
+   "line": null,
+   "was": [
+    "Changed: The taste profile has a short plain-text brief, and a gate that says which..."
+   ]
+  },
+  "907": {
+   "version": "0.3.210",
+   "line": {
+    "group": "New",
+    "text": "In the player, the green key switches a temporary x10 jump on and off; it turns itself off after ten minutes without a jump"
+   },
+   "was": [
+    "Changed: UTB-1984: In the player, the green key switches a temporary x10 jump on and off"
+   ]
+  },
+  "908": {
+   "version": "0.3.209",
+   "line": null,
+   "was": [
+    "Changed: A pure builder for the whole captions of a title, sized to a budget"
+   ]
+  },
+  "909": {
+   "version": "0.3.210",
+   "line": {
+    "group": "Changed",
+    "text": "In the watch-along persona form the \"Follow my setting\" choice now reads \"Server default\""
+   },
+   "was": [
+    "Changed: UTB-2022: \"Follow my setting\" must name what it follows"
+   ]
+  },
+  "910": {
+   "version": "0.3.214",
+   "line": null,
+   "was": [
+    "Changed: A preview build of the app installs next to the release app and never replaces it"
+   ]
+  },
+  "911": {
+   "version": "0.3.211",
+   "line": {
+    "group": "Changed",
+    "text": "A research answer now starts with the answer to the question, about the moment you spoke, not with what you are watching"
+   },
+   "was": [
+    "Changed: A research answer starts with the answer to the question, about the moment I..."
+   ]
+  },
+  "912": {
+   "version": "0.3.212",
+   "line": {
+    "group": "Fixed",
+    "text": "In the Firefox extension the panel stays after the extension updates and shows an updated line with Reload instead of vanishing"
+   },
+   "was": [
+    "New: The video's own states are proved: no captions, transcribing, delayed... (flow)"
+   ]
+  },
+  "913": {
+   "version": "0.3.212",
+   "line": null,
+   "was": [
+    "New: S2: the power source behind an interface (flow)"
+   ]
+  },
+  "914": {
+   "version": "0.3.213",
+   "line": null,
+   "was": [
+    "New: S3: what the window does in stand, as a pure spec (flow)"
+   ]
+  },
+  "915": {
+   "version": "0.3.214",
+   "line": {
+    "group": "New",
+    "text": "Firefox extension options: pairing now checks the connection, and an Advanced section holds the server address and token"
+   },
+   "was": []
+  },
+  "916": {
+   "version": "0.3.215",
+   "line": null,
+   "was": [
+    "New: S4: the bridge between app and page learns stand (flow)"
+   ]
+  },
+  "917": {
+   "version": "0.3.222",
+   "line": {
+    "group": "Fixed",
+    "text": "Asking for the Full answer now has the server voice read all of it, not just the one-line short answer"
+   },
+   "was": [
+    "Changed: the server voice reads the level the task was asked with, and the whole Full..."
+   ]
+  },
+  "918": {
+   "version": "0.3.216",
+   "line": {
+    "group": "New",
+    "text": "On the phone, saying \"cancel\" or \"stop\" cancels the held question or running answer, or shows \"Nothing to cancel\""
+   },
+   "was": [
+    "Fixed: UTB-2070: Saying \"cancel\" or \"stop\" cancels the held question or the running answer"
+   ]
+  },
+  "919": {
+   "version": "0.3.220",
+   "line": null,
+   "was": [
+    "Changed: UTB-2071: The TV measures its own link from its media loads"
+   ]
+  },
+  "920": {
+   "version": "0.3.220",
+   "line": {
+    "group": "Fixed",
+    "text": "On the phone, Spoken response set to Off now holds from the first answer, and changing it reloads the answer page"
+   },
+   "was": [
+    "Changed: UTB-2072: the phone app opens the answer page with the spoken-answer level in..."
+   ]
+  },
+  "921": {
+   "version": "0.3.217",
+   "line": {
+    "group": "Changed",
+    "text": "The film Subtitles picker marks picture subtitle tracks as not supported and says so when one is picked"
+   },
+   "was": [
+    "Changed: The Subtitles picker marks image tracks \"not supported\" and says so when one..."
+   ]
+  },
+  "922": {
+   "version": "0.3.217",
+   "line": null,
+   "was": [
+    "New: Docs and the visual pack (e15) (flow)"
+   ]
+  },
+  "923": {
+   "version": "0.3.218",
+   "line": null,
+   "was": [
+    "New: S5a: the stand view's logic in the page, pure and tested (flow)"
+   ]
+  },
+  "924": {
+   "version": "0.3.220",
+   "line": {
+    "group": "New",
+    "text": "Film subtitles written in ALL CAPS are shown in normal sentence case on the TV screen"
+   },
+   "was": [
+    "Changed: The subtitles on the TV screen are shown in sentence case when the track is..."
+   ]
+  },
+  "925": {
+   "version": "0.3.219",
+   "line": {
+    "group": "Fixed",
+    "text": "A cut built on a user's own provider is no longer offered to other users in the shared cut menu"
+   },
+   "was": [
+    "Changed: UTB-2078: A cut built on a user's own upstream is kept out of the shared cut menu"
+   ]
+  },
+  "927": {
+   "version": "0.3.225",
+   "line": {
+    "group": "New",
+    "text": "A \"Fast seek x10\" button in the player controls; tick it in Settings > Player > General > Button options"
+   },
+   "was": [
+    "Changed: A \"Fast seek x10\" button in the player controls, with its row in the player..."
+   ]
+  },
+  "928": {
+   "version": "0.3.222",
+   "line": {
+    "group": "New",
+    "text": "LIST, Menu, TV menu and Info keys, plus yellow and green, open the menu of the focused card on remotes without a long press"
+   },
+   "was": [
+    "Changed: UTB-2092: A remote key (LIST, Menu, yellow, green) opens the menu of the..."
+   ]
+  },
+  "929": {
+   "version": "0.3.221",
+   "line": null,
+   "was": []
+  },
+  "930": {
+   "version": "0.3.223",
+   "line": null,
+   "was": [
+    "Changed: The TV app builds the browse context of the screen"
+   ]
+  },
+  "931": {
+   "version": "0.3.223",
+   "line": {
+    "group": "Fixed",
+    "text": "A spoken answer that opens with \"You are watching <title>\" is now asked again so it answers the question first"
+   },
+   "was": [
+    "Changed: UTB-2135: An answer that still opens with \"You are watching X\" is asked again"
+   ]
+  },
+  "932": {
+   "version": "0.3.227",
+   "line": {
+    "group": "New",
+    "text": "Answers on the phone about the title that is playing now read its whole captions up to your position, not a snippet"
+   },
+   "was": [
+    "Changed: UTB-2129: The answer writer reads the whole captions of the title that is playing"
+   ]
+  },
+  "933": {
+   "version": "0.3.224",
+   "line": null,
+   "was": [
+    "Changed: UTB-2123: The server stores each user's taste profile, exclusions and on/off..."
+   ]
+  },
+  "934": {
+   "version": "0.3.226",
+   "line": {
+    "group": "Fixed",
+    "text": "Leaving the phone app now gives the microphone back, so the wake word and dictation no longer stay paused"
+   },
+   "was": [
+    "Changed: UTB-2149: Leaving the app must give the microphone back"
+   ]
+  },
+  "935": {
+   "version": "0.3.226",
+   "line": null,
+   "was": [
+    "New: S5b: the stand view in the page (its own design language), with pictures (flow)"
+   ]
+  },
+  "936": {
+   "version": "0.3.228",
+   "line": null,
+   "was": [
+    "Changed: UTB-2176: A film stall records the link it happened on, and tells the meter"
+   ]
+  },
+  "937": {
+   "version": "0.3.229",
+   "line": {
+    "group": "New",
+    "text": "A \"Send after\" slider in the phone app's Settings sets how long a question waits before it is sent (0 to 10 s)"
+   },
+   "was": [
+    "Changed: UTB-2174: A \"Send after\" slider in the phone app's Settings, sent to the page"
+   ]
+  },
+  "938": {
+   "version": "0.3.232",
+   "line": null,
+   "was": [
+    "New: S5c: the stand controller, its setting and the Settings row (flow)"
+   ]
+  },
+  "939": {
+   "version": "0.3.230",
+   "line": {
+    "group": "New",
+    "text": "Say \"briefly\" or \"in detail\" (\"read it all\") in a question to set how much of the answer is read back"
+   },
+   "was": [
+    "Changed: a spoken cue in the question"
+   ]
+  },
+  "940": {
+   "version": "0.3.231",
+   "line": null,
+   "was": [
+    "Changed: A picture-aware"
+   ]
+  },
+  "941": {
+   "version": "0.3.230",
+   "line": null,
+   "was": [
+    "Changed: The TV installer can put a tested preview build on the TV, and only a tested..."
+   ]
+  },
+  "942": {
+   "version": null,
+   "line": null,
+   "was": [
+    "Changed: The taste profile is recomputed every day and shortly after he finishes..."
+   ]
+  },
+  "943": {
+   "version": "0.3.230",
+   "line": {
+    "group": "Changed",
+    "text": "Film cuts and answers about the screen quote all-caps subtitles in normal sentence case"
+   },
+   "was": [
+    "Changed: The captions the TV uploads and the subtitle lines the assistant reads are in..."
+   ]
+  },
+  "944": {
+   "version": "0.3.231",
+   "line": {
+    "group": "New",
+    "text": "A cut that fails now shows up in the error list on the server's admin page"
+   },
+   "was": [
+    "Fixed: UTB-2213: A cut that fails shows up in the admin error ledger"
+   ]
+  },
+  "945": {
+   "version": "0.3.231",
+   "line": null,
+   "was": [
+    "Changed: UTB-2214: The watchdog must see the newest published release, not an old one..."
+   ]
+  },
+  "946": {
+   "version": "0.3.234",
+   "line": null,
+   "was": [
+    "Changed: The TV reporter and the screen share turn cards into film, series, channel..."
+   ]
+  },
+  "947": {
+   "version": "0.3.231",
+   "line": null,
+   "was": [
+    "Changed: UTB-2180: A text row of a TV dialog can change its text in place (for the key..."
+   ]
+  },
+  "949": {
+   "version": "0.3.231",
+   "line": null,
+   "was": [
+    "Changed: The YouTube gate retries a refused download with the next player client, each..."
+   ]
+  },
+  "950": {
+   "version": "0.3.232",
+   "line": {
+    "group": "Fixed",
+    "text": "A frame link in an answer opens the picture the question was asked about, not whatever is on the TV screen now"
+   },
+   "was": [
+    "Changed: An answer's frame link shows the picture the question was asked about, not..."
+   ]
+  },
+  "951": {
+   "version": "0.3.233",
+   "line": {
+    "group": "Fixed",
+    "text": "Continue watching on the TV shows a title you just watched or removed as you left it, and keeps its own list if the server is silent 6 hours"
+   },
+   "was": [
+    "Changed: UTB-2233: the TV draws its Continue watching row from the server's list"
+   ]
+  },
+  "952": {
+   "version": "0.3.235",
+   "line": {
+    "group": "Changed",
+    "text": "Shared subtitle tracks are always proofread and translated on the server's own models, not a user's own provider"
+   },
+   "was": [
+    "Changed: Shared caption tracks are always proofread and translated on the server's own..."
+   ]
+  },
+  "953": {
+   "version": null,
+   "line": {
+    "group": "New",
+    "text": "On the phone, a Stand button next to the gear turns the screen into a dim stand view and keeps the wake word listening"
+   },
+   "was": [
+    "New: S5d: stand mode in the app: button, window, listening scope and the page (flow)"
+   ]
+  },
+  "954": {
+   "version": "0.3.236",
+   "line": {
+    "group": "Fixed",
+    "text": "On a weak Wi-Fi link the TV no longer picks the 4K file first; the stream choice now follows the measured link speed"
+   },
+   "was": [
+    "Fixed: The stream choice follows the link, so a weak link no longer gets the 4K file first"
+   ]
+  },
+  "955": {
+   "version": "0.3.235",
+   "line": {
+    "group": "Fixed",
+    "text": "Answers about a series episode on the TV now know the season, the episode and the previous and next episode"
+   },
+   "was": [
+    "Changed: The server keeps the film's source key from the TV, so the series and the..."
+   ]
+  },
+  "956": {
+   "version": "0.3.235",
+   "line": null,
+   "was": []
+  },
+  "957": {
+   "version": "0.3.235",
+   "line": {
+    "group": "New",
+    "text": "In a plain browser tab or the Firefox extension, the phone page has an Off, Short, Medium, Full selector for reading answers aloud"
+   },
+   "was": [
+    "Changed: In a browser tab the owner picks how much is read aloud"
+   ]
+  },
+  "959": {
+   "version": "0.3.235",
+   "line": {
+    "group": "Changed",
+    "text": "The server's ledger shows one YouTube refused row when YouTube refuses a download and the TV's captions rescue the cut"
+   },
+   "was": [
+    "Changed: UTB-2294: A refused YouTube download is one \"YouTube refused\" row in the ledger"
+   ]
+  },
+  "960": {
+   "version": "0.3.235",
+   "line": null,
+   "was": [
+    "Changed: UTB-2318: Sleep policy and its two settings (the pure rule, no service yet)"
+   ]
+  },
+  "961": {
+   "version": "0.3.241",
+   "line": {
+    "group": "Fixed",
+    "text": "Film subtitles: a second track in the same language can now be picked, and picture (PGS) tracks are listed and shown"
+   },
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  },
+  "962": {
+   "version": "0.3.235",
+   "line": null,
+   "was": [
+    "Changed: The watchdog's gate try counter must expire, so one busy night does not block..."
+   ]
+  },
+  "963": {
+   "version": "0.3.235",
+   "line": {
+    "group": "New",
+    "text": "Settings > u·tubot > Remote has a new key checker button: it lists the keys your remote sends and lets you pick one to open the menu"
+   },
+   "was": []
+  },
+  "964": {
+   "version": "0.3.235",
+   "line": null,
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  },
+  "965": {
+   "version": "0.3.235",
+   "line": null,
+   "was": [
+    "Changed: Phone app battery drain since install, and the wake word must work"
+   ]
+  },
+  "966": {
+   "version": "0.3.236",
+   "line": {
+    "group": "Changed",
+    "text": "A very long voice text without a question mark is held on the phone as \"sounded like the show\" instead of sent as a question"
+   },
+   "was": [
+    "Changed: UTB-2334: A very long voice text that is not a question is held as \"sounded..."
+   ]
+  },
+  "967": {
+   "version": "0.3.238",
+   "line": null,
+   "was": [
+    "Changed: Audio and metadata downloads use the gate's paced retry; the old sleeping..."
+   ]
+  },
+  "968": {
+   "version": "0.3.236",
+   "line": {
+    "group": "Fixed",
+    "text": "The phone page no longer mistakes its own long spoken answer for a new question after the first minutes of speech"
+   },
+   "was": [
+    "Changed: the page still tells its own long voice from a real question"
+   ]
+  },
+  "969": {
+   "version": "0.3.237",
+   "line": {
+    "group": "Changed",
+    "text": "On the server, the per-user daily budget now counts only calls on a user's own upstream, priced by a new setting"
+   },
+   "was": [
+    "Changed: The per-user daily budget counts only calls on a user's own upstream, and..."
+   ]
+  },
+  "970": {
+   "version": "0.3.238",
+   "line": null,
+   "was": [
+    "Changed: The TV panel reads every card on screen, grouped into rows, with the section..."
+   ]
+  },
+  "972": {
+   "version": "0.3.239",
+   "line": null,
+   "was": [
+    "Changed: One command builds a branch, runs the happy path on it, and puts it on the TV..."
+   ]
+  },
+  "973": {
+   "version": "0.3.240",
+   "line": {
+    "group": "New",
+    "text": "Answers about a series episode can now use the captions of other episodes of that series that the server holds"
+   },
+   "was": [
+    "Changed: Other episodes of the series, with the captions the server holds, join the..."
+   ]
+  },
+  "974": {
+   "version": "0.3.241",
+   "line": null,
+   "was": [
+    "Fixed: Starting the gate, the TV install and the disk cleanup are fixed rules, not a..."
+   ]
+  },
+  "976": {
+   "version": "0.3.241",
+   "line": {
+    "group": "Fixed",
+    "text": "A failed voice recording now shows up in the server's admin error list, and an oversized client report is refused"
+   },
+   "was": [
+    "Fixed: A failed voice recording is in the error ledger, and a client report cannot fill it"
+   ]
+  },
+  "980": {
+   "version": null,
+   "line": null,
+   "was": [
+    "Fixed: Find and fix"
+   ]
+  }
+ }
+}

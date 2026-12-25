@@ -792,7 +792,14 @@ creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only o
 - **Notes**: the release notes are the `Changelog:` lines of the merged pull requests since the previous tag (the rule of
   `AGENTS.md`), grouped under New, Fixed and Changed, each line ending with its pull request and task key (a link when the
   release sets `UTUBOT_PR_URL_BASE` and `UTUBOT_TASK_URL_BASE`, plain text when it does not); a pull request without the
-  line falls back to its title, and a review round of a pull request in the same release adds no line of its own.
+  line falls back to its title only when the title (task key, "Find and fix:" and plan-step prefixes stripped) is a whole
+  readable sentence, kept whole up to 200 characters and never cut with "..."; a commit whose changed files are all
+  internal (docs, scripts, tests, plans, devlogs) adds no line even with one, and a review round of a pull request in the
+  same release adds no line of its own. The run log names every pull request without a line and why (`::notice::no release
+  line for ...`). The server's `ai-backend/src/utubot/changelog_corrections.json` holds the owner-facing lines of
+  pull requests merged without a line, by pull request number, applied to the stored history at start-up and when a
+  release is recorded. On the TV, "What's new" after an update lists everything since the last seen version under New,
+  Fixed and Changed, and stays away when nothing in between is visible to the owner.
   `release.json` carries the same lines without that suffix and `changelog_sources` (the pull request number, the task key
   and the pull request's https address per line), read from the `.lines.json` file the notes step writes beside the notes;
   notes can never fail a release.

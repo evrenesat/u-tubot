@@ -14,19 +14,22 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 
 import java.util.List;
-import java.util.TimeZone;
 
 import io.reactivex.Observable;
 import io.reactivex.schedulers.Schedulers;
 
 /**
- * "What's new in X", once after the app was updated: the notes of the installed version, fetched from the backend and shown as
- * text. A fresh install shows nothing (it has no previous version to compare with).
+ * "What's new in X", once after the app was updated: everything new since the version last seen (every version in between, not
+ * only the installed one), fetched from the backend and shown as text under New, Fixed and Changed. A fresh install shows
+ * nothing (it has no previous version to compare with), and neither does an update with nothing the owner can notice; the
+ * installed version is recorded as seen either way.
  */
 public final class UtubotWhatsNew {
     private static final String TAG = UtubotWhatsNew.class.getSimpleName();
     private static final String PREFS = "utubot_whats_new";
     private static final String KEY_SEEN_VERSION = "seen_version";
+    /** Every version of a long jump is wanted; the backend caps the answer at 200 */
+    private static final int MAX_VERSIONS = 200;
     private static boolean sIsLoading;
 
     private UtubotWhatsNew() {
@@ -67,9 +70,9 @@ public final class UtubotWhatsNew {
         }
 
         sIsLoading = true;
-        UtubotRx.fromCallable(() -> UtubotChangelog.parse(UtubotManager.instance(appContext).newClient().changelogJson(UtubotChangelog.KIND_APP)))
+        UtubotRx.fromCallable(() -> UtubotChangelog.parse(UtubotManager.instance(appContext).newClient().changelogJson(UtubotChangelog.KIND_APP, MAX_VERSIONS)))
                 .subscribeOn(Schedulers.io())
-                .subscribe(entries -> Utils.post(() -> show(appContext, installed, entries)), error -> {
+                .subscribe(entries -> Utils.post(() -> show(appContext, seen, installed, entries)), error -> {
                     // Not marked as seen: it is offered again at the next check
                     Log.e(TAG, "The notes of %s could not be loaded: %s", installed, error.getMessage());
                     sIsLoading = false;
@@ -78,20 +81,19 @@ public final class UtubotWhatsNew {
         return true;
     }
 
-    private static void show(Context context, String installed, List<UtubotChangelog.Entry> entries) {
+    private static void show(Context context, String seen, String installed, List<UtubotChangelog.Entry> entries) {
         sIsLoading = false;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SEEN_VERSION, installed).apply();
-        UtubotChangelog.Entry entry = UtubotChangelog.find(entries, installed);
+        String text = UtubotChangelog.textSince(entries, seen, installed, context.getString(R.string.utubot_whats_new_since, seen));
 
-        if (entry == null) {
+        if (text == null) {
             return;
         }
 
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
         String title = context.getString(R.string.utubot_whats_new_in, installed);
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_whats_new_close), option -> dialog.closeDialog()));
-        dialog.appendLongTextCategory(title, UiOptionItem.from(UtubotChangelog.text(entry, TimeZone.getDefault(),
-                context.getString(R.string.utubot_whats_new_no_changes))), false);
+        dialog.appendLongTextCategory(title, UiOptionItem.from(text), false);
         dialog.showDialog(title);
     }
 }

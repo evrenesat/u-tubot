@@ -48,7 +48,7 @@ public class UtubotChangelogTest {
     public void text_groupsNewFixedOther() throws JSONException {
         Entry entry = UtubotChangelog.parse(ANSWER).get(0);
 
-        assertEquals("2026-11-25 10:00\n\nNew\n- Captions: faster\n\nFixed\n- Cuts: skip works\n\nOther\n- Tidy",
+        assertEquals("2026-11-25 10:00\n\nNew\n- Captions: faster\n\nFixed\n- Cuts: skip works\n\nChanged\n- Tidy",
                 UtubotChangelog.text(entry, UTC, "none"));
     }
 
@@ -56,7 +56,7 @@ public class UtubotChangelogTest {
     public void text_saysWhenNothingWasListed() throws JSONException {
         Entry entry = UtubotChangelog.parse(ANSWER).get(1);
 
-        assertEquals("No changes", UtubotChangelog.text(entry, UTC, "No changes"));
+        assertEquals("No visible changes", UtubotChangelog.text(entry, UTC, "No visible changes"));
     }
 
     @Test
@@ -73,6 +73,60 @@ public class UtubotChangelogTest {
 
         assertNotNull(UtubotChangelog.find(entries, "0.3.8+old"));
         assertNull(UtubotChangelog.find(entries, "0.3.7"));
+    }
+
+    private static final String APP_ANSWER = "{\"kind\":\"app\",\"entries\":["
+            + entry("0.3.241", "[{\"group\":\"fixes\",\"text\":\"Fixed: Cuts no longer skip the wrong scene\"}]")
+            + "," + entry("0.3.240", "[]")
+            + "," + entry("0.3.239", "[]")
+            + "," + entry("0.3.230", "[{\"group\":\"features\",\"text\":\"New: A Stand button on the phone\"},"
+            + "{\"group\":\"fixes\",\"text\":\"Fixed: Cuts no longer skip the wrong scene\"}]")
+            + "," + entry("0.3.220", "[{\"group\":\"other\",\"text\":\"Changed: Subtitles are shown in sentence case\"},"
+            + "{\"group\":\"features\",\"text\":\"New: A Fast seek x10 button in the player\"}]")
+            + "," + entry("0.3.200", "[{\"group\":\"fixes\",\"text\":\"Fixed: Already seen\"}]")
+            + "]}";
+
+    private static String entry(String version, String changes) {
+        return "{\"kind\":\"app\",\"version\":\"" + version + "\",\"at\":1795600800.0,\"commit\":\"\",\"changes\":" + changes + "}";
+    }
+
+    @Test
+    public void textSince_listsEveryVersionInBetweenGroupedWithoutLabelsAndDuplicates() throws JSONException {
+        String text = UtubotChangelog.textSince(UtubotChangelog.parse(APP_ANSWER), "0.3.200", "0.3.241", "Changes since 0.3.200");
+
+        assertEquals("Changes since 0.3.200\n\n"
+                + "New\n- A Stand button on the phone\n- A Fast seek x10 button in the player\n\n"
+                + "Fixed\n- Cuts no longer skip the wrong scene\n\n"
+                + "Changed\n- Subtitles are shown in sentence case", text);
+    }
+
+    @Test
+    public void textSince_isNullWhenNothingIsVisibleToTheOwner() throws JSONException {
+        // 0.3.239 had no line for the owner: the pop-up of that update must not appear
+        List<Entry> entries = UtubotChangelog.parse(APP_ANSWER);
+
+        assertNull(UtubotChangelog.textSince(entries, "0.3.238", "0.3.239", "x"));
+        assertNull(UtubotChangelog.textSince(entries, "0.3.238", "0.3.240", "x"));
+        assertNull(UtubotChangelog.textSince(entries, "0.3.241", "0.3.241", "x"));
+        assertNull(UtubotChangelog.textSince(entries, "0.3.300", "0.3.250", "x"));
+        assertNull(UtubotChangelog.textSince(UtubotChangelog.parse("{\"entries\":[]}"), "0.3.1", "0.3.2", "x"));
+    }
+
+    @Test
+    public void textSince_dropsTheBackendFillerLines() throws JSONException {
+        List<Entry> entries = UtubotChangelog.parse("{\"entries\":[" + entry("0.3.5", "[{\"group\":\"other\",\"text\":\"Maintenance only\"},"
+                + "{\"group\":\"other\",\"text\":\"+ 3 smaller fixes\"}]") + "]}");
+
+        assertNull(UtubotChangelog.textSince(entries, "0.3.4", "0.3.5", "x"));
+        assertEquals("2026-11-25 10:00\n\nNo visible changes", UtubotChangelog.text(entries.get(0), UTC, "No visible changes"));
+    }
+
+    @Test
+    public void compareVersions_isNumeric() {
+        assertTrue(UtubotChangelog.compareVersions("0.3.10", "0.3.9") > 0);
+        assertTrue(UtubotChangelog.compareVersions("0.3.9", "0.3.10") < 0);
+        assertEquals(0, UtubotChangelog.compareVersions("0.3.9", "0.3.9"));
+        assertTrue(UtubotChangelog.compareVersions("0.4.0", "0.3.241") > 0);
     }
 
     @Test

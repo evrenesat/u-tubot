@@ -548,3 +548,69 @@ def test_notes_never_fail_with_the_new_reader(tmp_path, monkeypatch, capsys):
     assert other.read_text().startswith("Maintenance only")
     assert not Path(f"{other}.lines.json").exists()
     assert "fell back to a stub" in capsys.readouterr().out
+
+
+# UTB-2441: the files of each commit decide whether it can give a release line.
+def test_a_commit_that_changed_only_developer_files_gives_no_line_and_is_named_in_the_log(
+    monkeypatch, capsys
+):
+    subjects = [
+        "UTB-2374: One command builds a branch, runs the happy path on it, and puts it on the TV in minutes (#972)",
+        "UTB-2259: The stream choice follows the link, so a weak link no longer gets the 4K file first (#954)",
+    ]
+    files = {
+        "s972": ["DEVLOG-utubot.md", "docs/development.md", "scripts/utubot-preview"],
+        "s954": ["common/src/main/java/A.java"],
+    }
+
+    def fake_gh(path, jq):
+        if "/commits/" in path:
+            return json.dumps(files[path.rsplit("/", 1)[1]])
+        return json.dumps({"total": 2, "got": 2, "messages": subjects, "shas": ["s972", "s954"]})
+
+    monkeypatch.setattr(release, "gh_api", fake_gh)
+    text = release.release_notes("o/r", "0.3.239", "sha", ["0.3.238"], None)
+    assert text.startswith(
+        "- Fixed: The stream choice follows the link, so a weak link no longer gets the 4K file first (PR 954"
+    )
+    assert "One command builds" not in text
+    out = capsys.readouterr().out
+    assert "::notice::no release line for UTB-2374" in out and "only internal files changed" in out
+    assert "::notice::no release line for UTB-2259" not in out
+
+
+def test_a_release_with_only_developer_commits_says_maintenance_only(monkeypatch):
+    def fake_gh(path, jq):
+        if "/commits/" in path:
+            return json.dumps(["scripts/utubot-preview"])
+        return json.dumps(
+            {
+                "total": 1,
+                "got": 1,
+                "messages": ["UTB-2374: One command builds it (#972)"],
+                "shas": ["s"],
+            }
+        )
+
+    monkeypatch.setattr(release, "gh_api", fake_gh)
+    assert release.release_notes("o/r", "0.3.239", "sha", ["0.3.238"], None).startswith(
+        "Maintenance only"
+    )
+
+
+def test_an_unreadable_file_list_judges_the_commit_by_its_message_alone(monkeypatch):
+    def fake_gh(path, jq):
+        if "/commits/" in path:
+            raise subprocess.CalledProcessError(1, "gh")
+        return json.dumps(
+            {
+                "total": 1,
+                "got": 1,
+                "messages": ["UTB-5: The picker marks image tracks as not supported (#5)"],
+                "shas": ["s"],
+            }
+        )
+
+    monkeypatch.setattr(release, "gh_api", fake_gh)
+    text = release.release_notes("o/r", "0.3.1", "sha", ["0.3.0"], None)
+    assert "- Changed: The picker marks image tracks as not supported (PR 5" in text

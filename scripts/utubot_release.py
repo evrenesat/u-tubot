@@ -54,10 +54,16 @@ LINES_FILE_SUFFIX = ".lines.json"
 # The compare answer is read in one go: the totals for the cut warning, the messages newest first, merge commits out.
 COMPARE_TOTAL_JQ = ".total_commits"
 COMPARE_GOT_JQ = ".commits | length"
-COMPARE_MESSAGES_JQ = '[.commits[].commit.message] | map(select(startswith("Merge ") | not)) | reverse'
+COMPARE_KEPT_JQ = '[.commits[] | select(.commit.message | startswith("Merge ") | not)] | reverse'
+COMPARE_MESSAGES_JQ = f"{COMPARE_KEPT_JQ} | map(.commit.message)"
+COMPARE_SHAS_JQ = f"{COMPARE_KEPT_JQ} | map(.sha)"
 COMPARE_JQ = (
-    f"{{total: ({COMPARE_TOTAL_JQ}), got: ({COMPARE_GOT_JQ}), messages: ({COMPARE_MESSAGES_JQ})}}"
+    f"{{total: ({COMPARE_TOTAL_JQ}), got: ({COMPARE_GOT_JQ}), messages: ({COMPARE_MESSAGES_JQ}), "
+    f"shas: ({COMPARE_SHAS_JQ})}}"
 )
+# A single commit answer lists at most this many files; a commit at the limit has an unknown file list.
+COMMIT_FILES_LIMIT = 300
+COMMIT_FILES_JQ = "[.files[] | .filename, (.previous_filename // empty)]"
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -232,7 +238,14 @@ def gh_api(path: str, jq: str) -> str:
 
 
 def commit_messages(repo: str, previous_tag: str | None, sha: str) -> list[str]:
-    """The full message (subject and body) of every commit since the previous release, newest first; merge commits left out.
+    return [message for message, _sha in commit_log(repo, previous_tag, sha)]
+
+
+def commit_log(repo: str, previous_tag: str | None, sha: str) -> list[tuple[str, str | None]]:
+    """(message, sha) of every commit since the previous release, see `commit_messages`; the sha is None when the answer
+    carries none.
+
+    The full message (subject and body) of every commit since the previous release, newest first; merge commits left out.
 
     The compare answer is asked for one full page; when its `total_commits` is larger than the commits that came, the
     page was cut and the notes may miss lines, so the run warns with both numbers (not silent)."""
@@ -252,7 +265,24 @@ def commit_messages(repo: str, previous_tag: str | None, sha: str) -> list[str]:
             f"::warning::the compare answer holds {total} commits but {got} came; "
             "the release notes may miss lines"
         )
-    return [message for message in answer.get("messages", []) if message.strip()]
+    messages = answer.get("messages", [])
+    shas = answer.get("shas", [])
+    if len(shas) != len(messages):
+        shas = [None] * len(messages)
+    return [(message, found) for message, found in zip(messages, shas, strict=True) if message.strip()]
+
+
+def commit_files(repo: str, sha: str | None) -> list[str] | None:
+    """The files one commit changed; None when they cannot be listed (the commit is then judged by its message alone)."""
+    if not sha:
+        return None
+    try:
+        names = json.loads(gh_api(f"repos/{repo}/commits/{sha}", COMMIT_FILES_JQ))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(names, list) or len(names) >= COMMIT_FILES_LIMIT:
+        return None
+    return [str(name) for name in names]
 
 
 def _url_base(env_name: str) -> str:
@@ -281,15 +311,23 @@ def line_text(line: RELEASENOTES.Line) -> str:
     return f"{text} ({', '.join(source)})" if source else text
 
 
-def note_lines(messages: list[str]) -> list[RELEASENOTES.Line]:
-    """The notes lines of a release's commit messages, grouped; a commit with two `Changelog:` lines warns and uses the first."""
+def note_lines(
+    messages: list[str], files: list[list[str] | None] | None = None
+) -> list[RELEASENOTES.Line]:
+    """The notes lines of a release's commit messages, grouped; a commit with two `Changelog:` lines warns and uses the
+    first. `files` (parallel to the messages) are the files each commit changed: a commit that changed only internal
+    files gives no line. The log names every pull request that has none, with the reason."""
     lines: list[RELEASENOTES.Line] = []
-    for message in messages:
+    for index, message in enumerate(messages):
         if len(RELEASENOTES.parse_changelog_lines(message)) > 1:
             print("::warning::a commit carries more than one Changelog line; the first is used")
-        line = RELEASENOTES.resolve(message)
+        paths = files[index] if files and index < len(files) else None
+        line, reason = RELEASENOTES.explain(message, paths)
         if line is not None:
             lines.append(line)
+        elif not RELEASENOTES.fix_round(message.partition("\n")[0]):
+            subject = message.partition("\n")[0].strip()
+            print(f"::notice::no release line for {subject}: {reason}")
     return RELEASENOTES.grouped(lines)
 
 
@@ -307,7 +345,8 @@ def release_notes_with_lines(
     previous_tag = f"utubot-v{previous}" if previous else None
     lines: list[RELEASENOTES.Line] = []
     try:
-        lines = note_lines(commit_messages(repo, previous_tag, sha))
+        log = commit_log(repo, previous_tag, sha)
+        lines = note_lines([message for message, _ in log], [commit_files(repo, found) for _, found in log])
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"::warning::commit log unavailable: {exc}")
     parts = ["\n".join(f"- {line_text(line)}" for line in lines) or NOTES_FALLBACK]

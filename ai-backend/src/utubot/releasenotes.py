@@ -22,6 +22,10 @@ from dataclasses import dataclass
 
 MAX_LINES = 6
 MAX_LINE_CHARS = 90
+# A title used as the line of a pull request without a `Changelog:` line is kept whole, never cut with "...": it
+# goes up to this many characters; a longer title gives no line (the author must write one).
+TITLE_LINE_MAX = 200
+MIN_TITLE_WORDS = 3
 ELLIPSIS = "..."
 MIN_HEAD_CHARS = 12
 MAINTENANCE_ONLY = "Maintenance only"
@@ -58,14 +62,27 @@ DENY_SCOPES = frozenset(
 )  # fmt: skip
 DENY_TEXT_RE = re.compile(
     r"\b(devlog|changelog|parity|contract|bump(?:s|ed)?|dependenc\w+|dependabot|refactor\w*|"
-    r"formatting|reformat\w*|lint\w*|ruff|plans?|workflows?|ci|unit tests?|tests?)\b",
+    r"formatting|reformat\w*|lint\w*|ruff|plans?|workflows?|ci|unit tests?|tests?|pure|e2e)\b",
     re.IGNORECASE,
 )
 # A change whose files are all under these is internal, whatever its title says.
 INTERNAL_PATHS = (
-    "docs/", "ai/", "plans/", ".github/", "scripts/", "assets/", "ai-backend/tests/", "ai-backend/deploy/",
-    "extension/tests/", "DEVLOG", "ai-backend/DEVLOG", "CHANGELOG.md", "AGENTS.md", "README.md",
+    "docs/", "ai/", "plans/", ".github/", ".forgejo/", "scripts/", "assets/", "ai-backend/tests/", "ai-backend/deploy/",
+    "ai-backend/scripts/", "extension/tests/", "common/src/test/", "smarttubetv/src/test/", "phone/app/src/test/",
+    "DEVLOG", "ai-backend/DEVLOG", "CHANGELOG.md", "AGENTS.md", "README.md",
 )  # fmt: skip
+# Prefixes of a task title that say nothing to the owner: a task key ("UTB-1234:"), an agent label ("Find and fix:"),
+# a plan step ("S5d:", "C7b:", "e12:") and a bracket tag ("[owner ask 19 Dec]").
+TITLE_PREFIX_RE = re.compile(
+    r"^\s*(?:[A-Z][A-Z0-9]{1,9}-\d{1,7}:|Find and fix:|[A-Za-z]\d{1,2}[a-z]?:|\[[^\]]*\])\s*",
+    re.IGNORECASE,
+)
+HIDDEN_SCOPES = frozenset({"flow"})
+ELLIPSIS_RE = re.compile(r"\.{3}|\u2026")
+DANGLING_END_RE = re.compile(
+    r"(?:[,;:(\-]|\b(?:and|or|but|the|a|an|to|of|with|for|in|on|at|by|from|that|when|so|than|as|is|are))$",
+    re.IGNORECASE,
+)
 FIX_WORDS_RE = re.compile(r"\b(fix|fixes|fixed|no longer|stops?|crash\w*|fail\w*)\b", re.IGNORECASE)
 NEW_WORDS_RE = re.compile(r"^(add|adds|new|support|introduce\w*)\b", re.IGNORECASE)
 SCOPE_NAMES = {"tv": "TV", "web": "web UI", "ui": "web UI", "webui": "web UI"}
@@ -113,15 +130,51 @@ def _prose_line(text: str) -> str | None:
     return _line(label, first)
 
 
-def to_line(subject: str, paths: Iterable[str] | None = None) -> str | None:
-    """One PR title (or an older note line) as a short user-facing line; None when a user would not notice it."""
+def strip_title_prefixes(text: str) -> str:
+    """The title without its internal prefixes (task key, "Find and fix:", plan step, bracket tag), however many."""
+    while True:
+        stripped = TITLE_PREFIX_RE.sub("", text, count=1)
+        if stripped == text:
+            return text.strip()
+        text = stripped
+
+
+def is_readable_sentence(text: str) -> bool:
+    """A title that reads as a whole sentence: no ellipsis (a cut or pre-cut title), balanced brackets, no dangling end,
+    at least MIN_TITLE_WORDS words."""
+    text = text.strip()
+    if len(text.split()) < MIN_TITLE_WORDS or ELLIPSIS_RE.search(text):
+        return False
+    if text.count("(") != text.count(")") or text.count('"') % 2:
+        return False
+    return DANGLING_END_RE.search(text.rstrip(".")) is None
+
+
+def _whole_line(label: str, text: str, scope: str = "") -> str | None:
+    """A title kept whole as "<label>: <sentence>"; None when it is not a readable sentence or is too long."""
+    text = " ".join(text.split()).rstrip(".")
+    if scope and scope.lower() not in text.lower():
+        text = f"{text} ({scope})"
+    if not is_readable_sentence(text) or len(f"{label}: {text}") > TITLE_LINE_MAX:
+        return None
+    return f"{label}: {text}"
+
+
+def to_line(subject: str, paths: Iterable[str] | None = None, *, whole: bool = False) -> str | None:
+    """One PR title (or an older note line) as a short user-facing line; None when a user would not notice it.
+
+    With `whole` (the title of a pull request that has no `Changelog:` line) the internal prefixes are stripped and the
+    title is kept whole or not at all: a title that is not a readable sentence, or that is longer than TITLE_LINE_MAX,
+    gives no line; it is never cut with "..."."""
     text, _pr = strip_pr(BULLET_PREFIX_RE.sub("", subject.strip()))
+    if whole:
+        text = strip_title_prefixes(text)
     if not text or MORE_RE.match(text) or text == MAINTENANCE_ONLY:
         return None
     if _paths_internal(paths):
         return None
-    if LABELLED_RE.match(text) and len(text) <= MAX_LINE_CHARS:
-        return text
+    if LABELLED_RE.match(text) and len(text) <= (TITLE_LINE_MAX if whole else MAX_LINE_CHARS):
+        return text if not whole or is_readable_sentence(text) else None
     match = SUBJECT_RE.match(text)
     if match and match["type"].lower() in {
         *LABEL_OF_TYPE,
@@ -135,9 +188,19 @@ def to_line(subject: str, paths: Iterable[str] | None = None) -> str | None:
         if kind in DENY_TYPES or scope.split(" ")[0] in DENY_SCOPES:
             return None
         body = match["text"].strip()
+        if whole:
+            body = strip_title_prefixes(body)
         if DENY_TEXT_RE.search(body):
             return None
-        return _line(LABEL_OF_TYPE.get(kind, CHANGED), body, SCOPE_NAMES.get(scope, scope))
+        shown = "" if scope in HIDDEN_SCOPES else SCOPE_NAMES.get(scope, scope)
+        if whole:
+            return _whole_line(LABEL_OF_TYPE.get(kind, CHANGED), body, shown)
+        return _line(LABEL_OF_TYPE.get(kind, CHANGED), body, shown)
+    if whole:
+        if DENY_TEXT_RE.search(text):
+            return None
+        label = FIXED if FIX_WORDS_RE.search(text) else NEW if NEW_WORDS_RE.match(text) else CHANGED
+        return _whole_line(label, text)
     if len(text) > MAX_LINE_CHARS or match:
         return _prose_line(text)
     if DENY_TEXT_RE.search(text):
@@ -148,7 +211,7 @@ def to_line(subject: str, paths: Iterable[str] | None = None) -> str | None:
 
 # The `Changelog:` line of a pull request body (the rule of `AGENTS.md`, checked by scripts/utubot_changelog_line.py).
 CHANGELOG_LINE_MAX = 140
-# A stored line that carries its source keeps the author's cap, the same as the checker's (imported, not retyped).
+# The author's cap, the same as the checker's (a stored sourced line is clipped only at TITLE_LINE_MAX, a safety net).
 SOURCED_LINE_MAX = CHANGELOG_LINE_MAX
 CHANGELOG_NONE = "none"
 CHANGELOG_GROUPS = (NEW, FIXED, CHANGED)
@@ -243,38 +306,51 @@ def fix_round(subject: str | None) -> int | None:
     return None
 
 
-def from_title(subject: str) -> Line | None:
-    """A commit without a `Changelog:` line: today's title rule on its subject as a line, with the pull request and
-    the task the subject names."""
-    line = to_line(subject)
+def from_title(subject: str, paths: Iterable[str] | None = None) -> Line | None:
+    """A commit without a `Changelog:` line: its title as a line when the title is a whole readable sentence (see
+    `to_line`), with the pull request and the task the subject names."""
+    line = to_line(subject, paths, whole=True)
     if line is None:
         return None
     group, _, text = line.partition(": ")
     return Line(group, text, strip_pr(subject)[1], _task_key(subject))
 
 
-def resolve(message: str) -> Line | None:
+def resolve(message: str, paths: Iterable[str] | None = None) -> Line | None:
     """One squash commit as a notes line: its `Changelog:` line when the body carries one, its title when it does not.
 
-    `Changelog: none` and a review round without a line of its own give None, so the commit leaves the notes: a review
-    round is merged into the line of the pull request it reviews when that pull request is in the same release, and
-    dropped when it is not, so a feature and its review rounds stay one line. The pull request number comes from the
-    body's `PR:` line or the subject's `(#N)` suffix; the task key from the first one the message names."""
+    `Changelog: none`, a review round without a line of its own and a commit whose changed files (`paths`, when known)
+    are all internal give None, so the commit leaves the notes: a review round is merged into the line of the pull
+    request it reviews when that pull request is in the same release, and dropped when it is not, so a feature and its
+    review rounds stay one line. The pull request number comes from the body's `PR:` line or the subject's `(#N)`
+    suffix; the task key from the first one the message names."""
+    return explain(message, paths)[0]
+
+
+def explain(message: str, paths: Iterable[str] | None = None) -> tuple[Line | None, str]:
+    """`resolve` with the reason a commit has no line: (line, "") or (None, reason)."""
     subject, _, body = message.partition("\n")
     pr = _pr_number(message)
     if pr is None:
         pr = strip_pr(subject)[1]
     task = _task_key(message)
+    if _paths_internal(paths):
+        return None, "only internal files changed"
     found = parse_changelog_lines(body)
     if found:
         line = found[0]
         if line is None:
-            return None
-        return Line(line.group, line.text, pr, task)
+            return None, "Changelog: none"
+        return Line(line.group, line.text, pr, task), ""
     if fix_round(subject) is not None:
-        return None
-    line = from_title(subject)
-    return None if line is None else Line(line.group, line.text, pr, task)
+        return None, "review round of another pull request"
+    line = from_title(subject, paths)
+    if line is None:
+        return (
+            None,
+            "no Changelog line and the title is not a whole readable sentence for the owner",
+        )
+    return Line(line.group, line.text, pr, task), ""
 
 
 def grouped(lines: Iterable[Line]) -> list[Line]:
