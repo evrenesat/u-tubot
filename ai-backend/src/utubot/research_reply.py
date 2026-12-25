@@ -13,6 +13,7 @@ from .llm import FENCE_RE, strip_thinking
 
 JSON_KEYS = ("spoken", "blocks", "markdown", "type")
 JSON_START_RE = re.compile(r'^\s*[\[{]|"(?:spoken|blocks)"\s*:')
+JSON_OBJECT_START_RE = re.compile(r"^\s*[\[{]")
 URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 MARKER_RE = re.compile(r"\[\d{1,3}\]")
 BRACE_RE = re.compile(r"[{}\[\]<>]")
@@ -107,6 +108,20 @@ def parse_reply(raw: str | None, *, truncated: bool = False) -> Parsed:
 def looks_like_json(text: str) -> bool:
     """True when a reply is (or starts as) the writer's JSON, so it must never be shown or spoken as prose."""
     return bool(JSON_START_RE.search(text or ""))
+
+
+def is_json_text(text: str | None) -> bool:
+    """True when one field of a reply is the writer's JSON object itself, so its words must never be shown or spoken:
+    the field reads back as an object, or it opens as one and was cut before its end. A markdown link, a citation and
+    prose that names a JSON key are not this."""
+    value = (text or "").strip()
+    if not value:
+        return False
+    try:
+        return isinstance(json.loads(value), dict)
+    except ValueError:
+        pass
+    return bool(JSON_OBJECT_START_RE.match(value)) and bool(JSON_KEY_RE.search(value))
 
 
 def _loose_string(text: str, key: str) -> str | None:

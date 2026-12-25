@@ -57,6 +57,7 @@ from .research_lang import (
 from .research_reply import (
     clean_text,
     extract_text,
+    is_json_text,
     looks_like_json,
     parse_reply,
     raw_for_log,
@@ -1339,7 +1340,8 @@ def validate_answer(
     lang: str = "en",
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """`(answer, [])` for a valid reply, else `(None, problems)`. Only known keys are kept; urls must come from
-    the sources and images the writer was given; citations must point at a links item. `known` is the viewer's own
+    the sources and images the writer was given; citations must point at a links item; a field that is the reply's
+    own JSON is a problem, so no JSON is shown or spoken. `known` is the viewer's own
     words, the runs a spoiler may repeat outside its block; it defaults to `question`, the resolved one. `lang` is
     the answer language, for the line a repair puts where a leak was."""
     problems: list[str] = []
@@ -1369,6 +1371,8 @@ def validate_answer(
         if block["type"] in ("text", SPOILER_TYPE):
             cited.update(int(n) for n in CITATION_RE.findall(block["markdown"]))
         blocks.append(block)
+    if not blocks:
+        problems.append("the reply had no block that could be read")
     if link_count:
         for number in sorted(cited):
             if not 1 <= number <= link_count:
@@ -1380,7 +1384,7 @@ def validate_answer(
     if problems:
         return None, problems
     raw_spoken = doc.get("spoken")
-    if isinstance(raw_spoken, str) and raw_spoken.strip():
+    if isinstance(raw_spoken, str) and raw_spoken.strip() and not is_json_text(raw_spoken):
         spoken = cut_short(" ".join(raw_spoken.split()), cfg.spoken_max_chars)
     else:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")
@@ -1507,8 +1511,8 @@ def redact_spoiler_leaks(
 def validate_document(
     raw: Any, cfg: ResearchConfig, found: Found, link_count: int
 ) -> tuple[dict[str, Any] | None, list[str]]:
-    """`(document, [])` for a valid article, else `(None, problems)`: no raw HTML, citations that have a links
-    item, pictures only from the task's images, a hero picture from the same set or the frame."""
+    """`(document, [])` for a valid article, else `(None, problems)`: no raw HTML, no JSON of the reply, citations
+    that have a links item, pictures only from the task's images, a hero picture from the same set or the frame."""
     if not isinstance(raw, dict):
         return None, ["document must be an object with title, subtitle, hero_image and markdown"]
     problems: list[str] = []
@@ -1520,6 +1524,8 @@ def validate_document(
         problems.append(f"document.markdown must be at most {cfg.document_max_chars} characters")
     if HTML_RE.search(markdown):
         problems.append("document.markdown must not contain HTML")
+    if is_json_text(markdown):
+        problems.append("document.markdown must be the words of the answer, not JSON")
     for number in sorted({int(n) for n in CITATION_RE.findall(MD_IMAGE_RE.sub("", markdown))}):
         if not 1 <= number <= link_count:
             problems.append(f"document citation [{number}] has no links item")
@@ -1535,6 +1541,8 @@ def validate_document(
     title = _text(raw.get("title"), TITLE_MAX_CHARS)
     if title is None:
         problems.append("document.title must be a non-empty string")
+    elif is_json_text(title):
+        problems.append("document.title must be the words of the answer, not JSON")
     subtitle = _text(raw.get("subtitle"), cfg.document_subtitle_max_chars) or ""
     hero = raw.get("hero_image")
     if isinstance(hero, str) and hero.strip() and hero.strip() != HERO_FRAME:
@@ -1640,6 +1648,9 @@ def _validate_block(
         value = _text(raw.get(field_name), limit)
         if value is None:
             problems.append(f"{where}: {kind} needs {field_name}")
+        elif is_json_text(value):
+            problems.append(f"{where}: {field_name} must be the words of the answer, not JSON")
+            value = None
         return value
 
     def image_ok(value: Any, field_name: str) -> str | None:
