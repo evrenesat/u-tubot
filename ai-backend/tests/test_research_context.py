@@ -4,6 +4,11 @@ captions only, no network."""
 
 from __future__ import annotations
 
+import json
+import logging
+
+from tests.test_research import ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
+from tests.test_screens import PLAYER
 from utubot.research_context import (
     AFTER_HEAD,
     BEFORE_HEAD,
@@ -16,6 +21,7 @@ from utubot.research_context import (
     budget_chars,
     stable_context,
 )
+from utubot.transcripts import NoCaptions
 
 HOUR_S = 3600
 LINE_S = 4.0
@@ -150,3 +156,264 @@ def test_an_episode_without_lines_adds_no_heading():
     episodes = [Episode("S01E02", "The second", [])]
     text = stable_context([], [], episodes, 100_000, 4)
     assert text == ""
+
+
+# ---- the writer reads the whole captions of the title that is playing (UTB-1097-2) ------------
+
+FILM_ID = "imdb:tt9999"
+# a question about the screen without a picture word, so quick mode stays free of the vision call
+ABOUT_SCREEN = "What happens in this episode?"
+
+
+def _film(position_s=65.0):
+    return {
+        "screen": "film",
+        "film": {
+            "id": FILM_ID,
+            "name": "Blade Runner 2099",
+            "stream_url": "https://films.example/br.mp4",
+            "season": 1,
+            "episode": 3,
+        },
+        "position_s": position_s,
+    }
+
+
+def _stable_prefix(prompt: str) -> str:
+    return prompt[: prompt.index("Question: ")]
+
+
+async def test_a_question_on_a_film_gets_its_whole_captions_before_the_question(env, world):  # noqa: F811
+    env.svc.transcripts.store_client_captions(
+        FILM_ID,
+        "Where were they actually trying to go?",
+        "en",
+        "manual",
+        segments=[(10.0, 12.0, "the first caption line"), (20.0, 22.0, "a second line")],
+    )
+    await with_tv(env, _film(65.0))
+    view = await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    assert view["status"] == "done"
+    prompt = world.messages_of["write"][1]["content"]
+    assert BEFORE_HEAD in prompt
+    assert "the first caption line" in prompt
+    assert prompt.index(BEFORE_HEAD) < prompt.index("Question: ")
+
+
+async def test_the_stable_prefix_is_identical_across_two_questions_in_one_bucket(env, world):  # noqa: F811
+    env.svc.transcripts.store_client_captions(
+        FILM_ID,
+        "some captions here",
+        "en",
+        "manual",
+        segments=[(10.0, 12.0, "a line"), (30.0, 32.0, "another line")],
+    )
+    await with_tv(env, _film(65.0))
+    first = await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    first_prompt = world.messages_of["write"][1]["content"]
+    await with_tv(env, _film(75.0))  # the same 30 s bucket as 65 s
+    second = await finished(
+        env, (await ask(env, "Describe this scene in detail", mode="quick"))["id"]
+    )
+    second_prompt = world.messages_of["write"][1]["content"]
+    assert first["status"] == second["status"] == "done"
+    assert _stable_prefix(first_prompt) == _stable_prefix(second_prompt)
+    assert _stable_prefix(first_prompt)  # the block is there, not empty
+
+
+async def test_a_twist_after_the_position_reaches_the_writer_only_inside_the_spoiler_fence(
+    env,
+    world,  # noqa: F811
+):
+    # the twist sits more than `transcript_window_s` (90) after the pause, so the near-position context never
+    # repeats it and the only place it can appear is the fenced spoiler zone of the stable block
+    env.svc.transcripts.store_client_captions(
+        FILM_ID,
+        "a line and a twist",
+        "en",
+        "manual",
+        segments=[(10.0, 12.0, "a before line"), (200.0, 202.0, TWIST)],
+    )
+    await with_tv(env, _film(65.0))
+    view = await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    assert view["status"] == "done"
+    prompt = world.messages_of["write"][1]["content"]
+    assert prompt.count(TWIST) == 1
+    assert prompt.index(AFTER_HEAD) < prompt.index(TWIST)
+    assert TWIST not in prompt[: prompt.index(AFTER_HEAD)]
+
+
+async def test_quick_and_accurate_answers_use_their_own_share_of_the_window(env, world):  # noqa: F811
+    env.svc.transcripts.store_client_captions(
+        FILM_ID,
+        "3000 lines",
+        "en",
+        "manual",
+        segments=[(i * LINE_S, i * LINE_S + 2, f"Line {i} " + "words " * 12) for i in range(3000)],
+    )
+    env.svc.cfg.research.context_window_default = 100_000
+    await with_tv(env, _film(100_000.0))  # every line is before the pause
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    quick = world.messages_of["write"][1]["content"]
+    await finished(env, (await ask(env, "What happens in this film?", mode="accurate"))["id"])
+    accurate = world.messages_of["write"][1]["content"]
+    assert len(_stable_prefix(quick)) < len(_stable_prefix(accurate))
+
+
+async def test_a_title_without_stored_captions_gets_the_no_captions_note(env, world):  # noqa: F811
+    await with_tv(env, _film(65.0))  # nothing stored
+    view = await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert NO_CAPTIONS_NOTE in world.messages_of["write"][1]["content"]
+
+
+async def test_a_budget_too_small_for_the_captions_gets_the_budget_note(env, world):  # noqa: F811
+    env.svc.cfg.research.context_window_default = 1000
+    env.svc.cfg.research.answer_reserve_tokens = 290  # quick: (300 - 290) tokens * 4 = 40 chars
+    env.svc.transcripts.store_client_captions(
+        FILM_ID, "x" * 60, "en", "manual", segments=[(10.0, 12.0, "x" * 60)]
+    )
+    await with_tv(env, _film(65.0))
+    view = await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    assert view["status"] == "done"
+    prompt = world.messages_of["write"][1]["content"]
+    assert BUDGET_NOTE in prompt
+    assert NO_CAPTIONS_NOTE not in prompt
+
+
+async def test_an_unknown_alias_uses_the_default_window_and_a_listed_alias_uses_its_own(env, world):  # noqa: F811
+    alias = env.svc.research._write_alias(True)
+    lines = [(i * 4.0, i * 4.0 + 2, f"Line {i} " + "words " * 8) for i in range(100)]
+    env.svc.transcripts.store_client_captions(
+        FILM_ID, "one hundred lines", "en", "manual", segments=lines
+    )
+    env.svc.cfg.research.context_window_default = 1000  # tiny: any block here is the budget note
+    env.svc.cfg.research.context_windows = {
+        alias: 1_000_000
+    }  # the answering alias's own huge window
+    await with_tv(env, _film(100_000.0))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    listed = world.messages_of["write"][1]["content"]
+    assert BEFORE_HEAD in listed and BUDGET_NOTE not in listed
+    env.svc.cfg.research.context_windows = {}  # the alias is unknown now: the default window
+    await with_tv(env, _film(100_000.0))
+    await finished(env, (await ask(env, "Describe this scene in detail", mode="quick"))["id"])
+    assert BUDGET_NOTE in world.messages_of["write"][1]["content"]
+
+
+async def test_a_playing_video_missing_from_the_cache_is_fetched_in_accurate_mode_only(
+    env,
+    world,  # noqa: F811
+    monkeypatch,
+):
+    calls: list[str] = []
+
+    async def fake_get(video_id, priority=0, recheck=False, want_words=False):
+        calls.append(video_id)
+        raise NoCaptions(video_id)
+
+    monkeypatch.setattr(env.svc.transcripts, "get", fake_get)
+    await with_tv(env, PLAYER)
+    await finished(env, (await ask(env, "Who is this?", mode="accurate"))["id"])
+    assert calls == ["abcdefghijk"]  # fetched once, the failure is not retried in this question
+    assert NO_CAPTIONS_NOTE in world.messages_of["write"][1]["content"]
+    calls.clear()
+    await finished(env, (await ask(env, "Who is this?", mode="quick"))["id"])
+    assert calls == []  # quick mode stays quick: it never waits for YouTube
+
+
+async def test_a_watch_along_question_never_gets_a_line_after_the_pause(env, world):  # noqa: F811
+    env.svc.transcripts.store_client_captions(
+        FILM_ID,
+        "a line and a twist",
+        "en",
+        "manual",
+        segments=[(10.0, 12.0, "a before line"), (200.0, 202.0, TWIST)],
+    )
+    await with_tv(env, _film(65.0))
+    accepted = env.svc.research.submit("owner", ABOUT_SCREEN, "quick", None, no_future=True)
+    view = await finished(env, int(accepted["id"]))
+    assert view["status"] == "done"
+    prompt = world.messages_of["write"][1]["content"]
+    assert AFTER_HEAD not in prompt
+    assert TWIST not in prompt
+
+
+async def test_untimed_captions_are_fenced_as_after_the_position_and_dropped_for_watch_along(
+    env,
+    world,  # noqa: F811
+):
+    env.svc.transcripts.store_client_captions(
+        FILM_ID, "the whole untimed transcript text", "en", "manual"
+    )  # no segments: no times
+    await with_tv(env, _film(65.0))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert AFTER_HEAD in prompt
+    assert prompt.index(AFTER_HEAD) < prompt.index("the whole untimed transcript text")
+    accepted = env.svc.research.submit(
+        "owner", "Describe this scene in detail", "quick", None, no_future=True
+    )
+    await finished(env, int(accepted["id"]))
+    watch = world.messages_of["write"][1]["content"]
+    assert AFTER_HEAD not in watch
+    assert "the whole untimed transcript text" not in watch
+
+
+async def test_a_question_that_is_not_about_the_screen_carries_no_captions(env, world):  # noqa: F811
+    env.svc.transcripts.store_client_captions(
+        FILM_ID, "captions", "en", "manual", segments=[(10.0, 12.0, "a caption line")]
+    )
+    await with_tv(env, _film(65.0))
+    view = await finished(env, (await ask(env, "How tall is Mount Everest?", mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert BEFORE_HEAD not in world.messages_of["write"][1]["content"]
+
+
+async def test_the_give_up_round_sends_the_same_block_as_the_first_round(env, world, monkeypatch):  # noqa: F811
+    from tests.test_research_resolve import GIVEUP_ANSWER
+
+    world.replies = [json.dumps(GIVEUP_ANSWER)]  # the first reply gives up, so a second round runs
+    world.search_results = []  # no sources: the give-up answer needs no links block
+    env.svc.transcripts.store_client_captions(
+        PLAYER["video_id"],
+        "captions",
+        "en",
+        "manual",
+        segments=[(10.0, 12.0, "a before line")],
+    )
+    prompts: list[str] = []
+    original = env.svc.research._log_prompt
+
+    def spy(task_id, messages, stable):
+        prompts.append(messages[1]["content"])
+        return original(task_id, messages, stable)
+
+    monkeypatch.setattr(env.svc.research, "_log_prompt", spy)
+    await with_tv(env, PLAYER)
+    view = await finished(env, (await ask(env, "Who is this?", mode="accurate"))["id"])
+    assert view["status"] == "done"
+    assert len(prompts) == 2  # the first round and the give-up round
+    assert _stable_prefix(prompts[0]) == _stable_prefix(prompts[1])
+    assert BEFORE_HEAD in _stable_prefix(prompts[0])
+
+
+async def test_the_prompt_log_line_has_the_size_and_never_the_text(env, world, caplog):  # noqa: F811
+    env.svc.transcripts.store_client_captions(
+        FILM_ID, "captions", "en", "manual", segments=[(10.0, 12.0, "the secret caption text")]
+    )
+    await with_tv(env, _film(65.0))
+    with caplog.at_level(logging.INFO, logger="utubot.research"):
+        await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("research prompt:")
+    ]
+    assert lines, "no research prompt log line"
+    line = lines[0]
+    assert "estimated_tokens=" in line
+    assert "stable_prefix_chars=" in line
+    assert "stable_prefix_set=True" in line
+    assert "the secret caption text" not in line
+    assert ABOUT_SCREEN not in line

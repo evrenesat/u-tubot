@@ -182,7 +182,7 @@ async def test_the_resolved_question_is_searched_under_its_own_name(env, resolve
     assert "Film: Stargate SG-1" in plan_prompt and "Position: 14:08 (paused)" in plan_prompt
     assert "Stargate SG-1 S05E10 2001" in plan_prompt
     assert "will the message from the future eventually be enough" in plan_prompt
-    assert resolve_world.messages_of["write"][1]["content"].startswith("Question: In Stargate SG-1")
+    assert "Question: In Stargate SG-1" in resolve_world.messages_of["write"][1]["content"]
     assert (
         env.svc.db.one("SELECT raw_question FROM research_tasks WHERE id=?", [int(view["id"])])[
             "raw_question"
@@ -301,8 +301,7 @@ async def test_a_follow_up_carries_the_earlier_question_and_the_screen(env, reso
     assert "Film: Stargate SG-1" in resolve_prompt
     resolved = f"In Stargate SG-1, {QUESTION}"
     for kind in ("plan", "write"):
-        line = resolve_world.messages_of[kind][1]["content"].splitlines()[0]
-        assert line == f"Question: {resolved}"
+        assert f"Question: {resolved}" in resolve_world.messages_of[kind][1]["content"]
     queries = searched(resolve_world)
     assert queries and all("Stargate SG-1" in q for q in queries)
     answer = second["answer"]

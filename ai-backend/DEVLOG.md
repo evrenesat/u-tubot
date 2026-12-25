@@ -40,6 +40,73 @@
   row but says disabled, a missing row is `None` and never raises, the profile is never logged in
   full, an empty user still gets a stored profile, `due` and `recompute_due` follow `max_age_s`, an
   old database gains the tables and columns, and the app wires `svc.taste`.
+## 2026-12-25 (UTB-2129: the answer writer reads the whole captions of the title that is playing)
+
+- Ported from `origin/conduktor/UTB-1129` (PR 651) by hand onto today's `research.py` (the branch was
+  "applies cleanly: not tested" and predates ~850 lines here). The other-episodes wiring (`_series_episodes`,
+  `max_other_episodes`, `Episode`) is UTB-1097-4 and is **not** in this slice: `stable_context` is called with
+  `episodes=[]`, `max_other=0`.
+- `research.py`: `_write_alias(quick)` names the alias the writer call runs on (`quick_model`/`accurate_model`,
+  else `[llm.summary]`/`[llm.answer]`). `_title_lines(video, fetch, split, no_future)` reads
+  `transcripts.cached`, splits the segments at the position bucket into `(before, after)` by segment **end**,
+  fetches once through `transcripts.get` only in accurate mode on the `player` screen (`NoCaptions`/`YoutubeError`
+  → no lines, never retried in the question), and treats a transcript with text but no segments as after the
+  position (dropped for watch-along). `_stable_captions(state, quick, alias, no_future)` sizes the block to
+  `budget_chars(window, share, answer_reserve_tokens, chars_per_token)`, the window from `context_windows[alias]`
+  else `context_window_default`, and returns `NO_CAPTIONS_NOTE` / `BUDGET_NOTE` / the block. `_log_prompt` writes
+  `research prompt: task= estimated_tokens= stable_prefix_chars= stable_prefix_set=` (never the text).
+- `_pipeline` computes `stable` once, gated by `about_screen`, and passes it to both `_write` calls (the first
+  round and the give-up round); `_write`/`_write_prompt` take a keyword-only `stable` and put it first, before
+  `Question:`. A watch-along (`no_future`) never gets a line after the pause.
+- `config.py` / `config.example.toml`: five `ResearchConfig` fields after `context_max_chars`
+  (`context_share` 0.6, `quick_context_share` 0.3, `answer_reserve_tokens` 8000, `context_window_default` 100000,
+  `context_windows`); the example shows `context_windows = { "utubot" = 1048576, "heavy" = 1048576 }` (modelgate
+  declared 1,048,576 for these aliases, UTB-1097) and notes the real values live in the owner's own config.
+- `ai/CONTRACT.md`: new subsection "Phone research: whole captions in the context (addendum, UTB-1097)".
+- Tests: `tests/test_research_context.py` gains thirteen async tests (whole captions before the question; identical
+  prefix in one bucket; the twist only inside the fence; quick < accurate share; the two notes; the alias window;
+  fetch in accurate mode only; watch-along drops the after lines; untimed text fenced and dropped; a non-screen
+  question carries none; the give-up round sends the same block; the log line has the size and never the text).
+- Two `tests/test_research_resolve.py` assertions were relaxed from `startswith("Question:")` / first-line equality
+  to containment: the stable block (here `NO_CAPTIONS_NOTE`, the SG-1 fixture stores no captions) now precedes
+  `Question:` by design, so the old prompt-shape pin no longer holds; the tests still check the resolved question
+  reaches the planner and writer.
+- Known, not from this change: `tests/test_research_language.py` (18) and `tests/test_research_tools.py` (1) were
+  reported failing on main at `08e0db8d`; on this branch (newer) they pass and are untouched here.
+
+## 2026-12-25 (UTB-2129: the answer writer reads the whole captions of the title that is playing)
+
+- Ported from `origin/conduktor/UTB-1129` (PR 651) by hand onto today's `research.py` (the branch was
+  "applies cleanly: not tested" and predates ~850 lines here). The other-episodes wiring (`_series_episodes`,
+  `max_other_episodes`, `Episode`) is UTB-1097-4 and is **not** in this slice: `stable_context` is called with
+  `episodes=[]`, `max_other=0`.
+- `research.py`: `_write_alias(quick)` names the alias the writer call runs on (`quick_model`/`accurate_model`,
+  else `[llm.summary]`/`[llm.answer]`). `_title_lines(video, fetch, split, no_future)` reads
+  `transcripts.cached`, splits the segments at the position bucket into `(before, after)` by segment **end**,
+  fetches once through `transcripts.get` only in accurate mode on the `player` screen (`NoCaptions`/`YoutubeError`
+  → no lines, never retried in the question), and treats a transcript with text but no segments as after the
+  position (dropped for watch-along). `_stable_captions(state, quick, alias, no_future)` sizes the block to
+  `budget_chars(window, share, answer_reserve_tokens, chars_per_token)`, the window from `context_windows[alias]`
+  else `context_window_default`, and returns `NO_CAPTIONS_NOTE` / `BUDGET_NOTE` / the block. `_log_prompt` writes
+  `research prompt: task= estimated_tokens= stable_prefix_chars= stable_prefix_set=` (never the text).
+- `_pipeline` computes `stable` once, gated by `about_screen`, and passes it to both `_write` calls (the first
+  round and the give-up round); `_write`/`_write_prompt` take a keyword-only `stable` and put it first, before
+  `Question:`. A watch-along (`no_future`) never gets a line after the pause.
+- `config.py` / `config.example.toml`: five `ResearchConfig` fields after `context_max_chars`
+  (`context_share` 0.6, `quick_context_share` 0.3, `answer_reserve_tokens` 8000, `context_window_default` 100000,
+  `context_windows`); the example shows `context_windows = { "utubot" = 1048576, "heavy" = 1048576 }` (modelgate
+  declared 1,048,576 for these aliases, UTB-1097) and notes the real values live in the owner's own config.
+- `ai/CONTRACT.md`: new subsection "Phone research: whole captions in the context (addendum, UTB-1097)".
+- Tests: `tests/test_research_context.py` gains thirteen async tests (whole captions before the question; identical
+  prefix in one bucket; the twist only inside the fence; quick < accurate share; the two notes; the alias window;
+  fetch in accurate mode only; watch-along drops the after lines; untimed text fenced and dropped; a non-screen
+  question carries none; the give-up round sends the same block; the log line has the size and never the text).
+- Two `tests/test_research_resolve.py` assertions were relaxed from `startswith("Question:")` / first-line equality
+  to containment: the stable block (here `NO_CAPTIONS_NOTE`, the SG-1 fixture stores no captions) now precedes
+  `Question:` by design, so the old prompt-shape pin no longer holds; the tests still check the resolved question
+  reaches the planner and writer.
+- Known, not from this change: `tests/test_research_language.py` (18) and `tests/test_research_tools.py` (1) were
+  reported failing on main at `08e0db8d`; on this branch (newer) they pass and are untouched here.
 
 ## 2026-12-25 (UTB-2078: a cut built on a user's own upstream stays out of the shared cut menu)
 

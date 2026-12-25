@@ -29,6 +29,7 @@ from . import page_outcome
 from .browser_headers import ACCEPT_LANGUAGE, browser_headers
 from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
+from .content import tokens_of
 from .db import Database
 from .films import parse_source_key
 from .ledger import CATEGORY_BUG
@@ -39,6 +40,13 @@ from .llm import (
     TRUNCATION_RETRY_FACTOR,
     LLMError,
     extract_json,
+)
+from .research_context import (
+    BUDGET_NOTE,
+    NO_CAPTIONS_NOTE,
+    CaptionLine,
+    budget_chars,
+    stable_context,
 )
 from .research_lang import (
     OTHER,
@@ -72,6 +80,7 @@ from .screens import (
     digest,
 )
 from .secretstore import SecretsUnavailable
+from .transcripts import NoCaptions
 from .urlguard import RequestTooLarge, UrlRejected, guarded_get, system_resolver
 from .userproviders import UserProvider, bind_call, unbind_call
 from .videoref import VIDEO_ID_RE
@@ -2762,6 +2771,13 @@ class ResearchService:
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         if asks_future:
             context = "\n\n".join(part for part in (context, ASKS_FUTURE_NOTE) if part)
+        stable = (
+            await self._stable_captions(
+                state, quick, self._write_alias(quick), no_future=bool(row["no_future"])
+            )
+            if about_screen
+            else ""
+        )
         answer = await self._write(
             task_id,
             user,
@@ -2774,6 +2790,7 @@ class ResearchService:
             terms,
             known,
             names=opening_names,
+            stable=stable,
         )
         if not quick:
             # a give-up in front of a paused film and a question about it searches the film again even when the
@@ -2805,6 +2822,7 @@ class ResearchService:
                     terms,
                     known,
                     names=opening_names,
+                    stable=stable,
                 )
         if sign_in:
             # a site the research browser met a sign-in wall on is never silent: the answer says so, in its language
@@ -3135,6 +3153,100 @@ class ResearchService:
     def _transcript_of(self, state: dict[str, Any]):
         video = state.get("video_id") if state.get("screen") == "player" else None
         return self.transcripts.cached(video) if video else None
+
+    def _write_alias(self, quick: bool) -> str:
+        """The alias the writer call runs on: the research model of the mode, else the task's own model."""
+        rc = self.cfg.research
+        if quick:
+            return rc.quick_model or self.cfg.llm.summary.model
+        return rc.accurate_model or self.cfg.llm.answer.model
+
+    def _log_prompt(self, task_id: int, messages: list[dict[str, Any]], stable: str) -> None:
+        """One line per writer call: the prompt's size and whether the stable prefix is set, never its text."""
+        text = "".join(str(m.get("content") or "") for m in messages)
+        tokens = tokens_of(text, self.cfg.summary.chars_per_token)
+        log.info(
+            "research prompt: task=%s estimated_tokens=%s stable_prefix_chars=%s stable_prefix_set=%s",
+            task_id,
+            tokens,
+            len(stable),
+            bool(stable),
+        )
+
+    async def _stable_captions(
+        self, state: dict[str, Any], quick: bool, alias: str, *, no_future: bool
+    ) -> str:
+        """The whole captions of the playing title, within the answering alias's share of its context window. The text
+        depends only on the title and the position bucket, so every question in one bucket shares its prefix and the
+        provider's prompt cache can reuse it. `no_future` (watch-along) never carries a line after the pause."""
+        rc = self.cfg.research
+        if (state.get("screen") or "") not in ("player", "film"):
+            return ""
+        video = (
+            state.get("video_id")
+            if state.get("screen") == "player"
+            else (state.get("film") or {}).get("id")
+        )
+        if not video:
+            return ""
+        window = rc.context_windows.get(alias, rc.context_window_default)
+        share = rc.quick_context_share if quick else rc.context_share
+        budget = budget_chars(
+            window, share, rc.answer_reserve_tokens, float(self.cfg.summary.chars_per_token)
+        )
+        split = bucket_of(float(state.get("position_s") or 0.0), rc.position_bucket_s)
+        before, after = await self._title_lines(
+            str(video),
+            fetch=(state.get("screen") == "player" and not quick),
+            split=split,
+            no_future=no_future,
+        )
+        if not before and not after:
+            return NO_CAPTIONS_NOTE
+        text = stable_context(before, after, [], budget, 0)
+        return text if text else BUDGET_NOTE
+
+    async def _title_lines(
+        self,
+        video: str,
+        *,
+        fetch: bool = False,
+        split: float = 0.0,
+        no_future: bool = False,
+    ) -> tuple[list[CaptionLine], list[CaptionLine]]:
+        """The title's caption lines split at the position bucket into `(before, after)`: one `CaptionLine` per
+        non-empty segment (whitespace collapsed), a line before when its segment ended at or before `split`. A
+        transcript with text but no segments has no times, so it counts as after the position and a watch-along
+        (`no_future`) drops it. `fetch` (accurate mode, a playing video) asks YouTube once for a transcript the cache
+        lacks; a failure is no lines, never a retry in this question. A film is never fetched."""
+        found = self.transcripts.cached(video)
+        if found is None and fetch:
+            try:
+                found = await self.transcripts.get(video, CALL_PRIORITY.get())
+            except (NoCaptions, YoutubeError):
+                return [], []
+        if found is None:
+            return [], []
+        if found.segments:
+            before = [
+                CaptionLine(float(start), " ".join(text.split()))
+                for start, end, text in found.segments
+                if text.strip() and float(end) <= split
+            ]
+            after = (
+                []
+                if no_future
+                else [
+                    CaptionLine(float(start), " ".join(text.split()))
+                    for start, end, text in found.segments
+                    if text.strip() and float(end) > split
+                ]
+            )
+            return before, after
+        text = " ".join((found.text or "").split())
+        if not text or no_future:
+            return [], []
+        return [], [CaptionLine(split, text)]
 
     def _segment_lines(
         self,
@@ -3516,6 +3628,8 @@ class ResearchService:
         terms: list[str] | None = None,
         known: str = "",
         names: tuple[str, ...] = (),
+        *,
+        stable: str = "",
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -3535,9 +3649,12 @@ class ResearchService:
             {"role": "system", "content": system},
             {
                 "role": "user",
-                "content": _write_prompt(question, context, description, found, quick),
+                "content": _write_prompt(
+                    question, context, description, found, quick, stable=stable
+                ),
             },
         ]
+        self._log_prompt(task_id, messages, stable)
 
         raw: str | None = None
         answer: dict[str, Any] | None = None
@@ -3962,9 +4079,16 @@ def conform_language(
 
 
 def _write_prompt(
-    question: str, context: str, description: str | None, found: Found, quick: bool = False
+    question: str,
+    context: str,
+    description: str | None,
+    found: Found,
+    quick: bool = False,
+    *,
+    stable: str = "",
 ) -> str:
-    parts = [f"Question: {question}"]
+    parts = [stable] if stable else []
+    parts.append(f"Question: {question}")
     if context:
         parts.append(f"Context:\n{context}")
     if description:
