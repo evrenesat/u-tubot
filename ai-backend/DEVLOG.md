@@ -61,6 +61,27 @@
   unchanged.
 - Not in this slice: per-user price per model; the per-user budget for the server default (the owner pays
   it; per-feature cost telemetry stays in `feature_calls`).
+## 2026-12-25 (UTB-1097-4: the other episodes of the series, with the captions the server holds, join the context)
+
+- `src/utubot/research.py`: `_series_episodes(state, no_future=...)` reads the `video_meta` rows of the same IMDb id
+  (`source_key` in the range `imdb:<tt>:` ... `imdb:<tt>;`, the `video_meta_source_key` index, never a `LIKE`), keeps
+  the `film` rows whose `(season, episode)` is not the current one, reads their stored lines with `_title_lines`
+  (cached only: another episode is never fetched), drops the ones without lines, keeps the release with more lines per
+  episode (a tie: the smaller video id), and orders the earlier episodes nearest first, then the later ones nearest
+  first. `_stable_captions` passes them to `stable_context` with `max_other_episodes`; the "nothing stored" note needs
+  neither title lines nor episodes.
+- `src/utubot/research_context.py`: `Episode.later`; a later episode is written under `LATER_HEAD` inside a fence (the
+  fence counted in the budget, as in `after_block`), an earlier one as before under `OTHER_HEAD`.
+- `src/utubot/db.py`: one additive index `video_meta_source_key` on `json_extract(json,'$.source_key')`.
+- `src/utubot/config.py` + `config.example.toml`: `[research] max_other_episodes = 8` (0 turns the episodes off),
+  and its entry in `ai/settings/server_schema.json` (every `[research]` field has one: `tests/test_server_settings.py`).
+- The branch `conduktor/UTB-1129` was reading material, not a port: its `LIKE f"{imdb}:%"` never matched a source key
+  (its tests never ran the query), its later episodes went in as plain text (a spoiler for a viewer in the middle of
+  an episode) and two releases of one episode were both added. None of the three is here.
+- Tests: `tests/test_research_context.py` — the fence and the budget (pure), the real query with an episode of another
+  series beside it, the two releases, the episode without captions, the cap, the fenced later episode, the watch-along,
+  a movie and a non-film row, and `EXPLAIN QUERY PLAN` naming the index.
+- Not verified: the query cost on the real `video_meta` table (the index is there for it).
 
 ## 2026-12-25 (UTB-2313: the plain backend test command has json-repair, the last missing research test import)
 

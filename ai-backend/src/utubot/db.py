@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS video_meta(
   video_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS video_meta_channel
   ON video_meta(json_extract(json,'$.channel_id'), fetched_at DESC);
+CREATE INDEX IF NOT EXISTS video_meta_source_key
+  ON video_meta(json_extract(json,'$.source_key'));
 CREATE TABLE IF NOT EXISTS transcripts(
   video_id TEXT PRIMARY KEY, lang TEXT, source TEXT NOT NULL, text TEXT NOT NULL,
   fetched_at REAL NOT NULL, engine TEXT, model TEXT, segments TEXT, job_id TEXT);

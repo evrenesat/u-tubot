@@ -2,7 +2,8 @@
 
 The stable part of the context is filled in order and stops at the budget: every caption line before the position (the
 oldest are dropped first when they do not fit), then the rest of the title after the position inside a spoiler fence,
-then the other episodes of the series, previous episodes first, each group nearest first. The stable part depends only on the title, so it is
+then the other episodes of the series in the order the caller lists them (previous episodes first, each group nearest
+first), a later episode inside a spoiler fence like the rest of the title. The stable part depends only on the title, so it is
 byte-identical across questions on one title and the provider's prompt cache can reuse it. The scene window, the
 question and the screen come after it. Sizes are estimated with the project's `chars_per_token`, as `content.py` does.
 """
@@ -21,6 +22,10 @@ AFTER_HEAD = (
     "if the question needs it, put it only in the hidden spoiler block"
 )
 OTHER_HEAD = "Other episode of this series, {code} {title} (captions the server holds):"
+LATER_HEAD = (
+    "LATER EPISODE OF THIS SERIES, {code} {title} (spoiler zone, captions the server holds): never state or hint at"
+    " anything from here in normal text; if the question needs it, put it only in the hidden spoiler block"
+)
 NO_CAPTIONS_NOTE = "No captions are stored for this title: answer from the screen and the sources only, and say so."
 BUDGET_NOTE = "The captions of this title do not fit the context budget: answer from the screen and the sources only."
 CUT_NOTE = "(the oldest captions before the position are left out: the budget ends there)"
@@ -39,6 +44,7 @@ class Episode:
     code: str
     title: str
     lines: list[CaptionLine] = field(default_factory=list)
+    later: bool = False
 
 
 def budget_chars(window: int, share: float, reserve_tokens: int, chars_per_token: float) -> int:
@@ -94,9 +100,12 @@ def after_block(lines: list[CaptionLine], budget: int) -> str:
 
 
 def episode_block(episode: Episode, budget: int) -> str:
-    """One other episode: its heading and as many of its lines (earliest first) as the budget allows."""
-    head = OTHER_HEAD.format(code=episode.code, title=episode.title)
-    used = len(head) + 1
+    """One other episode: its heading and as many of its lines (earliest first) as the budget allows. A later episode
+    is a spoiler: its lines sit inside a fence, the fence counted in the budget as in `after_block`."""
+    head = (LATER_HEAD if episode.later else OTHER_HEAD).format(
+        code=episode.code, title=episode.title
+    )
+    used = len(head) + 1 + (len(FENCE) + 1 + len(FENCE) + 1 if episode.later else 0)
     kept: list[str] = []
     for line in episode.lines:
         text = row(line)
@@ -106,6 +115,8 @@ def episode_block(episode: Episode, budget: int) -> str:
         used += len(text) + 1
     if not kept:
         return ""
+    if episode.later:
+        return f"{head}\n{FENCE}\n" + "\n".join(kept) + f"\n{FENCE}"
     return f"{head}\n" + "\n".join(kept)
 
 

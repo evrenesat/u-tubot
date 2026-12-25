@@ -31,7 +31,7 @@ from .captions.asr import normalize_language
 from .config import Config, ResearchConfig, UserConfig
 from .content import tokens_of
 from .db import Database
-from .films import parse_source_key
+from .films import SOURCE_KIND_FILM, parse_source_key
 from .ledger import CATEGORY_BUG
 from .llm import (
     BACKGROUND,
@@ -41,10 +41,12 @@ from .llm import (
     LLMError,
     extract_json,
 )
+from .processed import EPISODE_SUFFIX_RE
 from .research_context import (
     BUDGET_NOTE,
     NO_CAPTIONS_NOTE,
     CaptionLine,
+    Episode,
     budget_chars,
     stable_context,
 )
@@ -146,6 +148,18 @@ CAPTION_MAX_CHARS = 240
 FACT_MAX_CHARS = 200
 TABLE_COLUMNS_MAX = 8
 URL_MAX_CHARS = 2000
+# A film release names its series and its episode in its source key (`imdb:tt0204993:S5E10`); the keys of one
+# series run from `imdb:<tt>:` up to the character after it, so the index on `source_key` answers the query.
+SOURCE_KEY_PREFIX = "imdb:"
+SOURCE_KEY_SERIES_END = ";"  # chr(ord(":") + 1): the exclusive upper bound of one series
+FILM_SOURCE_KIND = SOURCE_KIND_FILM
+# the releases of one series, by the index on `source_key` (`video_meta_source_key`): the range of the keys of the
+# series, never a LIKE (a pattern would read the whole table)
+SERIES_ROWS_SQL = (
+    "SELECT video_id, json FROM video_meta"
+    " WHERE json_extract(json,'$.source_key') >= ?"
+    " AND json_extract(json,'$.source_key') < ?"
+)
 SPEECH_FALLBACK_SENTENCES = 2  # only for the short line built when the writer gave none
 SPOILER_NGRAM = 5
 LOG_INDENT = 2
@@ -3221,10 +3235,67 @@ class ResearchService:
             split=split,
             no_future=no_future,
         )
-        if not before and not after:
+        episodes = await self._series_episodes(state, no_future=no_future)
+        if not before and not after and not episodes:
             return NO_CAPTIONS_NOTE
-        text = stable_context(before, after, [], budget, 0)
+        text = stable_context(before, after, episodes, budget, rc.max_other_episodes)
         return text if text else BUDGET_NOTE
+
+    async def _series_episodes(
+        self, state: dict[str, Any], *, no_future: bool = False
+    ) -> list[Episode]:
+        """The other episodes of the series this one belongs to, whose captions the server already holds: the earlier
+        ones first (nearest first), then the later ones (nearest first, a spoiler). Nothing is fetched and no episode
+        is asked of YouTube: one the cache lacks is left out, as one the viewer never opened. `no_future`
+        (watch-along) never carries a later episode."""
+        film = state.get("film") or {}
+        try:
+            imdb, season, episode = parse_source_key(str(film.get(FILM_SOURCE_KEY) or ""))
+        except ValueError:
+            return []
+        if season is None or episode is None:  # a movie has no other episodes
+            return []
+        current = (season, episode)
+        rows = self.db.all(
+            SERIES_ROWS_SQL,
+            [f"{SOURCE_KEY_PREFIX}{imdb}:", f"{SOURCE_KEY_PREFIX}{imdb}{SOURCE_KEY_SERIES_END}"],
+        )
+        found: dict[tuple[int, int], tuple[int, str, Episode]] = {}
+        for row in rows:
+            meta = json.loads(row["json"] or "{}")
+            if meta.get("source_kind") != FILM_SOURCE_KIND:
+                continue
+            try:
+                other_imdb, other_season, other_episode = parse_source_key(
+                    str(meta.get("source_key") or "")
+                )
+            except ValueError:
+                continue
+            if other_imdb != imdb or other_season is None or other_episode is None:
+                continue
+            code = (other_season, other_episode)
+            if code == current:
+                continue
+            lines_before, lines_after = await self._title_lines(str(row["video_id"]))
+            lines = [*lines_before, *lines_after]
+            if not lines:
+                continue
+            title = EPISODE_SUFFIX_RE.sub("", str(meta.get("title") or "")).strip()
+            other = Episode(f"S{code[0]:02d}E{code[1]:02d}", title, lines, later=code > current)
+            held = found.get(code)
+            if (
+                held is None
+                or len(lines) > len(held[2].lines)
+                or (len(lines) == len(held[2].lines) and str(row["video_id"]) < held[1])
+            ):
+                found[code] = (len(lines), str(row["video_id"]), other)
+        earlier = [
+            found[code][2] for code in sorted((c for c in found if c < current), reverse=True)
+        ]
+        if no_future:
+            return earlier
+        later = [found[code][2] for code in sorted(c for c in found if c > current)]
+        return [*earlier, *later]
 
     async def _title_lines(
         self,

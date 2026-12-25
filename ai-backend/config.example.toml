@@ -382,6 +382,7 @@ max_tokens = 2000
 # answer_reserve_tokens = 8000    # tokens kept for the answer out of the budget
 # context_window_default = 100000 # the window of an alias that has no entry in context_windows
 # context_windows = { "utubot" = 1048576, "heavy" = 1048576 }  # alias -> context window in tokens; modelgate declared 1,048,576 for these aliases (UTB-1097). The real deployed values live in the owner's own config, not here.
+# max_other_episodes = 8          # other episodes of the same series whose captions the server holds, added after the title; 0 turns them off
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
 # screen_max_age_s = 600.0      # the TV's screen counts for a question only when it reported within this many seconds and the app is in front

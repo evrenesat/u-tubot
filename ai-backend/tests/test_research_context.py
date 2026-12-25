@@ -9,12 +9,15 @@ import logging
 
 from tests.test_research import ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
 from tests.test_screens import PLAYER
+from utubot.research import SERIES_ROWS_SQL
 from utubot.research_context import (
     AFTER_HEAD,
     BEFORE_HEAD,
     BUDGET_NOTE,
     CUT_NOTE,
+    LATER_HEAD,
     NO_CAPTIONS_NOTE,
+    OTHER_HEAD,
     CaptionLine,
     Episode,
     before_block,
@@ -156,6 +159,35 @@ def test_an_episode_without_lines_adds_no_heading():
     episodes = [Episode("S01E02", "The second", [])]
     text = stable_context([], [], episodes, 100_000, 4)
     assert text == ""
+
+
+def test_a_later_episode_is_written_inside_a_spoiler_fence():
+    later = Episode("S01E04", "The next", [CaptionLine(5, "a later line")], later=True)
+    text = stable_context([], [], [later], 100_000, 4)
+    assert LATER_HEAD.format(code="S01E04", title="The next") in text
+    assert "never state or hint at anything from here" in text
+    assert "hidden spoiler block" in text
+    assert text.count("```") == 2
+    assert text.index("```") < text.index("a later line") < text.rindex("```")
+    assert OTHER_HEAD not in text
+
+
+def test_an_earlier_episode_is_written_without_a_fence():
+    earlier = Episode("S01E02", "The previous", [CaptionLine(5, "an earlier line")])
+    text = stable_context([], [], [earlier], 100_000, 4)
+    assert OTHER_HEAD.format(code="S01E02", title="The previous") in text
+    assert "```" not in text
+    assert LATER_HEAD not in text
+
+
+def test_a_later_episode_block_never_pushes_the_context_past_the_budget():
+    later = Episode(
+        "S01E04", "The next", [CaptionLine(5 + i, "x" * 40) for i in range(20)], later=True
+    )
+    for budget in (400, 900, 5000):
+        text = stable_context([], [], [later], budget, 4)
+        assert len(text) <= budget
+        assert text.count("```") == 2
 
 
 # ---- the writer reads the whole captions of the title that is playing (UTB-1097-2) ------------
@@ -417,3 +449,195 @@ async def test_the_prompt_log_line_has_the_size_and_never_the_text(env, world, c
     assert "stable_prefix_set=True" in line
     assert "the secret caption text" not in line
     assert ABOUT_SCREEN not in line
+
+
+# ---- the other episodes of the series join the context (UTB-1097-4) ----------------------------
+
+SERIES_ID = "tt0204993"
+OTHER_SERIES_ID = "tt0000001"
+
+
+def _store_episode(
+    env,
+    video_id: str,
+    title: str,
+    season: int,
+    episode: int,
+    *,
+    imdb: str = SERIES_ID,
+    kind: str = "film",
+    lines: tuple[tuple[float, float, str], ...] = ((10.0, 12.0, "a line of that episode"),),
+) -> None:
+    env.svc.transcripts.store_meta(
+        video_id,
+        {
+            "title": title,
+            "source_kind": kind,
+            "source_key": f"imdb:{imdb}:S{season:02d}E{episode:02d}",
+        },
+    )
+    env.svc.transcripts.store_client_captions(
+        video_id,
+        " ".join(text for _start, _end, text in lines),
+        "en",
+        "manual",
+        segments=list(lines),
+    )
+
+
+def _series_film(video_id: str, season: int, episode: int, *, imdb: str = SERIES_ID) -> dict:
+    return {
+        "screen": "film",
+        "film": {
+            "id": video_id,
+            "name": "Blade Runner 2099",
+            "stream_url": "https://films.example/br.mp4",
+            "source_key": f"imdb:{imdb}:S{season:02d}E{episode:02d}",
+            "season": season,
+            "episode": episode,
+        },
+        "position_s": 65.0,
+    }
+
+
+async def test_other_episodes_are_found_by_the_imdb_prefix_of_the_source_key(env, world):  # noqa: F811
+    _store_episode(env, "f0000000001", "Blade Runner 2099 S01E01", 1, 1)
+    _store_episode(env, "f0000000002", "Blade Runner 2099 S01E02", 1, 2)
+    _store_episode(env, "f0000000004", "Blade Runner 2099 S01E04", 1, 4)
+    _store_episode(env, "f0000000009", "Another Show S01E01", 1, 1, imdb=OTHER_SERIES_ID)
+    await with_tv(
+        env, _series_film("f0000000003", 1, 3)
+    )  # the current episode, no captions of its own
+    view = await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    assert view["status"] == "done"
+    prompt = world.messages_of["write"][1]["content"]
+    assert OTHER_HEAD.format(code="S01E02", title="Blade Runner 2099") in prompt
+    assert OTHER_HEAD.format(code="S01E01", title="Blade Runner 2099") in prompt
+    assert LATER_HEAD.format(code="S01E04", title="Blade Runner 2099") in prompt
+    assert prompt.index("S01E02") < prompt.index("S01E01") < prompt.index("S01E04")
+    assert "Another Show" not in prompt  # the other series is not this series
+    assert NO_CAPTIONS_NOTE not in prompt  # episodes alone are enough for a block
+
+
+async def test_two_releases_of_one_episode_keep_the_one_with_more_lines(env, world):  # noqa: F811
+    _store_episode(
+        env,
+        "f000000000b",
+        "Blade Runner 2099 S01E02",
+        1,
+        2,
+        lines=((10.0, 12.0, "the short release"),),
+    )
+    _store_episode(
+        env,
+        "f000000000a",
+        "Blade Runner 2099 S01E02",
+        1,
+        2,
+        lines=((10.0, 12.0, "a line"), (20.0, 22.0, "the long release"), (30.0, 32.0, "one more")),
+    )
+    _store_episode(
+        env, "f0000000001", "Blade Runner 2099 S01E01", 1, 1
+    )  # a tie: the smaller id wins
+    _store_episode(
+        env,
+        "f0000000002",
+        "Blade Runner 2099 S01E01",
+        1,
+        1,
+        lines=((10.0, 12.0, "the other copy"),),
+    )
+    await with_tv(env, _series_film("f0000000003", 1, 3))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert "the long release" in prompt and "the short release" not in prompt
+    assert "a line of that episode" in prompt and "the other copy" not in prompt
+
+
+async def test_an_episode_without_captions_is_left_out_and_the_rest_stay(env, world):  # noqa: F811
+    _store_episode(env, "f0000000001", "Blade Runner 2099 S01E01", 1, 1)
+    env.svc.transcripts.store_meta(
+        "f0000000002",
+        {
+            "title": "Blade Runner 2099 S01E02",
+            "source_kind": "film",
+            "source_key": "imdb:tt0204993:S01E02",
+        },
+    )  # the row is there, no captions stored for it
+    await with_tv(env, _series_film("f0000000003", 1, 3))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert OTHER_HEAD.format(code="S01E01", title="Blade Runner 2099") in prompt
+    assert "S01E02" not in prompt
+
+
+async def test_a_cap_smaller_than_the_episodes_found_keeps_the_nearest(env, world):  # noqa: F811
+    _store_episode(env, "f0000000001", "Blade Runner 2099 S01E01", 1, 1)
+    _store_episode(env, "f0000000002", "Blade Runner 2099 S01E02", 1, 2)
+    _store_episode(env, "f0000000004", "Blade Runner 2099 S01E04", 1, 4)
+    env.svc.cfg.research.max_other_episodes = 1
+    await with_tv(env, _series_film("f0000000003", 1, 3))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert "S01E02" in prompt
+    assert "S01E01" not in prompt and "S01E04" not in prompt
+
+
+async def test_a_later_episode_reaches_the_writer_inside_the_spoiler_fence(env, world):  # noqa: F811
+    _store_episode(
+        env,
+        "f0000000004",
+        "Blade Runner 2099 S01E04",
+        1,
+        4,
+        lines=((10.0, 12.0, TWIST),),
+    )
+    await with_tv(env, _series_film("f0000000003", 1, 3))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    head = LATER_HEAD.format(code="S01E04", title="Blade Runner 2099")
+    assert head in prompt
+    assert prompt.count(TWIST) == 1
+    assert prompt.index(head) < prompt.index("```") < prompt.index(TWIST) < prompt.rindex("```")
+
+
+async def test_a_watch_along_question_never_sees_a_later_episode(env, world):  # noqa: F811
+    _store_episode(env, "f0000000002", "Blade Runner 2099 S01E02", 1, 2)
+    _store_episode(env, "f0000000004", "Blade Runner 2099 S01E04", 1, 4)
+    await with_tv(env, _series_film("f0000000003", 1, 3))
+    accepted = env.svc.research.submit("owner", ABOUT_SCREEN, "quick", None, no_future=True)
+    view = await finished(env, int(accepted["id"]))
+    assert view["status"] == "done"
+    prompt = world.messages_of["write"][1]["content"]
+    assert OTHER_HEAD.format(code="S01E02", title="Blade Runner 2099") in prompt
+    assert "S01E04" not in prompt
+
+
+async def test_a_movie_source_key_has_no_other_episodes(env, world):  # noqa: F811
+    _store_episode(env, "f0000000001", "Some Show S01E01", 1, 1)
+    await with_tv(env, _film(65.0))  # no source key at all
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    assert OTHER_HEAD not in world.messages_of["write"][1]["content"]
+    movie = _series_film("f0000000003", 1, 3)
+    movie["film"].pop("source_key")
+    movie["film"]["source_key"] = f"imdb:{SERIES_ID}"  # a movie: no season, no episode
+    await with_tv(env, movie)
+    await finished(env, (await ask(env, "Describe this scene in detail", mode="quick"))["id"])
+    assert OTHER_HEAD not in world.messages_of["write"][1]["content"]
+
+
+async def test_a_row_that_is_not_a_film_release_is_left_out(env, world):  # noqa: F811
+    _store_episode(env, "f0000000002", "Blade Runner 2099 S01E02", 1, 2, kind="youtube")
+    await with_tv(env, _series_film("f0000000003", 1, 3))
+    await finished(env, (await ask(env, ABOUT_SCREEN, mode="quick"))["id"])
+    prompt = world.messages_of["write"][1]["content"]
+    assert OTHER_HEAD not in prompt
+    assert NO_CAPTIONS_NOTE in prompt  # nothing else is stored for this title
+
+
+def test_the_series_query_uses_the_source_key_index(env):
+    plan = env.svc.db.all(
+        "EXPLAIN QUERY PLAN " + SERIES_ROWS_SQL, ["imdb:tt0204993:", "imdb:tt0204993;"]
+    )
+    detail = " ".join(row["detail"] for row in plan)
+    assert "video_meta_source_key" in detail
