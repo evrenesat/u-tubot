@@ -10,3 +10,6 @@
 ^ai-backend/tests/[^:]+:\d+: public IP address: 93\.184\.216\.34 :: the offline tests' fake resolver address (a documentation IP), never a real host
 ^common/src/test/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerControllerTest\.java:\d+: YouTube host in a test or check file :: the dataSpec fixture URL is a made-up rr1---sn-test host for an InvalidResponseCodeException, plain data; no test contacts it
 ^ai-backend/uv\.lock:\d+: public IP address :: a lock file holds package versions and registry URLs, never hosts; the nvidia-cuda wheel versions (13\.4\.1\.3, 9\.26\.0\.51 and friends) read as addresses
+^ai-backend/src/utubot/urlguard\.py:\d+: public IP address: 100\.64\.0\.0 :: the CGNAT range (RFC 6598) the URL guard refuses as a literal, a network constant and not the address of a host
+^ai-backend/tests/test_rd_proxy\.py:\d+: YouTube host in a test or check file :: the proxy routing test holds a YouTube address as plain data to prove it is never routed through the proxy; the test makes no request
+^common/src/test/java/com/liskovsoft/smartyoutubetv2/common/utubot/UtubotRdProxyTest\.java:\d+: YouTube host in a test or check file :: the TV's host test holds a YouTube address as plain data to prove it is not routed; no test contacts it
