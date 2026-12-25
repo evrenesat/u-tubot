@@ -277,6 +277,9 @@ SHORTER_NOTE = (
     " fewer and shorter blocks, the same fields."
 )
 REPLY_FAILED_LEDGER = "research reply could not be read as the answer JSON"
+BROWSE_LIST_MAX_CHARS = 1500
+BROWSE_TITLES_MAX = 6
+BROWSE_ROWS_SHOWN_MAX = 8
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -942,7 +945,13 @@ def screen_key(state: dict[str, Any], bucket_s: int) -> str:
     if state.get("screen") == "film" and (film.get("id") or film.get("name")):
         return f"film:{film.get('id') or film.get('name')}@{position}"
     focused = (state.get("focused") or {}).get("video_id") or ""
-    return f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}"
+    base = f"{state.get('screen')}:{state.get('title') or ''}:{state.get('query') or ''}:{focused}"
+    if state.get("rows") or state.get("section"):
+        browse_hash = hashlib.sha256(
+            json.dumps([state.get("section"), state.get("rows") or []], sort_keys=True).encode()
+        ).hexdigest()[:12]
+        base += f":{browse_hash}"
+    return base
 
 
 def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) -> str:
@@ -950,6 +959,55 @@ def cache_key(question: str, state: dict[str, Any], mode: str, bucket_s: int) ->
     asked at another position may be about another part of what the TV shows."""
     raw = json.dumps([normal_question(question), screen_key(state, bucket_s), mode, PROMPT_VERSION])
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def browse_text(state: dict[str, Any]) -> str:
+    """The browse screen as text: section, filter, film page detail, focused row, and the rows with their cards."""
+    lines: list[str] = []
+    if state.get("section"):
+        lines.append(f"Section: {state['section']}")
+    if state.get("filter"):
+        lines.append(f"Search filter: {state['filter']}")
+    detail = state.get("detail") or {}
+    if detail.get("title"):
+        parts = [detail["title"]]
+        if detail.get("year"):
+            parts.append(f"({detail['year']})")
+        if detail.get("season") and detail.get("episode"):
+            parts.append(f"season {detail['season']} episode {detail['episode']}")
+        lines.append("Film page: " + " ".join(parts))
+    if state.get("row"):
+        lines.append(f"Focused row: {state['row']}")
+    rows = state.get("rows") or []
+    for row in rows[:BROWSE_ROWS_SHOWN_MAX]:
+        cards = [c for c in row.get("cards") or [] if isinstance(c, dict) and c.get("title")]
+        if not cards:
+            continue
+        focused_card = next((c for c in cards if c.get("focused")), None)
+        ordered = ([focused_card] if focused_card else []) + [
+            c for c in cards if c is not focused_card
+        ][:BROWSE_TITLES_MAX]
+        card_texts: list[str] = []
+        for card in ordered[:BROWSE_TITLES_MAX]:
+            text = card["title"]
+            facts: list[str] = []
+            if card.get("kind"):
+                facts.append(card["kind"])
+            if card.get("year"):
+                facts.append(str(card["year"]))
+            if card.get("rating") is not None:
+                facts.append(f"rated {card['rating']}/100")
+            if card.get("progress") is not None:
+                facts.append(f"{card['progress']}% watched")
+            if facts:
+                text += " (" + ", ".join(facts) + ")"
+            if card.get("focused"):
+                text += " (focused)"
+            card_texts.append(text)
+        if card_texts:
+            row_title = row.get("title") or "untitled"
+            lines.append(f'Row "{row_title}": ' + "; ".join(card_texts))
+    return "\n".join(lines)[:BROWSE_LIST_MAX_CHARS]
 
 
 STALE_NOTE = "The TV had not reported for a while at that moment, so this may be out of date."
@@ -2888,6 +2946,9 @@ class ResearchService:
             titles = [c.get("title") for c in state.get("visible") or [] if c.get("title")]
             if titles:
                 lines.append("Visible cards: " + "; ".join(titles))
+            browse = browse_text(state)
+            if browse:
+                lines.append(browse)
             around = self._transcript_near(state, no_future=no_future)
             if around:
                 lines.append("Transcript near the position:\n" + around)
@@ -3736,6 +3797,9 @@ def _context_step(state: dict[str, Any], raw: str | None = None) -> str:
     if not state:
         return asked + "No screen is in use; answering from the question alone"
     title = state.get("title") or (state.get("film") or {}).get("name") or state.get("screen")
+    rows = state.get("rows") or []
+    if rows:
+        title = f"{title}, {len(rows)} rows"
     return f"{asked}On screen: {title}"
 
 

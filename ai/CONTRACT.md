@@ -1886,6 +1886,8 @@ for the answers that use it (slice 2 of UTB-1085). The old `visible` list keeps 
   (32 KiB, above it 413 as before); the TV app trims itself under that limit.
 - Clients: the TV app sends these keys from slice 6 of UTB-1085; the phone page only reads answers (nothing to do); the
   extension sending the same keys for YouTube pages is slice 10.
+- The answer context lists the section, the search filter, the film page, and the rows with their cards, cut at 1500 characters;
+  the cache key follows the rows.
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 

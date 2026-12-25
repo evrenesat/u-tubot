@@ -61,6 +61,21 @@
   window, small window drops oldest, fill order, spoiler zone never read into before text, other episodes capped and
   ordered, cut note only when lines are left out, quick vs accurate budget, cap keeps nearest episode) plus three new
   ones (nothing gives empty string, `max_other` zero adds no episode, an episode without lines adds no heading).
+## 2026-12-24 (UTB-1085-2: the writer sees the browse list)
+
+- `research.py`: new constants `BROWSE_LIST_MAX_CHARS` (1500), `BROWSE_TITLES_MAX` (6), `BROWSE_ROWS_SHOWN_MAX` (8).
+- New function `browse_text(state)`: reads the section, filter, film page detail, focused row, and the rows with their cards
+  (title, kind, year, rating, progress, focused marker); the focused card goes first in each row; cut at 1500 characters.
+- `_context`: after the "Visible cards" line, appends the browse text when it is not empty.
+- `screen_key`: for a non-player, non-film screen with rows or section, appends a 12-char hash of the stored rows and section
+  so two different home pages get different cache keys.
+- `_context_step`: when rows exist, the step text ends with ", N rows" (N = number of rows).
+- `ai/CONTRACT.md`: bullet under the browse addendum — the answer context lists the section, filter, film page, and rows with
+  their cards; the cache key follows the rows.
+- Tests: `tests/test_research_browse.py` — browse_text lists section, rows, cards and focus; marks the focused card and puts
+  it first; is cut at the limit and empty without rows; survives a row list with no usable card; the writer gets the rows when
+  the question is about the screen; the context step shows the row count; the screen key changes with the rows; an old client
+  without rows gets the same context; browse_text includes filter, detail and focused row. Slice 2 of 10 for UTB-1085.
 
 ## 2026-12-24 (UTB-1078-6: Cancel a running answer, the Cancelled state)
 
