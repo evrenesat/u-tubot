@@ -641,10 +641,10 @@ class AsrRouter:
 
         Disabled engines, engines that do not serve a known `language` and (for interactive work)
         background-only engines never appear. At `fast` the quickest engine of the healthy ones goes
-        first. Unhealthy engines come last, not never, so a chain whose
-        engines all failed recently is still tried. When the language is not known, engines without
-        a language allow-list go before the restricted ones (`_span` re-runs a chunk that a
-        restricted engine did take when the detected language is outside its list).
+        first. Unhealthy engines come last, not never, so a chain whose engines all failed recently
+        is still tried. When the language is not known, engines without a language allow-list go
+        before the restricted ones (`_span` re-runs a chunk that a restricted engine did take when
+        the detected language is outside its list).
         """
         usable = [
             e

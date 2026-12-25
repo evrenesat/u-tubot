@@ -3069,6 +3069,7 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 - Picture analysis: the research vision call runs on the alias of the speed (`[research] vision_fast_model`,
   `vision_accurate_model`; empty falls back to `vision_model`), and the watch-along picture interval is 2x longer at `fast`
   and 2x shorter at `accurate` (`FAST_FRAME_FACTOR`, `ACCURATE_FRAME_FACTOR`), kept inside `glance_frame_min_s` and
-  `glance_frame_max_s`, unless the session or the persona set one.
+  `glance_frame_max_s`, unless the session or the persona set one. The director's-cut grid analysis is not shaped by this
+  setting: its speed/quality trade is the cut mode (`ai/CUT_MODES_PLAN.md`).
 - Clients: a server-side choice of the web Settings page; the TV app, the phone and the extension have no row of their own
   and take its effect through the analysis they trigger (row `analysis-speed` of the plan's parity matrix).

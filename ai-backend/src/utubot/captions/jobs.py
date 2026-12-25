@@ -1102,7 +1102,8 @@ class JobQueue:
         klass = normalize_class(job.get("klass"))
         class_token = bind_class(klass)
         # A claimed job runs with its owner bound, so the model calls it makes are charged to that
-        # user's daily budget and run on their own upstream, not the server default.
+        # user's daily budget and run on their own upstream, not the server default, and its speech
+        # to text runs at the owner's `analysis_speed`.
         provider_token = None
         speed_token = None
         trace.emit(
