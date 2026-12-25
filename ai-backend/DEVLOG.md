@@ -71,6 +71,26 @@
   changing weights, empty inputs giving an empty profile, window_days limiting what counts, trend_days limiting the
   trends window, device classes, part_of using the viewer offset, weight_of halving at the half life. The suite and
   `ruff check` pass.
+## 2026-12-24 (UTB-1907: with the spoken answer set to Off the server makes no voice at all)
+## 2026-12-24 (UTB-1907: the spoken answer level off — the contract, the tests and the merge driver)
+
+- No server change in this task: UTB-1793 (#879, `58a901be7`, an ancestor of this branch) already made the server read
+  `spoken_detail` and obey `off` — no speech job, no call to the voice service, `speech_reason` `off`, a cached answer copies no
+  voice. The first entry of this task listed those source changes as new here and said no Python file read the level; both were
+  wrong, and this entry replaces it.
+- `ai/CONTRACT.md`: the phone addendum no longer says "The server parameter is read by UTB-761; older servers ignore it". The
+  `POST /v1/me/research` body carries `spoken_detail`, its 400s name a level outside `off`, `short`, `medium`, `full`, "Server
+  speech" says the level of the task decides first (a cached answer included), and the addendum's Tests line names
+  `tests/test_research_reply.py`.
+- Tests: the six this task had added to `tests/test_research.py` repeated the seven #879 already keeps in
+  `tests/test_research_reply.py`, so they are dropped; the two assertions that were not there yet (the cached task is marked
+  `cached`, and its `/speech` URL is 404) go into #879's cached test. That test asked "same", short enough to be read as a
+  follow-up of the task before it, so it never reached the cache: it asks "the same words" now and the cache hit is asserted.
+- `.gitattributes`: `ai-backend/DEVLOG.md` gets `merge=union` as `DEVLOG-utubot.md` and `CHANGELOG.md` already have (UTB-1822).
+  Every task prepends an entry here, so the deterministic rebase of two tasks conflicted on this file and the task was stuck.
+- Tests: `uv run pytest tests/test_research.py tests/test_research_reply.py -q` (167 passed), `ruff check` and
+  `ruff format --check` pass, `sh scripts/check.sh --base origin/main` ends `check: pass` (no app code changed, so the heavy
+  Android step is not needed).
 
 ## 2026-12-24 (UTB-1814: the spoken line starts with the answer itself and is never cut mid-sentence)
 

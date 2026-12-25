@@ -313,13 +313,15 @@ async def test_an_unknown_spoken_level_is_refused(env, world):
 
 
 async def test_a_cached_answer_asked_with_spoken_off_makes_no_voice(env, world):
-    first = (await ask(env, "quick: same", spoken_detail="medium"))["id"]
+    first = (await ask(env, "quick: the same words", spoken_detail="medium"))["id"]
     await speech_ready(env, first)
     before = len(world.speech)
-    second = (await ask(env, "quick: same", spoken_detail="off"))["id"]
+    second = (await ask(env, "quick: the same words", spoken_detail="off"))["id"]
     view = await finished(env, second)
-    assert view["speech"] == "none" and view["speech_reason"] == "off"
+    assert view["cached"] and view["speech"] == "none" and view["speech_reason"] == "off"
     assert len(world.speech) == before
+    got = await env.client.get(f"/v1/me/research/{second}/speech")
+    assert got.status_code == 404
 
 
 async def test_a_voice_question_does_not_override_the_setting(env, world):

@@ -1700,9 +1700,11 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer.
 - Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
   level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
-  `off`, and the phone's own text-to-speech fallback is silent too. The server parameter is read by UTB-761; older servers ignore it.
+  `off`, and the phone's own text-to-speech fallback is silent too. The server reads the level too: `off` makes no voice at all, for a fresh
+  answer and for a cached one ("Phone research", Server speech); a level it does not know is 400, and a body without the field is `medium`.
 - Tests: `phone/app/src/test/.../voice/PromptTimeoutTest.kt` (clamp, label, migration, read_aloud mapping), `PromptRecorderTest`
-  and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge).
+  and `VoiceLoopTest` (timeout for tap and wake starts, 0 never ends, cap wins), `ai-backend/tests/js/phone.test.mjs` (level values, body, bridge),
+  `ai-backend/tests/test_research_reply.py` (the level off makes no voice, a cached answer with it off, an unknown level is 400).
 
 ### Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)
 
@@ -1883,12 +1885,13 @@ A question about what the TV shows, answered with sources and rich blocks, for t
 Built in `src/utubot/research.py` (pipeline, validation, queue) and `research_routes.py`. Settings in `[research]` (`docs/server.md`, "Phone research").
 All routes take a user token or browser session (a state-changing call from a session needs the CSRF header); a task of another user is 404.
 
-- `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
+- `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?,"spoken_detail"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
   quick when the question asks for speed (`be quick`, `quick`, `quickly`, `fast`, `short answer`, `briefly`, `in one line`, Turkish `hızlı`, `kısaca`;
   any case), else accurate; the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
   empty question is "What am I seeing?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
-  (a task without a reported screen is allowed). 400 for a bad mode or a question over `question_max_chars` (1000); 404 for a device that is not
-  theirs; 429 past `max_active` (4) queued or working tasks of one user.
+  (a task without a reported screen is allowed). 400 for a bad mode, a `spoken_detail` that is not `off`, `short`, `medium` or `full`, or a question
+  over `question_max_chars` (1000); 404 for a device that is not theirs; 429 past `max_active` (4) queued or working tasks of one user.
+  `spoken_detail` is the spoken-answer level of the task (default `medium`, stored with it): `off` makes no voice ("Server speech" below).
 - `GET /v1/me/research/{id}?after=<seq>&wait_ms=<=25000` (long poll) -> `{"id","question","mode","status":"queued|working|done|failed","error",
   "steps":[{"seq","kind":"context|vision|search|read|write","text","at"}],"answer":{"spoken","blocks"}|null,"screen","frame_url","created_at",
   "seconds","cached"}`. `steps` holds only the rows after `after` (seq counts from 1 per task). Held until a step after `after` exists, the task
@@ -2032,6 +2035,8 @@ All routes take a user token or browser session (a state-changing call from a se
   `POST {tts_url}/audio/speech` with `{model,input,voice,response_format:"mp3",speed}`, bearer key from `tts_key_file`, one retry after
   `tts_retry_wait_s` on 429; one request at a time) and joins the MP3 pieces without their ID3 tags and Xing/Info frames; a cached answer copies the file; a voice interrupted by a restart is made again at start; the file is kept under `<data_dir>/research-speech/<id>.mp3` and deleted with the task.
   `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The voice is `[research] tts_voices[answer_lang]`, and the default map has an entry for every language of `answer_languages` (`{en = "Jasper", tr = "Bella", de = "Luna", fr = "Bruno", es = "Rosie", it = "Hugo", pt = "Kiki", nl = "Leo"}`: the built-in voice names, `answer_default_lang` keeping `tts_voice`), so an answer is read in the language it was written in and never with the English default; the built-in service speaks English only, so these are the names to replace with the voices of the service `tts_url` points at. A language with no voice gets no audio: `speech` is `none` and `speech_reason` is `no voice for <Language>` (the phone shows it, never its own voice), the one fallback being `answer_default_lang`, which is read with `tts_voice`. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
+  The level of the task decides first: `spoken_detail` `off` makes no voice at all — no job, no call to the service, no file copied for a cached
+  answer — and `speech` is `none` with `speech_reason` `off`.
 - One language end to end (`ai-backend/src/utubot/research_lang.py`, `research.py`). Each task has `answer_lang` (a code of `[research] answer_languages`) and `lang_source`: `asked` (the speech recogniser's language, sent as `question_language` on `POST /v1/me/research` by the phone's voice path — a spoken question carries `source: "voice"` and the plain code the recogniser heard, a region dropped; a code outside `answer_languages` or an unreadable one is no instruction), `typed` (the `lingua-language-detector` library on the question, restricted to `answer_languages`, unsure below a confidence floor, offline), `last` (the user's last answer's language, for a short or unclear question) or `default` (`[research] answer_default_lang`, English). The language is enforced at every level, in this order: the decision above (`asked` beats the words of the transcript, so a question spoken in Turkish is not read as English because the recogniser's text looks English); the writer, told `Write every field (spoken, blocks, document) in <Language>.`; the reply, checked on its prose (quotes, citations, links and marks ignored) — a field not in `answer_lang` gets one repair round naming it, and if still foreign only the conforming parts are published (a foreign text block and sentences dropped), never a mixed answer; the spoken sentences, the ones not in the language dropped before synthesis (logged); and the voice, `tts_voices[answer_lang]` or none. The view carries `answer_lang` and `speech_reason`. Chatter acknowledgements are kept in English and the languages listed in `CHATTER_ANSWERS`.
 - Page: `/phone/?theme=auto|light|dark` (default auto; auto follows `prefers-color-scheme` live); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
