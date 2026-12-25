@@ -271,6 +271,53 @@ public class UtubotScreenStateTest {
         assertEquals("A video", doc.getString("title"));
     }
 
+    @Test
+    public void aVideoWithANextCarriesTheNextObject() throws Exception {
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback("abcdefghijk", "A video", 1, 300, false, null)
+                .withNext(new UtubotScreenState.Card("zycdefghijk", "Next clip", null));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), playback, 1);
+
+        JSONObject next = doc.getJSONObject("next");
+        assertEquals("zycdefghijk", next.getString("video_id"));
+        assertEquals("Next clip", next.getString("title"));
+    }
+
+    @Test
+    public void aFilmNeverCarriesANext() throws Exception {
+        UtubotFilmPlay film = new UtubotFilmPlay("tt0111161", "movie", "tt0111161", "The Film", null, 0, 0,
+                "https://stream.example/a.mkv", "a.mkv", 0, 0);
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback(null, null, 5, 7200, false, film)
+                .withNext(new UtubotScreenState.Card("zycdefghijk", "Next clip", null));
+
+        JSONObject doc = UtubotScreenState.build(UtubotScreenState.FILM, null, null, new ArrayList<>(), playback, 1);
+
+        assertFalse(doc.has("next"));
+    }
+
+    @Test
+    public void aNextWithoutAYouTubeIdIsLeftOut() throws Exception {
+        UtubotScreenState.Playback badId = new UtubotScreenState.Playback("abcdefghijk", "A video", 1, 300, false, null)
+                .withNext(new UtubotScreenState.Card("tt0111161", "A film", null));
+        UtubotScreenState.Playback without = new UtubotScreenState.Playback("abcdefghijk", "A video", 1, 300, false, null);
+
+        JSONObject badIdDoc = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), badId, 1);
+        JSONObject withoutDoc = UtubotScreenState.build(UtubotScreenState.PLAYER, null, null, new ArrayList<>(), without, 1);
+
+        assertFalse(badIdDoc.has("next"));
+        assertFalse(withoutDoc.has("next"));
+    }
+
+    @Test
+    public void atAndWithSubtitlesKeepTheNext() {
+        UtubotScreenState.Playback playback = new UtubotScreenState.Playback("abcdefghijk", "A video", 1, 300, false, null)
+                .withNext(new UtubotScreenState.Card("zycdefghijk", "Next clip", null));
+
+        assertEquals("zycdefghijk", playback.at(2, 300, true).next.videoId);
+        assertEquals("zycdefghijk", playback.at(2, 300, true, 1.5).next.videoId);
+        assertEquals("zycdefghijk", playback.withSubtitles(Collections.<UtubotScreenState.Line>emptyList()).next.videoId);
+    }
+
     private static UtubotFilmPlay film() {
         return new UtubotFilmPlay("tt0234456", "movie", "tt0234456", "Big Buck Bunny", null, 0, 0, "http://127.0.0.1/Big.mkv", "Big.mkv", 0, 1000000L);
     }

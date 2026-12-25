@@ -2,8 +2,10 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.BasePlayerController;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.SuggestionsController;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 
 /**
@@ -61,8 +63,23 @@ public class UtubotScreenPlayer extends BasePlayerController {
                 player.getDurationMs() / MS_PER_S,
                 !player.isPlaying(),
                 video.isFilm() ? video.film : null,
-                player.getSpeed());
+                player.getSpeed())
+                .withNext(video.isFilm() ? null : nextCard());
 
+        UtubotScreenShare.setNextResolver(this::nextCard);
         UtubotScreenShare.setPlayback(playback, player);
+    }
+
+    /**
+     * The video that plays next as the player itself resolves it — the same source as the "Next: …" title: the suggestions controller
+     * (its queue first, then the autoplay suggestion and the section continuation), the app's playlist alone when that controller is
+     * not reachable; a read that never moves the playlist
+     */
+    @Nullable
+    private UtubotScreenState.Card nextCard() {
+        SuggestionsController suggestions = getController(SuggestionsController.class);
+        Video next = suggestions != null ? suggestions.getNext() : Playlist.instance().getNext();
+
+        return UtubotScreenReporter.cardOf(next);
     }
 }

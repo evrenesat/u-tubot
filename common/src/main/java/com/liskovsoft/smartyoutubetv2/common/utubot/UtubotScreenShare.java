@@ -13,6 +13,7 @@ import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * The app-wide facts the screen reporter sends (see {@link UtubotScreenReporter}): which screen is up, the card in focus, the cards on
@@ -33,6 +34,8 @@ public final class UtubotScreenShare {
     @Nullable private static volatile String sFilter;
     @Nullable private static volatile UtubotScreenState.Playback sPlayback;
     @Nullable private static volatile PlaybackView sPlayer;
+    @SuppressLint("StaticFieldLeak")
+    @Nullable private static volatile Supplier<UtubotScreenState.Card> sNextResolver;
     private static volatile long sSampledAtMs = -1;
 
     private UtubotScreenShare() {
@@ -210,12 +213,26 @@ public final class UtubotScreenShare {
     public static void setPlayback(@Nullable UtubotScreenState.Playback playback, @Nullable PlaybackView player) {
         sPlayback = playback;
         sPlayer = playback == null ? null : player;
+
+        if (playback == null) {
+            sNextResolver = null;
+        }
+
         sSampledAtMs = playback == null ? -1 : SystemClock.elapsedRealtime();
         changed();
     }
 
     /**
-     * Re-reads the live position, duration and paused state of the player; runs on the main thread before a send
+     * The player pushes how it resolves the video that plays next (its queue, then the autoplay suggestion), so the refresh below reads
+     * it live before each send; it belongs to the playback and is cleared when the playback clears
+     */
+    static void setNextResolver(@Nullable Supplier<UtubotScreenState.Card> nextResolver) {
+        sNextResolver = nextResolver;
+    }
+
+    /**
+     * Re-reads the live position, duration and paused state of the player, and the video that plays next through the resolver the
+     * player pushed (it is often known only some seconds after the start); runs on the main thread before a send
      */
     static void refreshPlayback() {
         PlaybackView player = sPlayer;
@@ -231,6 +248,9 @@ public final class UtubotScreenShare {
             next = next.withSubtitles(hasSubtitleTrack(player)
                     ? UtubotFilmCaptions.subtitleLines(next.film.videoId())
                     : Collections.<UtubotScreenState.Line>emptyList());
+        } else {
+            Supplier<UtubotScreenState.Card> nextResolver = sNextResolver;
+            next = next.withNext(nextResolver == null ? null : nextResolver.get());
         }
 
         sPlayback = next;

@@ -2,9 +2,13 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.content.Context;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.SuggestionsController;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -16,6 +20,7 @@ import java.lang.reflect.Proxy;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -26,10 +31,12 @@ public class UtubotScreenPlayerTest {
     private boolean mPlaying;
     private Video mVideo;
     private UtubotScreenPlayer mController;
+    private SuggestionsController mSuggestions;
 
     @Before
     public void setUp() {
         UtubotSettings.instance(RuntimeEnvironment.getApplication()).setScreenShareEnabled(true);
+        Playlist.instance().clear();
         mPositionMs = 0;
         mPlaying = false;
         PlaybackView player = (PlaybackView) Proxy.newProxyInstance(PlaybackView.class.getClassLoader(),
@@ -65,6 +72,11 @@ public class UtubotScreenPlayerTest {
             @Override
             public Context getContext() {
                 return context;
+            }
+
+            @Override
+            protected <T extends PlayerEventListener> T getController(Class<T> clazz) {
+                return clazz.isInstance(mSuggestions) ? clazz.cast(mSuggestions) : null;
             }
         };
     }
@@ -128,5 +140,69 @@ public class UtubotScreenPlayerTest {
         UtubotScreenReporter.Snapshot snapshot = UtubotScreenShare.snapshot();
         assertNull(snapshot.playback);
         assertFalse(UtubotScreenShare.isFilmPlaying());
+    }
+
+    @Test
+    public void theSnapshotCarriesThePlaylistsNext() {
+        Video first = video("abcdefghijk", "Clip");
+        Video second = video("zycdefghijk", "Next clip");
+        Playlist.instance().add(first);
+        Playlist.instance().add(second);
+        Playlist.instance().setCurrent(first);
+        mVideo = first;
+        mPlaying = true;
+        mController.onVideoLoaded(mVideo);
+
+        UtubotScreenState.Card next = UtubotScreenShare.snapshot().playback.next;
+        assertNotNull(next);
+        assertEquals("zycdefghijk", next.videoId);
+        assertEquals("Next clip", next.title);
+    }
+
+    @Test
+    public void theAutoplaySuggestionIsTheReportedNextWhenNothingIsQueued() {
+        Video suggestion = video("zycdefghijk", "Suggested clip");
+        mSuggestions = new SuggestionsController() {
+            @Override
+            public Video getNext() {
+                return suggestion;
+            }
+        };
+        mVideo = video("abcdefghijk", "Clip");
+        mPlaying = true;
+        mController.onVideoLoaded(mVideo);
+
+        UtubotScreenState.Card next = UtubotScreenShare.snapshot().playback.next;
+        assertNotNull(next);
+        assertEquals("zycdefghijk", next.videoId);
+        assertEquals("Suggested clip", next.title);
+    }
+
+    @Test
+    public void theNextIsReadAgainBeforeEachSendSoALateSuggestionArrives() {
+        final Video[] suggestion = {null};
+        mSuggestions = new SuggestionsController() {
+            @Override
+            public Video getNext() {
+                return suggestion[0];
+            }
+        };
+        mVideo = video("abcdefghijk", "Clip");
+        mPlaying = true;
+        mController.onVideoLoaded(mVideo);
+        assertNull(UtubotScreenShare.snapshot().playback.next);
+
+        suggestion[0] = video("zycdefghijk", "Suggested clip");
+        UtubotScreenShare.refreshPlayback();
+
+        UtubotScreenState.Card next = UtubotScreenShare.snapshot().playback.next;
+        assertNotNull(next);
+        assertEquals("zycdefghijk", next.videoId);
+        assertEquals("Suggested clip", next.title);
+    }
+
+    @After
+    public void tearDown() {
+        Playlist.instance().clear();
     }
 }
