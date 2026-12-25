@@ -29,7 +29,11 @@ import okhttp3.Response;
  */
 public final class UtubotRdProxy {
     public static final String UNREACHABLE = "Real-Debrid proxy unreachable";
-    /** A host that ends with one of these (on a label boundary) belongs to Real-Debrid */
+    /**
+     * The hosts that belong to Real-Debrid. The TV no longer routes by host (every film stream goes through the proxy, see
+     * {@link Config#routes()}); the list stays because the server routes by host and {@code ai-backend/tests/test_rd_hosts_parity.py}
+     * compares the two, so a host added on one side is seen on the other.
+     */
     static final String[] RD_HOST_SUFFIXES = {"real-debrid.com", "rdeb.io", "debrid.it", "rdb.so"};
     /** The check of a proxy goes to Real-Debrid's public time service: no key, no account */
     private static final String CHECK_URL = "https://api.real-debrid.com/rest/1.0/time/iso";
@@ -78,7 +82,7 @@ public final class UtubotRdProxy {
         return !config.isSet() ? "off" : config.reachable() ? "reachable" : "unreachable";
     }
 
-    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it, rdb.so or any subdomain of them */
+    /** Whether a host is a Real-Debrid host: real-debrid.com, rdeb.io, debrid.it, rdb.so or any subdomain of them (the server's rule) */
     public static boolean isRealDebridHost(@Nullable String host) {
         if (host == null || host.isEmpty()) {
             return false;

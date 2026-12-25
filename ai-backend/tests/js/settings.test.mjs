@@ -26,6 +26,7 @@ function* walk(n) {
 const find = (root, pred) => [...walk(root)].filter(pred);
 const buttons = (root, text) => find(root, (n) => n.tagName === "BUTTON" && n.textContent === text);
 const rows = (root) => find(root, (n) => n.className.split(/\s+/).includes("set-row"));
+const row = (root, id) => find(root, (n) => n.attributes && n.attributes.id === id)[0];
 // The password fields of the generic "Accounts and services" card only, not the Stremio card's sign-in.
 const accountsFields = (root) => {
   const h2 = find(root, (n) => n.tagName === "H2" && n.textContent === "Accounts and services")[0];
@@ -299,6 +300,9 @@ const SECRET_SCHEMA = {
     S("ai.summary_panel", "Summary panel", "Side panel."),
     S("secrets.films_rd_token", "Real-Debrid token", "Lets the TV's films entry use your account.", { group: "accounts", type: "secret", phase: 3, device_override: false, deliver: "tv" }),
     S("secrets.films_addon_url", "Stream add-on address", "The address of your stream add-on.", { group: "accounts", type: "secret", phase: 3, device_override: false, deliver: "tv" }),
+    S("secrets.films_rd_proxy_url", "Real-Debrid proxy address", "Your home proxy.", { group: "accounts", type: "secret", phase: 3, device_override: false, deliver: "tv" }),
+    S("secrets.films_rd_proxy_user", "Real-Debrid proxy user", "The login of the proxy.", { group: "accounts", type: "secret", phase: 3, device_override: false, deliver: "tv" }),
+    S("secrets.films_rd_proxy_password", "Real-Debrid proxy password", "The password of the proxy.", { group: "accounts", type: "secret", phase: 3, device_override: false, deliver: "tv" }),
   ],
 };
 
@@ -310,12 +314,22 @@ test("secret state shows the last four characters of a token, only the host of a
   assert.equal(secretState({ set: true, last4: "" }, "films_rd_proxy_user"), "Set");
   assert.equal(secretState({ set: true, last4: "" }, "films_rd_proxy_password"), "Set");
   assert.equal(secretState({ set: true, last4: "" }, "films_rd_token"), "Set");
-  assert.deepEqual(secretSettings(SECRET_SCHEMA).map((s) => s.key), ["secrets.films_rd_token", "secrets.films_addon_url"]);
+  assert.deepEqual(secretSettings(SECRET_SCHEMA).map((s) => s.key),
+    ["secrets.films_rd_token", "secrets.films_addon_url", "secrets.films_rd_proxy_url", "secrets.films_rd_proxy_user", "secrets.films_rd_proxy_password"]);
 });
 
 function installSecrets({ available = true, rd = { set: true, last4: "4f2a", delivered_to: [{ id: "d1", device: "Den TV", at: 1 }] } } = {}) {
   const calls = [];
-  const secrets = { available, secrets: available ? [{ key: "films_rd_token", ...rd }, { key: "films_addon_url", set: false }] : [] };
+  const secrets = {
+    available,
+    secrets: available ? [
+      { key: "films_rd_token", ...rd },
+      { key: "films_addon_url", set: false },
+      { key: "films_rd_proxy_url", set: true, last4: "home.example.org" },
+      { key: "films_rd_proxy_user", set: true, last4: "" },
+      { key: "films_rd_proxy_password", set: false },
+    ] : [],
+  };
   globalThis.fetch = async (url, init = {}) => {
     const method = init.method || "GET";
     calls.push({ url, method, body: init.body ? JSON.parse(init.body) : null });
@@ -339,8 +353,12 @@ test("Accounts and services is write-only: it shows set, the hint and where it w
   const text = view.textContent;
   assert.ok(text.includes("Accounts and services") && text.includes("Set, ends in 4f2a") && text.includes("Given to Den TV"));
   assert.ok(text.includes("Not set"));
+  // The proxy address shows its host; the proxy login shows that it is set and nothing of it
+  assert.ok(row(view, "set-secrets.films_rd_proxy_url").textContent.includes("Set, host home.example.org"));
+  const login = row(view, "set-secrets.films_rd_proxy_user").textContent;
+  assert.ok(login.includes("Set") && !login.includes("ends in"), login);
   const fields = accountsFields(view);
-  assert.equal(fields.length, 2);
+  assert.equal(fields.length, 5);
   fields[1].value = "https://addon.example.org/CANARYKEY/manifest.json";
   buttons(view, "Save")[1].dispatch("click");
   await settle();
