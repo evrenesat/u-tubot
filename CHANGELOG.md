@@ -7,6 +7,8 @@ release key; the certificate SHA-256 is in each release's notes on GitHub. User-
 
 ## Unreleased
 
+- A remote key opens the menu of the focused card, the way a long press of OK does, on remotes that send no long press. Settings,
+  u·tubot → Remote: LIST, Menu, TV menu and Info always open it, and yellow and green can be switched off.
 - New: in the player the green key switches a temporary x10 jump on and off: with it on, a forward or rewind jump moves ten times as
   far, and it switches itself off after ten minutes without a jump, on a new video and when the player closes.
 - Fixed: a film or an episode no longer stops for a second a few seconds after it starts when its subtitle is already on the TV — the
