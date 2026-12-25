@@ -2060,6 +2060,12 @@ All routes take a user token or browser session (a state-changing call from a se
 - The long poll (`GET /v1/me/research/{id}?wait_ms=`) ends at once on `cancelled`, like on `done` and `failed`.
 - Cancel stops a running voice job, clears a pending or ready voice of a cancelled task (`speech_state` `none`, file deleted,
   `GET .../speech` 404), and clears only a pending voice of a finished task; a ready voice of a finished answer stays.
+- Send after: the phone shell's value (default 3 s, 0 sends at once, at most 10) reaches the page through
+  `window.utubotPhone.setSendAfter(seconds)` on every page load. A spoken or typed question, also a follow-up with its
+  parent, waits that long with a Cancel before it is posted; chips, "Ask anyway" and "Try again" do not wait.
+- `window.utubotPhone.cancel()` and `setSendAfter()` called before the page is ready are kept and delivered by `ready()`.
+- Cancel drops a waiting question and cancels a running answer on the server, and says "Cancelled" only when the server
+  agreed. Clients: phone page only; the extension row `phone-research` in the parity matrix covers it.
 
 ### Intent gate: accidental and partial voice questions (addendum, 2026-12-02, UTB-751)
 

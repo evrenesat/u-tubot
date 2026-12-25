@@ -1,3 +1,24 @@
+## 2026-12-24 (UTB-1078-6: Cancel a running answer, the Cancelled state)
+
+- `web/ui/js/phone/main.js`: `cancelAnswer` now stops a running answer as well as a held question — it ends the long poll
+  (`app.token += 1`), silences the voice and queued remarks, drops the view and posts
+  `POST /v1/me/research/{id}/cancel` (`cancelTask`), which says "Cancelled" only when the server agreed and
+  "Could not cancel" otherwise. A Cancel pressed while the question is still on its way (`posting > 0`, no id yet) sets
+  `cancelOnAccept`, says "Cancelling", and `ask` cancels it the moment its id comes back. The finished states
+  (`watch`, `showDocument`, `renderNode`, `currentView`) use `isFinished`, so a `cancelled` answer ends the poll and reads
+  "Cancelled" instead of "Working" for ever; the answer and document views show one "Cancelled" line and a Cancel button
+  only while the run is not finished. Slice 6 of 8 for UTB-1078.
+- `web/ui/phone.css`: `.cancel-run` (the Cancel button under the steps).
+- `ai/CONTRACT.md`: bullets under the cancel addendum — Send after reaches the page through `setSendAfter`, a spoken or
+  typed question (also a follow-up) waits it with a Cancel, `cancel()`/`setSendAfter()` before ready are kept for `ready()`,
+  Cancel drops a waiting question and cancels a running answer and says "Cancelled" only when the server agreed; phone page only.
+- `ai/BROWSER_EXTENSION_PLAN.md`: the `phone-research` row notes the "Send after" grace with a Cancel and that a running
+  answer can be cancelled.
+- Tests: `tests/js/grace-page.test.mjs` — one Cancel stops a held question and the running answer together, a cancelled
+  answer shows exactly one Cancelled and no Working, a cancelled task in a session thread reads Cancelled, Cancel while the
+  question is on its way cancels it when its id comes back, and a cancel the server refuses does not claim Cancelled.
+  `node --test` passes 273 of 273.
+
 ## 2026-12-24 (UTB-1085-1: the server accepts the browse context)
 
 - `screens.py`: new named constants next to `VISIBLE_MAX` — `BROWSE_ROWS_MAX` 12, `BROWSE_CARDS_MAX` 30 per row,

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { Node } from "./dom-stub.mjs";
-import { REPLACE_NOTICE } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { CANCEL_FAILED_NOTICE, REPLACE_NOTICE } from "../../src/utubot/web/ui/js/phone/logic.js";
 
 const requests = [];
 const listeners = {};
@@ -53,6 +53,13 @@ function route(url, method) {
   if (path === "/v1/me") return { features: {} };
   if (path === "/v1/me/screen") return never();
   if (path === "/v1/me/research/sessions") return { items: [], next: null };
+  if (path === "/v1/me/research/sessions/5")
+    return {
+      id: "5",
+      title: "A talk",
+      count: 1,
+      tasks: [{ id: "9", parent_id: null, question: "who", mode: "quick", status: "cancelled", error: "the research was cancelled", created_at: Math.round(Date.now() / 1000) - 300, spoken: null, document_title: null, children: [] }],
+    };
   if (path === "/v1/me/research" && method === "POST") {
     accepted += 1;
     return { id: String(accepted), mode: "quick", status: "working", held: false };
@@ -251,6 +258,49 @@ test("a typed follow-up waits the grace period too and keeps its parent id", asy
   assert.equal(posts()[0].body.parent_id, "1");
 });
 
+test("one Cancel stops a held question and the running answer together and shows Cancelled", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  phone.setSendAfter(3);
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  advance(3000);
+  await settle();
+  assert.equal(posts().length, 1, "the first question is running");
+  phone.ask("held question", "auto", { onset_ago_ms: 100, source: "voice" });
+  await settle();
+  assert.equal(posts().length, 1, "the second question waits");
+  requests.length = 0;
+  phone.cancel();
+  await settle();
+  advance(10000);
+  await settle();
+  assert.equal(posts().length, 0, "the held question is never sent");
+  assert.equal(cancels().length, 1, "the running answer is cancelled on the server");
+});
+
+test("a cancelled answer shows exactly one Cancelled indicator and no Working", async () => {
+  replies.set("77", { id: "77", question: "who was it", mode: "quick", status: "cancelled", steps: [], answer: null, error: "the research was cancelled", seconds: 0, speech: "none", about: null, created_at: new Date().toISOString(), session_id: null, parent_id: null });
+  location.hash = "#/r/77";
+  listeners.hashchange();
+  await settle();
+  const shown = texts(stage());
+  assert.equal(shown.filter((t) => t === "Cancelled").length, 1, "one Cancelled indicator, not two");
+  assert.ok(!shown.includes("Working"), "a cancelled answer shows no Working");
+});
+
+test("a cancelled task in a session thread reads Cancelled", async () => {
+  location.hash = "#/s/5";
+  listeners.hashchange();
+  await settle();
+  const shown = texts(stage());
+  assert.ok(shown.includes("Cancelled"), "the node reads Cancelled");
+  assert.ok(!shown.includes("Working"), "a cancelled node shows no Working");
+});
+
 for (const [name, hash] of [["document", "#/r/1"], ["watch along", "#/w"]]) {
   test(`a held question in the ${name} view draws its bar outside the ask bar, with a working Cancel`, async () => {
     phone.setSendAfter(0);
@@ -279,6 +329,46 @@ for (const [name, hash] of [["document", "#/r/1"], ["watch along", "#/w"]]) {
 }
 
 const toastText = () => globalThis.document.body.children.map((n) => n.textContent).join(" ");
+
+test("Cancel while the question is on its way cancels it as soon as its id comes back", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  let release = null;
+  postGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  assert.equal(posts().length, 1, "the question is on its way");
+  phone.cancel();
+  await settle();
+  assert.equal(cancels().length, 0, "there is no id to cancel yet");
+  postGate = null;
+  release();
+  await settle();
+  assert.equal(cancels().length, 1, "the answer is cancelled when the server names it");
+});
+
+test("a cancel the server refuses does not claim Cancelled", async () => {
+  phone.setSendAfter(0);
+  location.hash = "";
+  listeners.hashchange();
+  await settle();
+  cancelFails = true;
+  requests.length = 0;
+  phone.ask("running question", "auto", { onset_ago_ms: 100, source: "typed" });
+  await settle();
+  assert.equal(posts().length, 1);
+  phone.cancel();
+  await settle();
+  assert.equal(cancels().length, 1);
+  assert.ok(!toastText().includes("Cancelled"), "no Cancelled lie: " + toastText());
+  assert.ok(toastText().includes(CANCEL_FAILED_NOTICE), "it says the cancel failed");
+  cancelFails = false;
+});
 
 test("a second question inside the grace replaces the first and says so", async () => {
   phone.setSendAfter(3);

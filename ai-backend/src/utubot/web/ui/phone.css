@@ -301,6 +301,7 @@ tr:last-child td { border-bottom: 0; }
 .shell[data-view="doc"][data-grace="1"] .followup, .shell[data-view="watch"][data-grace="1"] .wa-ask { display: none; }
 .grace-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
 .grace-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cancel-run { margin-top: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .chips-row { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
 .chips-row::-webkit-scrollbar { display: none; }
 .chip-btn { flex: none; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 7px 14px; font-size: 14px; cursor: pointer; white-space: nowrap; transition: transform 0.12s var(--ease), border-color 0.12s; }
