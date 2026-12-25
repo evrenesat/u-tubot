@@ -12,7 +12,7 @@ import pytest
 from tests.test_research import GOOD, World, ask, finished, speech_ready
 from utubot import research
 from utubot.llm import CUT_MARK
-from utubot.research import Found, ResearchConfig, Source, fallback_answer
+from utubot.research import Found, ResearchConfig, Source, fallback_answer, validate_answer
 from utubot.research_reply import (
     REPAIR_FAILED,
     clean_text,
@@ -118,6 +118,28 @@ def test_json_shaped_keys_are_removed_from_the_spoken_line():
 def test_json_shaped_keys_are_removed_from_display_text():
     cleaned = clean_text("{'spoken': 'Hello there', 'blocks': []}", 400)
     assert "Hello there" in cleaned and "spoken" not in cleaned
+
+
+def test_a_json_shaped_spoken_field_is_never_the_spoken_line():
+    # UTB-2348: a reply that parses but whose `spoken` is itself JSON must not speak that JSON; the first text
+    # block stands in, the same way a missing `spoken` does.
+    doc = {
+        "document": {
+            "title": "Story",
+            "subtitle": "",
+            "hero_image": "frame",
+            "markdown": "The bridge opened in 1932. [1]",
+        },
+        "spoken": '{"type": "text"}',
+        "blocks": [
+            {"type": "text", "markdown": "The bridge opened in 1932. [1]"},
+            {"type": "links", "items": [{"title": "Story", "url": PAGE_URL}]},
+        ],
+    }
+    answer, problems = validate_answer(doc, ResearchConfig(), _found(), "q", known="bridge")
+    assert problems == []
+    assert "{" not in answer["spoken"] and '"type"' not in answer["spoken"]
+    assert "1932" in answer["spoken"]
 
 
 def test_a_missing_repair_library_reads_as_no_object(monkeypatch):
@@ -273,6 +295,16 @@ async def test_the_raw_reply_is_logged_at_most_4000_characters(env, world):
     world.replies = ["x" * 9000]
     await finished(env, (await ask(env, "quick: q"))["id"])
     assert logged and len(logged[-1]) == 4000
+
+
+async def test_a_reply_with_json_in_the_spoken_field_speaks_plain_words(env, world):
+    # UTB-2348: the writer's `spoken` is itself JSON in an otherwise valid reply; the voice gets plain words,
+    # never that JSON.
+    world.replies = [json.dumps({**GOOD, "spoken": '{"type": "text"}'})]
+    view = await finished(env, (await ask(env, "quick: q"))["id"])
+    assert view["status"] == "done"
+    spoken = view["answer"]["spoken"]
+    assert spoken and "{" not in spoken and '"type"' not in spoken
 
 
 async def test_a_ledger_that_fails_does_not_fail_the_answer(env, world):

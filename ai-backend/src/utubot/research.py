@@ -1395,7 +1395,7 @@ def validate_answer(
     if problems:
         return None, problems
     raw_spoken = doc.get("spoken")
-    if isinstance(raw_spoken, str) and raw_spoken.strip():
+    if isinstance(raw_spoken, str) and raw_spoken.strip() and not looks_like_json(raw_spoken):
         spoken = cut_short(" ".join(raw_spoken.split()), cfg.spoken_max_chars)
     else:
         first = next((b["markdown"] for b in blocks if b["type"] == "text"), "")

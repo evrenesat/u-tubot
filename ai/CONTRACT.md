@@ -2949,7 +2949,7 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
 
 ### Phone research: reply handling (UTB-1121)
 
-- The writer's reply is read by `research_reply.py`: strict JSON first, then fenced or prose-wrapped objects, then `json_repair`. A reply that still does not parse becomes a fallback answer (`answer_quality: "fallback"`, `fallback: true`): the screen description or a short note, never the raw JSON. The spoken line and every text block are sanitised of JSON keys, braces and links.
+- The writer's reply is read by `research_reply.py`: strict JSON first, then fenced or prose-wrapped objects, then `json_repair`. A reply that still does not parse becomes a fallback answer (`answer_quality: "fallback"`, `fallback: true`): the screen description or a short note, never the raw JSON. The spoken line and every text block are sanitised of JSON keys, braces and links. A reply that does parse is no exception: a `spoken` field that is itself JSON is never the spoken line, the first text block's words stand in (UTB-2348).
 - A reply cut short (`llm.chat` appends `CUT_MARK`) is asked once more with the answer limit doubled (`TRUNCATION_RETRY_FACTOR`) and a note to be shorter. `write_max_tokens` (6000) is the writer's limit.
 - The raw reply of a failed parse is logged to the ledger: component `research`, category `bug`, message `REPLY_FAILED_LEDGER`, detail capped at 4000 characters.
 - Dependency: `json-repair>=0.30` in the `research` extra.

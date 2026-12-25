@@ -153,6 +153,18 @@
   series beside it, the two releases, the episode without captions, the cap, the fenced later episode, the watch-along,
   a movie and a non-film row, and `EXPLAIN QUERY PLAN` naming the index.
 - Not verified: the query cost on the real `video_meta` table (the index is there for it).
+## 2026-12-25 (UTB-2348: a valid reply whose `spoken` is JSON no longer speaks the JSON)
+
+- Why the card was stuck: the fallback path already kept raw JSON out of the answer (`fallback_answer` sanitises the
+  spoken line and the blocks), and the plain test command had json-repair (UTB-2313), so the whole suite was green
+  (4352 passed). The gap was the other path: `validate_answer` takes the spoken line from the reply's `spoken` field
+  with `cut_short`, which never removes JSON, so a writer that returned a valid reply whose `spoken` was itself JSON
+  (or a fragment of it) had that JSON spoken and stored. The tests only ever fed a plain `spoken`, so nothing caught it.
+- `research.py` `validate_answer`: the `spoken` field is used only when it is not itself JSON (`looks_like_json`); a
+  JSON-shaped `spoken` takes the first text block's words instead, the same stand-in a missing `spoken` already used.
+- Tests: `tests/test_research_reply.py` — the unit case (a JSON `spoken` in a valid reply gives the block's words, not
+  the JSON) and the end-to-end case (the answer's spoken carries plain words). The research suite is green (687).
+- `ai/CONTRACT.md`: the "Phone research: reply handling" addendum notes the valid-reply case.
 
 ## 2026-12-25 (UTB-2313: the plain backend test command has json-repair, the last missing research test import)
 
