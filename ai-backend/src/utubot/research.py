@@ -299,6 +299,7 @@ NO_SEARCH_TEXT = (
 )
 RESTARTED_TEXT = "Restarted after a server restart"
 NO_SEARCH_NEEDED_TEXT = "No web search is needed for this question"
+PICK_STEP = "The resolver did not answer; the question asks for a pick, so the screen list is used"
 QUICK_BUDGET_TEXT = "Quick answer time is up, answering from what is ready"
 FALLBACK_NOTE = "The answer could not be structured, so this is the plain text of it."
 REPAIR_FAILED = "the reply was not valid JSON"
@@ -311,6 +312,7 @@ REPLY_FAILED_LEDGER = "research reply could not be read as the answer JSON"
 BROWSE_LIST_MAX_CHARS = 1500
 BROWSE_TITLES_MAX = 6
 BROWSE_ROWS_SHOWN_MAX = 8
+PICK_QUERY_TITLES = 3
 
 # Cues of several words count anywhere. A bare word ("quick", "fast", ...) counts only at the start or end of the
 # question or set off by punctuation, and not before a conjunction at the start, so titles such as "Fast and Furious"
@@ -343,6 +345,20 @@ DEICTIC_RE = re.compile(
     r"(?<!\w)(?:this|that|these|those|he|she|they|them|him|her|it|its|here|now|scene|episode|film|movie|show|video"
     r"|character|actor|actress|song|ending|watching|seeing|screen|bu|şu|bunu|bunun|bunlar|şunu|onu|onun|dizi|bölüm"
     r"|sahne|karakter|oyuncu|şarkı|izliyorum|izlediğim)(?!\w)",
+    re.IGNORECASE,
+)
+# a question that asks for a pick: "what should I watch", "recommend", "suggest", the Turkish "ne izlesem", "öner..."
+RECOMMEND_RE = re.compile(
+    r"(?<!\w)(?:what\s+(?:should|shall|can|could)\s+i\s+(?:watch|see)|what\s+to\s+(?:watch|see)"
+    r"|should\s+i\s+(?:watch|see)|recommend\w*|suggest\w*|worth\s+(?:watching|seeing)|best"
+    r"|ne\s+izlesem|ne\s+izleyeyim|[öo]ner\w*|tavsiye\w*)(?!\w)",
+    re.IGNORECASE,
+)
+# a question that asks how good something is or what it is about: "is X good", "worth it", "reviews"
+JUDGE_RE = re.compile(
+    r"(?<!\w)(?:is\s+.+?\s+(?:good|bad|boring|worth|great|overrated|scary|funny|slow|fun)"
+    r"|worth\s+(?:it|a\s+watch)|reviews?|what\s+is\s+(?:this|it|that)\s+about"
+    r"|s[ıi]k[ıi]c[ıi]\s+m[ıi]|iyi\s+mi)(?!\w)",
     re.IGNORECASE,
 )
 # words that leave the subject of a question open (a pronoun or 'why'): such a question follows the last one in its window
@@ -658,6 +674,38 @@ def normal_question(question: str) -> str:
 def refers_to_screen(question: str) -> bool:
     """True when the question points at the screen (this, he, the episode, what am I watching, ...)."""
     return bool(DEICTIC_RE.search(question))
+
+
+def is_recommendation(question: str) -> bool:
+    return bool(RECOMMEND_RE.search(question))
+
+
+def is_judgement(question: str) -> bool:
+    """A recommendation or a question about how good something is or what it is about: it needs the screen titles."""
+    return is_recommendation(question) or bool(JUDGE_RE.search(question))
+
+
+def screen_titles(state: dict[str, Any], limit: int = BROWSE_TITLES_MAX) -> list[str]:
+    """The titles on screen, in order: the focused card, then the row cards, then the visible cards; no repeats."""
+    names: list[str] = []
+    for card in [
+        (state.get("focused") or {}),
+        *(c for r in state.get("rows") or [] for c in r.get("cards") or []),
+    ]:
+        if isinstance(card, dict) and card.get("title") and card["title"] not in names:
+            names.append(card["title"])
+    for card in state.get("visible") or []:
+        if isinstance(card, dict) and card.get("title") and card["title"] not in names:
+            names.append(card["title"])
+    return names[:limit]
+
+
+def fallback_query(question: str, titles: list[str]) -> str:
+    """The one search a pick question gets when the planner returns no query: the first titles on screen."""
+    names = "; ".join(titles[:PICK_QUERY_TITLES])
+    if is_recommendation(question):
+        return (f"best {names}" if names else question)[:TITLE_MAX_CHARS]
+    return f"{question} {names}".strip()[:TITLE_MAX_CHARS]
 
 
 @dataclass
@@ -2703,7 +2751,9 @@ class ResearchService:
         # watch-along remarks run in the background and stay on the old gate; a quick question the word gate already
         # puts on the screen with no thread to merge skips the extra serial call (UTB-1238 final review)
         skip_resolve = bool(row["background"]) or (quick and fast and not earlier)
-        if (state or earlier) and not skip_resolve:
+        resolve_tried = bool(state or earlier) and not skip_resolve
+        resolved = None
+        if resolve_tried:
             before = about_screen
             work = self._resolve(question, row["raw_question"], screen, earlier, state)
             resolved = (
@@ -2726,6 +2776,15 @@ class ResearchService:
                         STEP_CONTEXT,
                         RESOLVED_STEP.format(question=resolved_question[:SHORT_MAX_CHARS]),
                     )
+        # a pick question on a screen that lists titles is about that screen even when the resolver did not answer;
+        # a resolver answer of False stands, and a watch-along remark keeps the old gate (UTB-1085-8)
+        titles = screen_titles(state)
+        judging = is_judgement(question) or is_judgement(resolved_question)
+        if resolve_tried and resolved is None and not row["background"]:
+            if bool(titles) and judging:
+                about_screen = True
+                self.step(task_id, STEP_CONTEXT, PICK_STEP)
+        pick_titles: list[str] = titles if about_screen and judging else []
         if not about_screen:
             subject, related = "", []
         if row["no_future"]:
@@ -2763,6 +2822,7 @@ class ResearchService:
                         subject,
                         related,
                         state,
+                        pick_titles,
                     ),
                     (None, Found()),
                 ),
@@ -2785,6 +2845,7 @@ class ResearchService:
                 subject,
                 related,
                 state,
+                pick_titles,
             )
             if rc.read_pages:
                 sign_in.extend(await self._read(task_id, found, user))
@@ -2931,6 +2992,7 @@ class ResearchService:
         subject: str = "",
         related: list[str] | None = None,
         state: dict[str, Any] | None = None,
+        pick_titles: list[str] | None = None,
     ) -> tuple[str | None, Found]:
         scene = None
         if names is not None and (screen_text or description):
@@ -2948,6 +3010,7 @@ class ResearchService:
             subject,
             related,
             state,
+            pick_titles,
         )
         return scene, found
 
@@ -2963,6 +3026,7 @@ class ResearchService:
         subject: str = "",
         related: list[str] | None = None,
         state: dict[str, Any] | None = None,
+        pick_titles: list[str] | None = None,
     ) -> Found:
         rc = self.cfg.research
         if not rc.search_url:
@@ -2985,6 +3049,9 @@ class ResearchService:
             if query and query not in merged:
                 merged.append(query)
         queries = merged[:count]
+        if not queries and pick_titles:
+            # a pick question with no planner query still gets one search on the titles it is looking at (UTB-1085-8)
+            queries = [fallback_query(question, pick_titles)]
         if not queries:
             self.step(task_id, STEP_SEARCH, NO_SEARCH_NEEDED_TEXT)
             return Found()

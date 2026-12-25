@@ -1,3 +1,31 @@
+## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
+
+- `research.py`: new patterns `RECOMMEND_RE` and `JUDGE_RE` (English and Turkish: "what should I watch", "recommend",
+  "suggest", "best", "is X good", "worth it", "reviews", "what is this about", "ne izlesem", "öner…", "tavsiye…"),
+  constant `PICK_QUERY_TITLES` (3 titles in the search text; the number of titles passed on stays slice 2's
+  `BROWSE_TITLES_MAX`). New functions `is_recommendation`, `is_judgement` (a recommendation or `JUDGE_RE`),
+  `screen_titles(state, limit)` (focused card first, then the row cards in order, then `visible`, no repeats) and
+  `fallback_query(question, titles)` (a recommendation gets `best <first three titles>` cut at `TITLE_MAX_CHARS`, a
+  judgement `<question> <titles>` cut the same).
+- `_pipeline`: after the resolver block, when the resolver was tried and did not answer (down, failed or timed out) and
+  the question is a recommendation or judgement on a screen that lists titles, the question counts as about the screen
+  (context step `PICK_STEP`: "The resolver did not answer; the question asks for a pick, so the screen list is used").
+  A resolver answer of `False` stands and the watch-along path (`row["background"]`) is unchanged. The titles travel as
+  `pick_titles` through `_scene_plan_search` to `_plan_and_search` in both modes.
+- `_plan_and_search`: when the planner returned no query and `pick_titles` is not empty, one search runs on
+  `fallback_query(question, pick_titles)` instead of the "No web search is needed" step, in quick and accurate mode.
+  Other questions with no planner query keep today's behaviour, and without a search service configured the function
+  still returns at once.
+- `ai/CONTRACT.md`: bullet under the browse addendum — a recommendation or judgement question on a screen that lists
+  titles is answered with one search on those titles, in quick and accurate mode.
+- Tests: `tests/test_research_browse.py` — the question classes are recognised (English and Turkish); screen titles put
+  the focus first and skip repeats; the fallback query for a recommendation and for a judgement; a quick and an
+  accurate recommendation with no planner query make one search on the titles; a plain question with no planner query
+  is not searched with the titles; a recommendation with a down resolver uses the screen list; a resolver that says
+  not about the screen is not overridden; a recommendation on a screen with no titles changes nothing; a watch-along
+  remark does not use the judgement rule; the forced search is not repeated for the same question and screen. Slice 8
+  of 10 for UTB-1085.
+
 ## 2026-12-25 (UTB-2479: the settings page says what it holds of the Real-Debrid proxy)
 
 - `secretState` (`web/ui/js/pages/settings.js`): the proxy address shows "Set, host …" as the add-on address does, and the proxy user and password show "Set" alone. `hint_of` keeps nothing of a login, so the page used to read "Set, ends in " with a blank.

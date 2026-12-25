@@ -1957,6 +1957,8 @@ for the answers that use it (slice 2 of UTB-1085). The old `visible` list keeps 
   extension sending the same keys for YouTube pages is slice 10.
 - The answer context lists the section, the search filter, the film page, and the rows with their cards, cut at 1500 characters;
   the cache key follows the rows.
+- A recommendation or judgement question on a screen that lists titles is answered with one search on those titles, in
+  quick and accurate mode.
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 

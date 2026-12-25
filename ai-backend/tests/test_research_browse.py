@@ -1,12 +1,49 @@
-"""Browse context for the answer writer: section, rows and cards become text; the cache key follows the rows."""
+"""Browse context for the answer writer: section, rows and cards become text; the cache key follows the rows.
+A pick question on a browse screen gets one search on the titles on screen (UTB-1085-8)."""
 
 from __future__ import annotations
 
 import json
+from urllib.parse import parse_qs, urlsplit
 
 from tests.test_research import ask, finished, with_tv
 from tests.test_research import world as world  # noqa: F401  (the fixture)
-from utubot.research import browse_text
+from utubot import research
+from utubot.research import (
+    BROWSE_TITLES_MAX,
+    TITLE_MAX_CHARS,
+    browse_text,
+    fallback_query,
+    is_judgement,
+    is_recommendation,
+    screen_titles,
+)
+
+BROWSE = {
+    "screen": "browse",
+    "section": "Home",
+    "rows": [
+        {
+            "title": "Trending",
+            "cards": [
+                {"kind": "movie", "title": "Dune"},
+                {"kind": "movie", "title": "Arrival"},
+                {"kind": "movie", "title": "Severance"},
+                {"kind": "movie", "title": "Interstellar"},
+            ],
+        }
+    ],
+}
+PICK_QUESTION = "What should I watch?"
+PICK_STEP_TEXT = "Searching: best Dune; Arrival; Severance"
+
+
+def searched(world) -> list[str]:
+    out = []
+    for url in world.requests:
+        if "/search" in url and "categories=general" in url:
+            out.append(parse_qs(urlsplit(url).query).get("q", [""])[0])
+    return out
 
 
 def test_browse_text_lists_section_rows_cards_and_focus():
@@ -163,3 +200,132 @@ async def test_browse_text_includes_focused_row():
     }
     text = browse_text(state)
     assert "Focused row: Popular movies" in text
+
+
+def test_the_question_classes_are_recognised():
+    assert is_recommendation("What should I watch?")
+    assert is_judgement("What should I watch?")
+    assert is_judgement("Is Dune good?") and not is_recommendation("Is Dune good?")
+    assert is_judgement("is it worth it") and is_judgement("what is this about")
+    assert is_recommendation("ne izlesem") and is_recommendation("bir şey öner misin")
+    assert is_judgement("bu film sıkıcı mı")
+    assert not is_recommendation("Who built this bridge?") and not is_judgement(
+        "Who built this bridge?"
+    )
+
+
+def test_screen_titles_put_the_focus_first_and_skip_repeats():
+    state = {
+        "focused": {"title": "Focused"},
+        "rows": [
+            {"cards": [{"title": "Focused"}, {"title": "Second"}, {"title": "Third"}]},
+            {"cards": [{"title": "Third"}, {"title": "Fourth"}]},
+        ],
+        "visible": [{"title": "Fourth"}, {"title": "Fifth"}],
+    }
+    assert screen_titles(state) == ["Focused", "Second", "Third", "Fourth", "Fifth"]
+    many = {"rows": [{"cards": [{"title": f"Film {i}"} for i in range(20)]}]}
+    assert len(screen_titles(many)) == BROWSE_TITLES_MAX
+
+
+def test_fallback_query_for_a_recommendation_and_for_a_judgement():
+    titles = ["Dune", "Arrival", "Severance", "Interstellar"]
+    assert fallback_query("What should I watch?", titles) == "best Dune; Arrival; Severance"
+    assert fallback_query("Is Dune good?", titles) == "Is Dune good? Dune; Arrival; Severance"
+    long = ["x" * TITLE_MAX_CHARS] * 4
+    assert len(fallback_query("What should I watch?", long)) <= TITLE_MAX_CHARS
+
+
+async def test_a_quick_recommendation_with_no_planner_query_makes_one_search_on_the_titles(
+    env, world
+):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert searched(world) == ["best Dune; Arrival; Severance"]
+    assert any(s["text"] == PICK_STEP_TEXT for s in view["steps"])
+
+
+async def test_an_accurate_recommendation_with_no_planner_query_makes_one_search_on_the_titles(
+    env, world
+):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    view = await finished(env, (await ask(env, PICK_QUESTION))["id"])
+    assert view["status"] == "done"
+    assert searched(world) == ["best Dune; Arrival; Severance"]
+
+
+async def test_a_plain_question_with_no_planner_query_is_not_searched_with_the_titles(env, world):
+    await with_tv(env, BROWSE)
+    world.queries = []
+    view = await finished(env, (await ask(env, "Who built this bridge?"))["id"])
+    assert view["status"] == "done"
+    assert searched(world) == []
+    assert any(s["text"] == research.NO_SEARCH_NEEDED_TEXT for s in view["steps"])
+
+
+async def test_a_recommendation_with_a_down_resolver_uses_the_screen_list(env, world, monkeypatch):
+    from utubot.llm import LLMError
+
+    real = world.chat
+
+    async def resolve_down(task, messages, **kwargs):
+        if messages[0]["content"].startswith("The viewer is watching"):
+            raise LLMError("down")
+        return await real(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", resolve_down)
+    await with_tv(env, BROWSE)
+    world.queries = []
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert any(s["text"] == research.PICK_STEP for s in view["steps"])
+    assert searched(world) == ["best Dune; Arrival; Severance"]
+
+
+async def test_a_resolver_that_says_not_about_the_screen_is_not_overridden(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": False, "question": ""})
+    world.queries = []
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert research.PICK_STEP not in [s["text"] for s in view["steps"]]
+    assert searched(world) == []
+    assert any(s["text"] == research.NO_SEARCH_NEEDED_TEXT for s in view["steps"])
+
+
+async def test_a_recommendation_on_a_screen_with_no_titles_changes_nothing(env, world):
+    world.queries = []
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert research.PICK_STEP not in [s["text"] for s in view["steps"]]
+    assert searched(world) == []
+    assert any(s["text"] == research.NO_SEARCH_NEEDED_TEXT for s in view["steps"])
+
+
+async def test_a_watch_along_remark_does_not_use_the_judgement_rule(env, world):
+    await with_tv(env, BROWSE)
+    world.queries = []
+    accepted = env.svc.research.submit(
+        "owner", PICK_QUESTION, "quick", None, no_future=True, background=True
+    )
+    view = await finished(env, int(accepted["id"]))
+    assert view["status"] == "done"
+    assert research.PICK_STEP not in [s["text"] for s in view["steps"]]
+    assert searched(world) == []
+    assert any(s["text"] == research.NO_SEARCH_NEEDED_TEXT for s in view["steps"])
+
+
+async def test_the_forced_search_is_not_repeated_for_the_same_question_and_screen(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    first = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    second = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert first["status"] == "done" and second["status"] == "done"
+    assert searched(world) == ["best Dune; Arrival; Severance"]
+    assert any(s["text"] == "Answered from a recent identical question" for s in second["steps"])
