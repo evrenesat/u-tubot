@@ -613,10 +613,11 @@ The extension sends the bearer token from its background context only, to the ba
   requests the same way. A user's own upstream (see `/v1/me/provider`) is where their calls run; without one they use the server default.
   Each user in `users.toml` may override just their own limits with `user_budget_usd` / `user_requests_per_min` (leave `null` for the server value),
   so an owner keeps the global key and issues a user a lower cap. Background jobs claimed by the worker run with their owner bound, so the model
-  calls they make are charged to that user's daily budget and run on their own upstream, not the server default. The user's own provider key is
+  calls they make are charged to that user's daily budget; transcript and captions jobs run as their owner but their proofreading and translation use the server's models, because the track is shared. The user's own provider key is
   encrypted at rest in the secret store (`[security] secrets_key_env`, default `UTUBOT_SECRETS_KEY`, AES-256-GCM); without a master key it stays
   as-is in the sqlite file (`0600`), and old clear values stay readable. A non-admin's `PUT /v1/me/provider` base url must not point at a private, loopback or otherwise internal
-  address (SSRF); admins may point at a LAN upstream.
+  address (SSRF); admins may point at a LAN upstream. Shared captions use the server's model, not your upstream: a caption track is shared by
+  everyone who watches the video, so its proofreading and translation are paid and done by the server.
 - Video ids must match `^[A-Za-z0-9_-]{11}$`, else `400`.
 - `POST /v1/pair` `{"code":"123456","device":"Living room TV"}` -> `{"token":"utb_...","user":"owner"}`.
   Codes are single use, valid 15 minutes, created by `utubot user pair NAME` or the admin UI.

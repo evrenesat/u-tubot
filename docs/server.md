@@ -570,7 +570,7 @@ send and a `UserBudgetError` surfaces as `429` with a `Retry-After`; `user_reque
 `429`. Either limit may be overridden for just one user in `users.toml` (`user_budget_usd` / `user_requests_per_min`), which caps only that
 user. Background jobs claimed by the worker run with their owner bound, so the model calls they make are charged to that user's daily budget
 and run on their own upstream, not the server default. The router sends their calls to their upstream (the model is requested as before, any
-`provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none.
+`provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none. Shared captions use the server's model, not your upstream: a caption track is shared by everyone who watches the video, so its proofreading and translation are paid and done by the server.
 
 The admin page shows each user's own upstream and their cost/calls for the day, and over the last `[usage] window_days` days; both `GET /v1/users`
 and `GET /v1/admin/users` include a `provider` (host + key fingerprint, or `{"configured": false}`), a `usage` (`{cost, calls, day}`) and a

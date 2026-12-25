@@ -25,6 +25,7 @@ from ..media_archive import (
     MediaArchiveFull,
 )
 from ..transcripts import CAPTION_MANUAL, segments_to_text
+from ..userproviders import server_default_calls
 from ..youtube import (
     CLASS_MEDIA,
     MEDIA_CLASSES,
@@ -1349,11 +1350,12 @@ class CaptionPipeline:
         if strict:
             user = TRANSLATE_STRICT.format(n=len(texts)) + "\n" + user
         try:
-            data = await self.llm.chat_json(
-                self.cfg.llm.captions,
-                [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                feature=self.cfg.llm.captions.feature,
-            )
+            with server_default_calls():
+                data = await self.llm.chat_json(
+                    self.cfg.llm.captions,
+                    [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                    feature=self.cfg.llm.captions.feature,
+                )
         except LLMBadJSONError:
             return None
         if not isinstance(data, list) or len(data) != len(texts):

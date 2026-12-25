@@ -1,3 +1,16 @@
+## 2026-12-25 (UTB-2258: shared caption tracks always proofread and translate on the server's own models)
+
+- `userproviders.py`: `server_default_calls()` context manager — temporarily clears `_CURRENT_PROVIDER`
+  so model calls inside the block resolve to the server's default upstream; the caller identity stays
+  bound. Used by the caption pipeline so a job owned by a user with an own upstream does not build the
+  shared track on that user's endpoint.
+- `captions/proofread.py`: `_polish_batch` wraps its `chat_json` call in `server_default_calls()`.
+- `captions/pipeline.py`: `_ask_translation` wraps its `chat_json` call in `server_default_calls()`.
+- Cost effect: the owner's server pays for proofreading and translation even when the job owner brought
+  an upstream; moving the cost back would need a per-user caption track, which nobody asked for.
+- Tests: `tests/test_own_upstream_captions.py` (four: proofread on server models, translation on server
+  models, block restores provider and keeps user, block restores after exception).
+
 ## 2026-12-25 (UTB-2234: the gate retries a refused download with the next player client, each try paced)
 
 - `youtube.py`: `CURRENT_PLAYER` (a context variable, default None), `current_player()` and
