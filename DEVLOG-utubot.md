@@ -1,3 +1,18 @@
+## 2026-12-25 (UTB-2630: regression tests for the settings-sync lift the install gate relied on)
+
+- Why: releases 0.3.245 and 0.3.246 failed the happy-path suite at step 2 (film details with streams): the page stayed on "Waiting for the
+  u·tubot server before playing films" (logcat: `film streams failed: UnreachableException Real-Debrid proxy unreachable`). PR 717's
+  fail-closed proxy gate was never lifted in the suite's environment: the app opens as the TV's home screen — no splash, so the settings
+  sync never started — and the backend refused its config token with a plain 400, no code. 1f7664b0a fixed both halves; these tests pin them
+  so neither can regress silently.
+- `UtubotSettingsSyncTest` +1 (`aFixedKeyTvIsLiftedByTheServersNoDeviceAnswerOverRealHttp`): the lift through the real `UtubotClient` over
+  real HTTP — the backend's own error body carries `no_device`, the TV lifts its block, and the film's fetch goes out and answers. A client
+  that stops reading the code would leave a TV with a fixed server key waiting for good.
+- `UtubotAppHooksTest` +1 (`theFirstScreenStartsTheSettingsSyncWithoutASplash`): a screen that resumes starts the settings sync runner, so
+  an app opened as the home screen asks its server. It asserts the runner's instance through reflection and resets it afterwards: the status
+  alone cannot tell "not started" from "started, its round ran, no server configured" (both report `NOT_PAIRED`), and the resumed activity
+  is destroyed so the next test's away-check is not polluted by it.
+
 ## 2026-12-25 (UTB-2555: a film that is already playing switches to the proxy too)
 
 - Why: found in the final review of PR 717, not a merge stop. `ExoMediaSourceFactory.fromProgressiveUrl` reads `UtubotRdProxy.current()`

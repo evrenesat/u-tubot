@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettingsSyncRunner;
 
 import org.junit.Assume;
 import org.junit.Test;
@@ -24,6 +25,7 @@ import java.lang.reflect.Modifier;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -62,6 +64,29 @@ public class UtubotAppHooksTest {
 
         controller.pause().stop().destroy();
         assertEquals(0, badgesIn(activity));
+    }
+
+    /**
+     * The app opened as the TV's home screen has no splash screen, and only the splash used to start the settings sync. A TV with a
+     * fixed server key waits for its server's first answer about the Real-Debrid proxy before it plays films, so a screen that resumes
+     * must start the sync itself (UTB-1228: the install failure of the happy-path step 2, releases 0.3.245 and 0.3.246).
+     */
+    @Test
+    public void theFirstScreenStartsTheSettingsSyncWithoutASplash() throws Exception {
+        Assume.assumeTrue(UtubotSettings.isBuiltIn());
+        setStaticField(UtubotSettingsSyncRunner.class, "sInstance", null);
+
+        UtubotAppHooks.install(RuntimeEnvironment.getApplication());
+        org.robolectric.android.controller.ActivityController<UtubotPanelControllerTest.ScreenActivity> controller =
+                Robolectric.buildActivity(UtubotPanelControllerTest.ScreenActivity.class).setup();
+
+        try {
+            assertNotNull("a screen without a splash must still start the settings sync",
+                    getStaticField(UtubotSettingsSyncRunner.class, "sInstance"));
+        } finally {
+            controller.pause().stop().destroy();
+            setStaticField(UtubotSettingsSyncRunner.class, "sInstance", null);
+        }
     }
 
     @Test
@@ -171,6 +196,18 @@ public class UtubotAppHooksTest {
         Field field = owner.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(owner, value);
+    }
+
+    private static void setStaticField(Class<?> type, String name, Object value) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(null, value);
+    }
+
+    private static Object getStaticField(Class<?> type, String name) throws Exception {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
     }
 
     @Test

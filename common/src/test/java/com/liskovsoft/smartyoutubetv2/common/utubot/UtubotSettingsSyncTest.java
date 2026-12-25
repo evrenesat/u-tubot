@@ -830,6 +830,79 @@ public class UtubotSettingsSyncTest {
         assertTrue("a 400 without a code lifts nothing", UtubotRdProxy.current().isSet());
     }
 
+    /**
+     * The same lift through the real {@link UtubotClient} over real HTTP: the code travels in the backend's own error body
+     * (ai/CONTRACT.md), so a client that stops reading it would leave a TV with a fixed server key waiting for the server for good
+     * (the install failure of UTB-1228). The film's own fetch then goes out and answers, as the details page needs it to.
+     */
+    @Test
+    public void aFixedKeyTvIsLiftedByTheServersNoDeviceAnswerOverRealHttp() throws Exception {
+        TinyHttpServer server = new TinyHttpServer();
+        server.on("/v1/device/settings", request ->
+                new TinyHttpServer.Response(400,
+                        "{\"error\":\"this route is for a paired TV; a browser session or config token has no device\",\"code\":\"no_device\"}"));
+        TinyHttpServer addon = new TinyHttpServer();
+        AtomicInteger addonHits = new AtomicInteger();
+        addon.on("/", request -> {
+            addonHits.incrementAndGet();
+            return new TinyHttpServer.Response(200,
+                    "{\"streams\":[{\"name\":\"1080p\",\"title\":\"Film 1080p\",\"url\":\"https://cdn.example/film.mkv\","
+                            + "\"behaviorHints\":{\"videoSize\":1073741824}}]}");
+        });
+
+        try {
+            mSettings.setRdProxyKnown(false);
+            assertTrue("the TV waits for its server before the first answer", UtubotRdProxy.current().isSet());
+
+            UtubotClient client = new UtubotClient("http://127.0.0.1:" + server.getPort(), "happy-path-token").quiet();
+            UtubotSettingsSync sync = new UtubotSettingsSync(mSettings, mState, mCopy, new ClientTransport(client), () -> mNow, "1.0");
+
+            assertEquals(UtubotSettingsSync.Status.FAILED, sync.syncOnce());
+            assertTrue(mSettings.isRdProxyKnown());
+            assertFalse("the server keeps nothing for it, and its user has no proxy", UtubotRdProxy.current().isSet());
+
+            mSettings.setFilmsAddonUrl("http://127.0.0.1:" + addon.getPort());
+            List<UtubotRealDebridClient.Stream> streams =
+                    new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), "tok").streams(UtubotRealDebridClient.TYPE_MOVIE, "tt0000001");
+
+            assertEquals(1, streams.size());
+            assertEquals("the film's own fetch went out and answered", 1, addonHits.get());
+        } finally {
+            server.stop();
+            addon.stop();
+            mSettings.setFilmsAddonUrl("");
+        }
+    }
+
+    /** The transport the app's runner builds (UtubotSettingsSyncRunner): the real client, its own timeout */
+    private static final class ClientTransport implements UtubotSettingsSync.Transport {
+        private final UtubotClient mClient;
+
+        ClientTransport(UtubotClient client) {
+            mClient = client;
+        }
+
+        @Override
+        public String get(int have, int schemaVersion, int waitMs) throws IOException {
+            return mClient.deviceSettings(have, schemaVersion, waitMs, UtubotSettingsSync.REQUEST_TIMEOUT_MS);
+        }
+
+        @Override
+        public String post(JSONObject body) throws IOException {
+            return mClient.postDeviceSettings(body, UtubotSettingsSync.REQUEST_TIMEOUT_MS);
+        }
+
+        @Override
+        public String getSecrets(int have) throws IOException {
+            return mClient.deviceSecrets(have, UtubotSettingsSync.REQUEST_TIMEOUT_MS);
+        }
+
+        @Override
+        public void putSecret(String name, String value) throws IOException {
+            mClient.putDeviceSecret(name, value, UtubotSettingsSync.REQUEST_TIMEOUT_MS);
+        }
+    }
+
     @Test
     public void theLongPollHearsSettingsOffToo() {
         syncFirst();
