@@ -14,7 +14,7 @@ import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDev
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTHING_TO_CANCEL_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HEAR_HELP, HEAR_LABELS, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTHING_TO_CANCEL_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, SPOKEN_DETAILS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenDetailOf, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -1101,6 +1101,8 @@ let modeButtons;
 let askControls = null;
 let watchControls = null;
 let followUpControls = null;
+let hearButtons = [];
+let hearHelp = null;
 
 // `fromField` is a question typed in the ask field: its text, mark and field go; a chip leaves a draft in the field alone.
 function submit(text, fromVoice = false, fromField = false, defaultQuestion = false) {
@@ -1180,6 +1182,7 @@ function setSpokenDetail(level) {
   app.spokenDetail = level;
   rememberSpokenDetail(browserStorage(), level);
   if (!speaksAnswers(level)) stopAudio();
+  paintHear();
 }
 
 // The user has the turn: sound stops now; an answer or remark that is waiting stays waiting and plays after the turn.
@@ -1221,6 +1224,26 @@ function onFollowUpMic(cur) {
   onMic();
 }
 
+// How much is read aloud, chosen on the page itself: a plain browser tab (and the extension's tab) has no app around it,
+// so with the phone app the app's Settings stays the only selector and nothing is built here.
+function buildHear() {
+  if (hasVoice()) return null;
+  hearButtons = SPOKEN_DETAILS.map((level) => [level, h("button", { type: "button", class: "seg", "aria-pressed": "false", onclick: () => setSpokenDetail(level) }, HEAR_LABELS[level])]);
+  hearHelp = h("p", { class: "muted small" });
+  return h("div", { class: "toggle wide", role: "group", "aria-label": "Read answers aloud" }, hearButtons.map(([, button]) => button));
+}
+
+// The marked level is the one the next question sends, so a level the page does not know is never shown as chosen.
+function paintHear() {
+  if (!hearHelp) return;
+  const level = spokenDetailOf(app.spokenDetail);
+  for (const [value, button] of hearButtons) {
+    button.setAttribute("aria-pressed", String(value === level));
+    button.classList.toggle("on", value === level);
+  }
+  hearHelp.textContent = HEAR_HELP[level];
+}
+
 function buildAskbar() {
   input = h("textarea", { class: "field", rows: 1, placeholder: "Ask about the TV", enterkeyhint: "send", "aria-label": "Question", autocomplete: "off" });
   input.addEventListener("input", () => {
@@ -1239,6 +1262,7 @@ function buildAskbar() {
     [ACCURATE, h("button", { type: "button", class: "seg", onclick: () => setToggle(ACCURATE) }, "Accurate")],
   ];
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Default answer mode" }, modeButtons.map(([, b]) => b));
+  const hear = buildHear();
   if (hasVoice()) {
     const wakeText = () => wakeLabel(wakePhrase());
     const wakeStop = () => wakeStopText(wakePhrase());
@@ -1246,8 +1270,9 @@ function buildAskbar() {
     watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
-  mount(askbar, chipRow, h("div", { class: "row" }, toggle), askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
+  mount(askbar, chipRow, h("div", { class: "row" }, toggle), hear, hearHelp, askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));
   setToggle(app.toggle);
+  paintHear();
   renderChips();
   refreshVoice();
 }

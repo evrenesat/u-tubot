@@ -10,6 +10,27 @@
   an upstream; moving the cost back would need a per-user caption track, which nobody asked for.
 - Tests: `tests/test_own_upstream_captions.py` (four: proofread on server models, translation on server
   models, block restores provider and keeps user, block restores after exception).
+## 2026-12-25 (UTB-682-6: in a browser tab the owner picks how much is read aloud)
+
+- `js/phone/logic.js`: `HEAR_LABELS` (Off, Short, Medium, Full) and `HEAR_HELP` (the one line each level shows, the
+  same words as the phone app's Settings screen). Slice 6 of 8 of UTB-682; the browser side of the phone Settings
+  selector, so the extension's tab (the plan's `phone-research` row, "Same") needs no code of its own.
+- `js/phone/main.js`: `buildHear()` and `paintHear()` next to the ask bar. A `div.toggle.wide` (`role="group"`,
+  `aria-label="Read answers aloud"`) with the four `button.seg` and the help line under it is built only when
+  `hasVoice()` is false — a plain browser tab or the extension's tab; with the phone app around nothing is added and
+  the app's Settings stays the only selector. A click calls the page's `setSpokenDetail(level)` (UTB-1121-4: stores
+  it, remembers it, stops the audio when Off), which repaints the mark, so a level the shell sends lands on the page
+  too. The first paint shows the level the page started with (`?spoken=`, the saved level, else Medium) and the mark
+  is the level the next question sends, so a level the page does not know is never shown as chosen. No new CSS: the
+  existing `.toggle.wide` / `.seg` and `.muted .small` rules carry it.
+- Tests: `tests/js/hear-selector.test.mjs` (seven: the four choices with the current one marked, no selector with the
+  phone app around, Full marks and posts `spoken_detail full`, Off stops the playing audio and posts `off`, Short
+  while a question waits changes only the next question, a refusing storage keeps the choice and shows no error, the
+  help line follows the level).
+- `../ai/CONTRACT.md`: the addendum "Phone research: the browser tab picks how much is read aloud" (UTB-682-6) — the row
+  is built only without `UtubotNative.startVoice`, the words are the phone Settings words, a pick is remembered page-local
+  and sent as `spoken_detail`, the extension's tab is the `phone-research` row "Same", the TV has no research page. The
+  UTB-682-5 "Not in this slice" line and the "Page:" line now point at it.
 
 ## 2026-12-25 (UTB-2234: the gate retries a refused download with the next player client, each try paced)
 

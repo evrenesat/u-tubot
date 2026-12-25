@@ -83,6 +83,16 @@ export function createGrace({ send, now = () => Date.now(), timer = setTimeout, 
 export const SPOKEN_DETAILS = ["off", "short", "medium", "full"];
 export const DEFAULT_SPOKEN_DETAIL = "medium";
 
+// The page's own selector, for a plain browser tab where the phone app's Settings is not around: the short label of each
+// level and the one line that explains it, the same words as the phone app's Settings screen.
+export const HEAR_LABELS = { off: "Off", short: "Short", medium: "Medium", full: "Full" };
+export const HEAR_HELP = {
+  off: "Nothing is read aloud.",
+  short: "The direct answer.",
+  medium: "The answer and the key facts.",
+  full: "Reads the whole answer.",
+};
+
 // The same cues as the backend (`research.detect_mode`); the backend is the judge, this only decides which toggle
 // value to send so a typed cue wins over the toggle. Several-word cues count anywhere; a bare word only at the start
 // or end of the question or set off by punctuation, and not before a conjunction ("Fast and Furious").

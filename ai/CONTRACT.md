@@ -2080,7 +2080,7 @@ All routes take a user token or browser session (a state-changing call from a se
   answer — and `speech` is `none` with `speech_reason` `off`.
 - One language end to end (`ai-backend/src/utubot/research_lang.py`, `research.py`). Each task has `answer_lang` (a code of `[research] answer_languages`) and `lang_source`: `asked` (the speech recogniser's language, sent as `question_language` on `POST /v1/me/research` by the phone's voice path — a spoken question carries `source: "voice"` and the plain code the recogniser heard, a region dropped; a code outside `answer_languages` or an unreadable one is no instruction), `typed` (the `lingua-language-detector` library on the question, restricted to `answer_languages`, unsure below a confidence floor, offline), `last` (the user's last answer's language, for a short or unclear question) or `default` (`[research] answer_default_lang`, English). The language is enforced at every level, in this order: the decision above (`asked` beats the words of the transcript, so a question spoken in Turkish is not read as English because the recogniser's text looks English); the writer, told `Write every field (spoken, blocks, document) in <Language>.`; the reply, checked on its prose (quotes, citations, links and marks ignored) — a field not in `answer_lang` gets one repair round naming it, and if still foreign only the conforming parts are published (a foreign text block and sentences dropped), never a mixed answer; the spoken sentences, the ones not in the language dropped before synthesis (logged); and the voice, `tts_voices[answer_lang]` or none. The view carries `answer_lang` and `speech_reason`. Chatter acknowledgements are kept in English and the languages listed in `CHATTER_ANSWERS`.
 - Page: `/phone/?theme=auto|light|dark&spoken=off|short|medium|full` (theme default auto, auto follows `prefers-color-scheme` live; the
-  spoken-answer level is the shell's, default `medium`); routes `#/r/<id>` (document view, opened
+  spoken-answer level is the shell's, default `medium`, and a page with no app around it picks it itself, UTB-682-6); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
   The document view has a follow-up input that posts with `parent_id`. A follow-up belongs to the conversation of the answer it was asked on,
@@ -2103,7 +2103,33 @@ All routes take a user token or browser session (a state-changing call from a se
   for the text (the default question) and still sets the level. `raw_question` keeps the owner's exact words. An empty cue
   list means no cues; nothing retries.
 - Server only: the phone app and the browser tab send the same question and the server decides; the page does not copy the
-  cue list. The TV has no research page. Not in this slice: the selector in the browser tab (UTB-682-6).
+  cue list. The TV has no research page. Not in this slice: the selector in the browser tab (UTB-682-6, the addendum below).
+
+### Phone research: the browser tab picks how much is read aloud (addendum, 2026-12-25, UTB-682-6)
+
+- The page owns the level when no app is around it: the ask bar carries a "Read answers aloud" group (`div.toggle.wide`,
+  `role="group"`) with the four `button.seg` Off, Short, Medium, Full in `SPOKEN_DETAILS` order and one
+  `p.muted.small` help line under it. It is built only when `UtubotNative.startVoice` is absent — a plain browser tab
+  and the extension's tab (the extension defines no `UtubotNative`); with the phone app the app's Settings stays the
+  only selector and nothing is added to the page.
+- The words are the phone app's Settings words (`HEAR_LABELS`, `HEAR_HELP` in `ai-backend/src/utubot/web/ui/js/phone/logic.js`):
+  Off "Nothing is read aloud.", Short "The direct answer.", Medium "The answer and the key facts.", Full "Reads the
+  whole answer."
+- A pick is the page's own choice and takes the page's usual path: it calls `setSpokenDetail(level)`, so the level is
+  remembered in the page's storage (`utubot_spoken_detail`), sent as `spoken_detail` with every question, stops what is
+  playing on `off`, and repaints the mark. A level the shell sends (`window.utubotPhone.setSpokenDetail`) or that the
+  address names (`?spoken=`) lands on the page too. The marked level is the one the next question sends, so a level the
+  page does not know is never shown as chosen, and a storage that refuses keeps the choice for that page only, without
+  an error.
+- No wire change and no new CSS: the row uses the existing `.toggle.wide`, `.seg`, `.muted` and `.small` rules, and the
+  server sees the same `spoken_detail` it always has.
+- Clients: the phone page and the extension's tab, which is that same page (row `phone-research`, "Same", in
+  `ai/BROWSER_EXTENSION_PLAN.md` — no extension code and no new matrix row). The TV has no research page.
+- Tests: `ai-backend/tests/js/hear-selector.test.mjs` (the four choices with the current one marked, none with the app
+  around, Full marks and posts `full`, Off stops the playing audio and posts `off`, Short while a question waits changes
+  only the next question, a refusing storage keeps the choice, the help line follows the level) and
+  `docs/screenshots/phone-hear/capture.cjs` (the row is built only without `UtubotNative.startVoice`, a pick marks and
+  sticks, nothing overflows at 1440 and 390 px).
 
 ### Phone research: cancel (addendum, 2026-12-24, UTB-1078-1)
 

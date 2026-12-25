@@ -99,7 +99,10 @@ The stand view pictures in `docs/screenshots/phone-stand/` come from the same de
 it pins the screen and research replies through `page.route` (nothing leaves for a third host), enters the stand with
 `window.utubotPhone.setStand(true)` and checks the block fits 70 % of the screen, the spoiler's markdown never reaches
 the stand, and the block moved between two pictures 10 s apart.
-Both browser scripts stop themselves: the whole run is budgeted below the shell timeout
+The read-aloud selector of a plain browser tab is pictured in `docs/screenshots/phone-hear/` by the same kind of script
+(`docs/screenshots/phone-hear/capture.cjs`): it answers every `/v1` call itself, checks the row is built only without
+`UtubotNative.startVoice`, that a pick marks and sticks, and that nothing overflows at 1440 and 390 px.
+These browser scripts stop themselves: the whole run is budgeted below the shell timeout
 (`BROWSER_BUDGET_MS`, default 90 s — give the shell a longer timeout), and SIGTERM/SIGINT close the
 browser before exiting, so a killed run never leaves an orphaned headless Chromium behind.
 `scripts/webui_cuts_check.cjs` (the director's-cuts check) also resets the demo's cut knobs at the
