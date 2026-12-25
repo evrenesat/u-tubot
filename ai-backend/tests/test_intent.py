@@ -108,6 +108,85 @@ def test_a_very_long_voice_text_without_a_question_mark_is_held_as_the_show():
     )
 
 
+FILM_STATE = {
+    "screen": "film",
+    "title": "Blade Runner 2099",
+    "film": {
+        "id": "imdb:tt9999",
+        "name": "Blade Runner 2099",
+        "season": 1,
+        "episode": 3,
+        "subtitles_near": [
+            {"t_s": 71.0, "text": "Where were you last night?"},
+            {"t_s": 73.0, "text": "Nowhere I want to go back to."},
+        ],
+    },
+    "position_s": 73.4,
+}
+SHOW_LINE = "Nowhere I want to go back to"
+
+
+def test_tv_audio_overlap_is_the_share_of_the_words_heard_in_order():
+    reference = ["where", "were", "you", "last", "night"]
+    assert intentgate.tv_audio_overlap("where were you last night", reference) == 1.0
+    assert intentgate.tv_audio_overlap("hey jarvis where were you last night", reference) == 1.0
+    assert intentgate.tv_audio_overlap("where were you last night", []) == 0.0
+    assert intentgate.tv_audio_overlap("", reference) == 0.0
+    assert intentgate.tv_audio_overlap("the blue one there", reference) == 0.0
+    assert intentgate.tv_audio_overlap("where were blue night", reference) == pytest.approx(0.5)
+    assert intentgate.tv_audio_overlap("where night", reference) == 1.0
+    assert intentgate.tv_audio_overlap("night where", reference) == 0.5
+
+
+def test_subtitle_words_reads_the_lines_near_the_position_and_not_the_screen():
+    conf = IntentConfig()
+    words = intentgate.subtitle_words(FILM_STATE, conf)
+    assert words == [
+        "where",
+        "were",
+        "you",
+        "last",
+        "night",
+        "nowhere",
+        "i",
+        "want",
+        "to",
+        "go",
+        "back",
+        "to",
+    ]
+    assert intentgate.subtitle_words({**FILM_STATE, "screen": "player"}, conf) == words
+    assert intentgate.subtitle_words({**FILM_STATE, "position_s": None}, conf) == []
+    assert intentgate.subtitle_words(PLAYER, conf) == []
+    assert (
+        intentgate.subtitle_words({"film": {"subtitles_near": [{"text": "no time"}]}}, conf) == []
+    )
+    outside = conf.tv_audio_window_s + 1
+    far = {
+        "film": {"subtitles_near": [{"t_s": 73.4 + outside, "text": "a line far away"}]},
+        "position_s": 73.4,
+    }
+    assert intentgate.subtitle_words(far, conf) == []
+    at_edge = {
+        "film": {
+            "subtitles_near": [{"t_s": 73.4 + conf.tv_audio_window_s, "text": "in the window"}]
+        },
+        "position_s": 73.4,
+    }
+    assert intentgate.subtitle_words(at_edge, conf) == ["in", "the", "window"]
+
+
+def test_heard_from_subtitles_is_true_for_a_line_of_the_show_and_false_for_a_question():
+    conf = IntentConfig()
+    assert intentgate.heard_from_subtitles(SHOW_LINE, FILM_STATE, conf) is True
+    assert intentgate.heard_from_subtitles("Where were you last night?", FILM_STATE, conf) is True
+    assert (
+        intentgate.heard_from_subtitles("who is the man in the red coat", FILM_STATE, conf) is False
+    )
+    assert intentgate.heard_from_subtitles("Nowhere I", FILM_STATE, conf) is False
+    assert intentgate.heard_from_subtitles(SHOW_LINE, PLAYER, conf) is False
+
+
 RULE_OVER_LABEL = {"where the store"}
 
 
@@ -168,6 +247,43 @@ async def test_a_held_very_long_text_goes_through_with_force(env, judge, researc
     research_world.replies = [model_answer()]
     res = await voice(env, LONG_TV_TEXT, force=True)
     assert res.status_code == 202, res.text
+    assert tasks(env) == 1
+
+
+async def stage_film(env):
+    _, client = await tv(env)
+    res = await client.post("/v1/device/screen", json=FILM_STATE)
+    assert res.status_code == 204, res.text
+
+
+async def test_a_voice_text_that_repeats_the_shows_own_subtitles_is_held(
+    env, judge, research_world
+):
+    await stage_film(env)
+    res = await voice(env, SHOW_LINE)
+    assert res.status_code == 200
+    assert res.json() == {"held": True, "text": SHOW_LINE, "reason": "tv_audio_suspect"}
+    assert tasks(env) == 0
+    assert judge.calls == []
+    assert research_world.calls == [] and research_world.speech == []
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(ACCIDENTAL, "tv_audio_suspect"): 1}
+
+
+async def test_a_text_of_the_shows_subtitles_goes_through_with_force(env, judge, research_world):
+    await stage_film(env)
+    research_world.replies = [model_answer()]
+    res = await voice(env, SHOW_LINE, force=True)
+    assert res.status_code == 202, res.text
+    assert tasks(env) == 1
+
+
+async def test_a_real_question_about_the_same_film_is_not_held(env, judge, research_world):
+    await stage_film(env)
+    research_world.replies = [model_answer()]
+    res = await voice(env, "who is the man in the red coat")
+    assert res.status_code == 202, res.text
+    assert res.json().get("held") is None
     assert tasks(env) == 1
 
 

@@ -2,8 +2,10 @@
 
 Rules first, with no model: empty text, filler and greetings, the wake phrase alone, speech-engine filler on silence,
 a voice text longer than `[intent] tv_audio_max_chars` that does not end with a question mark (the show's own dialogue),
-a text that starts with a question word or a command verb (or ends with a question mark) and has `min_words` words is clear,
-and texts shorter than `[intent] min_words` are held. A text the rules do not decide and that has at most `judge_max_words`
+a voice text that repeats the subtitle lines the TV reported within `[intent] tv_audio_window_s` of the position
+(`[intent] tv_audio_overlap` of its words in order), a text that starts with a question word or a command verb (or ends
+with a question mark) and has `min_words` words is clear, and texts shorter than `[intent] min_words` are held. A text
+the rules do not decide and that has at most `judge_max_words`
 words gets one call to the fast tier, and the judge holds only a short text (at most `judge_hold_max_words`) with no
 question or command cue. A failed or timed-out judgement counts as clear: an outage never blocks a real question. Only the verdict's reason code is logged or counted,
 never the text. `ai/CONTRACT.md` ("Intent gate") and `docs/server.md` describe the wire.
@@ -176,6 +178,52 @@ def has_cue(words: list[str], cfg: IntentConfig) -> bool:
     return any(w in cfg.question_words or w in cfg.command_verbs for w in words)
 
 
+def subtitle_words(state: dict, cfg: IntentConfig) -> list[str]:
+    """The words of the subtitle lines the TV reported near the position (`film.subtitles_near`: `{t_s, text}`).
+
+    The screen kind is not read: a film carries its lines on the `film` screen and a video on `player`, and both are the
+    show's own words. An entry without a usable `t_s` or `text` is left out, as `research._subtitles_near` does.
+    """
+    position = state.get("position_s")
+    if isinstance(position, bool) or not isinstance(position, int | float):
+        return []
+    film = state.get("film")
+    if not isinstance(film, dict):
+        return []
+    lines = [
+        line["text"]
+        for line in film.get("subtitles_near") or []
+        if isinstance(line, dict)
+        and isinstance(line.get("t_s"), int | float)
+        and isinstance(line.get("text"), str)
+        and abs(line["t_s"] - position) <= cfg.tv_audio_window_s
+    ]
+    return words_of(" ".join(lines))
+
+
+def tv_audio_overlap(text: str, reference: list[str]) -> float:
+    """The share of the text's words that appear in the reference in order (a subsequence match)."""
+    words = body_words(text)
+    if not words or not reference:
+        return 0.0
+    cursor = 0
+    matched = 0
+    for word in words:
+        while cursor < len(reference) and reference[cursor] != word:
+            cursor += 1
+        if cursor < len(reference):
+            matched += 1
+            cursor += 1
+    return matched / len(words)
+
+
+def heard_from_subtitles(text: str, state: dict, cfg: IntentConfig) -> bool:
+    """True when a voice text of at least `min_words` words repeats the subtitles the TV reported near the position."""
+    if len(body_words(text)) < cfg.min_words:
+        return False
+    return tv_audio_overlap(text, subtitle_words(state, cfg)) >= cfg.tv_audio_overlap
+
+
 async def held_by_gate(
     svc: Any, user: str, body: dict[str, Any], text: str, device: str | None
 ) -> dict[str, Any] | None:
@@ -184,6 +232,10 @@ async def held_by_gate(
         return None
     latest = svc.screens.latest(user, device)
     state = (latest or {}).get("state") or {}
+    conf = svc.intent.conf
+    if conf.enabled and heard_from_subtitles(text, state, conf):
+        svc.intent.record(Verdict(ACCIDENTAL, R_TV_AUDIO), text, body.get("source"))
+        return {"held": True, "text": text, "reason": R_TV_AUDIO}
     verdict = await svc.intent.judge(
         text, {"screen": state.get("screen"), "title": state.get("title")}, body.get("source")
     )

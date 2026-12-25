@@ -2218,7 +2218,9 @@ All routes take a user token or browser session (a state-changing call from a se
   and `POST /v1/me/watch/ask` runs the gate; typed text (`source` absent or `text`) is never gated; `force: true` skips it.
 - The gate (`intentgate.py`): rules first, no model: empty text, filler and greetings, speech-engine filler on silence (`thank you`, `you`,
   `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). A voice text longer than
-  `[intent] tv_audio_max_chars` (400, about 70 words) that does not end with a question mark is held as the show's own dialogue (`tv_audio_suspect`). Then clear by rule
+  `[intent] tv_audio_max_chars` (400, about 70 words) that does not end with a question mark is held as the show's own dialogue (`tv_audio_suspect`). So is a voice text
+  that repeats the subtitle lines the TV reported near the position (`film.subtitles_near` within `[intent] tv_audio_window_s` (90) s of `position_s`, the screen kind
+  not read): at least `[intent] tv_audio_overlap` (0.6) of its words appear in those lines in order. Then clear by rule
   (no model call): a text that starts with a question word or a command verb (`question-start`) or ends with a question mark (`question-mark`), with at
   least `[intent] min_words` (3) words; a text of 2 words that starts with one is also clear (`question-start`). Texts longer than `judge_max_words`
   (8) are clear (`long`). Texts shorter than `min_words` are held (`short`). Then, for the rest, one fast-tier call with timeout `judge_timeout_s`
