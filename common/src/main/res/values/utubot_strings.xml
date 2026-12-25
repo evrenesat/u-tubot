@@ -170,6 +170,8 @@
     <string name="utubot_auto_cuts">Apply ready cuts automatically</string>
     <string name="utubot_auto_trailer">Trailer for films</string>
     <string name="utubot_auto_trailer_desc">When a film\'s details open, a Trailer cut of it is built in the background</string>
+    <string name="utubot_subtitle_case">Normalise ALL-CAPS subtitles</string>
+    <string name="utubot_subtitle_case_desc">Subtitles written in capitals are shown, and sent to the assistant, in normal case</string>
     <string name="utubot_auto_channels">Cuts for new videos of a channel</string>
     <string name="utubot_auto_channels_desc">The cuts new videos of a channel get on their own, set in the web settings</string>
     <string name="utubot_auto_channels_none">No rules yet. Set them in the web settings.</string>

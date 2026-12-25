@@ -41,6 +41,7 @@ DEVICE_ONLY = {
     "film_cache_gb",
     "films_stream_prefs",  # the stream that worked per series on this TV, device only
     "cut_indicator",  # the "Cut: name" chip with the player controls, a choice of this TV like films_clock
+    "subtitle_case",  # the case of ALL-CAPS subtitles, decided on this TV alone: the server never changes subtitle files
 }
 
 
