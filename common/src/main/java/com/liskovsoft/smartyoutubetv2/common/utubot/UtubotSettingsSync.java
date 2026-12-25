@@ -52,6 +52,12 @@ public final class UtubotSettingsSync {
     private static final String STATE_PROXY_CHECK_MS = "rd_proxy_check_ms";
     /** Delivered with the secrets, not a secret itself: "1" when the server tells this TV to use the proxy, else "0" */
     private static final String SECRET_RD_PROXY_REQUIRED = "films_rd_proxy_required";
+    /**
+     * The backend's own error codes (ai/CONTRACT.md). Only these two mean "this server requires nothing of this TV"; any other
+     * error (a gateway's page, {@code secrets_unreadable}) leaves the TV blocked and is asked again at the next round.
+     */
+    static final String CODE_SECRETS_NOT_SET_UP = "secrets_not_set_up";
+    static final String CODE_SETTINGS_OFF = "settings_off";
     private static final long PROXY_CHECK_EVERY_MS = 10 * 60_000L;
     private static final long PROXY_REPORT_EVERY_MS = 60 * 60_000L;
     private static final String OUT_VALUE = "v";
@@ -231,6 +237,7 @@ public final class UtubotSettingsSync {
             } catch (UtubotClient.HttpException e) {
                 if (e.code == 404) {
                     mIsOff = true;
+                    liftIfSettingsOff(e);
                     return mStatus = Status.OFF;
                 }
 
@@ -342,11 +349,22 @@ public final class UtubotSettingsSync {
         } catch (UtubotClient.HttpException e) {
             if (e.code == 404) {
                 mIsOff = true;
+                liftIfSettingsOff(e);
             }
 
             return Watch.FAILED;
         } catch (IOException | JSONException | RuntimeException e) {
             return Watch.FAILED;
+        }
+    }
+
+    /**
+     * A server with web settings switched off answers every settings route with {@code 404 settings_off} and never reaches the
+     * secrets, so a paired TV would stay blocked for ever: that answer means the server requires nothing of it.
+     */
+    private void liftIfSettingsOff(UtubotClient.HttpException e) {
+        if (CODE_SETTINGS_OFF.equals(e.serverCode)) {
+            markSecretsKnown();
         }
     }
 
@@ -607,12 +625,13 @@ public final class UtubotSettingsSync {
         try {
             answer = new JSONObject(mTransport.getSecrets(have));
         } catch (UtubotClient.HttpException e) {
-            if (e.code == 503 || e.code == 404) {
-                markSecretsKnown(); // the server has no secrets: it requires nothing
+            if (CODE_SECRETS_NOT_SET_UP.equals(e.serverCode) || CODE_SETTINGS_OFF.equals(e.serverCode)) {
+                markSecretsKnown(); // this server has no secrets for this TV: it requires nothing
 
                 return;
             }
 
+            // A gateway's 503, an undecryptable secret: the TV stays blocked and asks again at the next round
             throw e;
         } catch (JSONException e) {
             return;
