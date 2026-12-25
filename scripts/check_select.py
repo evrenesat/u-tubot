@@ -4,6 +4,8 @@
 `select_backend_tests(root, files)` returns a sorted list of test file paths (relative to ai-backend/) or None
 when the whole suite must run. The rule is sound for plain Python changes and falls back to the whole suite for
 everything it cannot follow: configuration, fixtures, prompts, web assets, the test setup, a deleted module.
+A committed data file (`.json`) under `src/` that a source module names is followed through that module like its
+code; data no module names, and data outside `src/`, still mean the whole suite.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ PACKAGE = "utubot"
 TEST_PACKAGE = "tests"
 EVERYTHING_UNDER = ("ai/settings/",)
 BACKEND_DOCS = (".md",)
+DATA_SUFFIX = ".json"
 WEB_ASSETS = f"{SRC_DIR}/{PACKAGE}/web/"
 # The wire contract is read by name; a change to it reaches the tests that mention it.
 CONTRACT_FILE = "ai/CONTRACT.md"
@@ -107,6 +110,7 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
         return None
     changed_modules: set[str] = set()
     named: set[str] = set()
+    data_files: list[str] = []
     touches_assets = False
     touches_contract = False
     for rel in files:
@@ -131,11 +135,24 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
                 named.add(PurePosixPath(rel).name)
             elif rel.startswith(WEB_ASSETS) or inner == "config.example.toml":
                 touches_assets = True
+            elif rel.startswith(SRC_DIR + "/") and rel.endswith(DATA_SUFFIX):
+                data_files.append(rel)
             else:
                 return None
         else:
             named.add(PurePosixPath(rel).name)
     paths, graph = build_graph(root)
+    for rel in data_files:
+        base = PurePosixPath(rel).name
+        loaders = {
+            module
+            for module, mrel in paths.items()
+            if mrel.startswith(SRC_DIR + "/") and base in (root / mrel).read_text(encoding="utf-8", errors="replace")
+        }
+        if not loaders:
+            return None  # data no module loads by name: the whole suite, as before
+        changed_modules |= loaders
+        named.add(base)
     reverse: dict[str, set[str]] = {module: set() for module in graph}
     for module, edges in graph.items():
         for edge in edges:

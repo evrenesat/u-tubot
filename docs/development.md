@@ -379,7 +379,8 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
   module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
   changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests and phone screenshot checks (`--heavy` only).
 - The backend step runs only the test files a change can reach, found from the Python import graph (`scripts/check_select.py`). A change to the test
-  setup, dependencies, prompts, fixtures or the settings schema runs all of them. The step prints how many files it ran. Test databases skip fsync
+  setup, dependencies, prompts, fixtures or the settings schema runs all of them. A committed `.json` data file under `src/` that a source module names
+  is followed through that module like its code; data no module names, and data outside `src/`, run all of them. The step prints how many files it ran. Test databases skip fsync
   (`no_database_fsync` in `ai-backend/tests/conftest.py`; the suite opens about 4000 databases and fsync was most of its run time); a test that checks the real
   setting is marked `real_sync`.
 - A step ends as `fail`, `timeout` or `missing-tool` (all fail the check), `pass`, or `skipped-heavy`. Skipped steps are named on `NOT RUN:` lines and

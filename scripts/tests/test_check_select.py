@@ -71,6 +71,18 @@ class SelectBackendTests(unittest.TestCase):
         for rel in ("ai-backend/pyproject.toml", "ai-backend/uv.lock", "ai-backend/prompts/a.txt", "ai-backend/fixtures/x.json"):
             self.assertIsNone(self.select([rel]), rel)
 
+    def test_a_data_file_is_followed_through_the_module_that_names_it(self):
+        write(self.root, "ai-backend/src/utubot/data.py", "from pathlib import Path\nP = Path(__file__).with_name('values.json')\n")
+        write(self.root, "ai-backend/src/utubot/values.json", "{}")
+        write(self.root, "ai-backend/src/utubot/user.py", "from utubot import data\n")
+        write(self.root, "ai-backend/tests/test_user.py", "from utubot.user import f\n")
+        got = self.select(["ai-backend/src/utubot/values.json"])
+        self.assertEqual(got, ["tests/test_reads_source.py", "tests/test_user.py"])
+
+    def test_a_data_file_no_source_module_names_means_everything(self):
+        write(self.root, "ai-backend/src/utubot/values.json", "{}")
+        self.assertIsNone(self.select(["ai-backend/src/utubot/values.json"]))
+
     def test_a_deleted_module_means_everything(self):
         self.assertIsNone(self.select(["ai-backend/src/utubot/gone.py"]))
 
