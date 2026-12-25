@@ -1,3 +1,8 @@
+## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
+
+- The settings routes answer a caller that is no paired device with `400` and `no_device`, or `no_device_proxy` when its user keeps a
+  proxy address for the account or for any one TV (`SecretStore.has_rd_proxy`). The TV lifts its film block on `no_device` only.
+
 ## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
 
 - `research.py`: new patterns `RECOMMEND_RE` and `JUDGE_RE` (English and Turkish: "what should I watch", "recommend",

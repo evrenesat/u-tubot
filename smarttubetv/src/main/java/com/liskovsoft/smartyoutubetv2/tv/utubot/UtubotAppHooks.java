@@ -109,6 +109,9 @@ public final class UtubotAppHooks {
                     if (!(activity instanceof PlaybackActivity)) {
                         // The player closed or the app came back: an update that was found meanwhile is offered now
                         UtubotUpdates.onScreenAvailable();
+                        // Started here and not only by the splash screen: the app opened as the TV's home screen has no splash, and a
+                        // paired TV plays no film before its server has answered
+                        UtubotSettingsSyncRunner.start(activity);
                         UtubotSettingsSyncRunner.requestNow(activity);
                         UtubotProgressConflictDialog.showNext(activity);
                     }

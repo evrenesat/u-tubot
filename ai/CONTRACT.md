@@ -1535,8 +1535,9 @@ when a non-admin sends the flag). `PUT /v1/me/policy` answers `403` to a non-adm
 Plan: [`ai/WEB_SETTINGS_PLAN.md`](WEB_SETTINGS_PLAN.md). With the switch off every route below answers `404` after authentication,
 `GET /v1/me` has no `features.settings_sync` and the settings document has no `values`, so an old client sees nothing new. That `404`
 carries `"code":"settings_off"` (every other answer of these routes that fails carries `"code"` too, see **Secrets**): a TV tells the
-server's own answer from a gateway's by that code, and only `settings_off` and `secrets_not_set_up` tell it that the server requires
-nothing of it. All routes are additive and need a signed-in caller.
+server's own answer from a gateway's by that code, and only `settings_off`, `secrets_not_set_up` and `no_device` tell it that the server
+requires nothing of it. A caller that is no paired TV (a config token) gets `400` with `no_device`, or `no_device_proxy` when its user has a
+Real-Debrid proxy: a TV with such a token then plays no film until it is paired. All routes are additive and need a signed-in caller.
 
 - `GET /v1/settings/schema` -> the file `ai/settings/schema.json` (`schema_version`, `groups`, `settings`); `ETag` is the
   `schema_version`. A setting is named only there. Per setting: `key` (`ai.summary_panel`), `group`, `title` (at most 60 characters),
@@ -1581,7 +1582,7 @@ nothing of it. All routes are additive and need a signed-in caller.
   (base64) in the environment variable named by `[security] secrets_key_env` (default `UTUBOT_SECRETS_KEY`), never in the config file,
   the database or git. Without it every secret route answers `503 {"error":"secret storage is not set up on this server","code":"secrets_not_set_up"}`
   and nothing is stored; a secret that was written with another master key or does not decrypt answers `503 {"code":"secrets_unreadable"}`.
-  The TV lifts its proxy block on `secrets_not_set_up` and `settings_off` only: any other error (a gateway's page, `secrets_unreadable`)
+  The TV lifts its proxy block on `secrets_not_set_up`, `settings_off` and `no_device` only: any other error (a gateway's page, `secrets_unreadable`)
   leaves it blocked and it asks again at the next round.
   `GET /v1/me/secrets` (browser) -> `{"available":bool,"secrets":[{"key":"films_rd_token","set":true,"last4":"4f2a","updated_at",
   "delivered_to":[{"id","device","at"}]}]}` (`last4` is the last 4 characters of a token, only the host of an address);
