@@ -43,6 +43,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmCacheNotice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLinkMeter;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 import com.liskovsoft.youtubeapi.videoinfo.V2.ClientAttempts;
 
@@ -176,9 +177,15 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     private void onFilmStall() {
         PlayerFailure failure = newFailure(PlayerFailure.KIND_STALL);
         FormatAttempts.addStallDetails(failure, getPlayer().getPositionMs());
+        UtubotLinkMeter.onStall(getContext());
+        UtubotLinkMeter.Reading link = UtubotLinkMeter.read(getContext());
         Runtime runtime = Runtime.getRuntime();
         failure.detail("heapMb", (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024))
                 .detail("heapMaxMb", runtime.maxMemory() / (1024 * 1024))
+                .detail("linkMeasuredKbps", link.measuredBitsPerS / 1000)
+                .detail("linkWifiMbps", link.wifiLinkMbps)
+                .detail("linkWifiBandGhz", link.wifiBand)
+                .detail("linkWifiRssi", link.wifiRssi)
                 .action("film_stall_kept");
 
         if (!Helpers.equals(getVideo().videoId, mFilmStallVideoId)) {

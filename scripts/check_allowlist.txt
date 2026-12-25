@@ -8,3 +8,4 @@
 ^ai-backend/tests/test_userproviders\.py:\d+: public IP address: 93\.184\.216\.34 :: the user-upstream SSRF guard tests need a real globally-routable literal IP as test data (RFC 5737 documentation addresses fail the guard's is_global check), and the address is example.com's
 ^ai-backend/tests/js/phone\.test\.mjs:\d+: YouTube host in a test or check file :: the page's video-link builder is tested with a watch address held as plain data; the test makes no request and opens no page
 ^ai-backend/tests/[^:]+:\d+: public IP address: 93\.184\.216\.34 :: the offline tests' fake resolver address (a documentation IP), never a real host
+^common/src/test/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/ErrorFixerControllerTest\.java:\d+: YouTube host in a test or check file :: the dataSpec fixture URL is a made-up rr1---sn-test host for an InvalidResponseCodeException, plain data; no test contacts it
