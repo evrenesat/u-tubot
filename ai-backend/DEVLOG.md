@@ -1,3 +1,37 @@
+## 2026-12-25 (UTB-2350: the echo window follows the length of the spoken answer and matches nearby)
+
+- Why: a Full answer reads for minutes, and the page only counted a heard turn as its own voice within a fixed
+  120 s of the speech starting (`OWN_VOICE_MS`), so from the third minute on the microphone heard the page's own
+  voice and sent it as a question. The match was also whole-text: on a 1000-word answer a real question ("can you
+  see the opera") found its words in order somewhere in it and was thrown away as own voice, and the owner heard
+  nothing but "ignored".
+- `web/ui/js/phone/logic.js`: `OWN_VOICE_MS` is gone. `SPEECH_WORDS_PER_MIN = 160` (the speaking rate the window
+  is estimated from), `OWN_VOICE_TAIL_MS = 15_000` (added after the estimated end of the speech) and
+  `OWN_VOICE_WINDOW = 1.5` replace it; `ownVoiceWindowMs(text)` is the speaking time of the text, rounded up, plus
+  the tail, and `isOwnVoice` counts the window from `spoken.at`, which `main.js` `recordSpoken` sets when the
+  audio really started. A short answer keeps a window of about 15 to 20 s, so the old behaviour is unchanged.
+- `isOwnVoice` now slides a stretch of at most `ceil(OWN_VOICE_WINDOW x heard words)` spoken words over the whole
+  answer and accepts when any position reaches `OWN_VOICE_SHARE` of the heard words in order, so an echo has to be
+  nearby, not merely somewhere. A heard turn that is a question (ends with "?", or starts with a question word)
+  counts as own voice only when every heard word is found in that stretch, so "can you see the opera" is sent even
+  when the answer names the opera. `turnCheck` is unchanged; an empty or missing spoken text and a turn shorter
+  than `OWN_VOICE_MIN_WORDS` are still never own voice, and nothing throws on empty text. A wrong "own voice" is
+  never silent: the ignored turn still draws the notice and the "Ask anyway" card (`held.js`).
+- Port of the page-logic part of UTB-840 and UTB-854 (PR 548 and PR 555, `origin/conduktor/UTB-882`), re-applied
+  by hand on today's main: only the `isOwnVoice` hunks. Not taken from that diff: the cue table, the
+  `SPOKEN_AUTO` level and `OWN_VOICE_MIN_WORDS = 4` (it stays 3 here).
+- Not in this change: the phone app's native echo filter (`phone/app/src/main/java/dev/utubot/phone/voice/
+  SpokenEcho.kt`) still has a 30 s window and a whole-text overlap, so it has the same two problems for a long
+  Full text. It needs an ordered, windowed match in Kotlin and is its own task (UTB-660 is the nearest) before
+  Full is judged on the phone app. The phone page is shared by the phone app and the browser tab, so this covers
+  both of them.
+- Tests: `tests/js/ignored.test.mjs` keeps its own-voice tests as they are and adds the window (`ownVoiceWindowMs`
+  is the speaking time plus the tail), an echo of a long answer five minutes in, a short text past its window, a
+  real question whose words only match far apart, a question-word turn needing every word, a heard fragment from
+  the middle of a long answer, and an empty spoken text.
+- Verified: `node --test tests/js/ignored.test.mjs tests/js/askanyway.test.mjs` (27 pass),
+  `node --test tests/js/*.mjs` (328 pass), `uv run ruff check`.
+
 ## 2026-12-25 (UTB-2313: the plain backend test command has json-repair, the last missing research test import)
 
 - Why the card was stuck: the check ran the plain backend test command (`uv sync --frozen && uv run pytest -q`,

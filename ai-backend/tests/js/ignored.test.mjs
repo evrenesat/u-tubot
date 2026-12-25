@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import "./dom-stub.mjs";
-import { BLANK_NOTICE, NOTICE_MS, addHeld, ignoredNotice, isOwnVoice, turnCheck } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { BLANK_NOTICE, NOTICE_MS, addHeld, ignoredNotice, isOwnVoice, ownVoiceWindowMs, turnCheck } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { heldCards } from "../../src/utubot/web/ui/js/phone/held.js";
 
 function* walk(node) {
@@ -101,4 +101,76 @@ test("the answer and document views draw the held cards, and a held question red
   assert.equal(source.split("heldSection()").length - 1, 5, "idle, answer, document, definition and conversation");
   assert.ok(source.includes('if (["home", "doc", "session"].includes(app.route.view)) renderStage();'));
   assert.ok(!source.includes("innerHTML"));
+});
+
+const MINUTE = 60_000;
+const VOCAB = ["harbour", "bridge", "opera", "steel", "city", "ferry", "tram", "sail", "arch", "river", "tide", "gull", "pier", "dock", "rope", "mast"];
+
+// A long answer of `words` distinct words: every word is unique, so a match can only be the answer itself.
+function longAnswer(words) {
+  const out = [];
+  for (let i = 0; i < words; i += 1) out.push(`${VOCAB[(i * 7 + Math.floor(i / 3)) % VOCAB.length]}${i}`);
+  return out.join(" ") + ".";
+}
+
+test("the echo window is the speaking time of the text plus the tail", () => {
+  assert.equal(ownVoiceWindowMs(longAnswer(160)), 60_000 + 15_000);
+  assert.equal(ownVoiceWindowMs(longAnswer(1000)), 375_000 + 15_000);
+  assert.equal(ownVoiceWindowMs(longAnswer(0)), 15_000);
+});
+
+test("an echo of a long answer five minutes in is still own voice", () => {
+  const text = longAnswer(1000);
+  const spoken = { text, at: 0 };
+  const echo = text.split(" ").slice(600, 606).join(" ");
+  assert.equal(isOwnVoice(echo, spoken, 5 * MINUTE), true);
+  assert.equal(isOwnVoice(echo, spoken, ownVoiceWindowMs(text)), true);
+  assert.equal(isOwnVoice(echo, spoken, ownVoiceWindowMs(text) + 1), false);
+});
+
+test("a short text stops being own voice after its window", () => {
+  const spoken = { text: "The film is about a lighthouse keeper.", at: 1000 };
+  const window = ownVoiceWindowMs(spoken.text);
+  assert.equal(isOwnVoice("the film is about a lighthouse keeper", spoken, 1000 + window), true);
+  assert.equal(isOwnVoice("the film is about a lighthouse keeper", spoken, 1000 + window + 1), false);
+});
+
+test("a real question that only shares words in order far apart with a long answer is sent", () => {
+  const heard = ["can", "you", "see", "the", "opera"];
+  const spread = new Array(1000).fill("bridge");
+  heard.forEach((word, i) => { spread[i * 200] = word; });
+  const spoken = { text: spread.join(" "), at: 0 };
+  for (const word of heard) assert.ok(spoken.text.split(" ").includes(word), word);
+  assert.equal(isOwnVoice(heard.join(" "), spoken, MINUTE), false);
+  assert.deepEqual(turnCheck(heard.join(" "), { fromVoice: true, spoken, now: MINUTE }), { action: "send", reason: null });
+  const near = { text: [...heard, ...new Array(995).fill("bridge")].join(" "), at: 0 };
+  assert.equal(isOwnVoice(heard.join(" "), near, MINUTE), true, "the same words close together are the answer's own voice");
+});
+
+test("a question word turn must match every word to be own voice", () => {
+  const spoken = { text: "The film is about a lighthouse keeper and his dog.", at: 0 };
+  assert.equal(isOwnVoice("the film is about a lighthouse keeper?", spoken, 1000), true);
+  assert.equal(isOwnVoice("the film is about a lighthouse?", spoken, 1000), true);
+  assert.equal(isOwnVoice("the film is about a dog?", spoken, 1000), false);
+  assert.equal(isOwnVoice("the film is about a lighthouse keeper", spoken, 1000), true);
+  assert.equal(isOwnVoice("is the film about a lighthouse keeper", spoken, 1000), false);
+  assert.equal(isOwnVoice("is a film about lighthouse keeper?", spoken, 1000), false);
+  assert.equal(isOwnVoice("the film about lighthouse keeper", spoken, 1000), true);
+});
+
+test("a heard fragment from the middle of a long answer is own voice", () => {
+  const text = longAnswer(900);
+  const words = text.split(" ");
+  const spoken = { text, at: 0 };
+  const heard = words.slice(600, 606).join(" ");
+  assert.equal(isOwnVoice(heard, spoken, MINUTE), true);
+  assert.deepEqual(turnCheck(heard, { fromVoice: true, spoken, now: MINUTE }), { action: "ignored", reason: "own-voice" });
+});
+
+test("an empty spoken text is never own voice", () => {
+  for (const text of ["", "   ", null]) {
+    const spoken = { text, at: 0 };
+    assert.equal(isOwnVoice("the film is about a lighthouse keeper", spoken, 1000), false, String(text));
+    assert.deepEqual(turnCheck("the film is about a lighthouse keeper", { fromVoice: true, spoken, now: 1000 }), { action: "send", reason: null });
+  }
 });
