@@ -81,7 +81,7 @@ from .inbox import (
     thumbnail_for,
 )
 from .intentgate import IntentGate
-from .ledger import LedgerService
+from .ledger import LEDGER_COMPONENTS, LedgerService
 from .llm import LLMClient
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
@@ -253,22 +253,10 @@ TOKEN_CLIENT = "API token"
 DEVICE_CLIENT = "device"
 JOBS_LIMIT_DEFAULT = 50
 JOBS_LIMIT_MAX = 200
-# The components the ledger records a failure under. A client-supplied component outside this set is
-# folded to "client" so a wrong value cannot pollute the admin page's category breakdown.
-LEDGER_COMPONENTS = frozenset(
-    {
-        "client",
-        "job",
-        "youtube",
-        "llm",
-        "transcript",
-        "cut",
-        "download",
-        "sync",
-        "assess",
-        "research",
-    }
-)
+# The speech failures worth counting: an engine failure (status 500 and up) or a recording that was
+# too large (413). A 4xx like an empty upload is the phone's mistake, not a backend failure.
+SPEECH_LEDGER_MIN_STATUS = 500
+SPEECH_LEDGER_TOO_LARGE_STATUS = 413
 
 
 @dataclass
@@ -2192,13 +2180,32 @@ def create_app(
             language = form.get("language")
         finally:
             await form.close()
-        text, heard = await svc.speech.transcribe_detected(
-            audio,
-            alias=user.policy.speech_alias,
-            filename=upload.filename or "recording",
-            content_type=upload.content_type or "application/octet-stream",
-            language=language if isinstance(language, str) else None,
-        )
+        try:
+            text, heard = await svc.speech.transcribe_detected(
+                audio,
+                alias=user.policy.speech_alias,
+                filename=upload.filename or "recording",
+                content_type=upload.content_type or "application/octet-stream",
+                language=language if isinstance(language, str) else None,
+            )
+        except SpeechError as exc:
+            # A real failure (an engine 5xx, or a too-large recording) is recorded; a 4xx like an
+            # empty upload is the phone's mistake, not a failure. A ledger fault never replaces the
+            # SpeechError the phone must get.
+            if (
+                exc.status >= SPEECH_LEDGER_MIN_STATUS
+                or exc.status == SPEECH_LEDGER_TOO_LARGE_STATUS
+            ):
+                try:
+                    svc.ledger.record(
+                        "speech",
+                        "speech",
+                        message=exc.message,
+                        client=client_of(request),
+                    )
+                except Exception:
+                    log.warning("could not record a speech failure in the ledger", exc_info=True)
+            raise
         return {"text": text, "language": heard}
 
     @app.get("/v1/speech/backends")

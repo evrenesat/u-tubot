@@ -49,6 +49,30 @@ KNOWN_CATEGORIES = frozenset(
     }
 )
 
+# The components the ledger records a failure under. A client-supplied component outside this set is
+# folded to ``client`` so a wrong value cannot pollute the admin page's category breakdown.
+LEDGER_COMPONENTS = frozenset(
+    {
+        "client",
+        "job",
+        "youtube",
+        "llm",
+        "transcript",
+        "cut",
+        "download",
+        "sync",
+        "assess",
+        "research",
+        "speech",
+        "content",
+    }
+)
+
+# A client report's ``operation`` and ``message`` are bounded so one broken client cannot fill the
+# ledger with huge rows; rows written inside the backend are cut to the same bounds in ``record``.
+LEDGER_OPERATION_MAX_CHARS = 128
+LEDGER_MESSAGE_MAX_CHARS = 2000
+
 CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_YOUTUBE_REFUSED: "YouTube refused",
     CATEGORY_RATE_LIMITED: "Rate limited",
@@ -199,10 +223,10 @@ class LedgerService:
             [
                 ts if ts is not None else time.time(),
                 component,
-                operation,
+                operation[:LEDGER_OPERATION_MAX_CHARS],
                 category,
                 video_id,
-                message[:2000],
+                message[:LEDGER_MESSAGE_MAX_CHARS],
                 (detail or "")[:4000],
                 1 if flagged else 0,
                 client,

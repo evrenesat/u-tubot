@@ -1,3 +1,30 @@
+## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
+
+- Why (issue 284, task UTB-407 slice 4): a voice recording that cannot be turned into text (the speech
+  engine is busy, not configured, too large, refused) was answered to the phone with an error and recorded
+  nowhere, so the error ledger missed a whole failure class. And a client report could carry any length of
+  operation and message, so one broken client could fill the ledger with huge rows.
+- `POST /v1/speech` records a `SpeechError` as component/operation `speech` with the client, then re-raises
+  it so the phone gets the same answer as before. Recorded: an engine failure (status 500 and up,
+  `SPEECH_LEDGER_MIN_STATUS`) or a too-large recording (413, `SPEECH_LEDGER_TOO_LARGE_STATUS`); not
+  recorded: a 4xx like an empty upload (the phone's mistake, not a failure). A ledger fault is logged with
+  `log.warning(..., exc_info=True)` and never replaces the `SpeechError`. `record` already maps the text
+  ("busy" gives `model-error`, "not configured" gives `config`).
+- `LEDGER_COMPONENTS` moved from `app.py` to `ledger.py` and gained `speech` and `content` (the server
+  already records `content` rows). `LedgerReport.operation` and `.message` are bounded with
+  `Field(max_length=...)` from the new `LEDGER_OPERATION_MAX_CHARS = 128` and `LEDGER_MESSAGE_MAX_CHARS =
+  2000`; an oversized report is the existing validation 400. `LedgerService.record` cuts `operation` and
+  `message` with the same constants. The TV and extension never send reports that long (they abbreviate),
+  so no client change.
+- Port of the ledger/speech hunks of PR 320 (`origin/conduktor/flow-f612887a-172`), re-applied by hand:
+  the speech route now calls `transcribe_detected` and returns the detected language, and the cut-failure
+  and client-masking parts of that PR are other slices. Not in this slice: UTB-407-5 (the client
+  operation names). Parity: server side only; the extension's voice is not built.
+- Tests: `tests/test_speech.py` (a busy engine writes one `speech` row with the client; an empty upload
+  answers 400 and writes none), `tests/test_ledger.py` (an operation of 129 and a message of 2001 are
+  each a 400; the service truncates an oversized operation to 128; a client may report the `speech`
+  component). `ai/CONTRACT.md` matches the bounds and the 400s. No test contacts YouTube.
+
 ## 2026-12-25 (UTB-2350: the echo window follows the length of the spoken answer and matches nearby)
 
 - Why: a Full answer reads for minutes, and the page only counted a heard turn as its own voice within a fixed

@@ -481,10 +481,12 @@ Stored for later threshold tuning.
 ### `POST /v1/ledger`
 `{"operation":"GET /videos/{id}/insight","message":"HTTP 502: ...","video_id":null,"component":"client","category":null,"detail":null}` →
 `{"ok":true}`. A client (TV, extension) reports a failure of its own call to the backend's error ledger. `component` outside the known
-set becomes `client`; `category` is an optional hint from `youtube-refused|rate-limited|timeout|network|model-error|transcript|config|sync|bug|unknown`
-(anything else is a 422), else the backend maps it from `message`, and an unmapped one is flagged for triage on the admin page
-(`GET /v1/admin/ledger`, admin only). Clients report only their own transport and 5xx failures, at most one per distinct message a minute and
-ten a minute overall.
+set (`client`, `job`, `youtube`, `llm`, `transcript`, `cut`, `download`, `sync`, `assess`, `research`, `speech`, `content`) becomes
+`client`; `category` is an optional hint from `youtube-refused|rate-limited|timeout|network|model-error|transcript|config|sync|bug|unknown`
+(anything else is a 400), else the backend maps it from `message`, and an unmapped one is flagged for triage on the admin page
+(`GET /v1/admin/ledger`, admin only). `operation` is at most 128 characters and `message` at most 2000; a longer report is the same 400
+as an unknown category (records written inside the backend truncate an oversized operation instead). Clients report only their own
+transport and 5xx failures, at most one per distinct message a minute and ten a minute overall.
 
 ## App behaviour summary
 
