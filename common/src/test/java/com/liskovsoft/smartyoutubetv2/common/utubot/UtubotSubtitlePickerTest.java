@@ -134,4 +134,20 @@ public class UtubotSubtitlePickerTest {
         assertFalse(entries.get(1).image);
         assertFalse(entries.get(1).label.contains("not supported"));
     }
+
+    /** A picture track the player's decoders draw (PGS): listed like any other track, no note, and a pick reaches the player (UTB-2266) */
+    @Test
+    public void aPictureTrackThePlayerDrawsIsListedWithoutTheNote() {
+        List<Embedded> file = Arrays.asList(new Embedded("p1", "eng", "", "pgsHandle", true, false),
+                new Embedded("v1", "tur", "", "vobsubHandle", true, true));
+        List<Entry> entries = UtubotSubtitlePicker.build(file, Collections.emptyList(), "tr", null, "Off", "F: ", "N: ", "best", ": image");
+
+        assertEquals(3, entries.size());
+        assertEquals("v1", entries.get(1).id); // the viewer's language first
+        assertTrue(entries.get(1).image);
+        assertTrue(entries.get(1).label, entries.get(1).label.endsWith(": image"));
+        assertEquals("p1", entries.get(2).id);
+        assertFalse(entries.get(2).image);
+        assertEquals("F: English", entries.get(2).label);
+    }
 }

@@ -41,17 +41,25 @@ public final class UtubotSubtitlePicker {
         public final String title;
         public final Object handle;
         public final boolean image;
+        /** Whether the player cannot draw this track (a picture one its decoders do not take); the note and the refusal are this */
+        public final boolean undrawable;
 
         public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle) {
             this(id, language, title, handle, false);
         }
 
         public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle, boolean image) {
+            this(id, language, title, handle, image, image);
+        }
+
+        public Embedded(String id, @Nullable String language, @Nullable String title, @Nullable Object handle, boolean image,
+                        boolean undrawable) {
             this.id = id;
             this.language = language == null ? "" : language;
             this.title = title == null ? "" : title;
             this.handle = handle;
             this.image = image;
+            this.undrawable = undrawable;
         }
     }
 
@@ -94,8 +102,8 @@ public final class UtubotSubtitlePicker {
 
         for (Embedded track : sortEmbedded(embedded, viewerLanguage)) {
             boolean selected = current != null && Choice.EMBEDDED.equals(current.kind) && track.id.equals(current.id);
-            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track) + (track.image ? imageNote : ""),
-                    selected, false, track.image, track.handle));
+            entries.add(new Entry(Choice.EMBEDDED, track.id, track.language, embeddedPrefix + describe(track) + (track.undrawable ? imageNote : ""),
+                    selected, false, track.undrawable, track.handle));
         }
 
         for (int i = 0; i < external.size(); i++) {

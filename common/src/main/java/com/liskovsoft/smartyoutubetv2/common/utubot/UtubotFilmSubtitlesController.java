@@ -475,7 +475,9 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
             CharSequence title = format.getTitle();
             Format raw = format.getTrack() != null ? format.getTrack().format : null;
-            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format, UtubotFilmTracks.isImageFormat(raw)));
+            // The log's image word is the track's own MIME; the note and the refusal are the player's own answer on drawing it
+            tracks.add(new Embedded(id, format.getLanguage(), title == null ? "" : title.toString(), format,
+                    UtubotFilmTracks.isImageFormat(raw), UtubotFilmTracks.isUndrawable(raw)));
         }
 
         return tracks;

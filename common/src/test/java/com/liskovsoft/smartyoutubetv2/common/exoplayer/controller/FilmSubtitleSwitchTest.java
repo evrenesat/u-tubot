@@ -13,6 +13,8 @@ import com.google.android.exoplayer2.util.MimeTypes;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.listener.PlayerEventListener;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerController.FilmSubtitle;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.ExoFormatItem;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.FormatItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitlePrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmSubtitles;
@@ -369,6 +371,32 @@ public class FilmSubtitleSwitchTest {
         assertFalse(ExoPlayerController.isMergedLiveSource(merged, true));
         assertFalse(ExoPlayerController.isMergedLiveSource(null, false));
         assertFalse(ExoPlayerController.isMergedLiveSource(null, true));
+    }
+
+    /**
+     * Two tracks of the file in one language (an English track and a forced or SDH one) are two picks: only the very track on the
+     * player is "already selected", so the second one reaches the player instead of being dropped as a duplicate (UTB-2266).
+     */
+    @Test
+    public void aSecondTrackOfTheFileInOneLanguage_isANewPick() {
+        FormatItem first = ExoFormatItem.from(Format.createTextSampleFormat("3", MimeTypes.APPLICATION_SUBRIP, Format.NO_VALUE, "eng"));
+        FormatItem second = ExoFormatItem.from(Format.createTextSampleFormat("4", MimeTypes.APPLICATION_SUBRIP, Format.NO_VALUE, "eng"));
+
+        assertFalse(ExoPlayerController.isSelected(second, first));
+        assertFalse(ExoPlayerController.isSelected(first, second));
+        assertTrue(ExoPlayerController.isSelected(first, first));
+        assertFalse(ExoPlayerController.isSelected(first, FormatItem.SUBTITLE_NONE));
+    }
+
+    /** The HQ track of the backend and a track of YouTube in the same language are not the same pick (the rule before UTB-2266) */
+    @Test
+    public void anHqTrackAndAYouTubeTrackOfOneLanguage_areNotTheSamePick() {
+        FormatItem hq = ExoFormatItem.from(Format.createTextSampleFormat("utubot:v1:en", MimeTypes.TEXT_VTT, Format.NO_VALUE, "en"));
+        FormatItem youTube = ExoFormatItem.from(Format.createTextSampleFormat("en", MimeTypes.TEXT_VTT, Format.NO_VALUE, "en"));
+
+        assertFalse(ExoPlayerController.isSelected(hq, youTube));
+        assertFalse(ExoPlayerController.isSelected(youTube, hq));
+        assertTrue(ExoPlayerController.isSelected(hq, hq));
     }
 
     private MediaSource merged() {

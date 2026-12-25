@@ -29,10 +29,11 @@ public class UtubotFilmTracksTest {
     private static final String SRT = "application/x-subrip";
     private static final String ASS = "text/x-ssa";
     private static final String PGS = "application/pgs";
+    private static final String VOB_SUB = "application/vobsub";
 
     private final Context mContext = RuntimeEnvironment.getApplication();
 
-    /** A stream with three embedded tracks: SRT, ASS and PGS (image, not drawable) */
+    /** A stream with three embedded tracks: SRT, ASS and PGS (image, but the player's decoders draw it) */
     private static List<Track> threeTracks() {
         List<Track> tracks = new ArrayList<>();
         tracks.add(new Track("0:2", "eng", SRT, false, false, "English"));
@@ -50,8 +51,8 @@ public class UtubotFilmTracksTest {
         assertTrue(lines.get(0).title, lines.get(0).title.startsWith("English - SRT"));
         assertTrue(lines.get(1).title, lines.get(1).title.startsWith("English - ASS/SSA"));
         assertEquals("0:4", lines.get(2).id);
-        assertTrue(lines.get(2).unsupported);
-        assertTrue(lines.get(2).title, lines.get(2).title.contains("Turkish") && lines.get(2).title.contains("image subtitles (not supported)"));
+        assertFalse(lines.get(2).unsupported);
+        assertTrue(lines.get(2).title, lines.get(2).title.startsWith("Turkish - PGS")); // drawn by the player's decoders (UTB-2266)
         assertEquals(UtubotFilmTracks.SOURCE_EMBEDDED, lines.get(0).source);
     }
 
@@ -85,14 +86,34 @@ public class UtubotFilmTracksTest {
     }
 
     @Test
-    public void theRememberedLanguageResolvesToItsTextTrackAndAForcedTrackIsNotPreferred() {
+    public void theRememberedLanguageResolvesToATrackThePlayerDrawsAndAForcedTrackIsNotPreferred() {
         List<Track> tracks = new ArrayList<>();
         tracks.add(new Track("forced", "eng", SRT, true, false, ""));
         tracks.add(new Track("full", "eng", SRT, false, false, ""));
+        tracks.add(new Track("pgs", "tur", PGS, false, false, ""));
+        tracks.add(new Track("vobsub", "de", VOB_SUB, false, false, ""));
 
         assertEquals("full", UtubotFilmTracks.rememberedTrack(tracks, "en").id);
-        assertNull(UtubotFilmTracks.rememberedTrack(threeTracks().subList(2, 3), "tr"));
+        assertEquals("pgs", UtubotFilmTracks.rememberedTrack(tracks, "tr").id); // PGS is drawn by the player's decoders (UTB-2266)
+        assertNull(UtubotFilmTracks.rememberedTrack(tracks, "de")); // VobSub has no decoder: no track to remember
         assertNull(UtubotFilmTracks.rememberedTrack(tracks, ""));
+    }
+
+    /** Only the picture track the player cannot draw (VobSub) is marked unsupported; a PGS line carries its codec like any text track */
+    @Test
+    public void onlyThePictureTrackThePlayerCannotDrawIsMarkedUnsupported() {
+        List<Track> tracks = new ArrayList<>();
+        tracks.add(new Track("p", "eng", PGS, false, false, ""));
+        tracks.add(new Track("v", "tur", VOB_SUB, false, false, ""));
+
+        List<Line> lines = UtubotFilmTracks.embeddedLines(tracks, "tr");
+
+        assertEquals("v", lines.get(0).id); // the viewer's language first
+        assertTrue(lines.get(0).unsupported);
+        assertTrue(lines.get(0).title, lines.get(0).title.contains("image subtitles (not supported)"));
+        assertEquals("p", lines.get(1).id);
+        assertFalse(lines.get(1).unsupported);
+        assertTrue(lines.get(1).title, lines.get(1).title.startsWith("English - PGS"));
     }
 
     @Test
@@ -109,6 +130,23 @@ public class UtubotFilmTracksTest {
         assertTrue(UtubotFilmTracks.isImageFormat(Format.createImageSampleFormat("4", PGS, null, Format.NO_VALUE, 0, null, "tur", null)));
         assertFalse(UtubotFilmTracks.isImageFormat(Format.createTextSampleFormat("2", SRT, 0, "eng")));
         assertFalse(UtubotFilmTracks.isImageFormat(null));
+    }
+
+    /** The refusal is the player's own answer on drawing the track, not its MIME: PGS and DVB are drawn, VobSub has no decoder (UTB-2266) */
+    @Test
+    public void onlyThePictureTracksThePlayerCannotDrawAreUndrawable() {
+        assertFalse(UtubotFilmTracks.isUndrawable(Format.createImageSampleFormat("4", PGS, null, Format.NO_VALUE, 0, null, "tur", null)));
+        assertFalse(UtubotFilmTracks.isUndrawable(Format.createImageSampleFormat("5", "application/dvbsubs", null, Format.NO_VALUE, 0, null, "tur", null)));
+        assertTrue(UtubotFilmTracks.isUndrawable(Format.createImageSampleFormat("6", "application/vobsub", null, Format.NO_VALUE, 0, null, "tur", null)));
+        assertFalse(UtubotFilmTracks.isUndrawable(Format.createTextSampleFormat("2", SRT, 0, "eng")));
+        assertFalse(UtubotFilmTracks.isUndrawable(null));
+
+        // The same answer for a track that carries only its MIME type (the listing's pure data)
+        assertFalse(UtubotFilmTracks.isUndrawableMime(PGS));
+        assertFalse(UtubotFilmTracks.isUndrawableMime("application/dvbsubs"));
+        assertTrue(UtubotFilmTracks.isUndrawableMime(VOB_SUB));
+        assertFalse(UtubotFilmTracks.isUndrawableMime(SRT));
+        assertFalse(UtubotFilmTracks.isUndrawableMime(null));
     }
 
     @Test

@@ -19,6 +19,7 @@ import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.AudioTrack;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.MediaTrack;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.SubtitleTrack;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.track.VideoTrack;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.selector.RestoreTrackSelector.TrackSelectorCallback;
@@ -559,6 +560,12 @@ public class TrackSelectorManager implements TrackSelectorCallback {
             return captionTrack;
         }
 
+        MediaTrack fileTrack = findFileSubtitleTrack(renderer, originTrack);
+
+        if (fileTrack != null) {
+            return fileTrack;
+        }
+
         MediaTrack result = createAutoSelection(originTrack.rendererIndex);
 
         if (originTrack.format != null) { // not auto selection
@@ -669,6 +676,35 @@ public class TrackSelectorManager implements TrackSelectorCallback {
 
             for (MediaTrack mediaTrack : trackGroup) {
                 if (mediaTrack != null && mediaTrack.format != null && originTrack.format.id.equals(mediaTrack.format.id)) {
+                    return mediaTrack;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A track of the file is picked by its id and its language: two tracks of the file in one language (an English track and a forced
+     * or SDH one) are two picks, and the match by language alone puts the first one over the second, because the text and image tracks
+     * of a file carry no bitrate to tell them apart (UTB-2266). The HQ captions and the subtitles from the internet carry "utubot:"
+     * ids and are matched by {@link #findUtubotCaptionTrack}; a track with no id (a saved choice of language only) is matched by
+     * language as before.
+     */
+    private static MediaTrack findFileSubtitleTrack(Renderer renderer, MediaTrack originTrack) {
+        if (!(originTrack instanceof SubtitleTrack) || originTrack.format == null || originTrack.format.id == null
+                || UtubotCaptions.isCaptionTrackId(originTrack.format.id) || renderer.mediaTracks == null) {
+            return null;
+        }
+
+        for (MediaTrack[] trackGroup : renderer.mediaTracks) {
+            if (trackGroup == null) {
+                continue;
+            }
+
+            for (MediaTrack mediaTrack : trackGroup) {
+                if (mediaTrack != null && mediaTrack.format != null && originTrack.format.id.equals(mediaTrack.format.id)
+                        && Helpers.equals(originTrack.format.language, mediaTrack.format.language)) {
                     return mediaTrack;
                 }
             }

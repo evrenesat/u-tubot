@@ -1155,11 +1155,26 @@ public class ExoPlayerController implements Player.EventListener {
 
     /**
      * Subtitles are told apart by their language, so the HQ track of the backend and a track of YouTube in the same language are not
-     * the same pick.
+     * the same pick. Two tracks of the file in one language are two picks too (an English track and a forced or SDH one): their ids
+     * tell them apart, and only the very track on the player is "already selected" (UTB-2266).
      */
-    private static boolean isSelected(FormatItem formatItem, @Nullable FormatItem selectedFormatItem) {
-        return formatItem.equals(selectedFormatItem) && (formatItem.getType() != FormatItem.TYPE_SUBTITLE ||
-                UtubotCaptions.isSameSource(formatItem.getFormatId(), selectedFormatItem.getFormatId()));
+    static boolean isSelected(FormatItem formatItem, @Nullable FormatItem selectedFormatItem) {
+        if (!formatItem.equals(selectedFormatItem)) {
+            return false;
+        }
+
+        if (formatItem.getType() != FormatItem.TYPE_SUBTITLE) {
+            return true;
+        }
+
+        if (!UtubotCaptions.isSameSource(formatItem.getFormatId(), selectedFormatItem.getFormatId())) {
+            return false;
+        }
+
+        String id = formatItem.getFormatId();
+        String selectedId = selectedFormatItem.getFormatId();
+
+        return id == null || selectedId == null || id.equals(selectedId);
     }
 
     public FormatItem getVideoFormat() {

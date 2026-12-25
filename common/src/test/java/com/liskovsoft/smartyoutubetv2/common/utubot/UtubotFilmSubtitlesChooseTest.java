@@ -90,6 +90,15 @@ public class UtubotFilmSubtitlesChooseTest {
         assertNull(new UtubotFilmSubtitles.Store(mContext).get("tt0111161"));
     }
 
+    /** A picture track the player's decoders draw (PGS): the pick is kept and reaches the player like any other track (UTB-2266) */
+    @Test
+    public void aPictureTrackThePlayerDrawsIsPicked() throws Exception {
+        choose(new Entry(Choice.EMBEDDED, "p1", "eng", "English", false, false, false, mFileTrack), null);
+
+        assertEquals(Arrays.asList("setFormat(fileTrack)", "setFilmSubtitle(null)"), mCalls);
+        assertEquals("p1", new UtubotFilmSubtitles.Store(mContext).get("tt0111161").id);
+    }
+
     private void choose(Entry entry, Choice current) throws Exception {
         Method choose = UtubotFilmSubtitlesController.class.getDeclaredMethod("choose", Video.class, Entry.class, Choice.class);
         choose.setAccessible(true);
