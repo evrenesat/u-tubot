@@ -123,6 +123,22 @@ public class UtubotFilmsBrowseTest {
     }
 
     @Test
+    public void theCardWithAScoreCarriesTheImdbNumberAndItsYear() {
+        Video card = UtubotFilmsBrowse.card("movie", "tt0111161", "The Shawshank Redemption", "http://p/a.png", "Film", 0f,
+                new UtubotFilmRatings.Score(9.3, 91, 87, 0), "1994");
+
+        assertEquals("1994", card.filmCard.year);
+        assertEquals(9.3, card.filmCard.imdb, 0.0001);
+        assertEquals("IMDb 9.3 · RT 91%", card.badge);
+
+        Video plain = UtubotFilmsBrowse.card("movie", "tt1", "One", "http://p/1.png", "Film", 0f);
+
+        assertEquals("a card of a title the catalogue gives no year for keeps an empty one", "", plain.filmCard.year);
+        assertEquals(0, plain.filmCard.imdb, 0.0001);
+        assertNull(plain.badge);
+    }
+
+    @Test
     public void backGoesToTheScreenThatOpenedItAsItWasAndFinishesThisOne() {
         Screen screen = Robolectric.buildActivity(Screen.class).setup().get();
 

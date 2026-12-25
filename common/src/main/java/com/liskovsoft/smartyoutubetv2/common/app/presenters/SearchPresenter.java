@@ -27,6 +27,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmRatings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotGlobalSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotYouTubeSearch;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
@@ -143,6 +144,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mFilmsMode = false;
         mVoicePending = false;
         mChip = UtubotGlobalSearch.Chip.ALL;
+        UtubotScreenShare.setFilter(null);
         mBoard = null;
         mYouTubePages = 0;
         mYouTubeCards = 0;
@@ -621,6 +623,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
 
         mChip = chip;
         mBoard.setChip(chip);
+        UtubotScreenShare.setFilter(chip.label);
 
         // The YouTube side answered this query with nothing: the note goes to the row this chip keeps (UTB-1250)
         if (mYouTubeNothing) {
@@ -831,6 +834,7 @@ public class SearchPresenter extends BasePresenter<SearchView> implements VideoG
         mFilmsMode = filmsMode;
         mVoicePending = false;
         mChip = UtubotGlobalSearch.Chip.ALL;
+        UtubotScreenShare.setFilter(mChip.label);
 
         getViewManager().startView(SearchView.class);
         startSearchInt();

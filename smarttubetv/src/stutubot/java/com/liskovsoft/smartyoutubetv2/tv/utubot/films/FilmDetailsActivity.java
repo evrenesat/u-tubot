@@ -51,6 +51,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -259,6 +261,24 @@ public class FilmDetailsActivity extends Activity {
         if (mItem != null) {
             refreshMarks();
         }
+
+        reportDetail();
+    }
+
+    @Override
+    protected void onPause() {
+        UtubotScreenShare.setDetail(null);
+        super.onPause();
+    }
+
+    /** The title, year, season and episode of the title on screen, for the screen share (see UtubotScreenShare) */
+    private void reportDetail() {
+        String title = mItem != null ? mItem.name : mName;
+        String year = mItem != null ? mItem.year : "";
+        boolean series = mItem != null && mItem.isSeries();
+        int season = series && mEpisode != null ? mEpisode.season : 0;
+        int episode = series && mEpisode != null ? mEpisode.number : 0;
+        UtubotScreenShare.setDetail(new UtubotScreenState.Detail(title, year, season, episode));
     }
 
     /**
@@ -296,6 +316,7 @@ public class FilmDetailsActivity extends Activity {
             buildEpisodePickers();
         }
 
+        reportDetail();
         loadStreams();
     }
 
@@ -610,6 +631,7 @@ public class FilmDetailsActivity extends Activity {
         mSeason = season;
         List<Episode> episodes = UtubotFilmsCatalog.episodesOf(mItem.episodes, season);
         mEpisode = episodes.isEmpty() ? null : episodes.get(0);
+        reportDetail();
         buildEpisodePickers();
         loadStreams();
     }
@@ -617,6 +639,7 @@ public class FilmDetailsActivity extends Activity {
     private void selectEpisode(Episode episode) {
         mFocusEpisode = false;
         mEpisode = episode;
+        reportDetail();
         buildEpisodePickers();
         loadStreams();
     }

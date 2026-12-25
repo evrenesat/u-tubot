@@ -30,6 +30,7 @@ from .userproviders import (
     USER_PROVIDER,
     PerUserUsage,
     UserBudgetError,
+    UserProvider,
     current_user,
     current_user_provider,
     own_upstream_active,
@@ -583,6 +584,26 @@ class LLMClient:
         url = self.cfg.llm.providers[provider].base_url.rstrip("/") + "/models"
         try:
             resp = await self._http.get(url, headers=self._headers(provider), timeout=timeout_s)
+        except httpx.HTTPError as exc:
+            raise LLMError(f"unreachable ({type(exc).__name__})") from None
+        if resp.status_code >= HTTP_ERROR_FLOOR:
+            raise LLMError(f"http {resp.status_code}")
+        try:
+            data = resp.json()
+            items = data["data"] if isinstance(data, dict) and "data" in data else data
+            ids = [i["id"] if isinstance(i, dict) else i for i in items]
+        except (ValueError, KeyError, TypeError):
+            raise LLMError("unreadable model list") from None
+        return [i for i in ids if isinstance(i, str) and i]
+
+    async def list_upstream_models(self, up: UserProvider, timeout_s: float) -> list[str]:
+        """Model ids a user's own upstream lists at GET <base_url>/models; errors carry no URL or key."""
+        url = up.base_url.rstrip("/") + "/models"
+        headers = {"Content-Type": "application/json"}
+        if up.api_key:
+            headers["Authorization"] = f"Bearer {up.api_key}"
+        try:
+            resp = await self._http.get(url, headers=headers, timeout=timeout_s)
         except httpx.HTTPError as exc:
             raise LLMError(f"unreachable ({type(exc).__name__})") from None
         if resp.status_code >= HTTP_ERROR_FLOOR:

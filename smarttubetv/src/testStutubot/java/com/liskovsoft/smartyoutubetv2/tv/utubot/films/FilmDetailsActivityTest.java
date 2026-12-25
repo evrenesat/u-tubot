@@ -12,6 +12,8 @@ import android.widget.TextView;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.junit.After;
@@ -258,5 +260,54 @@ public class FilmDetailsActivityTest {
         assertTrue(texts.contains("Low Light"));
         assertTrue(texts.contains("Apr 2, 2020  |  65 min"));
         assertTrue(texts.contains("Second night."));
+    }
+
+    @Test
+    public void theOpenSeriesReportsItsTitleYearSeasonAndEpisode() throws Exception {
+        openSeries();
+
+        UtubotScreenState.Detail detail = UtubotScreenShare.snapshot().extras.detail;
+
+        assertNotNull(detail);
+        assertEquals("Harbour Lights", detail.title);
+        assertEquals("2020", detail.year);
+        assertEquals(1, detail.season);
+        assertEquals(1, detail.episode);
+    }
+
+    @Test
+    public void pickingAnotherEpisodeReportsTheNewEpisode() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E2").performClick();
+
+        UtubotScreenState.Detail detail = UtubotScreenShare.snapshot().extras.detail;
+
+        assertNotNull(detail);
+        assertEquals("Harbour Lights", detail.title);
+        assertEquals(1, detail.season);
+        assertEquals(2, detail.episode);
+    }
+
+    @Test
+    public void pausingThePageClearsTheDetail() throws Exception {
+        openSeries();
+        assertNotNull(UtubotScreenShare.snapshot().extras.detail);
+
+        mController.pause();
+
+        assertNull(UtubotScreenShare.snapshot().extras.detail);
+    }
+
+    @Test
+    public void aScreenKindReportedAfterTheResumeDoesNotClearTheDetail() throws Exception {
+        openSeries();
+
+        UtubotScreenShare.setScreen(UtubotScreenState.OTHER);
+
+        UtubotScreenState.Detail detail = UtubotScreenShare.snapshot().extras.detail;
+
+        assertNotNull("the kind the app's hook reports lands after the resume of the page", detail);
+        assertEquals("Harbour Lights", detail.title);
     }
 }

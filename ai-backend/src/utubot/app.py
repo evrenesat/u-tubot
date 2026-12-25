@@ -87,7 +87,7 @@ from .inbox import (
 )
 from .intentgate import IntentGate
 from .ledger import LEDGER_COMPONENTS, LedgerService
-from .llm import LLMClient
+from .llm import LLMClient, LLMError
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
 from .models import (
@@ -163,6 +163,7 @@ from .status import StatusService, UpdatesStatus
 from .stremio_library import FilmsLibrary
 from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
+from .taste_meta import TasteMeta
 from .taste_profile import TasteService
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
@@ -1143,7 +1144,17 @@ def create_app(
             except UrlRejected as exc:
                 raise HTTPException(400, str(exc)) from exc
         try:
-            doc = svc.user_providers.set(user.name, body.base_url, body.api_key)
+            base = svc.user_providers.validate(body.base_url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        try:
+            await svc.llm.list_upstream_models(
+                UserProvider(base, body.api_key), svc.cfg.models.timeout_s
+            )
+        except LLMError as exc:
+            raise HTTPException(400, f"the upstream is unreachable: {exc}") from None
+        try:
+            doc = svc.user_providers.set(user.name, base, body.api_key)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {**doc, "configured": True}
@@ -2382,7 +2393,14 @@ def create_app(
         svc.transcripts,
     )
     svc.research.ledger = svc.ledger
-    svc.taste = TasteService(cfg, svc.db, svc.llm)
+    svc.taste = TasteService(
+        cfg,
+        svc.db,
+        svc.llm,
+        meta=TasteMeta(
+            svc.db, cfg.films, cfg.taste, svc.film_episodes.transport, svc.film_episodes.resolver
+        ),
+    )
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,

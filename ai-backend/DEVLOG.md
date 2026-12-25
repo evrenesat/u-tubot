@@ -22,6 +22,63 @@
 - Secrets `films_rd_proxy_url` (http, socks5, socks5h with a port; hint is the host), `films_rd_proxy_user`, `films_rd_proxy_password` (no hint) in the schema and `secretstore`.
 - `httpx[socks]` (socksio) in `pyproject.toml` and `uv.lock`.
 - Tests: `tests/test_rd_proxy.py`.
+## 2026-12-25 (UTB-2459: the phone's own voice reads a long answer to its end, in pieces)
+
+- Why (UTB-761, slice 8 of 8 of UTB-682): with the server voice off, the phone page reads the answer with the
+  phone's own voice, and `AndroidSpeaker.speak` handed the whole text to one `tts.speak`. Android's text to speech
+  refuses a text over its input length (`TextToSpeech.getMaxSpeechInputLength()`, 4000 characters) and a Full answer
+  can be 6000 (`spoken_full_max_chars`), so the call ended at once and the owner heard nothing, with no message.
+- `../phone/app/src/main/java/dev/utubot/phone/voice/AndroidSpeaker.kt`: `SPEECH_CHUNK_MAX_CHARS = 3500` (the margin
+  under the engine's limit) and `speechChunks(text, max)`, pure: whole sentences (split after `.`, `!`, `?` followed
+  by a space) are packed into pieces of at most `max`, a longer sentence is cut at its last space before `max` (at
+  `max` when it has no space), and the pieces joined by single spaces say the same words in order. `speak` queues the
+  pieces (the first `QUEUE_FLUSH`, the rest `QUEUE_ADD`, each with its own utterance id) and resumes when the last
+  piece is done, stopped or in error (a counter), so `NativeBridge.speak` and the playback gate still end exactly
+  once; `stop()` and a cancelled coroutine drop the queued pieces as before. A piece the engine refuses ends only
+  that piece and writes one `Log.w` line with the piece number and the result code, never the text; the rest are
+  still spoken, and when every piece is refused the call ends at once as it did.
+- Port of the chunking hunk of UTB-840 (PR 548, `origin/conduktor/UTB-882`), re-applied by hand on today's main. Not
+  taken from that diff: its `onStart` callback and the `spokeStarted` page call — main records the spoken text when
+  the call starts (`Shell.kt`, `NativeBridge.speak` → `onSpoke`), so the phone's own-voice check is unchanged.
+- Parity: the phone app only. The TV has no spoken research answers, and the browser tab reads with the browser's own
+  voice, which has no such limit, so the `phone-research` row of `ai/BROWSER_EXTENSION_PLAN.md` stays "Same" and needs
+  no code. Not in this slice: the native echo filter for a long speech (UTB-682-7, item 6) and the server voice
+  (UTB-682-4).
+- Tests: `../phone/app/src/test/java/dev/utubot/phone/voice/SpeechChunksTest.kt` (six, pure: one piece for a short
+  text, 400 sentences under the limit at sentence ends with the words in order, a long sentence cut at a space, one
+  with no space cut at the limit, a text over 4000 characters in several pieces, blank text no pieces). No Android
+  stub: the `Log` call stayed out of `speechChunks`.
+- Verified: `./gradlew :app:testDebugUnitTest --tests '*SpeechChunksTest' --tests '*SpokenEchoTest' --tests '*BridgeTest'
+  --tests '*WebLoginTest' --tests '*PageHandOffTest' --tests '*VoiceLoopTest' :app:assembleDebug` from `phone/`
+  (101 pass), then `sh scripts/check.sh --base origin/main --heavy`: `check: pass` (phone-unit-tests, 422 s).
+## 2026-12-24 (UTB-1093-5: title facts for the taste profile)
+
+- Why (task UTB-1093, "watching habits and recent trends"): a habit like "likes crime dramas in
+  English" needs the genres and languages of each title, and the server's own records hold only the
+  title's id and name. Since slice 3 the profile's `genres` and `languages` were always empty because
+  `taste_title_meta` was never filled.
+- New `taste_meta.py`: `TasteMeta` fetches one title's facts from the same public catalogue the
+  episode lists use (`[films] meta_url`, Cinemeta by default) at `/meta/<type>/<imdb>.json`; only the
+  IMDb id and the type (`movie` or `series`) leave the server. One pass fills at most `[taste]
+  meta_per_run` titles; a title with facts is never asked again; a failed fetch (network, a redirect
+  to a private address, bad JSON, a refused host, a title the catalogue does not know) is recorded in
+  `taste_meta_state` and retried after `[taste] meta_retry_s`, doubling up to `meta_retry_max_s`.
+  Facts are cleaned and bounded (`MAX_FACTS` names, year 1800 to 3000, runtime under 100000 minutes).
+- `TasteService.fill_meta(user)` runs a pass in the background: a failing one is logged
+  (`log.exception("taste title facts pass failed")`) and returns 0, it never stops the taste pass.
+  `daily()` fills the facts for every user, then recomputes the due profiles; `_after_debounce`
+  fills before the recompute, as the branch does. `app.py` builds `TasteMeta` with the same transport
+  and resolver as the episode lists, so tests that fake one fake both.
+- Port of branch `origin/conduktor/UTB-1101`: `taste_meta.py` and `tests/test_taste_meta.py` copied
+  (names kept), the `app.py` hunk applied by hand (main moved since the merge base). Verified absent
+  from `origin/main` before the port. Parity: server only. Privacy: only the film's public id and
+  kind leave the server. What the owner sees: nothing yet; his Taste page (slice 9) names genres.
+- Tests: `tests/test_taste_meta.py` — cleaning and bounds, the per-type escaped URL, one fetch per
+  touched title, the series asked by its type, no repeat for a known title, the per-run cap, the
+  doubling retry then stop, the private-address redirect refused and recorded, bad JSON a failure, a
+  catalogue miss a recorded failure, the daily pass filling then recomputing, the genres reaching the
+  profile, and a failing facts pass not stopping the recompute. No test contacts YouTube.
+
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 
 - Why (issue 284, task UTB-407 slice 4): a voice recording that cannot be turned into text (the speech
@@ -93,6 +150,30 @@
   `uv run python -c "...print(p('hey jarvis, search films for Dune'))"` printing
   `Command(action='search', args={'query': 'dune', 'scope': 'films'}, confirm=False)`.
 
+## 2026-12-25 (UTB-2391: the Continue watching rule is checked on 300 random mixes of rows, not only on the table)
+
+- Why: `derive_continue` was pinned by `tests/test_film_continue_table.py` alone, one hand-made case per shape
+  (UTB-793 slice 3, design checkpoint 4). A change could keep every one of those cases and still drop a series
+  the owner finished (UTB-1003) or lose a title that has a live row, because no test drew a random mix.
+- `tests/test_film_continue_property.py` (new): `make_case(random.Random(seed))` draws 2 to 4 imdb titles
+  (`tt9000001` and up) plus one non-imdb id, 0 to 6 rows per title with the 13 fields the table uses, positions
+  from the shapes that matter (0, under the floor, above it, 94 percent of a long duration, the 1 ms mark),
+  title removals, dismissals, watched ids and an episode list per series with some episodes aired after the
+  clock. No new dependency: the standard library `random` with a fixed seed, so a failing case is replayable.
+- Seven invariants, one test each over `SEED_COUNT = 300` seeds, each failure naming its seed: the output
+  ignores the order of the rows and of the watched ids; every title with a live row appears exactly once in
+  `items` or `hidden`, only with a reason of `HIDDEN_REASONS`, and a title with only removed rows appears in
+  neither; `items` are ordered by their anchor `(-updated_ms, -seq, title_id)` with no title twice; a `next`
+  card names an episode of the title's list that is aired, after the anchor and neither watched nor a finished
+  row; a live row under the floor never changes a card; a removal hides a title only when it is newer than its
+  anchors; a watched mark never hides a series that still has an aired unfinished episode after its anchor.
+- `src/utubot/film_continue.py` is unchanged: no seed broke a rule, so there was nothing to fix.
+- Verified: each invariant was checked against a broken rule (the air-date check dropped, the sort of `items`
+  dropped, removals ignored, the oldest anchor picked, any watched mark hiding a series, under-floor rows
+  counted as anchors, the `below_floor` entry dropped) and each was caught by the invariant that names it.
+  `uv run pytest -q tests/test_film_continue_property.py tests/test_film_continue_table.py
+  tests/test_film_continue_routes.py` (57 pass; the new file 0.33 s), `uv run ruff check`,
+  `uv run ruff format --check`.
 ## 2026-12-25 (UTB-2350: the echo window follows the length of the spoken answer and matches nearby)
 
 - Why: a Full answer reads for minutes, and the page only counted a heard turn as its own voice within a fixed
@@ -2682,3 +2763,12 @@
 - Tests: `tests/test_screens.py` — `test_a_finished_ask_keeps_its_own_frame` (the TV moves to another title, the old answer still serves its own JPEG), `test_an_ask_without_a_grabbable_frame_has_no_frame_link`, `test_another_users_ask_frame_is_404`; the live-frame assertion of `test_an_ask_about_a_video_goes_queued_then_done` now reads the ask route and the stored bytes. An old database (the table without `frame`) opens and takes a write: checked with a hand-built `screen_asks` before the column existed.
 - Contract: `ai/CONTRACT.md` ("Screen state, frame and asks (addendum, 2026-12-01, issue 425 part A)" and the phone line under "Clients").
 - Assumption: the stored picture is taken with `exact=True` (the ask's own position, as a research question takes it), not rounded to the 5 s bucket of the live frame.
+
+## 2026-12-25 (UTB-2434: a user's own upstream is checked for reachability before it is stored)
+
+- `src/utubot/userproviders.py`: `validate` splits out of `set` (base url normalization only), so a route can normalize before it probes. `set` calls it, the stored shape is unchanged.
+- `src/utubot/llm.py`: `list_upstream_models(up, timeout_s)` lists a user's own upstream's models (`GET <base_url>/models`, bearer key when one is set), mirroring `list_models`: same status floor (`HTTP_ERROR_FLOOR`), same body parsing, same error wording, and no URL or key in a message (`type(exc).__name__`, the status code or "unreadable model list"). A 3xx has no JSON body, so it fails closed as unreadable.
+- `src/utubot/app.py`: `PUT /v1/me/provider` runs SSRF guard (`assert_not_private`, non-admin) -> `validate` -> probe -> `set`, with `svc.cfg.models.timeout_s` (default 10 s). A failed probe raises `LLMError` and the route answers `400 {"error":"the upstream is unreachable: <detail>"}` without storing, so nothing is written and a previously stored upstream survives a failed replacement.
+- Tests (`tests/test_userproviders.py`): `test_a_reachable_upstream_is_stored` (bearer header seen by the mock), `test_an_unreachable_upstream_is_refused` (503), `test_a_rejected_key_is_refused` (401), `test_an_unreadable_model_list_is_refused`, `test_a_failure_does_not_leak_the_key_or_address` (response body and `caplog`), `test_a_private_address_is_refused_before_any_network_call` (non-admin, request count unchanged), `test_a_replaced_upstream_is_checked_again`. `tests/mock_openai.py` serves `models_body` (raw body for the unreadable case) at its `/v1/models` route, which is why the own-upstream tests base on `.../v1`.
+- Docs: `ai/CONTRACT.md` (`/v1/me/provider` bullet) and `docs/server.md` ("Per-user upstream") now state the reachability refusal — a `400` for an unreachable upstream, an error status or an unreadable model list, nothing stored, and the detail names no address or key. Review r1 (UTB-2460) asked for exactly these two bullets plus this entry.
+- Assumption: an unreachable upstream is refused rather than stored and retried on the first call, because the endpoint's promise is that the stored upstream serves the caller's next calls; the two-client rule does not bite (no TV or extension client touches `me/provider`).

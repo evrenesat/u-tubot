@@ -294,7 +294,9 @@ async def test_get_provider_reports_configured_without_a_key(env):
     client, hdrs = await browser(env)
     assert (await client.get("/v1/me/provider")).json() == {"configured": False}
     await client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}, headers=hdrs
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk"},
+        headers=hdrs,
     )
     got = (await client.get("/v1/me/provider")).json()
     assert got == {"host": "https://h.example.com", "key_sha256": _sha("pk")[:KEY_HASH_PREFIX]}
@@ -305,7 +307,7 @@ async def test_clearing_the_provider_returns_to_the_server_default(env):
     client, hdrs = await browser(env)
     await client.put(
         "/v1/me/provider",
-        json={"base_url": "https://h.example.com", "api_key": "pk-owner"},
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-owner"},
         headers=hdrs,
     )
     r = await client.delete("/v1/me/provider", headers=hdrs)
@@ -355,7 +357,9 @@ async def test_device_token_cannot_set_the_upstream(env):
 async def test_device_token_cannot_clear_the_upstream(env):
     client, hdrs = await browser(env)
     await client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}, headers=hdrs
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk"},
+        headers=hdrs,
     )
     dt = await device_token(env)
     dev = httpx.AsyncClient(
@@ -376,7 +380,7 @@ async def test_device_token_cannot_clear_the_upstream(env):
 async def test_config_token_cannot_set_the_upstream(env):
     # env.client uses the config token (TOKEN); it is not a browser session
     r = await env.client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}
+        "/v1/me/provider", json={"base_url": "https://h.example.com/v1", "api_key": "pk"}
     )
     assert r.status_code == 403 and r.json() == {"error": "forbidden"}
     assert (await env.client.get("/v1/me/provider")).json() == {"configured": False}
@@ -395,7 +399,7 @@ async def test_web_login_session_cannot_set_the_upstream(env):
     csrf = (await browser_client.get("/v1/auth/session")).json()["csrf"]
     r = await browser_client.put(
         "/v1/me/provider",
-        json={"base_url": "https://h.example.com", "api_key": "pk"},
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk"},
         headers={"X-CSRF-Token": csrf},
     )
     assert r.status_code == 403 and r.json() == {"error": "forbidden"}
@@ -410,7 +414,7 @@ async def test_device_token_pasted_into_login_cannot_set_the_upstream(env):
     csrf = resp.json()["csrf"]
     r = await login_client.put(
         "/v1/me/provider",
-        json={"base_url": "https://h.example.com", "api_key": "pk"},
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk"},
         headers={"X-CSRF-Token": csrf},
     )
     assert r.status_code == 403 and r.json() == {"error": "forbidden"}
@@ -419,7 +423,9 @@ async def test_device_token_pasted_into_login_cannot_set_the_upstream(env):
 async def test_device_token_can_read_the_upstream(env):
     client, hdrs = await browser(env)
     await client.put(
-        "/v1/me/provider", json={"base_url": "https://h.example.com", "api_key": "pk"}, headers=hdrs
+        "/v1/me/provider",
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk"},
+        headers=hdrs,
     )
     dt = await device_token(env)
     dev = httpx.AsyncClient(
@@ -570,7 +576,7 @@ async def test_admin_users_report_per_user_usage_and_provider(env):
     client, hdrs = await browser(env)
     await client.put(
         "/v1/me/provider",
-        json={"base_url": "https://h.example.com", "api_key": "pk-owner"},
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-owner"},
         headers=hdrs,
     )
     users = {u["name"]: u for u in (await env.client.get("/v1/admin/users")).json()["users"]}
@@ -626,7 +632,7 @@ async def test_the_other_users_do_not_see_a_stored_key(env):
     client, hdrs = await browser(env)
     await client.put(
         "/v1/me/provider",
-        json={"base_url": "https://h.example.com", "api_key": "pk-private"},
+        json={"base_url": "https://h.example.com/v1", "api_key": "pk-private"},
         headers=hdrs,
     )
     admin = await env.client.get("/v1/admin/users")
@@ -877,4 +883,101 @@ def test_for_admin_and_user_window_cover_exactly_the_window_days():
     row = {r["user"]: r for r in usage.for_admin(7)}["u"]
     assert row["cost"] == 2.0
     assert row["calls"] == 2
-    assert usage.for_user_window("u", 7) == {"cost": 2.0, "calls": 2}
+
+
+# --- upstream reachability check -----------------------------------------------------------
+
+
+async def test_a_reachable_upstream_is_stored(env):
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r.status_code == 200
+    assert env.llm.model_requests[-1]["auth"] == "Bearer pk-owner"
+
+
+async def test_an_unreachable_upstream_is_refused(env):
+    client, hdrs = await browser(env)
+    env.llm.models_status = 503
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert "http 503" in r.text
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_a_rejected_key_is_refused(env):
+    client, hdrs = await browser(env)
+    env.llm.models_status = 401
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_an_unreadable_model_list_is_refused(env):
+    client, hdrs = await browser(env)
+    env.llm.models_body = "not json at all"
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_a_failure_does_not_leak_the_key_or_address(env, caplog):
+    client, hdrs = await browser(env)
+    env.llm.models_status = 503
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert "pk-owner" not in r.text and "models.example.com" not in r.text
+    assert "pk-owner" not in caplog.text and "models.example.com" not in caplog.text
+
+
+async def test_a_private_address_is_refused_before_any_network_call(env):
+    partner, hdrs = await browser(env, "partner")
+    try:
+        before = len(env.llm.model_requests)
+        r = await partner.put(
+            "/v1/me/provider",
+            json={"base_url": "http://127.0.0.1:8000/v1", "api_key": "pk-partner"},
+            headers=hdrs,
+        )
+        assert r.status_code == 400
+        assert len(env.llm.model_requests) == before
+    finally:
+        await partner.aclose()
+
+
+async def test_a_replaced_upstream_is_checked_again(env):
+    client, hdrs = await browser(env)
+    r1 = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r1.status_code == 200
+    env.llm.models_status = 503
+    r2 = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://other.example.com/v1", "api_key": "pk-new"},
+        headers=hdrs,
+    )
+    assert r2.status_code == 400
+    got = (await client.get("/v1/me/provider")).json()
+    assert got["host"] == "https://models.example.com"

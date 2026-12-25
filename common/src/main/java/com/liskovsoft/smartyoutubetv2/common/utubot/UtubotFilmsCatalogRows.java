@@ -144,15 +144,17 @@ public final class UtubotFilmsCatalogRows {
 
         for (ImportedItem item : items) {
             cards.add(UtubotFilmsBrowse.card(item.type, item.titleId, item.name, item.poster,
-                    UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film", 0f, scores.get(item.titleId)));
+                    UtubotStremioClient.TYPE_SERIES.equals(item.type) ? "Series" : "Film", 0f, scores.get(item.titleId),
+                    item.year));
         }
 
         return cards;
     }
 
     /**
-     * Puts the scores this TV knows now on a loaded row's badges: a screen that drew the row before the scores
-     * arrived redraws it with these, so the posters carry their score without the section being reopened.
+     * Puts the scores this TV knows now on a loaded row's badges and on the IMDb number of its film cards: a screen that
+     * drew the row before the scores arrived redraws it with these, so the posters carry their score without the
+     * section being reopened. A title whose score is not known keeps no score.
      */
     public static void restamp(Loaded loaded, java.util.Map<String, UtubotFilmRatings.Score> scores) {
         for (Video card : loaded.cards) {
@@ -163,6 +165,7 @@ public final class UtubotFilmsCatalogRows {
             UtubotFilmRatings.Score score = scores.get(card.filmCard.id);
             String badge = score == null ? "" : score.badge();
             card.badge = badge.isEmpty() ? null : badge;
+            card.filmCard.imdb = score == null ? 0 : score.imdb;
         }
     }
 }

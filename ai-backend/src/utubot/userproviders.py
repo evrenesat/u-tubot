@@ -179,15 +179,20 @@ class UserProviders:
                 restored += 1
         return restored
 
-    def set(self, user: str, base_url: str, api_key: str) -> dict[str, Any]:
-        """Store (or replace) a user's upstream. `base_url` is trimmed of surrounding spaces; the
-        key is hashed for the fingerprint and kept in the secret store when one is configured
-        (else plain in the sqlite file), never returned."""
+    def validate(self, base_url: str) -> str:
+        """Validate and normalize a base url: trim, check for http(s)://host format, return without trailing slash."""
         base = base_url.strip().rstrip("/")
         if not base:
             raise ValueError("a base url is required")
         if not re.match(r"^https?://[^/\s]+", base, re.IGNORECASE):
             raise ValueError("the base url must be http(s)://host/v1")
+        return base
+
+    def set(self, user: str, base_url: str, api_key: str) -> dict[str, Any]:
+        """Store (or replace) a user's upstream. `base_url` is trimmed of surrounding spaces; the
+        key is hashed for the fingerprint and kept in the secret store when one is configured
+        (else plain in the sqlite file), never returned."""
+        base = self.validate(base_url)
         if not api_key:
             raise ValueError("an api key is required")
         now = datetime.now(UTC).timestamp()

@@ -181,7 +181,15 @@ public final class UtubotFilmsBrowse {
      */
     public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
                              @Nullable UtubotFilmRatings.Score score) {
-        return card(type, id, name, poster, subtitle, share, score, 0, 0);
+        return card(type, id, name, poster, subtitle, share, score, "");
+    }
+
+    /**
+     * The same poster with its release year ({@code ""} when the catalogue does not say it) next to its scores.
+     */
+    public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
+                             @Nullable UtubotFilmRatings.Score score, String year) {
+        return card(type, id, name, poster, subtitle, share, score, year, 0, 0);
     }
 
     /**
@@ -190,8 +198,17 @@ public final class UtubotFilmsBrowse {
      */
     public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
                              @Nullable UtubotFilmRatings.Score score, int season, int episode) {
+        return card(type, id, name, poster, subtitle, share, score, "", season, episode);
+    }
+
+    /**
+     * The one builder: the poster with its year, the episode it opens and the IMDb number of its score on the
+     * card ({@link UtubotFilmCard#imdb}), which the screen report reads; a title with no score keeps 0.
+     */
+    public static Video card(String type, String id, String name, String poster, @Nullable String subtitle, float share,
+                             @Nullable UtubotFilmRatings.Score score, String year, int season, int episode) {
         Video video = new Video();
-        video.filmCard = new UtubotFilmCard(type, id, name, poster, season, episode);
+        video.filmCard = new UtubotFilmCard(type, id, name, poster, season, episode, year);
         video.videoId = "film:" + id;
         video.title = name;
         video.secondTitle = subtitle != null ? subtitle : "";
@@ -200,6 +217,10 @@ public final class UtubotFilmsBrowse {
         video.percentWatched = share > 0 ? share * 100f : -1;
         String badge = score == null ? "" : score.badge();
         video.badge = badge.isEmpty() ? null : badge;
+
+        if (score != null) {
+            video.filmCard.imdb = score.imdb;
+        }
 
         return video;
     }

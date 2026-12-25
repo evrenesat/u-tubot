@@ -108,7 +108,7 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject item = items.getJSONObject(i);
                 posters.add(new ImportedItem(item.getString("id"), item.optString("type", TYPE_MOVIE), item.getString("id"),
-                        item.optString("name", ""), item.optString("poster", ""), 0, 0, 0, false, 0));
+                        item.optString("name", ""), item.optString("poster", ""), item.optString("year", "")));
             }
 
             return new CatalogPage(posters, root.optBoolean("has_more", false));
@@ -490,6 +490,8 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
         public final String poster;
         public final int season;
         public final int episode;
+        /** The release year a catalogue page gives; empty when the page does not say */
+        public final String year;
         public final long positionMs;
         public final boolean watched;
         public final long lastWatched;
@@ -500,12 +502,23 @@ public class UtubotStremioClient implements UtubotFilmStatesSync.Source, UtubotF
 
         public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
                             int episode, long positionMs, boolean watched, long lastWatched) {
-            this(id, type, titleId, name, poster, season, episode, positionMs, watched, lastWatched, 0, 0);
+            this(id, type, titleId, name, poster, season, episode, positionMs, watched, lastWatched, 0, 0, "");
         }
 
         public ImportedItem(String id, String type, String titleId, String name, String poster, int season,
                             int episode, long positionMs, boolean watched, long lastWatched, long durationMs,
                             long mtimeMs) {
+            this(id, type, titleId, name, poster, season, episode, positionMs, watched, lastWatched, durationMs, mtimeMs, "");
+        }
+
+        /** A poster of a catalogue page: the title, its poster and the year the page gives (empty when it gives none) */
+        public ImportedItem(String id, String type, String titleId, String name, String poster, String year) {
+            this(id, type, titleId, name, poster, 0, 0, 0, false, 0, 0, 0, year);
+        }
+
+        private ImportedItem(String id, String type, String titleId, String name, String poster, int season, int episode,
+                             long positionMs, boolean watched, long lastWatched, long durationMs, long mtimeMs, String year) {
+            this.year = year == null ? "" : year;
             this.durationMs = durationMs;
             this.mtimeMs = mtimeMs;
             this.id = id;
