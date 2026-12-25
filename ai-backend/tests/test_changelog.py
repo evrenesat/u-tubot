@@ -383,3 +383,152 @@ async def test_polish_falls_back_on_error_and_accepts_good_rewrites():
     assert await changelog.polish(Plain(longer), task, lines) == lines  # it may only shorten
     other = "New: stop the crash (TV)\nNew: skip reads (cuts)"
     assert await changelog.polish(Plain(other), task, lines) == lines  # the group never changes
+
+
+# UTB-2441: committed corrections of already published release lines.
+def _corrections(tmp_path, monkeypatch, prs: dict) -> Path:
+    path = tmp_path / "corrections.json"
+    path.write_text(json.dumps({"prs": prs}))
+    monkeypatch.setattr(changelog, "CORRECTIONS_PATH", path)
+    return path
+
+
+def _store_sourced(db, version, rows):
+    changes = [
+        {"group": releasenotes.group_of(text), "text": text, "pr": pr, "task": None, "pr_url": None}
+        for text, pr in rows
+    ]
+    db.execute(
+        "INSERT INTO changelog(kind, version, at, commit_sha, changes) VALUES('app', ?, 1.0, '', ?)",
+        [version, json.dumps(changes)],
+    )
+
+
+def test_corrections_replace_drop_and_add_lines_and_are_idempotent(tmp_path, monkeypatch):
+    _corrections(
+        tmp_path,
+        monkeypatch,
+        {
+            "972": {"version": "0.3.239", "line": None, "was": []},
+            "890": {
+                "version": "0.3.200",
+                "line": {
+                    "group": "New",
+                    "text": "In the player the green key switches a x10 jump on and off",
+                },
+                "was": [],
+            },
+            "5": {
+                "version": "0.3.10",
+                "line": {"group": "Fixed", "text": "The phone no longer loses the microphone"},
+                "was": ["Fixed: old unsourced title"],
+            },
+            "7": {
+                "version": "0.3.11",
+                "line": {"group": "New", "text": "Added by version"},
+                "was": [],
+            },
+        },
+    )
+    db = Database(":memory:")
+    _store_sourced(
+        db,
+        "0.3.239",
+        [
+            (
+                "Changed: One command builds a branch, runs the happy path on it, and puts it on the TV...",
+                972,
+            )
+        ],
+    )
+    _store_sourced(
+        db,
+        "0.3.200",
+        [
+            (
+                'Changed: UTB-1899: The rule for a temporary "x10" seek jump (pure logic in the player...',
+                890,
+            )
+        ],
+    )
+    _store(db, "app", "0.3.10", 5.0, "", ["Fixed: old unsourced title", "Fixed: a different line"])
+    _store_sourced(db, "0.3.11", [("Fixed: kept", 9)])
+    _store_sourced(db, "0.3.12", [("Fixed: other release", 9)])
+
+    assert changelog.rebuild(db) == 4
+    snapshot = changelog.history(db, "app")
+    assert changelog.rebuild(db) == 0
+    assert changelog.history(db, "app") == snapshot
+
+    by_version = {e["version"]: e["changes"] for e in snapshot}
+    assert by_version["0.3.239"] == []
+    assert [c["text"] for c in by_version["0.3.200"]] == [
+        "New: In the player the green key switches a x10 jump on and off"
+    ]
+    assert by_version["0.3.200"][0]["pr"] == 890
+    assert [c["text"] for c in by_version["0.3.10"]] == [
+        "Fixed: The phone no longer loses the microphone",
+        "Fixed: a different line",
+    ]
+    assert by_version["0.3.10"][0]["pr"] == 5
+    assert [c["text"] for c in by_version["0.3.11"]] == ["Fixed: kept", "New: Added by version"]
+    assert [c["text"] for c in by_version["0.3.12"]] == ["Fixed: other release"]
+
+
+def test_a_new_release_record_gets_the_corrections_too(tmp_path, monkeypatch):
+    _corrections(
+        tmp_path,
+        monkeypatch,
+        {"972": {"version": "0.3.239", "line": None, "was": []}},
+    )
+    db = Database(":memory:")
+    changelog.record_app_release(
+        db,
+        "0.3.239",
+        ["Changed: One command builds a branch"],
+        1.0,
+        overwrite=True,
+        sources=[{"pr": 972, "task": "UTB-2374", "pr_url": None}],
+    )
+    assert changelog.history(db, "app")[0]["changes"] == []
+
+
+def test_the_committed_corrections_are_valid_plain_owner_lines():
+    import importlib.util
+    import sys
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "utubot_changelog_line.py"
+    spec = importlib.util.spec_from_file_location("utubot_changelog_line_for_corrections", path)
+    checker = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = checker
+    spec.loader.exec_module(checker)
+
+    corrections = changelog.load_corrections()
+    assert len(corrections) > 150
+    lines = []
+    for pr, entry in corrections.items():
+        line = entry["line"]
+        assert set(entry) >= {"line", "was", "version"}, pr
+        if line is None:
+            continue
+        assert line["group"] in releasenotes.CHANGELOG_GROUPS, pr
+        verdict, reason = checker.check(f"Changelog: {line['group']}: {line['text']}")
+        assert verdict == "ok", (pr, reason, line["text"])
+        assert "..." not in line["text"], pr
+        lines.append(line["text"])
+    assert len(lines) > 60
+
+
+def test_the_corrections_of_the_0_3_239_pop_up_leave_it_empty():
+    corrections = changelog.load_corrections()
+    assert corrections[972]["line"] is None
+    stored = [
+        {
+            "group": "other",
+            "text": "Changed: One command builds a branch, runs the happy path on it, and puts it on the TV...",
+            "pr": 972,
+            "task": "UTB-2374",
+            "pr_url": None,
+        }
+    ]
+    assert changelog.apply_corrections("0.3.239", stored, corrections) == []

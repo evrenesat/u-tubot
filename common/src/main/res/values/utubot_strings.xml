@@ -444,7 +444,8 @@
     <string name="utubot_whats_new_close">Close</string>
     <string name="utubot_whats_new">What\'s new</string>
     <string name="utubot_whats_new_in">What\'s new in %s</string>
-    <string name="utubot_whats_new_no_changes">No changes were listed for this version.</string>
+    <string name="utubot_whats_new_no_changes">No visible changes</string>
+    <string name="utubot_whats_new_since">Changes since %s</string>
     <string name="utubot_whats_new_app">TV app</string>
     <string name="utubot_whats_new_backend">Backend</string>
     <string name="utubot_whats_new_failed">Couldn\'t load the version history: %s</string>

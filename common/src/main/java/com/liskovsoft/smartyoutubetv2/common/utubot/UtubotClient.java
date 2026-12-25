@@ -1190,8 +1190,19 @@ public class UtubotClient {
      * @param kind {@link UtubotChangelog#KIND_APP} or {@link UtubotChangelog#KIND_BACKEND}
      */
     public String changelogJson(String kind) throws IOException {
+        return changelogJson(kind, 0);
+    }
+
+    /**
+     * @param limit how many of the newest entries to ask for; 0: the backend's default
+     */
+    public String changelogJson(String kind, int limit) throws IOException {
         HttpUrl.Builder url = urlBuilder("/changelog");
         url.addQueryParameter("kind", kind);
+
+        if (limit > 0) {
+            url.addQueryParameter("limit", String.valueOf(limit));
+        }
 
         return send(authorized(url), 0);
     }

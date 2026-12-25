@@ -269,3 +269,83 @@ def test_as_changes_carries_the_source_keys_when_sources_are_given():
 
 def test_sourced_line_max_is_the_changelog_line_cap():
     assert rn.SOURCED_LINE_MAX == rn.CHANGELOG_LINE_MAX == 140
+
+
+# UTB-2441: the owner never sees a developer note or a cut-off title.
+PR_972 = (
+    "UTB-2374: One command builds a branch, runs the happy path on it, and puts it on the TV in minutes (#972)\n\n"
+    "PR: http://192.168.1.211:3000/evrenesat/u-tubot/pulls/972\n"
+)
+PR_972_FILES = [
+    "DEVLOG-utubot.md",
+    "docs/development.md",
+    "scripts/tests/test_utubot_preview.py",
+    "scripts/utubot-preview",
+]
+
+
+def test_the_0_3_239_case_gives_no_line():
+    # the pop-up of 0.3.239 showed "Changed: One command builds a branch, runs the happy path on it, and puts it on the TV..."
+    assert rn.resolve(PR_972, PR_972_FILES) is None
+    line, reason = rn.explain(PR_972, PR_972_FILES)
+    assert line is None and "internal" in reason
+
+
+def test_internal_files_override_even_a_written_changelog_line():
+    message = "UTB-1: docs (#1)\n\nChangelog: Changed: Something for developers only.\n"
+    assert rn.resolve(message, ["docs/a.md", "scripts/x.py"]) is None
+    assert rn.resolve(message, ["docs/a.md", "smarttubetv/src/main/A.java"]) is not None
+    assert rn.resolve(message, None) is not None
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        (
+            "UTB-2197: The taste profile is recomputed every day (#942)",
+            "Changed: The taste profile is recomputed every day",
+        ),
+        (
+            "UTB-2415: Find and fix: Phone: a grace period to cancel a question before it is sent, and...: it gave up after repeated failures. (#980)",
+            None,
+        ),
+        (
+            "feat/flow: S5d: stand mode in the app: button, window and the page (#953)",
+            "New: stand mode in the app: button, window and the page",
+        ),
+        (
+            "UTB-1255: [owner ask 19 Dec] Films: episode details for series (#733)",
+            "Changed: Films: episode details for series",
+        ),
+        ("fix/tv: stop the crash on resume (#5)", "Fixed: stop the crash on resume (TV)"),
+        ("UTB-9: Cut it short with a dangling and (#7)", None),
+        ("UTB-9: Two words (#7)", None),
+        ("UTB-9: The title says it was cut… (#7)", None),
+        (
+            'UTB-9: The rule for a temporary "x10" seek jump (pure logic in the player data) (#7)',
+            None,
+        ),
+    ],
+)
+def test_title_fallback_strips_internal_prefixes_and_never_cuts(subject, expected):
+    line = rn.from_title(subject)
+    assert (rn.plain_line(line) if line else None) == expected
+
+
+def test_a_long_title_is_kept_whole_and_never_ends_in_an_ellipsis():
+    title = "The server voice now reads the whole of the Full answer instead of one short line, and the phone shows the same text"
+    assert len(title) > rn.MAX_LINE_CHARS
+    line = rn.from_title(f"UTB-3: {title} (#3)")
+    assert line is not None and line.text == title and "..." not in line.text
+
+
+def test_a_title_over_the_title_cap_gives_no_line():
+    title = "The server reads " + "very " * 50 + "long"
+    assert rn.from_title(f"UTB-3: {title} (#3)") is None
+
+
+def test_a_commit_without_a_line_and_with_app_files_still_uses_its_title():
+    message = "UTB-5: The Subtitles picker marks image tracks as not supported (#5)"
+    assert rn.plain_line(rn.resolve(message, ["common/src/main/java/A.java"])) == (
+        "Changed: The Subtitles picker marks image tracks as not supported"
+    )

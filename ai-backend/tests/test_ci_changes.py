@@ -471,3 +471,26 @@ def test_a_tv_app_file_does_not_run_the_phone_job():
         ).phone
         is False
     )
+
+
+# UTB-2441: the files of PR 972 (developer scripts, docs, devlog) never start an app release.
+PR_972_FILES = [
+    "DEVLOG-utubot.md",
+    "docs/development.md",
+    "scripts/tests/test_utubot_preview.py",
+    "scripts/utubot-preview",
+]
+
+
+def test_developer_scripts_do_not_start_an_app_release():
+    assert classify_files(PR_972_FILES).app is False
+    assert release_decision(True, PR_972_FILES, True) is False
+    for script in (
+        "scripts/utubot_release.py",
+        "scripts/utubot_ci_changes.py",
+        "scripts/happy_path/run.py",
+        "scripts/train/train.py",
+    ):
+        assert release_decision(True, [script], True) is False, script
+    # an app file in the range still releases, with the scripts beside it
+    assert release_decision(True, [*PR_972_FILES, "common/src/main/java/A.java"], True) is True
