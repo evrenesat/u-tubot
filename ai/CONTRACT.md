@@ -1597,11 +1597,9 @@ are additive and need a signed-in caller.
   delivery as the token). Real-Debrid bans an account used from more than one IP address, so with an address set every Real-Debrid request
   leaves through the owner's home proxy and never direct. The address is `http://host:port`, `socks5://host:port` or `socks5h://host:port`
   (`400` otherwise); the page shows only its host, and nothing of the user and password. Empty (not set) means no proxy. On the TV:
-  every request of `UtubotRealDebridClient` (it carries the key), and the player's reading of a film stream whose host ends with
-  `real-debrid.com`, `rdeb.io` or `debrid.it` or is the add-on's host (its links redirect to Real-Debrid). Addresses are read with OkHttp's
-  lenient parser, so the add-on hint's `|` and braces and a release name's space or bracket still yield a host and route; a stream address
-  whose host genuinely cannot be read is routed through the proxy too (fail closed), so an address the app cannot parse never becomes a
-  direct connection. A proxy that is set but does not
+  every request of `UtubotRealDebridClient` (it carries the key), and the player's reading of a film stream: **every** film stream, whatever
+  its host is (a Real-Debrid link, an add-on redirect, a CDN host the app has never seen, an address it cannot parse). Only film traffic asks
+  (`UtubotRdProxy.Config.routes()` takes no address), so YouTube and the u·tubot backend stay direct. A proxy that is set but does not
   answer, or whose address cannot be read, fails the request with "Real-Debrid proxy unreachable" (stream list, player start, and
   `device.rd_proxy: "unreachable"` plus the event `rd.proxy.unreachable` in the diagnostics report); it never falls back to a direct call.
   On the server: `[cuts.watched] film_rd_proxy_env` names the environment variable (default `UTUBOT_RD_PROXY_URL`) that holds the proxy
@@ -1691,7 +1689,8 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   its stack, the screen and the last 60 events) and `events` the player event log (open stream, format, decoder, state, seek, track changes,
   errors, Back, activity lifecycle). The TV redacts before it sends: URL queries and user info, opaque path segments (Real-Debrid tokens
   sit in an add-on address), values after token/key/secret/password/authorization, bearer and device tokens, the token and add-on
-  address the TV holds, IP and email addresses. The server stores the report as it came and never logs its content.
+  address the TV holds, the Real-Debrid proxy's host and any login its address carries (masked at any length), IP and email addresses. The
+  server stores the report as it came and never logs its content.
 - Stored in `device_reports` per user and device (name, app version, crash, ANR and error counts), kept `[reports] keep_days` (30) and at
   most `max_bytes_per_user` (50 MiB, oldest first). CLI: `utubot reports list [--user U] [--limit N]`, `utubot reports show ID`.
 - `GET /v1/status` also has `"reports":{"days":7,"reports","crashes","anrs"}` (the whole server for an admin, else the caller's own).
