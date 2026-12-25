@@ -621,11 +621,23 @@ class TasteService:
         return row is None or now - row["computed_at"] >= self.tcfg.max_age_s
 
     async def daily(self, now: float | None = None) -> int:
-        """The daily pass: recompute every user whose profile is missing or older than ``max_age_s``.
+        """The daily pass: fill the title facts, then recompute every user whose profile is due.
 
-        Returns how many profiles were recomputed. A failed compute for one user is logged and the others still run.
+        Returns how many profiles were recomputed. The facts fill is a background step; a failed one keeps the old facts.
         """
+        for user in self.users():
+            await self.fill_meta(user)
         return await asyncio.to_thread(self.recompute_due, now)
+
+    async def fill_meta(self, user: str) -> int:
+        """Fetch the title facts of this user's touched titles (capped per run). Returns how many were stored."""
+        if self.meta is None:
+            return 0
+        try:
+            return await self.meta.fill(user)
+        except Exception:  # noqa: BLE001 - a failed facts pass must not stop the taste pass
+            log.exception("taste title facts pass failed")
+            return 0
 
     def recompute_due(self, now: float | None = None) -> int:
         """Recompute every user whose profile is missing or older than ``max_age_s``. Returns how many."""
@@ -684,6 +696,7 @@ class TasteService:
                 self._dirty.discard(user)
             await asyncio.sleep(self.tcfg.debounce_s)
             try:
+                await self.fill_meta(user)
                 await asyncio.to_thread(self.recompute, user)
             except Exception:  # noqa: BLE001 - a failed compute must not stop the server; the next pass retries
                 log.exception("taste profile recompute failed")

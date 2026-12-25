@@ -27,6 +27,33 @@
 - Verified: `./gradlew :app:testDebugUnitTest --tests '*SpeechChunksTest' --tests '*SpokenEchoTest' --tests '*BridgeTest'
   --tests '*WebLoginTest' --tests '*PageHandOffTest' --tests '*VoiceLoopTest' :app:assembleDebug` from `phone/`
   (101 pass), then `sh scripts/check.sh --base origin/main --heavy`: `check: pass` (phone-unit-tests, 422 s).
+## 2026-12-24 (UTB-1093-5: title facts for the taste profile)
+
+- Why (task UTB-1093, "watching habits and recent trends"): a habit like "likes crime dramas in
+  English" needs the genres and languages of each title, and the server's own records hold only the
+  title's id and name. Since slice 3 the profile's `genres` and `languages` were always empty because
+  `taste_title_meta` was never filled.
+- New `taste_meta.py`: `TasteMeta` fetches one title's facts from the same public catalogue the
+  episode lists use (`[films] meta_url`, Cinemeta by default) at `/meta/<type>/<imdb>.json`; only the
+  IMDb id and the type (`movie` or `series`) leave the server. One pass fills at most `[taste]
+  meta_per_run` titles; a title with facts is never asked again; a failed fetch (network, a redirect
+  to a private address, bad JSON, a refused host, a title the catalogue does not know) is recorded in
+  `taste_meta_state` and retried after `[taste] meta_retry_s`, doubling up to `meta_retry_max_s`.
+  Facts are cleaned and bounded (`MAX_FACTS` names, year 1800 to 3000, runtime under 100000 minutes).
+- `TasteService.fill_meta(user)` runs a pass in the background: a failing one is logged
+  (`log.exception("taste title facts pass failed")`) and returns 0, it never stops the taste pass.
+  `daily()` fills the facts for every user, then recomputes the due profiles; `_after_debounce`
+  fills before the recompute, as the branch does. `app.py` builds `TasteMeta` with the same transport
+  and resolver as the episode lists, so tests that fake one fake both.
+- Port of branch `origin/conduktor/UTB-1101`: `taste_meta.py` and `tests/test_taste_meta.py` copied
+  (names kept), the `app.py` hunk applied by hand (main moved since the merge base). Verified absent
+  from `origin/main` before the port. Parity: server only. Privacy: only the film's public id and
+  kind leave the server. What the owner sees: nothing yet; his Taste page (slice 9) names genres.
+- Tests: `tests/test_taste_meta.py` — cleaning and bounds, the per-type escaped URL, one fetch per
+  touched title, the series asked by its type, no repeat for a known title, the per-run cap, the
+  doubling retry then stop, the private-address redirect refused and recorded, bad JSON a failure, a
+  catalogue miss a recorded failure, the daily pass filling then recomputing, the genres reaching the
+  profile, and a failing facts pass not stopping the recompute. No test contacts YouTube.
 
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 
