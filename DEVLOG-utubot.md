@@ -1,3 +1,10 @@
+## 2026-12-25 (UTB-2415: the grace period and the cancel are complete on main; the stuck flow item is a conductor matter, not a repo one)
+
+- Why: UTB-2415 was a find-and-fix on a stuck flow item (PR #636) whose title names the phone's "Send after" grace period. The flow looped on a repeated transient forge error in the conductor's merge stage, not on a code defect.
+- Verified fresh on this branch against origin/main: the feature is complete and green on main - the grace bar with countdown and Cancel (`ai-backend/src/utubot/web/ui/js/phone/main.js`, `renderGrace`/`cancelAnswer`), the research cancel route and the spoken "cancel"/"stop". Runs here: 327/327 backend JS tests pass, the 34 grace tests included (`tests/js/grace.test.mjs`, `grace-view.test.mjs`, `grace-page.test.mjs`), and `tests/test_research_cancel.py` 13/13.
+- Conclusion: no change to the grace-period feature is needed in this repo; the stuck flow item is for the conductor to resolve (retry, or close PR #636 as superseded). This entry records the finding and gives the task branch a diff of its own.
+- Assumption: the truncated "and..." in the task title is the companion half of the feature - cancelling a running answer with its voice - which is implemented and tested on main alongside the grace period.
+
 ## 2026-12-24 (UTB-1085-5: the TV panel reads the rows on screen)
 
 - Why: owner 7 Dec 2026 (UTB-1086): "Quick should pass the titles and metadata of what I am seeing"; UTB-1085 asks for the whole browse context (section, rows, film and series cards, focused card). Slice 5 of 10: the TV panel collects the cards of every row on screen, film and series posters included, and hands them to the screen share, which slices 3 and 4 already know how to send. Slice 6 is the search filter and the film details page, slice 7 the year and the score on the film cards.
