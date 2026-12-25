@@ -48,7 +48,7 @@ from .films import (
     release_fits,
 )
 from .inbox import KIND_CUT, InboxService, thumbnail_for
-from .ledger import LedgerService
+from .ledger import CATEGORY_YOUTUBE_REFUSED, LedgerService
 from .llm import BACKGROUND, INTERACTIVE, LLMBusyError, LLMClient, LLMError
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
@@ -1475,6 +1475,9 @@ class CutService:
         self._build_class: dict[str, str] = {}
         # Cost and wall time of the last build per request id, for the cut document's cost line.
         self._run_cost: dict[str, tuple[float, float]] = {}
+        # Request ids whose download YouTube refused and that wait for the TV's own captions. In
+        # memory only: a restart during the wait loses it and the cut ends as an ordinary failure.
+        self._forbidden_refusals: set[str] = set()
 
     def stored_tdt(self, video_id: str) -> dict[str, Any] | None:
         """The newest stored watched TDT for the admin job page; None when no description exists."""
@@ -3393,6 +3396,7 @@ class CutService:
     def _fail(self, request_id: str, job_id: str, message: str) -> None:
         row = self._row(request_id)
         if row is None or row["state"] == "dismissed":
+            self._forbidden_refusals.discard(request_id)
             return
         self._set_state(request_id, "failed", error=message, finished=True)
         now = time.time()
@@ -3401,11 +3405,15 @@ class CutService:
             [message, now, now, job_id],
         )
         self.jobs.events.record(job_id, events.FAILED_STAGE, events.FAILED, {"message": message})
+        refused = request_id in self._forbidden_refusals
+        if refused:
+            self._forbidden_refusals.discard(request_id)
         if self.ledger is not None:
             try:
                 self.ledger.record(
                     LEDGER_COMPONENT_CUT,
                     LEDGER_OPERATION_CUT,
+                    category=CATEGORY_YOUTUBE_REFUSED if refused else None,
                     video_id=row["video_id"],
                     message=message,
                     detail=f"job_id={job_id}",
@@ -3953,19 +3961,42 @@ class CutService:
         usage = getattr(self.llm, "usage", None)
         if usage is not None:
             usage.add(METRIC_YOUTUBE_FORBIDDEN)
+        self._forbidden_refusals.add(request_id)
         deadline = time.monotonic() + self.cfg.cuts.client_captions_wait_s
-        while time.monotonic() < deadline:
-            if self._dismissed(request_id):
-                raise CutRefused("The cut request was dismissed.")
-            await asyncio.sleep(self.cfg.cuts.poll_s)
-            cached = self.transcripts.cached(video_id)
-            if cached is not None and cached.segments:
-                self._set_state(request_id, "building", error=None)
-                return cached
-        raise CutRefused(
-            f"YouTube refused the server and the TV sent no captions within "
-            f"{int(self.cfg.cuts.client_captions_wait_s)} s."
-        )
+        try:
+            while time.monotonic() < deadline:
+                if self._dismissed(request_id):
+                    self._forbidden_refusals.discard(request_id)
+                    raise CutRefused("The cut request was dismissed.")
+                await asyncio.sleep(self.cfg.cuts.poll_s)
+                cached = self.transcripts.cached(video_id)
+                if cached is not None and cached.segments:
+                    self._forbidden_refusals.discard(request_id)
+                    if self.ledger is not None:
+                        try:
+                            self.ledger.record(
+                                LEDGER_COMPONENT_CUT,
+                                LEDGER_OPERATION_CUT,
+                                category=CATEGORY_YOUTUBE_REFUSED,
+                                video_id=video_id,
+                                message=FORBIDDEN_CAPTIONS_MESSAGE,
+                                detail=f"job_id={job['id']}",
+                            )
+                        except Exception:
+                            log.warning(
+                                "could not record a forbidden refusal in the ledger",
+                                exc_info=True,
+                            )
+                    self._set_state(request_id, "building", error=None)
+                    return cached
+            raise CutRefused(
+                f"YouTube refused the server and the TV sent no captions within "
+                f"{int(self.cfg.cuts.client_captions_wait_s)} s."
+            )
+        except asyncio.CancelledError:
+            # The dismissal cancelled the build task; leave no stale refusal behind.
+            self._forbidden_refusals.discard(request_id)
+            raise
 
 
 class CutEngine:

@@ -1514,6 +1514,11 @@ class TestForbiddenTranscriptFallback:
             },
         )
 
+    def _cut_rows(self, env):
+        return env.svc.db.all(
+            "SELECT * FROM failures WHERE component=? ORDER BY ts", [LEDGER_COMPONENT_CUT]
+        )
+
     async def _forbidden(self, cuts_env) -> None:
         # No captions to fetch; the audio download is refused by YouTube (HTTP 403).
         cuts_env.fetcher.text = None
@@ -1546,6 +1551,17 @@ class TestForbiddenTranscriptFallback:
         assert doc["cut"]["parts"][0]["label"] == "The demo"
         # The refusal was counted once for the day.
         assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1
+        # And it is one "YouTube refused" row in the ledger, once, not flagged.
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["category"] == "youtube-refused"
+        assert rows[0]["flagged"] == 0
+        assert rows[0]["video_id"] == VID
+        assert rows[0]["message"] == FORBIDDEN_CAPTIONS_MESSAGE
+        job = cuts_env.svc.db.one(
+            "SELECT id FROM jobs WHERE video_id=? AND kind='transcript'", [VID]
+        )
+        assert rows[0]["detail"] == f"job_id={job['id']}"
 
     async def test_a_forced_cut_reuses_the_stored_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1579,6 +1595,13 @@ class TestForbiddenTranscriptFallback:
         assert doc["state"] == "failed"
         assert "no captions" in doc["error"].lower()
         assert cuts_env.svc.llm.usage.today().get(METRIC_YOUTUBE_FORBIDDEN) == 1
+        # Exactly one ledger row, the refusal, carrying the failure text.
+        rows = self._cut_rows(cuts_env)
+        assert len(rows) == 1
+        assert rows[0]["category"] == "youtube-refused"
+        assert rows[0]["message"] == doc["error"]
+        job_id = cuts_env.svc.cuts._row(request_id)["job_id"]
+        assert rows[0]["detail"] == f"job_id={job_id}"
 
     async def test_a_dismissed_cut_stops_waiting_for_the_tv_captions(self, cuts_env):
         cuts_env.fetcher.meta_extra = {"duration_s": 60}
@@ -1593,6 +1616,13 @@ class TestForbiddenTranscriptFallback:
         assert r.status_code == 200, r.text
         doc = await wait_ready(cuts_env, request_id, wait_ms=2000)
         assert doc["state"] == "dismissed"
+        # A dismissed cut leaves no ledger row and no stale entry in the refusal set (the build
+        # task wakes, sees the dismissal and discards; give it a moment).
+        assert self._cut_rows(cuts_env) == []
+        deadline = time.monotonic() + 5.0
+        while cuts_env.svc.cuts._forbidden_refusals and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        assert cuts_env.svc.cuts._forbidden_refusals == set()
 
 
 class TestModelChoice:

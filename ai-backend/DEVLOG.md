@@ -36,6 +36,28 @@
   video are not retried, the last error is raised, `run_started` retries only before the transfer
   starts, cancelling during the backoff frees the slot, `with_player_client` merges options).
 
+## 2026-12-25 (UTB-407-2: a refused YouTube download is one "YouTube refused" row in the ledger)
+
+- `cuts.py`: `CutService._forbidden_refusals` — the request ids whose download YouTube refused (HTTP
+  403) and that wait for the TV's own captions. In memory only: a server restart during the wait
+  loses it, and the cut then ends through `_fail` as an ordinary failure row (the restart ends the
+  wait anyway because the build task is gone).
+- `cuts.py`: `_wait_for_client_captions` adds the id to the set where the day counter was (the
+  counter stays until UTB-407-3 retires it), removes it when the TV's captions arrive and writes one
+  ledger row with the category `youtube-refused` (guarded like the failure rows: a missing ledger
+  writes nothing, a raising `record` logs a warning and the build carries on), and removes it when
+  the request is dismissed (the loop check or the cancellation of the build task).
+- `cuts.py`: `_fail` — when the request is in the set it removes it and passes
+  `category=CATEGORY_YOUTUBE_REFUSED` to the row it writes, so the failure that ends the wait is
+  that one row and not a second one; the early return for a missing or dismissed request also
+  discards the id, so a dismissed request leaves no stale entry and no row.
+- The category is given explicitly: the final failure text ("YouTube refused the server and the TV
+  sent no captions within N s.") maps to no `youtube-refused` pattern, so without it the row would
+  be sorted as `transcript`.
+- Tests: `tests/test_cuts_api.py` (`TestForbiddenTranscriptFallback`: the recovery test asserts one
+  `youtube-refused` row linking to the transcript job, the no-captions test asserts exactly one row
+  carrying the failure text, the dismissed test asserts no row and an empty set).
+
 ## 2026-12-25 (UTB-407-1: a cut that fails shows up in the admin error ledger)
 
 - `cuts.py`: `CutService.__init__` takes `ledger: LedgerService | None`; `_fail` records one row in the
