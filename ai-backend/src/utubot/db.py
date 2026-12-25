@@ -340,8 +340,8 @@ CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
 CREATE TABLE IF NOT EXISTS screen_state(
-  device_id TEXT PRIMARY KEY, user TEXT NOT NULL, rev INTEGER NOT NULL, received_at REAL NOT NULL,
-  body TEXT NOT NULL);
+   device_id TEXT PRIMARY KEY, user TEXT NOT NULL, rev INTEGER NOT NULL, received_at REAL NOT NULL,
+   body TEXT NOT NULL, changed_at REAL);
 CREATE INDEX IF NOT EXISTS screen_state_user ON screen_state(user, received_at DESC);
 CREATE TABLE IF NOT EXISTS screen_history(
   id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, user TEXT NOT NULL, rev INTEGER NOT NULL,
@@ -444,6 +444,7 @@ FILM_EPISODE_COLUMNS = {
 }
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
+SCREEN_STATE_COLUMNS = {"changed_at": "REAL"}
 SCREEN_ASK_COLUMNS = {"frame": "BLOB"}
 RESEARCH_COLUMNS = {
     "asr_loop": "INTEGER NOT NULL DEFAULT 0",
@@ -553,6 +554,7 @@ class Database:
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)
+        self._add_missing_columns("screen_state", SCREEN_STATE_COLUMNS)
         self._add_missing_columns("screen_asks", SCREEN_ASK_COLUMNS)
         self._conn.execute(
             "UPDATE screen_history SET changed_at=received_at-1.0, sampled_at=received_at WHERE changed_at IS NULL"

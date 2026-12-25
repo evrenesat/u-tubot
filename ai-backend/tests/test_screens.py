@@ -231,9 +231,9 @@ async def test_an_idle_waiter_reads_the_store_rarely(env, monkeypatch):
         calls["n"] += 1
         return real_latest(user, device)
 
-    def counting_followed(user):
+    def counting_followed(user, prefer=None):
         calls["n"] += 1
-        return real_followed(user)
+        return real_followed(user, prefer)
 
     monkeypatch.setattr(store, "latest", counting_latest)
     monkeypatch.setattr(store, "followed", counting_followed)

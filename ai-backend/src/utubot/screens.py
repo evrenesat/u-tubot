@@ -577,6 +577,11 @@ def about_of(state: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _screen_identity(state: dict[str, Any]) -> dict[str, Any]:
+    """What the TV shows, without the playback position (it moves on every heartbeat of a playing TV)."""
+    return {k: v for k, v in state.items() if k != "position_s"}
+
+
 class ScreenStore:
     """The latest state per device (one row, overwritten) and the screen history: full rows bounded by age and bytes."""
 
@@ -601,13 +606,19 @@ class ScreenStore:
             changed_ago / MS_PER_S if changed_ago is not None else sc.send_delay_default_s
         )
         sampled_at = now - (sampled_ago / MS_PER_S if sampled_ago is not None else 0.0)
-        row = self.db.one("SELECT rev FROM screen_state WHERE device_id=?", [device_id])
+        row = self.db.one(
+            "SELECT rev, body, changed_at FROM screen_state WHERE device_id=?", [device_id]
+        )
         rev = (int(row["rev"]) if row else 0) + 1
+        if row is None or _screen_identity(json.loads(row["body"])) != _screen_identity(state):
+            last_change = changed_at
+        else:
+            last_change = float(row["changed_at"]) if row["changed_at"] is not None else changed_at
         self.db.execute(
-            "INSERT INTO screen_state(device_id,user,rev,received_at,body) VALUES(?,?,?,?,?)"
+            "INSERT INTO screen_state(device_id,user,rev,received_at,body,changed_at) VALUES(?,?,?,?,?,?)"
             " ON CONFLICT(device_id) DO UPDATE SET user=excluded.user, rev=excluded.rev,"
-            " received_at=excluded.received_at, body=excluded.body",
-            [device_id, user, rev, now, body],
+            " received_at=excluded.received_at, body=excluded.body, changed_at=excluded.changed_at",
+            [device_id, user, rev, now, body, last_change],
         )
         self.db.execute(
             "INSERT INTO screen_history(device_id,user,rev,received_at,body,changed_at,sampled_at)"
@@ -742,10 +753,10 @@ class ScreenStore:
             and state.get("screen") != AWAY
         )
 
-    def _auto_pick(self, user: str):
-        """The TV Auto follows: one that is active and in the app first, then one playing and not paused, then the newest
-        report. Heartbeats refresh the report time of every TV, so the report time alone would make two TVs take turns.
-        A device that was revoked is never picked."""
+    def _auto_pick(self, user: str, prefer: str | None = None):
+        """The TV Auto follows: one that is active and in the app first, then one playing (active, not paused), then the
+        TV whose screen changed most recently (`changed_at`, not the report time, so heartbeats never make two TVs take
+        turns). On a full tie the TV the client already follows (`prefer`) wins. A device that was revoked is never picked."""
         rows = self.db.all(
             "SELECT s.* FROM screen_state s JOIN device_tokens d ON d.id = s.device_id AND d.user = s.user"
             " WHERE s.user=?",
@@ -755,9 +766,14 @@ class ScreenStore:
 
         def rank(row) -> tuple:
             state = json.loads(row["body"])
-            playing = state.get("screen") in PLAYING_SCREENS and not state.get("paused")
             active = self.present(max(0.0, now - float(row["received_at"])), state)
-            return (not active, not playing, -float(row["received_at"]), row["device_id"])
+            playing = active and state.get("screen") in PLAYING_SCREENS and not state.get("paused")
+            changed = (
+                float(row["changed_at"])
+                if row["changed_at"] is not None
+                else float(row["received_at"])
+            )
+            return (not active, not playing, -changed, row["device_id"] != prefer, row["device_id"])
 
         return min(rows, key=rank, default=None)
 
@@ -775,9 +791,10 @@ class ScreenStore:
             return None
         return self._shaped(row)
 
-    def followed(self, user: str) -> dict[str, Any] | None:
-        """The TV the screen poll answers for when no device is named: the one Auto follows."""
-        row = self._auto_pick(user)
+    def followed(self, user: str, prefer: str | None = None) -> dict[str, Any] | None:
+        """The TV the screen poll answers for when no device is named: the one Auto follows (`prefer`: the TV the client
+        follows now, which wins a full tie)."""
+        row = self._auto_pick(user, prefer)
         if row is None:
             return None
         return self._shaped(row)
@@ -844,7 +861,7 @@ class ScreenStore:
             return found["rev"] == have and (have_device is None or found["device"] == have_device)
 
         def current() -> dict[str, Any] | None:
-            return self.followed(user) if device is None else self.latest(user, device)
+            return self.followed(user, have_device) if device is None else self.latest(user, device)
 
         event = self._event(user)
         deadline = time.monotonic() + wait_s

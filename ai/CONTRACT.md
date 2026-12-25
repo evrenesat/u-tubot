@@ -1900,8 +1900,8 @@ between devices: each device sends elapsed offsets and the server uses its own c
 ### Which TV the phone follows (addendum, 2026-12-02)
 
 A user can have several paired TVs (another room, a second TV). The server keeps one screen state per device; without a `device` it answers for
-the TV it ranks first: one that is active and in the app, then one playing and not paused, then the newest report (heartbeats refresh every
-report, so the report time alone would let two TVs take turns). The phone page lets the owner pick one. Screens are per user: another person's
+the TV it ranks first: one that is active and in the app, then playing, then the one whose screen changed last (a heartbeat does not count as
+a change), then the TV the client already follows. The phone page lets the owner pick one. Screens are per user: another person's
 TV is never in this user's list, and a device of another user is 404 on every call that takes `device`.
 
 - `GET /v1/me/screen/tvs` (user token or browser session) -> `{"tvs":[{"device","name","age_s","active","screen","title"}]}`, newest report first

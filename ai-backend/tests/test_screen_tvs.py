@@ -147,6 +147,84 @@ async def test_auto_does_not_flip_between_tvs_on_every_heartbeat(env, box):
     assert set(seen) == {den_id} and bed_id not in seen
 
 
+async def test_two_tvs_playing_do_not_take_turns(env, box):
+    """Both TVs play and heartbeat (every 30 s, 15 s apart): Auto stays on the one whose screen changed last."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await den.post("/v1/device/screen", json=PLAYER)
+    box.t += 5
+    await bed.post("/v1/device/screen", json={**PLAYER, "position_s": 3})
+    picks = []
+    for step in range(30, 250, 5):
+        box.t = START + step
+        if step % 30 == 0:
+            await den.post("/v1/device/screen", json={**PLAYER, "position_s": 40 + step})
+        if step % 30 == 15:
+            await bed.post("/v1/device/screen", json={**PLAYER, "position_s": 90 + step})
+        picks.append(await auto_device(env))
+    assert set(picks) == {bed_id} and den_id not in picks
+
+
+async def test_two_tvs_on_the_menu_do_not_take_turns(env, box):
+    """Both TVs sit on the menu and heartbeat: Auto stays on the one whose screen changed last."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await den.post("/v1/device/screen", json={"screen": "browse"})
+    box.t += 5
+    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    picks = []
+    for step in range(30, 250, 5):
+        box.t = START + step
+        if step % 30 == 0:
+            await den.post("/v1/device/screen", json={"screen": "browse"})
+        if step % 30 == 15:
+            await bed.post("/v1/device/screen", json={"screen": "browse"})
+        picks.append(await auto_device(env))
+    assert set(picks) == {bed_id} and den_id not in picks
+
+
+async def test_a_real_change_moves_auto_and_a_heartbeat_does_not(env, box):
+    """Both play; a different title on one TV is a real change and moves Auto, a position heartbeat is not."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await bed.post("/v1/device/screen", json=PLAYER)
+    box.t += 5
+    await den.post("/v1/device/screen", json=PLAYER)
+    assert await auto_device(env) == den_id
+    box.t += 5
+    await bed.post("/v1/device/screen", json={**PLAYER, "title": "B video"})
+    assert await auto_device(env) == bed_id
+    box.t += 5
+    await den.post("/v1/device/screen", json={**PLAYER, "position_s": 200})
+    box.t += 5
+    await bed.post("/v1/device/screen", json={**PLAYER, "title": "B video", "position_s": 300})
+    assert await auto_device(env) == bed_id
+    box.t += 5
+    await den.post("/v1/device/screen", json={**PLAYER, "position_s": 260})
+    assert await auto_device(env) == bed_id
+
+
+async def test_on_a_full_tie_the_tv_the_client_follows_wins(env, box):
+    """Identical state and change time on both: the TV the poll already follows breaks the tie."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    same = {"screen": "browse", "changed_ago_ms": 0}
+    await den.post("/v1/device/screen", json=same)
+    await bed.post("/v1/device/screen", json=same)
+    bed_row = (
+        await env.client.get(
+            "/v1/me/screen", params={"have": 1, "have_device": bed_id, "wait_ms": 0}
+        )
+    ).json()
+    assert bed_row["device"] == bed_id
+    den_row = (
+        await env.client.get(
+            "/v1/me/screen", params={"have": 1, "have_device": den_id, "wait_ms": 0}
+        )
+    ).json()
+    assert den_row["device"] == den_id
+
+
 async def test_auto_ranks_active_and_in_the_app_then_playing_then_newest(env, box):
     den_id, den = await tv(env, "Den TV")
     bed_id, bed = await tv(env, "Bedroom TV")
@@ -159,10 +237,10 @@ async def test_auto_ranks_active_and_in_the_app_then_playing_then_newest(env, bo
 
     await den.post("/v1/device/screen", json={**PLAYER, "paused": True})
     box.t += 5
-    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    await bed.post("/v1/device/screen", json={"screen": "settings"})
     assert (
         await auto_device(env) == bed_id
-    )  # a paused video does not count as playing: the newest report wins
+    )  # a paused video does not count as playing: the newest real change wins
 
     await den.post("/v1/device/screen", json=PLAYER)
     box.t += 1
