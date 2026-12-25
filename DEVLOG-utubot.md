@@ -22,6 +22,12 @@
 - Parity: box ticked — films are TV only (`ai/CONTRACT.md`, "Clients": the extension has no film player), so there is nothing to switch on
   that side; no wire change, `ai/CONTRACT.md` unchanged. The hook in `VideoLoaderController` is listed in `ai/APP_INTEGRATION.md`.
 
+## 2026-12-25 (UTB-1228: the settings sync starts with the first screen)
+
+- `UtubotAppHooks.onActivityResumed` starts `UtubotSettingsSyncRunner`. Before, only the splash screen did, 10 s after it opened, so an app
+  opened as the TV's home screen never asked its server and showed "Waiting for the u·tubot server before playing films" for good.
+- `UtubotSettingsSync`: a TV with a fixed server key plays films on `no_device` and is blocked on `no_device_proxy`.
+
 ## 2026-12-25 (UTB-2478: the settings-sync half of the safe-by-default proxy; a gateway error no longer sends a TV direct)
 
 - Why: two homes share one Real-Debrid account and the next warning can be a permanent ban, so the TV in the other home must send every
