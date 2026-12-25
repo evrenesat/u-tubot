@@ -2629,14 +2629,19 @@ TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 
   newest phone build the server knows, from the published `phone.json` feed, `null` when none is published — see "Phone builds on the wire"),
   `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
-- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
-   `{"configured": false}`; any token works (a paired device may read the fingerprint). `PUT /v1/me/provider` `{"base_url","api_key"}`
+- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key), plus `"model"` when they pinned one, or
+   `{"configured": false}`; any token works (a paired device may read the fingerprint). `PUT /v1/me/provider` `{"base_url","api_key","model"}`
    stores it and returns that plus `"configured": true`; requires a browser session (cookie plus `X-CSRF-Token`) and answers `403 {"error":"forbidden"}`
     to every other token (a paired device's token, a config-file token, or a session a one-time web-login link made). A base url without a scheme, an
     empty key, or one that points a non-admin at a private/internal address is `400`; admins are exempt from the SSRF guard. A base url the server cannot
     reach before storing is `400` too: after the guard, the server sends `GET <base_url>/models` with the caller's key (`[models] timeout_s`, default 10 s)
     and a transport error, any status >= 400 or an unreadable body answers `400 {"error":"the upstream is unreachable: <detail>"}` — the detail names the
     exception type, the status code or "unreadable model list", never the address or the key — and nothing is stored (a previously stored upstream stays).
+    `model` (optional, `""` by default) is the name the upstream serves: when empty the caller's calls send the server's alias without its `provider:` prefix, as before;
+    when set it is trimmed and must be one of the ids that same `GET <base_url>/models` listed, else `400 {"error":"the model '<name>' is not listed by the upstream"}`,
+    and a name with any whitespace is `400 {"error":"the model name must not contain spaces"}` — in both cases nothing is stored. When stored, every call of that user on
+    the upstream sends the pinned name (the fallback chain collapses to a single try); a name the upstream later stops listing fails at call time like any failing call,
+    with no silent fallback to the server's models. An old row written before this column reads as `""` and behaves as before.
    `DELETE /v1/me/provider`
    clears it (`404` when none) and also requires a browser session; the server default is used for the caller's next calls. The key is stored on
     the server, encrypted at rest in the secret store when `[security] secrets_key_env` is set, never returned.

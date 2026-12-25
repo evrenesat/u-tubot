@@ -554,10 +554,10 @@ Batches of the title triage are shared only between users with the same topics, 
 ## Per-user upstream
 
 A user can bring their own OpenAI-compatible upstream for their cuts and answers, so those calls run on
-their key and budget instead of this server's. They store it with `PUT /v1/me/provider`
-(`{"base_url": "https://host/v1", "api_key": "..."}`), read what is stored with `GET /v1/me/provider`
-(host and a short key fingerprint, never the key, or `{"configured": false}`), and clear it with
-`DELETE /v1/me/provider` (back to the server default). `PUT` and `DELETE` require a browser session (cookie plus `X-CSRF-Token`) and answer
+ their key and budget instead of this server's. They store it with `PUT /v1/me/provider`
+ (`{"base_url": "https://host/v1", "api_key": "...", "model": "..."}`; `model` is optional), read what is stored with `GET /v1/me/provider`
+ (host, a short key fingerprint, never the key, and the pinned model when they set one, or `{"configured": false}`), and clear it with
+ `DELETE /v1/me/provider` (back to the server default). `PUT` and `DELETE` require a browser session (cookie plus `X-CSRF-Token`) and answer
 `403 {"error":"forbidden"}` to every other credential: a paired device's token, a config-file token, or a session a one-time web-login link made.
 `GET` works with any token so a paired device can read the fingerprint. The key is needed to make the call, so it is
 stored on the server, never returned in a response or a log line, exactly like the `[llm.providers]`
@@ -565,8 +565,11 @@ env-var keys. A base url that is not `http(s)://host` or an empty key is refused
 private, loopback or otherwise internal address (SSRF) or it is refused with `400` too, while admins may point at a LAN upstream. Saving is
 checked for reachability first: after those guards the server calls `GET <base_url>/models` with the caller's own key (`[models] timeout_s`,
 default 10 s), so an upstream that is down, answers an error or returns something that is not a model list is refused with `400`
-("the upstream is unreachable: …") and nothing is stored — a previously stored upstream stays as it was. So a temporarily unreachable upstream
-cannot be saved at all, and the message never repeats the address or the key. The key is stored on the server; in the
+ ("the upstream is unreachable: …") and nothing is stored — a previously stored upstream stays as it was. So a temporarily unreachable upstream
+ cannot be saved at all, and the message never repeats the address or the key. The same model list checks the optional `model`: when set it is trimmed and
+ must be one of the ids that list served, else `400` ("the model '<name>' is not listed by the upstream"), and a name with any whitespace is `400` too
+ ("the model name must not contain spaces") — in both cases nothing is stored. When empty (the default) the caller's calls send the server's alias, as before;
+ when set, every call they make on their upstream sends that name. The key is stored on the server; in the
 secret store (`[security] secrets_key_env`, default `UTUBOT_SECRETS_KEY`, AES-256-GCM) when a master key is
 set, and stays as-is otherwise; the 0600 database file is the only protection in that case. The database file is owner-only (0600); keep
 backups of it equally private.
@@ -577,8 +580,8 @@ calls only, priced at `own_upstream_price_usd_per_million` (default `0`: unprice
 never reached — set the price to make the ceiling work). `user_requests_per_min` (`[usage]`) caps their requests, on any upstream, and also
 returns `429`. Either limit may be overridden for just one user in `users.toml` (`user_budget_usd` / `user_requests_per_min`), which caps only that
 user. Background jobs claimed by the worker run with their owner bound, so the model calls they make are charged to that user's daily budget
-and run on their own upstream, not the server default. The router sends their calls to their upstream (the model is requested as before, any
-`provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none. Shared captions use the server's model, not your upstream: a caption track is shared by everyone who watches the video, so its proofreading and translation are paid and done by the server.
+and run on their own upstream, not the server default. The router sends their calls to their upstream (the model they pinned when they set one, else the
+requested one, any `provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none. Shared captions use the server's model, not your upstream: a caption track is shared by everyone who watches the video, so its proofreading and translation are paid and done by the server.
 
 The admin page shows each user's own upstream and their own-upstream cost/calls for the day (calls on the server default are the owner's
 spend and are not counted), and over the last `[usage] window_days` days; both `GET /v1/users`

@@ -303,9 +303,10 @@ class LLMClient:
         up = current_user_provider()
         if up is not None:
             # The caller's own upstream is the endpoint (its base url and key are bound separately);
-            # the model is the requested one, with any `provider:` prefix dropped since the endpoint
-            # is fixed. Every fallback in the chain runs on the same upstream.
-            name = model or task.model
+            # the model is the one they pinned for it when they set one, else the requested one,
+            # with any `provider:` prefix dropped since the endpoint is fixed. Every fallback in the
+            # chain runs on the same upstream, and a pinned name collapses it to a single try.
+            name = up.model or (model or task.model)
             _, sep, rest = name.partition(":")
             return USER_PROVIDER, (rest if sep else name)
         providers = self.cfg.llm.providers

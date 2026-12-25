@@ -415,6 +415,9 @@ JOB_COLUMNS = {
     "klass": "TEXT NOT NULL DEFAULT 'normal'",
     "focus_s": "REAL",
 }
+# The model name a user pinned for their own upstream (UTB-423-9); '' means the server's alias is
+# sent, as before. Additive only: the CREATE TABLE above stays, older rows read as ''.
+USER_PROVIDER_COLUMNS = {"model": "TEXT NOT NULL DEFAULT ''"}
 POLICY_COLUMNS = {"version": "INTEGER NOT NULL DEFAULT 0", "updated_at": "REAL NOT NULL DEFAULT 0"}
 TRANSCRIPT_COLUMNS = {
     "engine": "TEXT",
@@ -540,6 +543,7 @@ class Database:
 
     def _migrate(self) -> None:
         self._add_missing_columns("jobs", JOB_COLUMNS)
+        self._add_missing_columns("user_providers", USER_PROVIDER_COLUMNS)
         self._add_missing_columns("policy_overrides", POLICY_COLUMNS)
         self._add_missing_columns("transcripts", TRANSCRIPT_COLUMNS)
         self._add_missing_columns("captions", CAPTION_COLUMNS)

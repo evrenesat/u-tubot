@@ -1128,8 +1128,8 @@ def create_app(
 
     @app.get("/v1/me/provider")
     async def me_provider(user: UserConfig = Depends(current_user)):
-        """The caller's own upstream, shown without the key: a host and a short key fingerprint, or
-        `{"configured": false}` when they have none."""
+        """The caller's own upstream, shown without the key: a host, a short key fingerprint and the
+        pinned model when they set one, or `{"configured": false}` when they have none."""
         return svc.user_providers.describe(user.name) or {"configured": False}
 
     @app.put("/v1/me/provider")
@@ -1137,7 +1137,9 @@ def create_app(
         """Store the caller's own upstream. Their next model calls run on it instead of the owner's
         modelgate budget, still under their per-user daily budget and request cap; clearing it returns
         them to the server default. A non-admin base url must not resolve to a private or internal
-        address (SSRF); admins may point at a LAN upstream."""
+        address (SSRF); admins may point at a LAN upstream. A non-empty `model` is the name the
+        upstream serves and must be in the list the reachability check already fetched; an empty one
+        keeps today's behaviour (the server's alias is sent)."""
         if not user.admin:
             try:
                 await assert_not_private(body.base_url)
@@ -1148,13 +1150,16 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         try:
-            await svc.llm.list_upstream_models(
+            ids = await svc.llm.list_upstream_models(
                 UserProvider(base, body.api_key), svc.cfg.models.timeout_s
             )
         except LLMError as exc:
             raise HTTPException(400, f"the upstream is unreachable: {exc}") from None
+        model = body.model.strip()
+        if model and model not in ids:
+            raise HTTPException(400, f"the model '{model}' is not listed by the upstream")
         try:
-            doc = svc.user_providers.set(user.name, base, body.api_key)
+            doc = svc.user_providers.set(user.name, base, body.api_key, body.model)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {**doc, "configured": True}

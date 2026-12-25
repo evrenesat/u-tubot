@@ -64,10 +64,10 @@ def test_set_describe_and_remove_roundtrip():
         "host": "https://models.example.com",
         "key_sha256": _sha("pk-secret")[:KEY_HASH_PREFIX],
     }
-    assert ups.get_live("owner") == ("https://models.example.com", "pk-secret")
+    assert ups.get_live("owner") == ("https://models.example.com", "pk-secret", "")
     # a second set replaces the first
     ups.set("owner", "https://other.example.com", "pk-two")
-    assert ups.get_live("owner") == ("https://other.example.com", "pk-two")
+    assert ups.get_live("owner") == ("https://other.example.com", "pk-two", "")
     assert ups.remove("owner") is True and ups.remove("owner") is False
     assert ups.describe("owner") is None
 
@@ -981,3 +981,113 @@ async def test_a_replaced_upstream_is_checked_again(env):
     assert r2.status_code == 400
     got = (await client.get("/v1/me/provider")).json()
     assert got["host"] == "https://models.example.com"
+
+
+# --- the pinned model (UTB-423-9) ----------------------------------------------------------------
+
+
+async def test_a_pinned_model_is_stored_shown_and_used(env):
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={
+            "base_url": "https://models.example.com/v1",
+            "api_key": "pk-owner",
+            "model": "smart",
+        },
+        headers=hdrs,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["model"] == "smart" and body["configured"] is True
+    # GET shows the pinned model and never the key
+    got = (await client.get("/v1/me/provider")).json()
+    assert got["model"] == "smart"
+    assert "pk-owner" not in str(got)
+    # the owner's next insight call sends the pinned model, not the server's alias
+    await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert env.llm.calls, "an LLM call should have been made"
+    assert env.llm.calls[-1]["model"] == "smart"
+
+
+async def test_a_model_the_upstream_does_not_list_is_refused(env):
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={
+            "base_url": "https://models.example.com/v1",
+            "api_key": "pk-owner",
+            "model": "nope",
+        },
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert "nope" in r.text
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_without_a_pinned_model_the_server_alias_is_sent(env):
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={"base_url": "https://models.example.com/v1", "api_key": "pk-owner"},
+        headers=hdrs,
+    )
+    assert r.status_code == 200
+    assert "model" not in r.json()  # nothing pinned: describe omits the key
+    await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    # the analysis task's alias ("worker") is sent, with no `provider:` prefix, as before
+    assert env.llm.calls[-1]["model"] == "worker"
+
+
+async def test_a_model_with_spaces_is_refused(env):
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={
+            "base_url": "https://models.example.com/v1",
+            "api_key": "pk-owner",
+            "model": "two words",
+        },
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+def test_set_refuses_a_model_with_spaces():
+    db = Database(":memory:")
+    ups = UserProviders(db)
+    with pytest.raises(ValueError, match="must not contain spaces"):
+        ups.set("owner", "https://h.example.com/v1", "pk", "two words")
+    assert ups.describe("owner") is None  # nothing was stored
+
+
+def test_an_old_row_without_a_model_column_reads_as_empty(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE user_providers("
+        " user TEXT PRIMARY KEY, base_url TEXT NOT NULL, api_key_hash TEXT NOT NULL,"
+        " api_key TEXT NOT NULL, updated_at REAL NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO user_providers VALUES('owner','https://models.example.com/v1','h','pk-old',1.0)"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    assert UserProviders(db).get_live("owner")[2] == ""
+
+
+def test_resolve_uses_the_pinned_model_for_every_fallback(env):
+    env.cfg.llm.summary.fallback = ["fast", "smart"]
+    bound = bind_call("owner", UserProvider("https://models.example.com/v1", "k", "smart"))
+    try:
+        chain = env.svc.llm.chain(env.cfg.llm.summary, None)
+    finally:
+        unbind_call(bound)
+    # every name collapses to the pinned one, so the whole chain is a single try
+    assert chain == [(USER_PROVIDER, "smart")]
