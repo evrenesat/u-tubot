@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="utubot_card_video" type="id" />
+    <item name="utubot_screen_video" type="id" />
     <item name="utubot_film_poster" type="id" />
     <item name="utubot_overlay_list" type="id" />
     <item name="utubot_overlay_text" type="id" />
