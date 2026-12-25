@@ -18,6 +18,27 @@
   answer shows exactly one Cancelled and no Working, a cancelled task in a session thread reads Cancelled, Cancel while the
   question is on its way cancels it when its id comes back, and a cancel the server refuses does not claim Cancelled.
   `node --test` passes 273 of 273.
+## 2026-12-25 (UTB-1963: an answer carries its short, medium and full spoken text, and the task shows the level it was asked with)
+
+- `research_spoken.py`: new `attach_levels(answer, rc, cap)` — stores `build_levels` under `spoken_levels` in the
+  answer when the short line is not empty, and leaves the answer as it is otherwise.
+- `research.py` `run_one`: one `attach_levels(answer, rc, rc.tts_max_chars)` call before the final `_set(DONE)`, so
+  a written, fallback, chatter or language-conformed answer all carry the levels; the cap is the voice limit
+  (`tts_max_chars`). A failure inside it is caught: one warning line with the task id and the exception type, the
+  answer stored without levels (the view then falls back to the short line).
+- `research.py` `client_answer(answer, frame_url=None, detail=DEFAULT_LEVEL)`: the returned `spoken` is
+  `spoken_for(answer, level_of(detail))` — the text of the level the task was asked with, `off` reading as medium;
+  `spoken_levels` is never sent to a client. `view()` passes `row["spoken_detail"]`; `one()` selects the column.
+- The stored `spoken` stays the short line: follow-up context, the session tree, watch along, history, the cache
+  (`_reuse` copies the stored JSON with its levels, so one cached answer serves any level) and the spoiler and
+  give-up checks keep reading it; an answer stored before this slice has no levels and reads as its short line.
+- Docs: `ai/CONTRACT.md` (the "Spoken answers" bullet and the task-view line say the view's `spoken` is the asked
+  level's text; history and the session tree keep the short line).
+- Tests: `tests/test_research_levels.py` (stored short line plus three levels, the view per level with no
+  `spoken_levels` key, off as medium, history short, an old answer without levels, a cached answer serving the
+  asked level, a cut full with "There is more on the page.", a spoiler block in no level, a failed `attach_levels`
+  leaving the answer and one warning line); one assertion in `tests/test_research_spoiler.py` updated to the view
+  showing the medium text. Slice 3 of 8 of UTB-682; the server voice reads the level in UTB-682-4.
 
 ## 2026-12-24 (UTB-1085-1: the server accepts the browse context)
 

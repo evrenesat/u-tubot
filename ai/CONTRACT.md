@@ -1697,7 +1697,10 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   "Off" at 0 and "<n> s" otherwise, help "Stop and send after this many seconds of recording. Off means you stop it yourself."
 - Spoken answers: `spoken_detail` (`off`, `short`, `medium`, `full`; default `medium`), replacing the `read_aloud` switch. Migrated
   from `read_aloud` (true = medium, false = off) when `spoken_detail` is not stored. Settings shows the selector with one-line
-  explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer.
+  explanations: Short the direct answer, Medium the answer and the key facts, Full the whole answer. The task stores the short line
+  plus the three levels; the task view (`GET /v1/me/research/{id}`) returns `answer.spoken` as the text of the level the task was
+  asked with (`off` reads as medium), and the levels themselves are never sent. `GET /v1/me/research` (history) and the session tree
+  keep the short line; an answer stored before the levels read as their short line.
 - Wire: the phone page sends `spoken_detail` in every `POST /v1/me/research` body next to `question` and `mode`. The shell gives the
   level to the page with `window.utubotPhone.setSpokenDetail(level)` (on load and on change). The page speaks nothing when it is
   `off`, and the phone's own text-to-speech fallback is silent too. The server reads the level too: `off` makes no voice at all, for a fresh
@@ -1894,7 +1897,8 @@ All routes take a user token or browser session (a state-changing call from a se
   `spoken_detail` is the spoken-answer level of the task (default `medium`, stored with it): `off` makes no voice ("Server speech" below).
 - `GET /v1/me/research/{id}?after=<seq>&wait_ms=<=25000` (long poll) -> `{"id","question","mode","status":"queued|working|done|failed","error",
   "steps":[{"seq","kind":"context|vision|search|read|write","text","at"}],"answer":{"spoken","blocks"}|null,"screen","frame_url","created_at",
-  "seconds","cached"}`. `steps` holds only the rows after `after` (seq counts from 1 per task). Held until a step after `after` exists, the task
+  "seconds","cached"}`. `steps` holds only the rows after `after` (seq counts from 1 per task). `answer.spoken` is the text of the
+  level the task was asked with (`spoken_detail`; `off` reads as medium); history and the session tree keep the short line. Held until a step after `after` exists, the task
   finishes, or the wait ends; a finished task answers at once. `screen` is the stored snapshot (a film's stream address is removed). `frame_url`
   is `/v1/me/research/{id}/frame` (the JPEG the vision step looked at) or null. `error` is a fixed public message. `no-store`.
 - `GET /v1/me/research?limit=<=100&before=<id>` -> `{"items":[{"id","question","mode","status","image","spoken","created_at"}]}`, newest first;

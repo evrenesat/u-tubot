@@ -263,6 +263,16 @@ def build_levels(
     return levels
 
 
+def attach_levels(
+    answer: dict[str, Any], rc: ResearchConfig, cap: int | None = None
+) -> dict[str, Any]:
+    """Store the three spoken levels with the answer; an answer with no short line is stored without levels."""
+    levels = build_levels(answer, rc, cap)
+    if levels:
+        answer[LEVELS_KEY] = levels
+    return answer
+
+
 def spoken_for(answer: dict[str, Any], detail: str) -> str:
     """The text of a requested detail; falls back to the `spoken` line when no levels exist."""
     if detail == SPOKEN_OFF:

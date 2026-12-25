@@ -56,7 +56,7 @@ from .research_reply import (
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
 from .research_speech import SpeechFailed, read_key, synthesize
-from .research_spoken import cut_short
+from .research_spoken import DEFAULT_LEVEL, attach_levels, cut_short, level_of, spoken_for
 from .researchmode.urls import host_matches
 from .screens import (
     AWAY,
@@ -1743,9 +1743,12 @@ def client_document(document: dict[str, Any], frame_url: str | None) -> dict[str
 
 
 def client_answer(
-    answer: dict[str, Any] | None, frame_url: str | None = None
+    answer: dict[str, Any] | None,
+    frame_url: str | None = None,
+    detail: str = DEFAULT_LEVEL,
 ) -> dict[str, Any] | None:
-    """The answer as clients get it: every image address is the backend's own proxy route."""
+    """The answer as clients get it: every image address is the backend's own proxy route. `spoken` is the text of
+    the level the task was asked with; the stored levels are never sent."""
     if answer is None:
         return None
     blocks = []
@@ -1756,7 +1759,7 @@ def client_answer(
         elif block["type"] == "card":
             block["image"] = proxied(block.get("image"))
         blocks.append(block)
-    out: dict[str, Any] = {"spoken": answer["spoken"], "blocks": blocks}
+    out: dict[str, Any] = {"spoken": spoken_for(answer, level_of(detail)), "blocks": blocks}
     if answer.get(QUALITY_KEY):
         out[QUALITY_KEY] = answer[QUALITY_KEY]
     if answer.get(DOCUMENT_KEY):
@@ -2210,6 +2213,11 @@ class ResearchService:
         finally:
             self._running.pop(task_id, None)
             unbind_call(tokens)
+        rc = self.cfg.research
+        try:
+            attach_levels(answer, rc, rc.tts_max_chars)
+        except Exception as exc:
+            log.warning("research %s: no spoken levels: %s", task_id, type(exc).__name__)
         self._set(
             task_id,
             DONE,
@@ -3504,7 +3512,9 @@ class ResearchService:
                 for s in steps
             ],
             "answer": client_answer(
-                answer, FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None
+                answer,
+                FRAME_ROUTE.format(id=row["id"]) if row["has_frame"] else None,
+                row["spoken_detail"],
             ),
             "mode_reason": row["mode_reason"] or REASON_DEFAULT,
             "session_id": str(row["session_id"]) if row["session_id"] is not None else None,
@@ -3523,7 +3533,7 @@ class ResearchService:
     def one(self, user: str, task_id: int):
         return self.db.one(
             "SELECT id,user,question,mode,mode_reason,session_id,parent_id,speech_state,speech_reason,answer_lang,status,screen,answer,error,cached,"
-            "created_at,finished_at,"
+            "created_at,finished_at,spoken_detail,"
             "frame IS NOT NULL AS has_frame FROM research_tasks WHERE id=? AND user=?",
             [task_id, user],
         )
