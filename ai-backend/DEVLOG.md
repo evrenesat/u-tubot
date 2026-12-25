@@ -24,6 +24,50 @@
   answers 400 and writes none), `tests/test_ledger.py` (an operation of 129 and a message of 2001 are
   each a 400; the service truncates an oversized operation to 128; a client may report the `speech`
   component). `ai/CONTRACT.md` matches the bounds and the 400s. No test contacts YouTube.
+## 2026-12-25 (UTB-2400: the voice command grammar in English, step A1 of the voice remote)
+
+- Why (owner, 7 Dec 18:43 NL, part A of the voice remote plan): the owner says the wake word and a
+  short command to the phone — "play next episode", "pause", "search for Stargate on YouTube",
+  "search films for Dune", "go back", "open series The Expanse" — and anything that is not a
+  command stays a question as today. Nothing in the backend could turn a phrase into an action:
+  `intentgate.py` only decides accidental voice versus a real question, and the Go live server's
+  phrase matcher is not used by the phone. Unmerged work (`origin/conduktor/UTB-1105`,
+  `origin/conduktor/UTB-1149`) had a three-language parser with a confidence score and a
+  `CommandResult`; this slice starts from main, is English only and keeps the shape the plan asks
+  for: `Command(action, args, confirm)` or `None`.
+- `src/utubot/voice_commands.py` (new): `parse_command(text, language="en")` and the `ACTIONS`
+  list (the live server's tool names where they exist: `play, pause, resume, seek, restart, stop,
+  next_episode, previous_episode, next_part, previous_part, search, open_title, back, home,
+  subtitles, whats_playing`). Rules only, in this order: an address (`://`, `www.`, a
+  digit-dot-digit) or a text over `MAX_ARG_CHARS` (200) is refused; normalise (casefold, other
+  punctuation to spaces); a leading wake word and the politeness around the command come off; a
+  text starting with a question word is a question, except the `whats_playing` phrases, which are
+  exact matches read before that rule; then the exact phrases, the seek family (`by_s`, clamped to
+  `MAX_SEEK_S` 86400, "go back" alone being `back`), the search family (`query` and `scope`,
+  `series`/`movies` meaning `films`) and `open`/`play` + a title (`confirm` true). A title of more
+  than 8 words, or one holding a question word, stays a question: "play the part again where he
+  laughs" is a question about the show, not a title. The phrase set is read once per language
+  (`functools.cache` + `tomllib`); an unknown language raises `ValueError`. No model, no network,
+  no database: the module imports the standard library only, and a test reads its AST to keep it so.
+- `src/utubot/voice_phrases/en.toml` (new): the wake words, the fillers, the question words, the
+  exact phrases per action, `[numbers]` (one to sixty) and `[units]` (seconds and minutes). The
+  words live in the file, the rules in the code, so a phrase can be added without a code change.
+  Turkish and Dutch are UTB-1104-2.
+- Not in this change: no route, no client and no wire change (`ai/CONTRACT.md`, "Voice command
+  grammar", says so), so nothing calls the grammar yet and the rollback is a revert. The intent
+  gate is untouched: a command it would have held still reaches it, and a `None` from the grammar is
+  the today's path.
+- Assumption: the card names `tests/test_voice_commands.py` for the grammar, but main already has
+  that file for the command history of UTB-1657, so the grammar tests are
+  `tests/test_voice_command_grammar.py` and the old file is untouched.
+- Tests: `tests/test_voice_command_grammar.py` — 74 commands over every action (seek by digits and
+  by words, both directions and the clamp, every search scope, wake-word prefixes, trailing
+  punctuation), 42 questions and chat lines that must stay `None`, the argument and address limits,
+  the unknown language, and that no model is imported or called.
+- Verified: `uv run pytest -q tests/test_voice_command_grammar.py` (125 pass), `uv run ruff check`,
+  `uv run ruff format --check`, and the acceptance line
+  `uv run python -c "...print(p('hey jarvis, search films for Dune'))"` printing
+  `Command(action='search', args={'query': 'dune', 'scope': 'films'}, confirm=False)`.
 
 ## 2026-12-25 (UTB-2350: the echo window follows the length of the spoken answer and matches nearby)
 

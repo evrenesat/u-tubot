@@ -3004,3 +3004,42 @@ The server tells which build each linked device runs and which phone build is ne
   series, `GET /v1/films/episode-title` before Play. A `duration_ms` on the list is the only ask that downloads every listed subtitle.
   `ai-backend/tests/test_film_start_timing.py` pins the number of add-on asks, that a warm release asks none, that the wait for the add-on
   is an `await` (the other asks of the start are answered while it runs) and that only the length ask downloads the files.
+
+## Voice command grammar (addendum, 2026-12-25, UTB-1104 A1)
+
+Step A1 of the voice remote plan: the first words a device hears are read by rules, with no model.
+`ai-backend/src/utubot/voice_commands.py` turns one transcript into a command or into nothing, and
+`ai-backend/src/utubot/voice_phrases/en.toml` holds the English words (Turkish and Dutch are
+UTB-1104-2). Nothing is on the wire yet: no route, no endpoint, no client change, and a text that
+is not a command reaches the intent gate and the model exactly as today.
+
+- `parse_command(text, language="en") -> Command | None`, with `Command(action, args, confirm)`.
+  **It returns None for a question; no model is called.** A question, a chat line, an address or a
+  text over 200 characters is `None`; an unknown language raises `ValueError`.
+- Actions (the tool names of the live server, `realtime/internal/intent/tools.go`, where they
+  exist): `play`, `pause`, `resume`, `seek`, `restart`, `stop`, `next_episode`, `previous_episode`,
+  `next_part`, `previous_part`, `search`, `open_title`, `back`, `home`, `subtitles`,
+  `whats_playing`.
+- Arguments: `seek` `{"by_s": int}` — signed seconds, clamped to ±86400; `search`
+  `{"query": str, "scope": "youtube"|"films"|"all"}`, the default scope `all`, and the scope words
+  `series` and `movies` mean `films`; `open_title` `{"title": str}`. Every other action carries no
+  arguments. `confirm` is true for `open_title` alone: the screen asks before it opens a title it
+  heard. A query and a title keep the casefolded words of the transcript.
+- Reading order: normalise (casefold, every other punctuation mark a space, spaces collapsed), drop
+  a leading wake word (`hey jarvis`, `ok jarvis`, `jarvis`) and the politeness around the command
+  (`please`, `can you`, …), then a text that starts with a question word is a question — except the
+  `whats_playing` phrases ("what's playing", "what is playing"), which are exact matches found
+  before that rule. Then the exact phrases, the seek family ("skip|jump|go|fast forward|forward
+  [forward|ahead] N unit", "rewind|go back|back|skip back|jump back N unit", N a digit or a word of
+  the number map, "go back" alone being the `back` action), the search family ("search [for] Q",
+  "search <row> for Q", "search Q on <row>") and `open`/`play` + a title.
+- A title is a name, not a sentence: more than 8 words, or a question word inside it, and
+  "play the part again where he laughs" stays a question. A text holding `://`, `www.` or a
+  digit-dot-digit address is never a command.
+- Tests: `ai-backend/tests/test_voice_command_grammar.py` (74 commands over every action, 42
+  questions and chat lines that must stay `None`, and that the module imports nothing of the
+  backend but the standard library).
+- Clients: backend-only plumbing; the phone, the TV app and the extension see nothing new in this
+  checkpoint (no route reads the grammar yet): not applicable. The extension's side stays the
+  `voice-control` row of the plan's parity matrix until a voice client checkpoint gives it a Talk
+  button of its own.

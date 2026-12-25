@@ -1,0 +1,75 @@
+# The English words of the voice command grammar (UTB-1104 A1). The rules live in
+# `voice_commands.py`, the words live here, so a phrase can be added without a code change.
+# Turkish and Dutch are UTB-1104-2. Every list is read once per language and cached.
+
+language = "en"
+
+# A leading wake word is dropped before anything else ("hey jarvis, pause" is "pause").
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+# Politeness and speech filler around a command, dropped from either end ("please pause" is "pause").
+fillers = ["please", "kindly", "can you", "could you", "would you", "will you", "um", "uh", "ok", "okay", "hey"]
+
+# A text that starts with one of these is a question and stays one (never a command).
+question_words = [
+  "what", "what's", "whats", "who", "who's", "whos", "whom", "whose",
+  "where", "where's", "wheres", "when", "when's", "whens", "why", "why's", "whys",
+  "how", "how's", "hows", "which", "is", "are", "was", "were", "am",
+  "did", "does", "do", "can", "could", "should", "would", "will",
+  "has", "have", "had", "may", "might", "shall",
+]
+
+# Exact commands: the whole normalised text, one per line. A line that starts with a question
+# word is only allowed for `whats_playing` (the loader refuses any other).
+[phrases]
+play = ["play", "play it", "play the video", "start playing", "start the video", "begin playback"]
+pause = ["pause", "pause it", "pause the video", "pause playback", "hold it"]
+resume = ["resume", "resume playback", "continue", "keep going", "go on", "carry on"]
+restart = ["restart", "start over", "begin again", "from the beginning", "replay", "play from the start"]
+stop = ["stop", "stop playback", "stop the video", "halt", "end playback"]
+next_episode = ["next episode", "play next episode", "skip to next episode", "the next episode"]
+previous_episode = ["previous episode", "last episode", "play previous episode", "go to previous episode"]
+next_part = ["next part", "play next part", "skip to next part", "next chapter", "next scene"]
+previous_part = ["previous part", "play previous part", "go to previous part", "previous chapter", "previous scene"]
+back = ["back", "go back", "previous screen", "go to the previous screen", "return"]
+home = ["home", "go home", "main menu", "main screen", "go to the home screen"]
+subtitles = ["subtitles", "toggle subtitles", "subtitles toggle", "captions", "toggle captions", "turn subtitles on", "turn subtitles off", "turn captions on", "turn captions off", "turn the subtitles on", "turn the subtitles off", "turn the captions on", "turn the captions off"]
+whats_playing = ["what's playing", "what is playing", "whats playing", "what are we watching"]
+
+# A seek count: a digit or one of these words.
+[numbers]
+one = 1
+two = 2
+three = 3
+four = 4
+five = 5
+six = 6
+seven = 7
+eight = 8
+nine = 9
+ten = 10
+eleven = 11
+twelve = 12
+thirteen = 13
+fourteen = 14
+fifteen = 15
+sixteen = 16
+seventeen = 17
+eighteen = 18
+nineteen = 19
+twenty = 20
+thirty = 30
+forty = 40
+fifty = 50
+sixty = 60
+
+# A seek unit and how many seconds it is.
+[units]
+second = 1
+seconds = 1
+sec = 1
+secs = 1
+minute = 60
+minutes = 60
+min = 60
+mins = 60
