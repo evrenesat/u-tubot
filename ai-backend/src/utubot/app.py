@@ -82,7 +82,7 @@ from .inbox import (
 )
 from .intentgate import IntentGate
 from .ledger import LEDGER_COMPONENTS, LedgerService
-from .llm import LLMClient
+from .llm import LLMClient, LLMError
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
 from .models import (
@@ -1135,7 +1135,17 @@ def create_app(
             except UrlRejected as exc:
                 raise HTTPException(400, str(exc)) from exc
         try:
-            doc = svc.user_providers.set(user.name, body.base_url, body.api_key)
+            base = svc.user_providers.validate(body.base_url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        try:
+            await svc.llm.list_upstream_models(
+                UserProvider(base, body.api_key), svc.cfg.models.timeout_s
+            )
+        except LLMError as exc:
+            raise HTTPException(400, f"the upstream is unreachable: {exc}") from None
+        try:
+            doc = svc.user_providers.set(user.name, base, body.api_key)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {**doc, "configured": True}

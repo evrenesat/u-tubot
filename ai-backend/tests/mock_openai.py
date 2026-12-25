@@ -77,6 +77,8 @@ class MockOpenAI:
         self.models = ["fast", "worker", "smart", "llama3.1:8b"]
         self.models_status = 200
         self.model_requests: list[dict[str, Any]] = []
+        # When set, GET /v1/models answers with this raw text instead of a JSON model list (to test unreadable responses).
+        self.models_body: str | None = None
         # Cut answers: `cut_answers` entries are popped per cut call (a dict, or a callable that
         # receives (system, user) and returns the parsed answer object); `cut_answer` is the default.
         self.cut_answer: Any = None
@@ -148,11 +150,15 @@ class MockOpenAI:
 
         @app.get("/v1/models")
         async def models(request: Request):
-            from fastapi.responses import JSONResponse
+            from fastapi.responses import JSONResponse, Response
 
             self.model_requests.append({"auth": request.headers.get("authorization")})
             if self.models_status != 200:
                 return JSONResponse({"error": "nope"}, status_code=self.models_status)
+            if self.models_body is not None:
+                return Response(
+                    content=self.models_body, media_type="application/json", status_code=200
+                )
             return {
                 "object": "list",
                 "data": [{"id": m, "object": "model", "owned_by": "mock"} for m in self.models],
