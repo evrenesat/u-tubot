@@ -1286,7 +1286,12 @@ def create_app(
             "asr": {"engines": svc.transcription.engines.status()},
             "archive": svc.archive.status(),
             "intent": svc.intent.counts(),
-            "rd_proxy": await rd_proxy_status(svc.cfg.cuts.watched),
+            "rd_proxy": {
+                **await rd_proxy_status(svc.cfg.cuts.watched),
+                "tv_assignments": svc.secrets.rd_proxy_assignments()
+                if svc.secrets.available
+                else 0,
+            },
         }
 
     @app.get("/v1/admin/archive")

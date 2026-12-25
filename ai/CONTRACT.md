@@ -1611,7 +1611,7 @@ are additive and need a signed-in caller.
   address and YouTube never use it.
   With a proxy set, every hop of a server fetch of a film leaves through it except a host listed in `film_stream_hosts` (the add-on's own
   host included: it may pass the caller's address on to Real-Debrid); `NO_PROXY` in the environment changes nothing. `GET /v1/admin/status`
-  also carries `"rd_proxy":{"state":"off"|"invalid"|"reachable"|"unreachable"}` (`off`: the server's film reads leave directly); the
+  also carries `"rd_proxy":{"state":"off"|"invalid"|"reachable"|"unreachable","tv_assignments":N}` (`off`: the server's film reads leave directly; `tv_assignments`: how many proxy addresses are kept for users or TVs, so `off` next to a count above 0 is a warning); the
   address is never shown. A frame or subtitle read that the proxy refuses records the reason `rd_proxy_unreachable` or `rd_proxy_invalid`.
   The TV's film-length probe (the platform's own HTTP stack) does not run while a proxy is set.
   **One TV only.** The three secrets can be kept for one paired TV (`PUT|DELETE /v1/admin/devices/{device_id}/secrets/{name}` for an admin,

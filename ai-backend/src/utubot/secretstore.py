@@ -331,6 +331,14 @@ class SecretStore:
         own = self.get(user, self.device_key(name, device_id))
         return own if own is not None else self.get(user, name)
 
+    def rd_proxy_assignments(self) -> int:
+        """How many addresses are kept (for a user or for one TV): a count, nothing else."""
+        row = self.db.one(
+            "SELECT COUNT(*) AS n FROM user_secrets WHERE key=? OR key LIKE ?",
+            [RD_PROXY_URL, f"{RD_PROXY_URL}{DEVICE_SEP}%"],
+        )
+        return int(row["n"]) if row else 0
+
     def rd_proxy_required(self, user: str, device_id: str) -> bool:
         return self.effective(user, device_id, RD_PROXY_URL) is not None
 

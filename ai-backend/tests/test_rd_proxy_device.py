@@ -181,3 +181,11 @@ def test_the_cli_assigns_from_stdin_and_never_prints_or_takes_the_value(env, mon
     )
     assert cli.cmd_device_secret_set(clear) == 0
     assert env.svc.secrets.device_names("owner", device_id) == []
+
+
+async def test_the_admin_status_counts_the_assignments_but_names_none(env, monkeypatch):
+    monkeypatch.delenv("UTUBOT_RD_PROXY_URL", raising=False)
+    her_id, _ = await setup_tv(env, "Her TV")
+    await assign(env, her_id, "films_rd_proxy_url", PROXY)
+    doc = (await env.client.get("/v1/admin/status")).json()
+    assert doc["rd_proxy"] == {"state": "off", "tv_assignments": 1}

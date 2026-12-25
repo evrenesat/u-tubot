@@ -140,6 +140,8 @@ public final class UtubotSettingsSync {
     private volatile Status mStatus = Status.SYNCED;
     private volatile boolean mIsOff;
     private int mSecretsRevSeen = -1;
+    /** This round took a settings document (not "unchanged"): a missing secrets revision in it means the server has no secrets */
+    private boolean mDocApplied;
     /** A proxy value arrived or went since the last check through the proxy: the check is run again */
     private boolean mProxyChanged;
 
@@ -219,6 +221,7 @@ public final class UtubotSettingsSync {
 
             try {
                 mSecretsRevSeen = -1;
+                mDocApplied = false;
                 round();
                 syncSecrets();
                 mState.edit().putLong(STATE_LAST_OK, mClock.nowMs()).apply();
@@ -482,6 +485,7 @@ public final class UtubotSettingsSync {
 
         JSONObject revs = revs();
         mSecretsRevSeen = doc.optInt("secrets_rev", -1);
+        mDocApplied = true;
 
         for (Key key : KEYS) {
             JSONObject entry = values.optJSONObject(key.key);
@@ -583,6 +587,12 @@ public final class UtubotSettingsSync {
 
         if (full) {
             mState.edit().remove(STATE_SECRETS_REV).apply();
+        }
+
+        if (full && mDocApplied && seen < 0) {
+            markSecretsKnown(); // a server that sends no secrets revision has no secrets: it requires nothing
+
+            return;
         }
 
         int have = mState.getInt(STATE_SECRETS_REV, -1);

@@ -82,10 +82,10 @@ async def test_status_never_contains_the_address(watched, monkeypatch):
 async def test_admin_status_carries_the_proxy_state(env, monkeypatch):
     monkeypatch.delenv(PROXY_ENV, raising=False)
     doc = (await env.client.get("/v1/admin/status")).json()
-    assert doc["rd_proxy"] == {"state": "off"}
+    assert doc["rd_proxy"] == {"state": "off", "tv_assignments": 0}
     monkeypatch.setenv(PROXY_ENV, closed_port_url())
     doc = (await env.client.get("/v1/admin/status")).json()
-    assert doc["rd_proxy"] == {"state": "unreachable"}
+    assert doc["rd_proxy"] == {"state": "unreachable", "tv_assignments": 0}
     other = httpx.AsyncClient(
         transport=env.client._transport,
         base_url="http://utubot",
