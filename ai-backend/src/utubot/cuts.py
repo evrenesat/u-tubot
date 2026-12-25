@@ -64,6 +64,7 @@ from .transcripts import (
     segments_to_text,
 )
 from .usage import METRIC_YOUTUBE_FORBIDDEN
+from .userproviders import cache_scope, own_upstream_active
 from .youtube import YoutubeGate
 
 log = logging.getLogger("utubot.cuts")
@@ -2822,7 +2823,7 @@ class CutService:
         rows = self.db.all(
             "SELECT video_id, release_key FROM cuts WHERE source_kind=? AND source_key=?"
             f" AND video_id!=? AND model IN ({','.join('?' * len(models))}) AND mode=?"
-            " AND preset_id=? ORDER BY created_at DESC LIMIT 1",
+            " AND user IS NULL AND preset_id=? ORDER BY created_at DESC LIMIT 1",
             [SOURCE_KIND_FILM, film.key, video_id, *models, mode, prompt.id],
         )
         if not rows:
@@ -2839,7 +2840,11 @@ class CutService:
         shown_model: str | None = None,
     ) -> dict[str, Any] | None:
         """The stored cut for this preset, unless the transcript or the `[llm.cuts]` model
-        changed since it was built."""
+        changed since it was built.
+
+        Only a cut the server made is read here (`user IS NULL`): one built on a user's own
+        upstream is handed back to that user alone, through their own request's `cut_key`.
+        """
         model = shown_model or (self.cfg.llm.cuts.model if self.cfg.llm.cuts else "")
         models = list(dict.fromkeys([*self._known_models(), model]))
         if isinstance(prompt, Prompt):
@@ -2855,7 +2860,7 @@ class CutService:
         row = self.db.one(
             "SELECT json, transcript_hash FROM cuts WHERE video_id=? AND version=?"
             f" AND model IN ({','.join('?' * len(models))})"
-            " AND mode=? ORDER BY (model=?) DESC, created_at DESC LIMIT 1",
+            " AND user IS NULL AND mode=? ORDER BY (model=?) DESC, created_at DESC LIMIT 1",
             [video_id, self._version(preset_id, instruction, target_s), *models, mode, model],
         )
         if row is None:
@@ -2887,7 +2892,7 @@ class CutService:
         rows = self.db.all(
             "SELECT video_id, version, json, release_duration_ms FROM cuts WHERE source_kind=?"
             f" AND source_key=? AND video_id!=? AND model IN ({','.join('?' * len(models))})"
-            f" AND mode=? AND {match} ORDER BY created_at DESC LIMIT 20",
+            f" AND mode=? AND user IS NULL AND {match} ORDER BY created_at DESC LIMIT 20",
             [SOURCE_KIND_FILM, film.key, video_id, *models, mode, preset_id or instruction],
         )
         tolerance = self.cfg.cuts.release_duration_tolerance_ms
@@ -2921,7 +2926,7 @@ class CutService:
         self.db.execute(
             "INSERT OR REPLACE INTO cuts(cache_key,video_id,version,preset_id,prompt,model,"
             "transcript_hash,json,duration_s,kept_s,created_at,mode,source_kind,source_key,"
-            "release_key,release_duration_ms,algo_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "release_key,release_duration_ms,algo_version,user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 cache_key,
                 row["video_id"],
@@ -2940,6 +2945,7 @@ class CutService:
                 src["release_key"],
                 src["release_duration_ms"],
                 CUT_BUILD_VERSION,
+                row["user"] if own_upstream_active() else None,
             ],
         )
 
@@ -2959,8 +2965,8 @@ class CutService:
         match = "preset_id=?" if preset_id else "prompt=? AND preset_id IS NULL"
         row = self.db.one(
             "SELECT video_id, json, release_key FROM cuts WHERE video_id=? AND source_kind=?"
-            f" AND model IN ({','.join('?' * len(models))}) AND mode=? AND {match}"
-            " ORDER BY created_at DESC LIMIT 1",
+            f" AND model IN ({','.join('?' * len(models))}) AND mode=? AND user IS NULL"
+            f" AND {match} ORDER BY created_at DESC LIMIT 1",
             [other_id, SOURCE_KIND_FILM, *models, mode, preset_id or prompt],
         )
         return dict(row) if row else None
@@ -3642,7 +3648,7 @@ class CutService:
             self.db.execute(
                 "INSERT OR REPLACE INTO cuts(cache_key,video_id,version,preset_id,prompt,model,"
                 "transcript_hash,json,duration_s,kept_s,created_at,mode,source_kind,source_key,"
-                "release_key,release_duration_ms,algo_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "release_key,release_duration_ms,algo_version,user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     cache_key,
                     video_id,
@@ -3661,6 +3667,7 @@ class CutService:
                     src["release_key"],
                     src["release_duration_ms"],
                     CUT_BUILD_VERSION,
+                    row["user"] if own_upstream_active() else None,
                 ],
             )
             self.db.execute(
@@ -3781,7 +3788,11 @@ class CutService:
 
     @staticmethod
     def _cache_key(video_id: str, version: str, model: str, thash: str) -> str:
-        return hashlib.sha256(f"{video_id}|{version}|{model}|{thash}".encode()).hexdigest()
+        # The scope suffix is empty on the server default, so those keys do not change; a cut built
+        # on a user's own upstream is stored and read only under its caller's suffix.
+        return hashlib.sha256(
+            f"{video_id}|{version}|{model}|{thash}{cache_scope()}".encode()
+        ).hexdigest()
 
     async def _ensure_transcript(self, request_id: str, row: dict[str, Any]) -> Transcript:
         """A timed transcript for the cut: the cached one, else a queued refresh we wait for.

@@ -460,6 +460,8 @@ CUTS_COLUMNS = {
     "release_key": "TEXT",
     "release_duration_ms": "INTEGER",
     "algo_version": "INTEGER NOT NULL DEFAULT 0",
+    # The user whose own upstream built this cut; NULL for every cut the server made (shared).
+    "user": "TEXT",
 }
 CUT_REQUEST_CLASS_COLUMNS = {"klass": "TEXT NOT NULL DEFAULT 'normal'"}
 CUT_REQUEST_MODE_COLUMNS = {

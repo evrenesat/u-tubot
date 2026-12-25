@@ -1,3 +1,27 @@
+## 2026-12-25 (UTB-2078: a cut built on a user's own upstream stays out of the shared cut menu)
+
+- `db.py`: `CUTS_COLUMNS` gains `"user": "TEXT"` — nullable and additive, so `test_db_migrations.py`
+  stays green and a rollback needs no step. NULL is every cut the server made and every row that
+  exists today.
+- `cuts.py`: `_cache_key` hashes `f"{video_id}|{version}|{model}|{thash}{cache_scope()}"`, so a server
+  cut keeps its key and an own-upstream build is stored, read and led (`_inflight`) under its caller's
+  scope alone. Both `INSERT INTO cuts` statements (the build and `_store_adjusted`) write
+  `row["user"] if own_upstream_active() else None`. The four readers that choose a stored cut by
+  video, version and model — `_ready_cut`, `_release_sibling_cut`, `_adjust_offer`, `_adjust_source` —
+  now read `user IS NULL`; the two delivery reads by `cache_key` are not filtered, the key already
+  carries the scope. A build refused or failed on the own upstream writes no row (nothing is written
+  before the check step, as before), and a request that finds no shared cut builds one on the
+  caller's upstream once. A user without an upstream is unchanged.
+- Follow-ups, not in this slice: the watched cuts and their scene descriptions (UTB-423-5), the admin
+  cut studio (`studio.py`, which lists every cut of a video for the owner), the repair job
+  (`repair_near_full`) and a build resumed after a restart (`start`), which runs with no caller bound
+  and so on the server's model.
+- Tests: `tests/test_own_upstream_cache_cuts.py` (new, six): the owner's cut reaches the owner alone
+  while the partner builds their own on the server; an own-upstream caller is not served a server cut
+  (the last call carries their own key); an own-upstream cut of another release is neither offered as
+  `adjust_from` nor carried over, while the server's still is; the `user` column is added to an old
+  database; the server's cut key does not change. All six fail on the previous revision.
+
 ## 2026-12-25 (UTB-2056: review r1 — the scoped triage read in the summary, and Retry after an own-upstream failure)
 
 - `content.py`: `_title_question` reads `WHERE video_id=? AND instr(topics_hash, CACHE_SCOPE_MARK)=0`, the same guard
