@@ -1,3 +1,31 @@
+## 2026-12-26 (UTB-2694: opening the app wakes a sleeping phone voice service, and a sleeping page stops its timers)
+
+- Why: owner 6 Dec (UTB-984): the sleep mode "can stop listening and also stop updating in the background", and any normal use
+  brings it back. Slice 3 of the sleep series: slice 2 gave the service a sleep and a Wake up action, but `MainActivity`'s
+  ON_RESUME only runs `ListeningController.sync`, which starts nothing while the service runs — and a sleeping service still runs —
+  so opening the app left it asleep until the notification was used; and the page never paused its WebView, so its long poll kept
+  the radio busy for the whole sleep.
+- What: `VoiceControl` gains `wake()` (`ServiceVoiceControl` sends `VoiceService.wake(context)`, the action the notification's
+  button sends) and `ListeningController.sync` takes `sleeping: Boolean = false`: with `sleeping && paired && wakeEnabled &&
+  micGranted` it wakes the service once and returns, so no second start reaches a service that would ignore it. `PhoneViewModel
+  .openListening` passes `VoiceHub.sleeping.value`. `PhoneWebScreen` collects `VoiceHub.sleeping` and a `LaunchedEffect(sleeping)`
+  pauses the WebView (`onPause()` and `pauseTimers()`) while the service sleeps and resumes it (`onResume()` and `resumeTimers()`)
+  when it wakes; a WebView of an awake service is never paused, so the page still speaks hands-free answers with the app in the
+  background, as the lifecycle observer leaves it when the wake word listens in the background.
+- Assumption: the wake path reads only the four flags the card names and not the scope or `appVisible`: a sleeping service is by
+  definition running in the foreground and the open that wakes it happens with the app on screen; every other case keeps the old
+  start/keep rules.
+- Failure paths: the wake word off, no pairing or no microphone permission never wake a sleeping service; a service that is not
+  asleep keeps the old behaviour (a start when it does not run, a keep when it runs and the app is on screen); a WebView that is
+  not there yet (before the first frame, or after a recreate while asleep) is left alone by the null-safe call and pauses at the
+  next change of the flag.
+- Tests: `ListeningLauncherTest` gains `aSleepingServiceIsWokenByAnAppOpen`, `anAwakeRunningServiceIsLeftAlone` and
+  `aSleepingServiceWithTheWakeWordOffIsNotWoken` over the fake's new `wakes` counter (22 in the file, 529 in the phone suite, no
+  failure). `check.sh --base origin/main --gate` pass (phone-unit-tests, no-secrets) and `:app:assembleDebug` builds.
+- Parity: phone only — the TV app has no wake word service that idles and the extension has no microphone of its own. What the
+  owner sees: after the app slept, opening it listens again at once, and while it sleeps the page stops asking the server for the
+  screen.
+
 ## 2026-12-25 (UTB-2664: the phone's version has one source, and its release build is signed and not debuggable)
 
 - Why: the phone's version was written in its build file (0.3.6, code 9) while the phones ran 0.3.16 (code 20) from builds made

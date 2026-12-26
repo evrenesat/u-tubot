@@ -35,10 +35,14 @@ object ListeningLauncher {
     fun mayRun(scope: ListenScope, appVisible: Boolean): Boolean = scope == ListenScope.Always || appVisible
 }
 
-/** The voice service as the app sees it: whether it runs, how to start it, and how to end the wake word. */
+/** The voice service as the app sees it: whether it runs, how to start it, how to wake a sleeping one, and how to end the wake word. */
 interface VoiceControl {
     val running: Boolean
     fun start()
+
+    /** The service runs but sleeps: it listens again, with the idle time starting from now. */
+    fun wake()
+
     fun stopWakeWord()
 
     /** The app is on screen again: a stop the hide armed for a capture that still runs is called off. */
@@ -48,8 +52,20 @@ interface VoiceControl {
 /** Starts and stops listening from the app's state; the service itself ignores a second start. */
 class ListeningController(private val voice: VoiceControl) {
     /** Starts listening when the app opens or the permission comes; never starts a second time. A running service whose stop the
-     *  hide armed is called off, so the wake word lives on while the app is on screen. */
-    fun sync(paired: Boolean, wakeEnabled: Boolean, micGranted: Boolean, appVisible: Boolean, scope: ListenScope) {
+     *  hide armed is called off, so the wake word lives on while the app is on screen. A service that sleeps is woken instead of
+     *  started, because a second start would leave it asleep. */
+    fun sync(
+        paired: Boolean,
+        wakeEnabled: Boolean,
+        micGranted: Boolean,
+        appVisible: Boolean,
+        scope: ListenScope,
+        sleeping: Boolean = false,
+    ) {
+        if (sleeping && paired && wakeEnabled && micGranted) {
+            voice.wake()
+            return
+        }
         if (ListeningLauncher.shouldStart(paired, wakeEnabled, micGranted, voice.running, appVisible, scope)) {
             voice.start()
         } else if (appVisible && voice.running) {
@@ -78,6 +94,9 @@ class ServiceVoiceControl(private val context: Context) : VoiceControl {
         if (VoiceHub.startSent || VoiceHub.serviceRunning) return
         VoiceHub.startSent = true
         if (!VoiceService.start(context)) VoiceHub.startSent = false
+    }
+    override fun wake() {
+        VoiceService.wake(context)
     }
     override fun stopWakeWord() {
         VoiceService.wakeOff(context)
