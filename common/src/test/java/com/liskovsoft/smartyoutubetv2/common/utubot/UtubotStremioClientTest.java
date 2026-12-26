@@ -345,6 +345,39 @@ public class UtubotStremioClientTest {
         assertFalse(called.get());
     }
 
+    @Test
+    public void anIdTheServerWouldRefuseGoesNotWithTheOnesItWouldAnswer() throws Exception {
+        // The server's own rule (ai/CONTRACT.md, "Scores of a title"): an id outside it is a 400 for the whole call
+        mServer.on("/v1/films/ratings", request -> {
+            for (String id : idsAsked(request.query).split(",")) {
+                if (!id.matches("tt\\d{5,10}")) {
+                    return new TinyHttpServer.Response(400, "{\"error\":\"unknown title\"}");
+                }
+            }
+
+            return new TinyHttpServer.Response(200,
+                    "{\"enabled\":true,\"items\":[{\"id\":\"tt0000001\",\"imdb\":8.9},{\"id\":\"tt12345\",\"imdb\":7.4}]}");
+        });
+
+        Map<String, UtubotFilmRatings.Score> scores = client().ratings(
+                Arrays.asList("tt0000001", "tt12345", "tt1", "tt12345678901"));
+
+        assertEquals("the ids the server takes are asked, the ones it would refuse are left out", 2, scores.size());
+        assertEquals(8.9, scores.get("tt0000001").imdb, 0.0001);
+        assertEquals(7.4, scores.get("tt12345").imdb, 0.0001);
+    }
+
+    @Test
+    public void aServerWithoutAKeyAnswersEveryIdWithNoScore() throws Exception {
+        mServer.on("/v1/films/ratings", request -> new TinyHttpServer.Response(200, "{\"enabled\":false,\"items\":[]}"));
+
+        Map<String, UtubotFilmRatings.Score> scores = client().ratings(Arrays.asList("tt0000001", "tt0000002"));
+
+        assertEquals("the answer is kept like any other, so no screen asks again on every redraw", 2, scores.size());
+        assertTrue(scores.get("tt0000001").isEmpty());
+        assertTrue(scores.get("tt0000002").isEmpty());
+    }
+
     private static String idsAsked(String query) {
         String decoded;
 

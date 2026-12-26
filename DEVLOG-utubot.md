@@ -1,3 +1,35 @@
+## 2026-12-26 (UTB-2708: the score ask carries only the ids the server takes, keeps "no score", and frees the store while it waits)
+
+- Why: slice 1 of 3 of UTB-1293, three defects of the scores (UTB-1256, on main) found in its review. `UtubotStremioClient`
+  kept every `tt\d+` id and sent them in one call, while the server takes `^tt\d{5,10}$` and answers 400 "unknown title"
+  for the whole call when one id is outside it (`ai/CONTRACT.md`, "Scores of a title"): one add-on's or a truncated id
+  cost every title of its batch its score. An answer with `enabled: false` (the server holds no key of its ratings
+  service) came back as an empty map and was kept nowhere, so Films, Search and the details screen asked again at every
+  redraw. And `UtubotFilmRatings.refresh` ran the whole ask inside `STORE_LOCK`, so a slow server held up every other
+  screen that reads or writes the store.
+- What: the client's id pattern is built from `IMDB_DIGITS_MIN = 5` and `IMDB_DIGITS_MAX = 10` (the server's own
+  bounds), so an id outside the rule is skipped and never asked — a title with such an id shows no score, as an
+  unknown title does. `ratings` answers `enabled: false` with one empty `Score` per asked id (`unnamed`,
+  `UtubotFilmRatings.parse(null, now)`), which `refresh` stores like any answer, so the day-long `STALE_MS` decides
+  when the TV asks again. `refresh` is split: `missingOf` works out the ids with no score under no lock, the ask goes
+  out with the store free, and only the merge takes `STORE_LOCK` — re-reading the store first, because another screen
+  may have written while this one waited. A server that cannot be reached still throws `IOException` and leaves the
+  store untouched; an empty answer leaves it as it was; nothing is retried inside the call and the presenter keeps
+  showing its own `Film scores failed` log line.
+- Assumption: the badge text and the pages a scroll brings are the other two slices (UTB-1293-2, UTB-1293-3), so the
+  badge still reads "IMDb 8.9 · RT 91%" here and the rows are untouched.
+- Tests: `UtubotStremioClientTest.anIdTheServerWouldRefuseGoesNotWithTheOnesItWouldAnswer` (the fake refuses like the
+  real server: 400 for any id outside the rule; `tt0000001` and `tt12345` come back, `tt1` and an 11-digit id are left
+  out, no exception), `UtubotStremioClientTest.aServerWithoutAKeyAnswersEveryIdWithNoScore`,
+  `UtubotFilmRatingsTest.aScreenWaitingOnItsServerDoesNotHoldUpAnotherScreensStore` (one thread blocked inside its
+  source while another's `refresh` completes, both scores in the store at the end) and
+  `UtubotFilmRatingsTest.aTitleTheServerHasNoScoreOfIsNotAskedAgainBeforeADay`. `SearchPresenterFilmsTest` now uses
+  seven-digit ids (`tt0000001`, `tt0000002`), because `tt1` and `tt2` would be filtered out.
+  `:common:testStutubotDebugUnitTest` for those four classes is green (56 tests), `twoScreensRefreshingAtOnceKeepBothScores` among them.
+- Parity: TV only — the extension shows no films section, its `film-ratings` row stays Not applicable. What the owner
+  sees: Films and Search no longer lose all the scores of a row because one title has an odd id, and a server without
+  a ratings key stops being asked on every redraw (one call a day per title in its log).
+
 ## 2026-12-26 (UTB-2694: opening the app wakes a sleeping phone voice service, and a sleeping page stops its timers)
 
 - Why: owner 6 Dec (UTB-984): the sleep mode "can stop listening and also stop updating in the background", and any normal use

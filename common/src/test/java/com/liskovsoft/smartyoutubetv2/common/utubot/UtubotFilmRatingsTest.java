@@ -20,6 +20,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -244,6 +246,72 @@ public class UtubotFilmRatingsTest {
         Map<String, Score> store = UtubotFilmRatings.load(mContext);
         assertTrue(store.containsKey("tt_browse"));
         assertTrue("the second screen's scores survive the first screen's write", store.containsKey("tt_details"));
+    }
+
+    @Test
+    public void aTitleTheServerHasNoScoreOfIsNotAskedAgainBeforeADay() throws IOException {
+        FakeSource source = new FakeSource();
+
+        UtubotFilmRatings.refresh(mContext, source, Collections.singletonList("tt1"));
+        UtubotFilmRatings.refresh(mContext, source, Collections.singletonList("tt1"));
+
+        assertEquals("the answer with no score is kept like any other, so the title is not asked again", 1, source.asked.size());
+        assertTrue(UtubotFilmRatings.load(mContext).get("tt1").isEmpty());
+    }
+
+    @Test
+    public void aScreenWaitingOnItsServerDoesNotHoldUpAnotherScreensStore() throws Exception {
+        CountDownLatch asking = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch quickDone = new CountDownLatch(1);
+        AtomicReference<IOException> failure = new AtomicReference<>();
+        AtomicReference<Map<String, Score>> second = new AtomicReference<>();
+        UtubotFilmRatings.Source slow = ids -> {
+            asking.countDown();
+
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            Map<String, Score> result = new LinkedHashMap<>();
+            result.put("tt_slow", new Score(8.0, 80, 0, System.currentTimeMillis()));
+
+            return result;
+        };
+        FakeSource fast = new FakeSource();
+        fast.answers.put("tt_fast", new Score(7.0, 70, 0, NOW));
+        Thread waiting = new Thread(() -> {
+            try {
+                UtubotFilmRatings.refresh(mContext, slow, Collections.singletonList("tt_slow"));
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        Thread quick = new Thread(() -> {
+            try {
+                second.set(UtubotFilmRatings.refresh(mContext, fast, Collections.singletonList("tt_fast")));
+            } catch (IOException e) {
+                failure.set(e);
+            } finally {
+                quickDone.countDown();
+            }
+        });
+
+        waiting.start();
+        assertTrue("the first screen reached its server and is waiting on it", asking.await(5, TimeUnit.SECONDS));
+        quick.start();
+        assertTrue("the store is free while a screen waits on its server", quickDone.await(5, TimeUnit.SECONDS));
+        assertTrue("the screen that waits is still waiting", waiting.isAlive());
+        release.countDown();
+        waiting.join(5_000);
+        quick.join(5_000);
+
+        assertNull(failure.get());
+        assertTrue(second.get().containsKey("tt_fast"));
+        assertTrue("the scores of the screen that waited are kept beside the other's",
+                UtubotFilmRatings.load(mContext).containsKey("tt_slow"));
     }
 
     @Test
