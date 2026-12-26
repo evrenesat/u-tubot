@@ -2963,7 +2963,9 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   has a browser (`browser_mcp_url` + its token, or `browser_gateway_url`); otherwise it is read with plain HTTP.
 - The snapshot is read by `page_outcome.classify`: a page it calls `ok` becomes the source text (folded, cut at `page_max_chars`)
   and the step says `Read <site> through the browser`. Every other end leaves the source without text and the step says
-  `Could not read <site>`; `_browser_page` names the three ends `BROWSER_READ`, `BROWSER_SIGN_IN` and `BROWSER_FAILED`.
+  `Could not read <site>`; `_browser_page` names the three ends `BROWSER_READ`, `BROWSER_SIGN_IN` and `BROWSER_FAILED`. A plain
+  page read that was refused with 401, 403 or 429 (`SIGN_IN_STATUSES`) says `<site> did not let me read it (it may need you
+  signed in)` instead; every other failure keeps `Could not read <site>` (UTB-1027-1).
 - Only a real sign-in wall is named in the answer: `read_page`'s `login_required` (the browser ended on another site) or a
   snapshot `classify` calls `login_required`. One `{"type":"text"}` block per site with `SIGN_IN_NOTICES[lang]` ("You need to sign
   in to `<site>` to read that page." in English, one line per answer language, English when the language has none), a site two

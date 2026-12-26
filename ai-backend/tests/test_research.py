@@ -150,6 +150,10 @@ class World:
                     {"url": OTHER_URL, "title": "Wiki", "content": "More"},
                 ]
             return httpx.Response(200, json={"results": results})
+        if host == "members.example" and request.url.path == "/a":
+            return httpx.Response(403)
+        if host == "broken.example" and request.url.path == "/a":
+            return httpx.Response(500)
         if host == "news.example" and request.url.path == "/story":
             return httpx.Response(
                 200, text=PAGE_HTML, headers={"content-type": "text/html; charset=utf-8"}
@@ -973,6 +977,30 @@ async def test_page_reads_and_pictures_send_a_browser_agent_and_wikipedia_gets_a
     assert got.status_code == 200
     assert world.headers[IMG_URL]["user-agent"] == BROWSER_USER_AGENT
     assert world.headers[IMG_URL]["accept"] == research.IMAGE_ACCEPT
+
+
+async def test_a_refused_page_is_reported_as_needing_a_sign_in(env, world):
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    texts = [s["text"] for s in view["steps"]]
+    assert any("may need you signed in" in text and "members.example" in text for text in texts)
+    assert not any(text.startswith("Could not read members.example") for text in texts)
+
+
+async def test_a_page_that_answered_500_keeps_the_could_not_read_step(env, world):
+    world.search_results = [
+        {"url": "https://broken.example/a", "title": "Broken", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    texts = [s["text"] for s in view["steps"]]
+    assert "Could not read broken.example" in texts
+    assert not any("may need you signed in" in text for text in texts)
 
 
 async def test_a_wikipedia_lead_picture_is_offered_first_and_fills_a_bare_card(env, world):

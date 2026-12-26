@@ -143,6 +143,8 @@ FRAME_ROUTE = "/v1/me/research/{id}/frame"
 SECONDS_PER_DAY = 86400
 SECONDS_PER_MINUTE = 60
 HTTP_OK = 200
+# a plain page read that ended on one of these was refused by the site and may need the owner's sign-in (UTB-1027-1)
+SIGN_IN_STATUSES = frozenset({401, 403, 429})
 READ_CHUNK_BYTES = 64 * 1024
 SNIPPET_MAX_CHARS = 300
 TITLE_MAX_CHARS = 200
@@ -3833,8 +3835,10 @@ class ResearchService:
         limit: int,
         timeout: float,
         accept: str | None = None,
+        refused: list[int] | None = None,
     ) -> tuple[bytes, str] | None:
-        """`(body, content type)` of a 200 answer, read under `limit`; None for anything else. Never raises on the network."""
+        """`(body, content type)` of a 200 answer, read under `limit`; None for anything else. Never raises on the network.
+        When `refused` is given, a refusal status in `SIGN_IN_STATUSES` is appended to it."""
         rc = self.cfg.research
         try:
             async with guarded_get(
@@ -3847,6 +3851,8 @@ class ResearchService:
                 headers=browse_headers(url, accept) if accept else None,
             ) as resp:
                 if resp.status_code != HTTP_OK:
+                    if refused is not None and resp.status_code in SIGN_IN_STATUSES:
+                        refused.append(resp.status_code)
                     return None
                 declared = resp.headers.get("content-length", "")
                 if declared.isdigit() and int(declared) > limit:
@@ -3881,18 +3887,27 @@ class ResearchService:
                         if read == BROWSER_SIGN_IN:
                             signed.append(source.site)
                     return
+                refused: list[int] = []
                 got = await self._get(
                     source.url,
                     allow_hosts=[],
                     limit=rc.page_max_bytes,
                     timeout=rc.page_timeout_s,
                     accept=PAGE_ACCEPT,
+                    refused=refused,
                 )
                 lead = await self._wikipedia_lead(source.url)
             if lead:
                 leads[source.url] = (lead, (source.title, source.url))
             if got is None or not any(kind in got[1] for kind in TEXT_TYPES):
-                self.step(task_id, STEP_READ, f"Could not read {source.site}")
+                if got is None and refused:
+                    self.step(
+                        task_id,
+                        STEP_READ,
+                        f"{source.site} did not let me read it (it may need you signed in)",
+                    )
+                else:
+                    self.step(task_id, STEP_READ, f"Could not read {source.site}")
                 return
             page = extract_page(got[0].decode("utf-8", errors="replace"), rc.page_max_chars)
             source.text = page["text"]

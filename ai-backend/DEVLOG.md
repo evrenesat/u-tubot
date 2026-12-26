@@ -1,3 +1,13 @@
+## 2026-12-26 (UTB-1027-1: a page the pipeline read refused says it may need a sign-in)
+
+- `src/utubot/research.py`: `SIGN_IN_STATUSES = frozenset({401, 403, 429})`; `_get` takes an optional `refused: list[int] | None`
+  and appends a refusal status in that set when it is given (the search and Wikipedia callers do not pass it). In `_read.one`, a
+  page read that came back `None` with a non-empty `refused` writes the step `<site> did not let me read it (it may need you signed
+  in)`; every other failure keeps `Could not read <site>`. No browser fallback here (that is UTB-1027-2).
+- Tests (`tests/test_research.py`): `World.handle` answers 403 at `members.example/a` and 500 at `broken.example/a`; a refused page
+  is reported as needing a sign-in while the other page still reads (task `done`), and a 500 keeps the old step text.
+- Docs: `ai/CONTRACT.md` ("Phone research" addendum) states the two step texts of the plain read.
+
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
 
 - The settings routes answer a caller that is no paired device with `400` and `no_device`, or `no_device_proxy` when its user keeps a
