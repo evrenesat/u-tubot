@@ -251,46 +251,45 @@ public class UtubotRealDebridClient {
 
     /** Torrentio marks a link Real-Debrid has not cached as "[RD download]" (cached ones are "[RD+]"); the option nodownloadlinks hides them */
     private static final Pattern UNCACHED = Pattern.compile("\\[\\s*[a-z]{1,4}\\s*download\\s*\\]|\\brd\\s+download\\b", Pattern.CASE_INSENSITIVE);
-    /** Paths of the videos the debrid services answer instead of the file while they still download it */
-    private static final String[] PLACEHOLDER_MARKERS = {"/videos/downloading", "/videos/download_failed", "downloading_v2", "download_failed_v2"};
 
     /** Whether a stream label says the file is not cached: it would only start a download and never play */
     public static boolean isUncachedLabel(String label) {
         return label != null && UNCACHED.matcher(label).find();
     }
 
-    /** Asks whether a stream answers with the placeholder; the client in the app, a fake in tests */
+    /** Asks what a stream's address is: the client in the app, a fake in tests */
     public interface PlaceholderCheck {
-        boolean is(Stream stream);
+        /** null when the stream is the film; the reason when its address is one of the add-on's clips ({@link UtubotRdRefusal}) */
+        @Nullable
+        UtubotRdRefusal.Reason refusal(Stream stream);
     }
 
-    /** Whether an address (a redirect target or a stream address) is a "downloading" placeholder video, not the film */
+    /** Whether an address (a redirect target or a stream address) is one of the add-on's clips, not the film */
     public static boolean isPlaceholderAddress(@Nullable String url) {
-        if (url == null) {
-            return false;
-        }
-
-        String lower = url.toLowerCase(java.util.Locale.US);
-
-        for (String marker : PLACEHOLDER_MARKERS) {
-            if (lower.contains(marker)) {
-                return true;
-            }
-        }
-
-        return false;
+        return UtubotRdRefusal.isClip(url);
     }
 
-    /** The first stream from {@code from} on that is not a placeholder; {@code skipped} runs for each one passed over. Null when none is left. */
-    @Nullable
-    public static Stream firstPlayable(List<Stream> streams, int from, PlaceholderCheck isPlaceholder, @Nullable Runnable skipped) {
+    /**
+     * The first stream from {@code from} on that is the film. {@code skipped} runs for each one passed over; a clip of the add-on is
+     * passed over for the next one, and a refusal of the account (blocked, limit) ends the walk at once, because every further request is
+     * refused the same way. {@link Pick} says which of the two it ended with.
+     */
+    public static Pick firstPlayable(List<Stream> streams, int from, PlaceholderCheck check, @Nullable Runnable skipped) {
         for (int i = Math.max(0, from); i < streams.size(); i++) {
-            if (streams.get(i).isUncached()) {
+            Stream stream = streams.get(i);
+
+            if (stream.isUncached()) {
                 continue; // never chosen by itself
             }
 
-            if (!isPlaceholder.is(streams.get(i))) {
-                return streams.get(i);
+            UtubotRdRefusal.Reason refusal = check.refusal(stream);
+
+            if (refusal == null) {
+                return new Pick(stream, null);
+            }
+
+            if (UtubotRdRefusal.stopsAccount(refusal)) {
+                return new Pick(null, refusal);
             }
 
             if (skipped != null) {
@@ -298,24 +297,53 @@ public class UtubotRealDebridClient {
             }
         }
 
-        return null;
+        return new Pick(null, null);
+    }
+
+    /** What the walk over a film's streams ended with: the stream to play, or the refusal of the account that ended it */
+    public static final class Pick {
+        /** The stream to play; null when none of the list is */
+        @Nullable
+        public final Stream stream;
+        /** Why Real-Debrid refused the account (blocked, limit); null when the walk ended without a refusal */
+        @Nullable
+        public final UtubotRdRefusal.Reason refused;
+
+        Pick(@Nullable Stream stream, @Nullable UtubotRdRefusal.Reason refused) {
+            this.stream = stream;
+            this.refused = refused;
+        }
+
+        /** Whether there is a stream to play */
+        public boolean playable() {
+            return stream != null;
+        }
     }
 
     /**
-     * Whether the stream's address answers with the placeholder video: the add-on's link redirects to the film's file, or to the placeholder
-     * while Real-Debrid is still downloading it. A failed check is not a placeholder (the player then tries the stream itself).
+     * What the stream's address is: the film, or one of the add-on's clips and why. The address itself first, then where the add-on's link
+     * redirects while Real-Debrid is still downloading it or has refused the request; the check leaves through the proxy as every film
+     * request does. A failed check is no clip (the player then tries the stream itself). The reason is logged, never the address.
      */
-    public boolean resolvesToPlaceholder(Stream stream) {
-        if (isPlaceholderAddress(stream.url)) {
-            return true;
+    @Nullable
+    public UtubotRdRefusal.Reason resolvesTo(Stream stream) {
+        UtubotRdRefusal.Reason own = UtubotRdRefusal.of(stream.url);
+
+        if (own != null) {
+            UtubotRdRefusal.log(own);
+
+            return own;
         }
 
         OkHttpClient client = newClient(proxy()).followRedirects(false).build();
 
         try (Response response = client.newCall(new Request.Builder().url(stream.url).get().build()).execute()) {
-            return isPlaceholderAddress(response.header("Location"));
+            UtubotRdRefusal.Reason refusal = UtubotRdRefusal.of(response.header("Location"));
+            UtubotRdRefusal.log(refusal);
+
+            return refusal;
         } catch (IOException | IllegalArgumentException e) {
-            return false;
+            return null;
         }
     }
 

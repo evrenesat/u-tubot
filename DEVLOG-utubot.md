@@ -1,3 +1,29 @@
+## 2026-12-26 (UTB-2763: the TV says when Real-Debrid refuses the account instead of playing the add-on's notice)
+
+- Why: on 25 and 26 Dec a TV opened a film and played a 150 KB clip. Torrentio answers a request Real-Debrid refused with its own video
+  under `/videos/` (`blocked_access_v2.mp4`, `limits_exceeded_v2.mp4`), and `UtubotRealDebridClient.PLACEHOLDER_MARKERS` knew only the two
+  "still downloading" clips, so a refused account was played, cached under the release's key and kept as a watch position.
+- What: `UtubotRdRefusal` reads every address under the add-on's `/videos/` path as one of its clips and names the reason (`blocked`,
+  `limit`, `downloading`, `failed`, `other`; the two clip names of before stay clips wherever they sit). `UtubotRealDebridClient` asks
+  `resolvesTo(Stream)` for the reason where it asked for a yes/no, and the walk over a film's streams (`firstPlayable`,
+  `UtubotFilmStreamPick.resolve`, both now ending in a `Pick`) stops at a refusal of the account — blocked and limit — because every
+  further stream is refused the same way; the other reasons pass over as before. The film page (Play, the Cuts question, the cut rebuild,
+  the episode navigation and the player's own start) then shows the plain message and tries nothing else; the film cache refuses the clip
+  (`FilmCache.open`) and `UtubotFilmPlay.saveProgress` keeps no position for it. The player log carries `rd.refused` with the reason and
+  never the address, and the cache its `film.cache.refused`. Every check leaves through the Real-Debrid proxy as before (UTB-1228). New
+  strings `utubot_rd_blocked` and `utubot_rd_limit`; `ai/CONTRACT.md` carries the addendum, `ai/APP_INTEGRATION.md` the `VideoLoaderController` hook.
+- Tests: `UtubotRdRefusalTest` (6: each clip name and its reason, the shapes an address comes in, a file is no clip, only the account
+  refusals end the walk, the two plain messages as they read, the reason an error carries); `UtubotRealDebridClientTest` +3 (every clip
+  through a loopback redirect and a normal redirect is no clip, one refused request ends the walk so the next streams are never asked, the
+  log line holds the reason and neither the key, the host nor the clip name); `UtubotFilmStreamPickTest` +2 (blocked and limit end the
+  walk after one ask, a clip that is not ready passes over and the walk goes on); `UtubotFilmPlayTest` +1 (a clip keeps no position);
+  `FilmCachePolicyTest` +1 (a clip is never cached while the file beside it is). All on loopback: no request to Real-Debrid or Torrentio.
+- Verified: `sh scripts/check.sh --base origin/main --heavy` → `check: pass` in 168 s (app-unit-tests 159.2 s, app-preview-manifest 9.2 s);
+  `:common:testStutubotDebugUnitTest` for the six touched classes 84 tests, 0 failures; `:smarttubetv:testStutubotDebugUnitTest` green.
+- Assumption: the clips are recognised by the `/videos/` path alone, as the ticket names it; an add-on that serves its notice from another
+  path is not caught (the two names of before still are, wherever they sit).
+- Parity: no AI feature and no wire change; the films path is TV only (the extension has no film player, the phone no films), as the
+  contract addendum says.
 ## 2026-12-26 (UTB-2754: the release of an app commit answers the two jobs it gates on, and the backend job keeps a budget the suite fits)
 
 - Why: UTB-2708 (`b846d0061`, on main since 03:17) never reached a device. The train answered red after four hours, "no release contains it", and no release has been cut since 0.3.249 (02:29) although every push to main after it owed one: `release_decision` is true while an app file since the newest tag is unreleased, and the seven pushes from `b846d0061` to `670b010b5` each carry it. The CI logs of those runs are not readable from this worktree, so the two places where the release path can lose a commit were checked against the repository, and both were wrong:

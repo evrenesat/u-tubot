@@ -14,6 +14,8 @@ import java.util.Collections;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** The cache key, the caps and the guard, the gate and the speed meter */
@@ -154,5 +156,21 @@ public class FilmCachePolicyTest {
 
         assertEquals(2147483648L, FilmCacheSession.totalFrom(headers));
         assertEquals(-1, FilmCacheSession.totalFrom(Collections.emptyMap()));
+    }
+
+    /** The add-on's clip of a refused request is not the film: nothing of it is cached under the release's key */
+    @Test
+    public void aClipOfARefusedAccountIsNeverCached() {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+
+        assertNull(FilmCache.instance(context).open(film("https://torrentio.strem.fun/videos/blocked_access_v2.mp4"), () -> null));
+        assertNull(FilmCache.instance(context).session());
+        // the cache is on and ready, so the clip is what it refused
+        assertNotNull(FilmCache.instance(context).open(film("https://real-debrid.example/d/ABC/Movie.mkv"), () -> null));
+    }
+
+    private static com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay film(String url) {
+        return new com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, url,
+                "Heat 1080p", 0, 150_000);
     }
 }

@@ -280,16 +280,21 @@ public final class UtubotFilmCutOpen {
                 List<Stream> streams = UtubotRealDebridClient.sortedFor(client.streamsWithUncachedFallback(facts.type, facts.progressId,
                         settings.getFilmsFewStreams()), device,
                         UtubotStreamChoice.runningSecondsFor(0, UtubotRealDebridClient.TYPE_SERIES.equals(facts.type)));
-                Stream pick = UtubotFilmStreamPick.resolve(streams, null, client::resolvesToPlaceholder, null);
+                UtubotRealDebridClient.Pick pick = UtubotFilmStreamPick.resolve(streams, null, client::resolvesTo, null);
 
-                if (pick == null) {
+                if (pick.refused != null) {
+                    throw new UtubotRdRefusal.Refused(pick.refused); // no other stream: Real-Debrid refuses each of them the same way
+                }
+
+                if (!pick.playable()) {
                     AndroidSchedulers.mainThread().scheduleDirect(() ->
                             MessageHelpers.showLongMessage(context, context.getString(R.string.utubot_cut_film_none_cached)));
                     return;
                 }
 
-                UtubotFilmPlay film = facts.filmFor(pick, 0);
-                long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(context).get(film.videoId()), pick.url, 0,
+                Stream chosen = pick.stream;
+                UtubotFilmPlay film = facts.filmFor(chosen, 0);
+                long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(context).get(film.videoId()), chosen.url, 0,
                         UtubotStreamLength.platformProbe());
                 film.setReleaseDurationMs(length);
                 new UtubotFilmReleases(context).remember(film, System.currentTimeMillis());

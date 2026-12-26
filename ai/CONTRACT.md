@@ -3156,3 +3156,20 @@ is not a command reaches the intent gate and the model exactly as today.
 - The profile is personal data: it is shown to its owner only, never with a shared link, and never logged in full.
 - Clients: the phone page (`/phone/#/t`) and the web admin page (`#/taste`) show and control this; the TV app and the browser extension do not yet (parity row `taste`, slice 10).
 - Not in this version: YouTube watch or search history (none on the server), per-title genres (`taste_title_meta` is empty until a genre pass fills it), a planner question class. Channel exclusions are stored but change nothing until a YouTube watch history exists on the server.
+
+### The add-on's clips of a refused request (addendum, 2026-12-26, UTB-2763)
+
+- When Real-Debrid refuses the request, the stream add-on answers with one of its own short videos under its `/videos/` path instead of
+  the file. The TV reads every address under that path as one of those clips, whatever its name, and names the reason: `blocked` (the
+  account is blocked), `limit` (its usage limit is reached), `downloading`, `failed` or `other`. No wire change and no new secret.
+- A clip is never played, never cached and never kept as a watch position: the film cache refuses it (the event `film.cache.refused`) and
+  the position is not saved.
+- A blocked account and a reached limit end the walk over the film's streams, because every further request is refused the same way, and
+  the film page says plainly "Real-Debrid has blocked this account. Check your Real-Debrid account or email." or "Real-Debrid usage limit
+  reached. Check your Real-Debrid account.". The other reasons pass over to the next stream as before.
+- The player log carries the event `rd.refused` with the reason and never the address (it can carry the Real-Debrid key), so the
+  diagnostics report shows it.
+- The check of a stream's address, and of where the add-on's link redirects, leaves through the Real-Debrid proxy as every film request
+  does and never direct (UTB-1228).
+- Clients: TV only — the extension has no film player and the phone has no films, as for the rows `film-link` and `film-ratings` in
+  `ai/BROWSER_EXTENSION_PLAN.md`.

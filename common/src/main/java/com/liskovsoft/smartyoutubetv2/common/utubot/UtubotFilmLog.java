@@ -1,6 +1,9 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.content.Context;
 import android.util.Log;
+
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 
 /**
  * One line in logcat (tag {@code UtubotFilms}) for each step of the film data path that fails or is skipped. A line names the step, the
@@ -20,9 +23,27 @@ public final class UtubotFilmLog {
         }
     }
 
-    /** The text that names the proxy when the failure is the proxy's own (also when wrapped), else the generic one */
+    /** The text that names the proxy when the failure is the proxy's own, the refusal of the account when it is that, else the generic one */
     public static int messageFor(Throwable error, int generic) {
+        UtubotRdRefusal.Reason refusal = UtubotRdRefusal.reasonOf(error);
+
+        if (refusal != null) {
+            int message = UtubotRdRefusal.messageRes(refusal);
+
+            if (message != 0) {
+                return message;
+            }
+        }
+
         return UtubotRdProxy.isUnreachable(error) ? blockedMessage() : generic;
+    }
+
+    /** Says plainly what a refusal of the account means, for a screen that has no message of its own */
+    public static void showRefusal(Context context, UtubotRdRefusal.Reason reason) {
+        int message = UtubotRdRefusal.messageRes(reason);
+
+        MessageHelpers.showLongMessage(context, context.getString(message == 0
+                ? com.liskovsoft.smartyoutubetv2.common.R.string.utubot_films_stream_error : message));
     }
 
     /**
@@ -51,7 +72,7 @@ public final class UtubotFilmLog {
         String message = error.getMessage();
 
         return error instanceof java.io.IOException && message != null && (message.startsWith("The backend") || message.startsWith("The catalogue")
-                || message.equals(UtubotRdProxy.UNREACHABLE))
+                || message.startsWith("Real-Debrid refused") || message.equals(UtubotRdProxy.UNREACHABLE))
                 ? message : "";
     }
 }

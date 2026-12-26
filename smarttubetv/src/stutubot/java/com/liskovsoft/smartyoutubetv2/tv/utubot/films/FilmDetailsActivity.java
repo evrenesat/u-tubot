@@ -26,6 +26,8 @@ import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.EpisodeTitle;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdRefusal;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog.Episode;
@@ -799,15 +801,15 @@ public class FilmDetailsActivity extends Activity {
             }
 
             UtubotRealDebridClient client = new UtubotRealDebridClient(addonUrl, token);
-            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
+            UtubotRealDebridClient.Pick pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesTo, null);
 
-            if (pick == null) {
+            if (!pick.playable()) {
                 UtubotAutoCuts.forget(titleId);
                 return 0;
             }
 
-            UtubotFilmPlay film = newFilm(pick);
-            film.setReleaseDurationMs(UtubotStreamLength.resolve(new UtubotStreamLength.Known(context).get(film.videoId()), pick.url,
+            UtubotFilmPlay film = newFilm(pick.stream);
+            film.setReleaseDurationMs(UtubotStreamLength.resolve(new UtubotStreamLength.Known(context).get(film.videoId()), pick.stream.url,
                     UtubotFilmsCatalog.runtimeMs(runtime), UtubotStreamLength.platformProbe()));
 
             return UtubotAutoCuts.askTrailer(context, Video.fromFilm(film));
@@ -951,7 +953,7 @@ public class FilmDetailsActivity extends Activity {
         UtubotRealDebridClient client = new UtubotRealDebridClient(mSettings.getFilmsAddonUrl(), mSettings.getFilmsRealDebridToken());
 
         mIo.execute(() -> {
-            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder,
+            UtubotRealDebridClient.Pick pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesTo,
                     () -> mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_not_cached, Toast.LENGTH_SHORT).show()));
 
             mHandler.post(() -> {
@@ -959,14 +961,27 @@ public class FilmDetailsActivity extends Activity {
                     return;
                 }
 
-                if (pick == null) {
+                if (pick.refused != null) {
+                    showRefusal(pick.refused);
+                } else if (!pick.playable()) {
                     Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show();
                     addUncachedFallback();
                 } else {
-                    open(pick);
+                    open(pick.stream);
                 }
             });
         });
+    }
+
+    /**
+     * Real-Debrid refused the account (blocked, or its usage limit): no other stream is tried, because each one is refused the same way,
+     * and the page says plainly what to check. The clip is never played, cached or kept as a position.
+     */
+    private void showRefusal(UtubotRdRefusal.Reason refusal) {
+        int message = UtubotRdRefusal.messageRes(refusal);
+
+        setStreamStatus(getString(message == 0 ? R.string.utubot_films_stream_error : message));
+        UtubotFilmLog.showRefusal(this, refusal);
     }
 
     /** None of the cached streams played: the uncached entries of the title are listed too, at the end and marked */
@@ -1087,11 +1102,15 @@ public class FilmDetailsActivity extends Activity {
         List<Stream> streams = new ArrayList<>(mStreams);
 
         mIo.execute(() -> {
-            Stream playsNow = UtubotFilmStreamPick.resolve(streams, null, client::resolvesToPlaceholder, null);
+            UtubotRealDebridClient.Pick playsNow = UtubotFilmStreamPick.resolve(streams, null, client::resolvesTo, null);
 
             mHandler.post(() -> {
                 if (!mDestroyed) {
-                    askStreamForCuts(playsNow);
+                    if (playsNow.refused != null) {
+                        showRefusal(playsNow.refused);
+                    } else {
+                        askStreamForCuts(playsNow.stream);
+                    }
                 }
             });
         });
@@ -1145,15 +1164,20 @@ public class FilmDetailsActivity extends Activity {
         List<Stream> streams = new ArrayList<>(mStreams);
 
         mIo.execute(() -> {
-            Stream pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesToPlaceholder, null);
+            UtubotRealDebridClient.Pick pick = UtubotFilmStreamPick.resolve(streams, chosen, client::resolvesTo, null);
 
-            if (pick == null) {
+            if (pick.refused != null) {
+                mHandler.post(() -> showRefusal(pick.refused));
+                return;
+            }
+
+            if (!pick.playable()) {
                 mHandler.post(() -> Toast.makeText(this, R.string.utubot_films_none_cached, Toast.LENGTH_LONG).show());
                 return;
             }
 
-            UtubotFilmPlay film = newFilm(pick);
-            long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.url,
+            UtubotFilmPlay film = newFilm(pick.stream);
+            long length = UtubotStreamLength.resolve(new UtubotStreamLength.Known(this).get(film.videoId()), pick.stream.url,
                     UtubotFilmsCatalog.runtimeMs(mItem.runtime), UtubotStreamLength.platformProbe());
             film.setReleaseDurationMs(length);
 
@@ -1162,7 +1186,7 @@ public class FilmDetailsActivity extends Activity {
                     return;
                 }
 
-                mChosen = pick; // Play now plays this very stream
+                mChosen = pick.stream; // Play now plays this very stream
                 UtubotMenu.showCuts(this, Video.fromFilm(film));
             });
         });

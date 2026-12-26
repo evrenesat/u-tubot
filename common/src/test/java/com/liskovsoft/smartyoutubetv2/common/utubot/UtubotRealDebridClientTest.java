@@ -4,17 +4,21 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Strea
 
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -26,6 +30,8 @@ import static org.junit.Assert.fail;
 @Config(sdk = 28)
 public class UtubotRealDebridClientTest {
     private static final String SECRET = "SECRETKEY123";
+    @Rule
+    public TemporaryFolder mFolder = new TemporaryFolder();
     private TinyHttpServer mServer;
     private final AtomicReference<String> mPath = new AtomicReference<>();
 
@@ -37,6 +43,7 @@ public class UtubotRealDebridClientTest {
     @After
     public void stop() {
         mServer.stop();
+        UtubotPlayerLog.useForTesting(null);
     }
 
     private String base() {
@@ -308,13 +315,14 @@ public class UtubotRealDebridClientTest {
         Stream u = new Stream("[RD download] u", "https://t/u", 2160, 0);
         Stream c = new Stream("[RD+] c", "https://t/c", 1080, 0);
 
-        assertEquals(null, UtubotRealDebridClient.firstPlayable(java.util.Arrays.asList(u), 0, s -> false, null));
-        assertEquals("https://t/c", UtubotRealDebridClient.firstPlayable(java.util.Arrays.asList(u, c), 0, s -> false, null).url);
+        assertFalse(UtubotRealDebridClient.firstPlayable(java.util.Arrays.asList(u), 0, s -> null, null).playable());
+        assertEquals("https://t/c", UtubotRealDebridClient.firstPlayable(java.util.Arrays.asList(u, c), 0, s -> null, null).stream.url);
     }
 
     @Test
     public void placeholderVideosAreRecognisedByTheirAddress() {
         assertTrue(UtubotRealDebridClient.isPlaceholderAddress("https://torrentio.strem.fun/videos/downloading_v2.mp4"));
+        assertTrue(UtubotRealDebridClient.isPlaceholderAddress("https://torrentio.strem.fun/videos/blocked_access_v2.mp4"));
         assertFalse(UtubotRealDebridClient.isPlaceholderAddress("https://real-debrid.example/d/ABC/Movie.mkv"));
         assertFalse(UtubotRealDebridClient.isPlaceholderAddress(null));
     }
@@ -325,29 +333,90 @@ public class UtubotRealDebridClientTest {
                 new Stream("c", "https://t.example/c", 720, 0));
         int[] skipped = {0};
 
-        Stream pick = UtubotRealDebridClient.firstPlayable(list, 0, s -> !s.url.endsWith("/c"), () -> skipped[0]++);
+        UtubotRealDebridClient.Pick pick = UtubotRealDebridClient.firstPlayable(list, 0,
+                s -> s.url.endsWith("/c") ? null : UtubotRdRefusal.Reason.DOWNLOADING, () -> skipped[0]++);
 
-        assertEquals("https://t.example/c", pick.url);
+        assertEquals("https://t.example/c", pick.stream.url);
         assertEquals(2, skipped[0]);
-        assertEquals(null, UtubotRealDebridClient.firstPlayable(list, 0, s -> true, null));
+        assertFalse(UtubotRealDebridClient.firstPlayable(list, 0, s -> UtubotRdRefusal.Reason.DOWNLOADING, null).playable());
+    }
+
+    /** Every clip of the add-on is named by its reason, and a file is not a clip at all */
+    @Test
+    public void everyClipTheAddOnAnswersWithIsNamedByItsReason() throws Exception {
+        mServer.on("/clip/", request -> redirect("https://torrentio.strem.fun/videos/"
+                + request.path.substring("/clip/".length()) + ".mp4"));
+        mServer.on("/file/", request -> redirect("https://cdn.example/Movie.mkv"));
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base(), "");
+
+        assertEquals(UtubotRdRefusal.Reason.BLOCKED, client.resolvesTo(stream("/clip/blocked_access_v2")));
+        assertEquals(UtubotRdRefusal.Reason.LIMIT, client.resolvesTo(stream("/clip/limits_exceeded_v2")));
+        assertEquals(UtubotRdRefusal.Reason.DOWNLOADING, client.resolvesTo(stream("/clip/downloading_v2")));
+        assertEquals(UtubotRdRefusal.Reason.FAILED, client.resolvesTo(stream("/clip/download_failed_v2")));
+        assertEquals(UtubotRdRefusal.Reason.OTHER, client.resolvesTo(stream("/clip/a_clip_nobody_knows")));
+        assertNull(client.resolvesTo(stream("/file/Movie.mkv")));
+    }
+
+    /** A refused account is refused by every stream, so the walk stops at the first one: one request, not one per stream */
+    @Test
+    public void aRefusedAccountEndsTheWalkAndNoFurtherStreamIsTried() throws Exception {
+        AtomicInteger asked = new AtomicInteger();
+        mServer.on("/blocked/", request -> {
+            asked.incrementAndGet();
+
+            return redirect("https://torrentio.strem.fun/videos/blocked_access_v2.mp4");
+        });
+        mServer.on("/next/", request -> {
+            asked.incrementAndGet();
+
+            return new TinyHttpServer.Response(200, "");
+        });
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base(), "");
+        List<Stream> list = java.util.Arrays.asList(stream("/blocked/a"), stream("/next/b"), stream("/next/c"));
+
+        UtubotRealDebridClient.Pick pick = UtubotRealDebridClient.firstPlayable(list, 0, client::resolvesTo, null);
+
+        assertFalse(pick.playable());
+        assertEquals(UtubotRdRefusal.Reason.BLOCKED, pick.refused);
+        assertEquals("every further stream is one more refused request", 1, asked.get());
+    }
+
+    /** The log line of a refusal holds the reason and nothing else: no key, no address, no clip name */
+    @Test
+    public void aRefusalIsLoggedByItsReasonAndNeverByItsAddress() throws Exception {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 16, 4096, 1));
+        mServer.on("/clip/", request -> redirect("https://torrentio.strem.fun/videos/blocked_access_v2.mp4?realdebrid=" + SECRET));
+        UtubotRealDebridClient client = new UtubotRealDebridClient(base(), "");
+
+        client.resolvesTo(new Stream("x", base() + "/clip/a?realdebrid=" + SECRET, 1080, 0));
+
+        String lines = String.join("\n", UtubotPlayerLog.tail(10));
+
+        assertTrue(lines, lines.contains("rd.refused blocked"));
+        assertFalse(lines, lines.contains(SECRET));
+        assertFalse(lines, lines.contains("torrentio"));
+        assertFalse(lines, lines.contains("blocked_access_v2"));
+    }
+
+    private TinyHttpServer.Response redirect(String location) {
+        TinyHttpServer.Response response = new TinyHttpServer.Response(302, "");
+        response.headers.put("Location", location);
+
+        return response;
+    }
+
+    private Stream stream(String path) {
+        return new Stream("x", base() + path, 1080, 0);
     }
 
     @Test
     public void aLinkThatRedirectsToThePlaceholderIsDetected() throws Exception {
-        mServer.on("/resolve/", request -> {
-            TinyHttpServer.Response response = new TinyHttpServer.Response(302, "");
-            response.headers.put("Location", "https://torrentio.strem.fun/videos/downloading_v2.mp4");
-            return response;
-        });
-        mServer.on("/ok/", request -> {
-            TinyHttpServer.Response response = new TinyHttpServer.Response(302, "");
-            response.headers.put("Location", "https://cdn.example/Movie.mkv");
-            return response;
-        });
+        mServer.on("/resolve/", request -> redirect("https://torrentio.strem.fun/videos/downloading_v2.mp4"));
+        mServer.on("/ok/", request -> redirect("https://cdn.example/Movie.mkv"));
         UtubotRealDebridClient client = new UtubotRealDebridClient(base(), "");
 
-        assertTrue(client.resolvesToPlaceholder(new Stream("x", base() + "/resolve/x", 2160, 0)));
-        assertFalse(client.resolvesToPlaceholder(new Stream("y", base() + "/ok/y", 2160, 0)));
+        assertEquals(UtubotRdRefusal.Reason.DOWNLOADING, client.resolvesTo(new Stream("x", base() + "/resolve/x", 2160, 0)));
+        assertNull(client.resolvesTo(new Stream("y", base() + "/ok/y", 2160, 0)));
     }
 
     @Test

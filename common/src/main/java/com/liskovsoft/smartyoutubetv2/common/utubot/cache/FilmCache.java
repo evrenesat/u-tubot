@@ -11,6 +11,7 @@ import com.google.android.exoplayer2.upstream.cache.SimpleCache;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdRefusal;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import java.io.File;
@@ -106,6 +107,14 @@ public final class FilmCache {
     @Nullable
     public DataSource.Factory open(UtubotFilmPlay film, DataSource.Factory upstream) {
         closeSession();
+
+        // The add-on's clip of a refused request is not the film: caching it would hold a 150 KB notice under the release's key
+        UtubotRdRefusal.Reason refusal = UtubotRdRefusal.of(film.streamUrl);
+
+        if (refusal != null) {
+            UtubotPlayerLog.event("film.cache.refused", refusal.word());
+            return null;
+        }
 
         if (!UtubotSettings.instance(mContext).isFilmCacheEnabled()) {
             return null;

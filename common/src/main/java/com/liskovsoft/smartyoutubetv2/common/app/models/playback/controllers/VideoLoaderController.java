@@ -40,6 +40,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPlayerLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdProxy;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRdRefusal;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.VideoStart;
@@ -314,8 +315,14 @@ public class VideoLoaderController extends BasePlayerController {
                     UtubotStreamChoice.runningSecondsFor(UtubotFilmsCatalog.runtimeMs(item.runtime), true));
             List<UtubotRealDebridClient.Stream> usual = UtubotStreamPrefs.candidates(all, UtubotStreamPrefs.get(settings, film.titleId),
                     UtubotStreamKeeper.addonId(settings.getFilmsAddonUrl()), UtubotStreamChoice.limitsFor(device));
-            UtubotRealDebridClient.Stream first = UtubotRealDebridClient.firstPlayable(usual, 0, addon::resolvesToPlaceholder, null);
-            List<UtubotRealDebridClient.Stream> streams = first != null ? java.util.Collections.singletonList(first) : java.util.Collections.<UtubotRealDebridClient.Stream>emptyList();
+            UtubotRealDebridClient.Pick first = UtubotRealDebridClient.firstPlayable(usual, 0, addon::resolvesTo, null);
+
+            if (first.refused != null) {
+                throw new UtubotRdRefusal.Refused(first.refused); // no other stream of the episode: each one is refused the same way
+            }
+
+            List<UtubotRealDebridClient.Stream> streams = first.playable()
+                    ? java.util.Collections.singletonList(first.stream) : java.util.Collections.<UtubotRealDebridClient.Stream>emptyList();
 
             if (streams.isEmpty()) {
                 throw new IOException("The episode has no playable stream");
@@ -485,6 +492,15 @@ public class VideoLoaderController extends BasePlayerController {
         if (film == null || film.streamUrl == null || film.streamUrl.isEmpty()) {
             UtubotPlayerLog.event("film.load.refused", "no stream");
             MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_stream_error);
+            return;
+        }
+
+        // The add-on's clip of a refused request is not the film: it is never opened, so nothing of it reaches the cache or the position
+        UtubotRdRefusal.Reason refusal = UtubotRdRefusal.of(film.streamUrl);
+
+        if (refusal != null) {
+            UtubotRdRefusal.log(refusal);
+            UtubotFilmLog.showRefusal(getContext(), refusal);
             return;
         }
 

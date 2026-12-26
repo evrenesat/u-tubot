@@ -213,7 +213,7 @@ public class UtubotRdProxyTest {
 
         List<Stream> streams = client.streams("tt1");
         assertEquals(1, streams.size());
-        assertFalse(client.resolvesToPlaceholder(streams.get(0)));
+        assertNull(client.resolvesTo(streams.get(0)));
         assertTrue(client.startDownload(streams.get(0)));
 
         assertEquals(mProxied.toString(), 3, mProxied.size());
@@ -349,7 +349,7 @@ public class UtubotRdProxyTest {
         }
 
         Stream stream = new Stream("x", "http://127.0.0.1:" + mOrigin.getPort() + "/resolve/x", 1080, 0, false);
-        assertFalse(client.resolvesToPlaceholder(stream));
+        assertNull(client.resolvesTo(stream)); // the check of a clip never leaves direct either
         assertFalse(client.startDownload(stream));
         assertEquals(0, mOriginHits.get());
     }
