@@ -38,6 +38,27 @@ class LLMTask(BaseModel):
     # The feature this task serves (assess, summaries, ...), so per-feature alias overrides and
     # cost/time telemetry can be attributed. Left null for ad-hoc tasks a caller builds on the fly.
     feature: str | None = None
+    # The `[llm.tasks.<name>]` route this call belongs to; null is the fixed task, unchanged.
+    route: str | None = None
+
+
+ROUTE_PRIORITIES = ("interactive", "background")
+
+
+class LLMRoute(BaseModel):
+    """One `[llm.tasks.<name>]`: the alias (and its fallbacks) a call site runs on, whether it may
+    reach a cloud alias, whether its calls carry the viewer's own data, and its queue class."""
+
+    alias: str
+    fallback: list[str] = Field(default_factory=list)
+    priority: Literal["interactive", "background"] = "background"
+    # True: this route may reach an alias listed in `cloud_aliases`.
+    cloud_ok: bool = False
+    # True: the call carries the viewer's own data; a cloud alias is refused even with cloud_ok.
+    personal: bool = False
+    # Null: the deadline of the route's priority (`deadline_interactive_s` / `deadline_background_s`).
+    timeout_s: float | None = Field(None, gt=0)
+    max_prompt_tokens: int | None = Field(None, ge=1)
 
 
 class GlanceTask(LLMTask):
@@ -83,6 +104,33 @@ class LLMConfig(BaseModel):
     changelog: LLMTask | None = (
         None  # optional plain-words rewrite of the deploy notes (2 s budget)
     )
+    # Aliases a cloud endpoint serves, written `provider:model` or a bare model on the default
+    # provider. A route that is `personal` never reaches one; a route reaches one only with
+    # `cloud_ok = true`.
+    cloud_aliases: list[str] = Field(default_factory=list)
+    # `[llm.tasks.<name>]`: the route table a call site names (UTB-1099). Empty: no routes exist.
+    tasks: dict[str, LLMRoute] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _routes_privacy(self) -> LLMConfig:
+        """A route that breaks the privacy rule (the viewer's own data on a cloud alias) refuses
+        the config at load, naming the route and the alias; nothing is dropped silently."""
+        for entry in self.cloud_aliases:
+            prefix, sep, _rest = entry.partition(":")
+            if sep and prefix not in self.providers:
+                raise ValueError(f"llm.cloud_aliases names an unknown provider: {entry!r}")
+        for name, route in self.tasks.items():
+            for alias in (route.alias, *route.fallback):
+                prefix, sep, _rest = alias.partition(":")
+                if sep and prefix not in self.providers:
+                    raise ValueError(f"llm.tasks.{name} names an unknown provider: {alias!r}")
+                provider, model = self.split_alias(alias)
+                if self.is_cloud(provider, model) and (route.personal or not route.cloud_ok):
+                    raise ValueError(
+                        f"llm.tasks.{name} may not use the cloud alias {alias!r}: a route "
+                        + ("carries personal data" if route.personal else "needs cloud_ok = true")
+                    )
+        return self
 
     @model_validator(mode="after")
     def _vision_fallback_same_provider(self) -> LLMConfig:
@@ -146,6 +194,28 @@ class LLMConfig(BaseModel):
 
     def feature_configured(self, feature: str) -> bool:
         return self.feature_model(feature) is not None
+
+    def split_alias(self, target: str) -> tuple[str, str]:
+        """`(provider, model)` of an alias: a `provider:` prefix counts only when that provider is
+        configured (as `LLMClient.resolve` does), else the default provider serves it."""
+        prefix, sep, rest = target.partition(":")
+        if sep and prefix in self.providers:
+            return prefix, rest
+        return self.default_provider, target
+
+    def is_cloud(self, provider: str, model: str) -> bool:
+        """Whether `(provider, model)` is an alias a cloud endpoint serves (`cloud_aliases`)."""
+        return (provider, model) in {self.split_alias(entry) for entry in self.cloud_aliases}
+
+    def route_task(self, name: str, base: LLMTask) -> LLMTask:
+        """The caller's task on the `[llm.tasks.<name>]` route. Without the table the base task
+        comes back itself, so an install with no routes behaves exactly as before."""
+        route = self.tasks.get(name)
+        if route is None:
+            return base
+        return base.model_copy(
+            update={"model": route.alias, "fallback": list(route.fallback), "route": name}
+        )
 
 
 class BatchConfig(BaseModel):

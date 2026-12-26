@@ -100,6 +100,34 @@ retry_max_s = 15.0
 deadline_interactive_s = 45.0     # summary, ask, insight requested by a user
 deadline_background_s = 120.0     # triage, tier-2 analysis, caption translation
 
+# Aliases a cloud endpoint serves, written `provider:model` or as a bare model on the default
+# provider. The server refuses to start when a route below breaks the privacy rule with one.
+cloud_aliases = []
+
+# ---- LLM routes (per call site) -------------------------------------------------------------
+# A route names the alias a call site runs on, so token-heavy work can stay on a local alias on
+# your own hardware while a fast cloud alias serves only fast interactive calls. Each table is
+# `[llm.tasks.<name>]`:
+#   alias            the alias the call starts on ("provider:model" or a bare model)
+#   fallback         aliases tried in order when the primary stays busy or unavailable
+#   priority         "interactive" or "background": which deadline and queue slots the call uses
+#   cloud_ok         true when the route may reach an alias listed in `cloud_aliases`
+#   personal         true when the call carries the viewer's own data; a cloud alias is refused
+#                    even with cloud_ok (the server refuses to start, naming the route)
+#   timeout_s        per-route deadline; unset uses the deadline of the route's priority
+#   max_prompt_tokens  a prompt over this size is not sent on this route
+# Precedence is unchanged: a model the caller names (a prompt's or the viewer's own choice) and
+# the admin's per-feature override both beat the route alias.
+# [llm.tasks.heavy-local]
+# alias = "llama3.1:8b"          # a local alias on your own hardware
+# fallback = ["fast"]
+# priority = "background"
+#
+# [llm.tasks.fast-interactive]
+# alias = "cloud-provider:fast-model"   # a fast cloud alias, only for interactive calls
+# priority = "interactive"
+# cloud_ok = true                            # required once `cloud_aliases` lists it
+
 # First provider: a local OpenAI-compatible server (Ollama, llama.cpp, vLLM, LM Studio ...).
 # Omit api_key_env for servers that need no key.
 [llm.providers.local]

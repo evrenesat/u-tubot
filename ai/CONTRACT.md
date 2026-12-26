@@ -3156,3 +3156,12 @@ is not a command reaches the intent gate and the model exactly as today.
 - The profile is personal data: it is shown to its owner only, never with a shared link, and never logged in full.
 - Clients: the phone page (`/phone/#/t`) and the web admin page (`#/taste`) show and control this; the TV app and the browser extension do not yet (parity row `taste`, slice 10).
 - Not in this version: YouTube watch or search history (none on the server), per-title genres (`taste_title_meta` is empty until a genre pass fills it), a planner question class. Channel exclusions are stored but change nothing until a YouTube watch history exists on the server.
+
+## LLM routes (addendum, 2026-12-26, UTB-1099 slice 1)
+
+- `[llm.tasks.<name>]` names a route per model call site: `alias`, `fallback` (list, tried in order), `priority` ("interactive" or "background", default "background"), `cloud_ok` (default false), `personal` (default false), `timeout_s` (null: the deadline of the route's priority), `max_prompt_tokens` (null: no cap). `[llm].cloud_aliases` lists the aliases a cloud endpoint serves, written `provider:model` or as a bare model on the default provider.
+- Privacy rule, enforced at config load (the server refuses to start, naming the route and alias): a `provider:` prefix that is not in `[llm.providers]` in any route alias, fallback or `cloud_aliases` entry is refused; an alias or fallback that `is_cloud` is refused for a route that is `personal` or lacks `cloud_ok`. Nothing is dropped silently.
+- `route_task(name, base)`: without `tasks[name]` the base task comes back unchanged (an install with no routes behaves exactly as before); with one, the task's `model` and `fallback` are replaced by the route's and `route` is set to the name. Everything else (`max_tokens`, `reasoning_effort`, `feature`, `temperature`) stays the caller's.
+- Precedence is unchanged (`LLMClient.effective_model`): an explicit `model=` argument wins, then the admin's per-feature override, then the task's model, which is now the route alias. A route never overrides a viewer's own model choice or an admin override.
+- Slice 1 only: no call site uses a route yet and no behaviour changes without the table. Later slices wire the call sites, the admin page and the deadline.
+- Clients: backend only — no client sees routes (parity: not applicable).
