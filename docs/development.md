@@ -726,8 +726,8 @@ versionCode = major * 1000000 + minor * 1000 + patch        (0.3.7 -> 3007; 0.2.
 
 The `stutubot` flavor in `smarttubetv/build.gradle` reads `UTUBOT_VERSION_NAME` (or `-PutubotVersionName`) and derives the code;
 `UTUBOT_VERSION_CODE` / `-PutubotVersionCode` override it. A local build without a name is `<series>.0-dev`. Patch stays below
-1000 and minor below 1000 so the order holds. The phone follows the same rule: `phone/build.gradle.kts` reads `utubot.version`
-and the same variable, so the phone carries no number of its own that can lag behind the releases.
+1000 and minor below 1000 so the order holds. The phone has its own source and its own code rule: `phone/phone.version`
+("Phone versions and signing").
 
 ### CI
 
@@ -816,6 +816,40 @@ For before and after pictures in a pull request: the before picture is the refer
 (`phone/app/build/outputs/screenshotTest-results/preview/debug/rendered/`); attach both PNGs for the changed preview to the pull
 request body, naming which is before and which is after. Run `screenshotUpdate` after the intended change to write and commit the new
 reference.
+
+### Phone versions and signing
+
+The phone's version has one source: `phone/phone.version`, one line `<major>.<minor>.<patch>`. Raise it by editing that line
+and committing it; `phone/app/build.gradle.kts` reads it and derives the code, so no build carries a number the file does not
+hold:
+
+```
+versionCode = major * 10000 + minor * 100 + patch        (0.4.0 -> 400, above every code the phones carry)
+```
+
+Keep patch below 100 so the code grows with the name. `-PphoneVersionName=<version>` names one build differently, and the
+release workflow passes the release version as `UTUBOT_VERSION_NAME`; a text that is not three numbers stops the build and
+names the file it came from. `VersionSourceTest` checks the built app against the file on every unit test run.
+
+The release build is signed with the phone's key, read from `UTUBOT_PHONE_KEYSTORE` (the path), `UTUBOT_PHONE_KEYSTORE_PASSWORD`,
+`UTUBOT_PHONE_KEY_ALIAS` and `UTUBOT_PHONE_KEY_PASSWORD`, or from the same four names in a gitignored `phone/keystore.properties`:
+
+```sh
+export UTUBOT_PHONE_KEYSTORE=/path/utubot-phone-release.jks UTUBOT_PHONE_KEYSTORE_PASSWORD=... \
+  UTUBOT_PHONE_KEY_ALIAS=utubot-phone UTUBOT_PHONE_KEY_PASSWORD=...
+cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon assembleRelease
+```
+
+With all four the release type is signed and the build writes `app-release.apk`; without them `assembleRelease` still passes
+and writes `app-release-unsigned.apk`. The TV's four names are read as well, so a release built by `utubot-release.yml`, which
+carries the one key of both apps, stays signed. The release type is never debuggable and minify stays off; check a build with
+
+```sh
+aapt2 dump badging phone/app/build/outputs/apk/release/app-release.apk | grep application-debuggable   # prints nothing
+```
+
+Never commit a key or a password: `*.jks` and `phone/keystore.properties` are gitignored. An update signed with another key
+does not install over the installed one, so keep the key that signed the build on the phone.
 
 ### Releasing
 

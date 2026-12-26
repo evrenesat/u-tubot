@@ -12,36 +12,48 @@ plugins {
     alias(libs.plugins.screenshot)
 }
 
-// The release key, read the same way as the TV build: UTUBOT_KEYSTORE, UTUBOT_KEYSTORE_PASSWORD, UTUBOT_KEY_ALIAS and
-// UTUBOT_KEY_PASSWORD from the environment, else the same gitignored keystore.properties at the repository root.
+// The phone's version has one source: phone/phone.version, one line <major>.<minor>.<patch>. -PphoneVersionName and the
+// release workflow's UTUBOT_VERSION_NAME name one build differently; a text that is not three numbers stops the build.
+val versionCodeMajorStep = 10_000
+val versionCodeMinorStep = 100
+val phoneVersionFile = rootDir.resolve("phone.version")
+if (!phoneVersionFile.isFile) {
+    error("the phone version file ${phoneVersionFile.path} is missing; it holds one line <major>.<minor>.<patch>")
+}
+val phoneVersionName =
+    System.getenv("UTUBOT_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers.gradleProperty("phoneVersionName").orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: phoneVersionFile.readText().trim()
+val phoneVersionParts = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(phoneVersionName)
+    ?: error("the phone version '$phoneVersionName' must be <major>.<minor>.<patch>; ${phoneVersionFile.path} holds one such line")
+val phoneVersionCode =
+    phoneVersionParts.groupValues[1].toInt() * versionCodeMajorStep +
+        phoneVersionParts.groupValues[2].toInt() * versionCodeMinorStep +
+        phoneVersionParts.groupValues[3].toInt()
+
+// The release key: the phone's four names (UTUBOT_PHONE_KEYSTORE, UTUBOT_PHONE_KEYSTORE_PASSWORD, UTUBOT_PHONE_KEY_ALIAS
+// and UTUBOT_PHONE_KEY_PASSWORD) from the environment, else the same four in a gitignored phone/keystore.properties. The
+// TV's names are read as well, so a release built by utubot-release.yml, which carries the one key of both apps, stays
+// signed. With all four the release type is signed; without them assembleRelease passes and gives an unsigned APK.
 val repoRoot = rootDir.parentFile
-val keystorePropertiesFile = repoRoot.resolve("keystore.properties")
-val keystoreProperties = Properties()
-if (keystorePropertiesFile.isFile) {
-    keystorePropertiesFile.inputStream().use { stream -> keystoreProperties.load(stream) }
-}
 
-fun utubotSigning(envName: String, propName: String): String? =
-    System.getenv(envName) ?: keystoreProperties.getProperty(propName)
+fun loadKeystoreProperties(file: File): Properties =
+    Properties().apply { if (file.isFile) file.inputStream().use { stream -> load(stream) } }
 
-val utubotKeystore = utubotSigning("UTUBOT_KEYSTORE", "storeFile")?.let { repoRoot.resolve(it).path }
-val utubotStorePassword = utubotSigning("UTUBOT_KEYSTORE_PASSWORD", "storePassword")
-val utubotKeyAlias = utubotSigning("UTUBOT_KEY_ALIAS", "keyAlias")
-val utubotKeyPassword = utubotSigning("UTUBOT_KEY_PASSWORD", "keyPassword")
-val utubotSigned =
-    listOf(utubotKeystore, utubotStorePassword, utubotKeyAlias, utubotKeyPassword).none { it.isNullOrBlank() }
-val utubotVersionName = rootProject.extra["utubotVersionName"] as String
-val utubotVersionCode = rootProject.extra["utubotVersionCode"] as Int
+val phoneKeystoreProperties = loadKeystoreProperties(rootDir.resolve("keystore.properties"))
+val repoKeystoreProperties = loadKeystoreProperties(repoRoot.resolve("keystore.properties"))
 
-// A release APK is only ever published signed, so a release build without a key stops here instead of making one that
-// no phone would install (the TV build refuses it the same way). Debug and test builds need no key.
-if (gradle.startParameter.taskRequests.toString().contains("Release") && !utubotSigned) {
-    error(
-        "The u-tubot phone release APK needs a signing key. Set UTUBOT_KEYSTORE, UTUBOT_KEYSTORE_PASSWORD, " +
-            "UTUBOT_KEY_ALIAS and UTUBOT_KEY_PASSWORD, or storeFile, storePassword, keyAlias and keyPassword in a " +
-            "gitignored keystore.properties at the repository root (see docs/development.md)."
-    )
-}
+fun firstSecret(phoneEnv: String, tvEnv: String, tvProp: String): String? =
+    listOf(
+        System.getenv(phoneEnv), phoneKeystoreProperties.getProperty(phoneEnv),
+        System.getenv(tvEnv), repoKeystoreProperties.getProperty(tvProp),
+    ).firstOrNull { !it.isNullOrBlank() }
+
+val phoneKeystore = firstSecret("UTUBOT_PHONE_KEYSTORE", "UTUBOT_KEYSTORE", "storeFile")?.let { repoRoot.resolve(it).path }
+val phoneStorePassword = firstSecret("UTUBOT_PHONE_KEYSTORE_PASSWORD", "UTUBOT_KEYSTORE_PASSWORD", "storePassword")
+val phoneKeyAlias = firstSecret("UTUBOT_PHONE_KEY_ALIAS", "UTUBOT_KEY_ALIAS", "keyAlias")
+val phoneKeyPassword = firstSecret("UTUBOT_PHONE_KEY_PASSWORD", "UTUBOT_KEY_PASSWORD", "keyPassword")
+val releaseSigned = listOf(phoneKeystore, phoneStorePassword, phoneKeyAlias, phoneKeyPassword).none { it.isNullOrBlank() }
 
 android {
     namespace = "dev.utubot.phone"
@@ -51,19 +63,19 @@ android {
         applicationId = "dev.utubot.phone"
         minSdk = 26
         targetSdk = 37
-        versionCode = utubotVersionCode
-        versionName = utubotVersionName
+        versionCode = phoneVersionCode
+        versionName = phoneVersionName
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        if (utubotSigned) {
-            create("utubot") {
-                storeFile = file(utubotKeystore!!)
-                storePassword = utubotStorePassword
-                keyAlias = utubotKeyAlias
-                keyPassword = utubotKeyPassword
+        if (releaseSigned) {
+            create("release") {
+                storeFile = file(phoneKeystore!!)
+                storePassword = phoneStorePassword
+                keyAlias = phoneKeyAlias
+                keyPassword = phoneKeyPassword
             }
         }
     }
@@ -71,8 +83,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (utubotSigned) {
-                signingConfig = signingConfigs.getByName("utubot")
+            isDebuggable = false
+            if (releaseSigned) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

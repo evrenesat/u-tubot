@@ -1,3 +1,24 @@
+## 2026-12-25 (UTB-2664: the phone's version has one source, and its release build is signed and not debuggable)
+
+- Why: the phone's version was written in its build file (0.3.6, code 9) while the phones ran 0.3.16 (code 20) from builds made
+  outside the repository, and every build was a debug build signed with the debug key.
+- `phone/phone.version` is the one version, `0.4.0`; `phone/app/build.gradle.kts` reads it (`-PphoneVersionName` and the release
+  workflow's `UTUBOT_VERSION_NAME` name one build differently) and derives `versionCode = major * 10000 + minor * 100 + patch`
+  (400), stopping the build with the file's path on a text that is not three numbers. The version block of `phone/build.gradle.kts`,
+  which read the TV's `utubot.version`, is gone with its only reader.
+- A `release` signingConfig reads `UTUBOT_PHONE_KEYSTORE`, `UTUBOT_PHONE_KEYSTORE_PASSWORD`, `UTUBOT_PHONE_KEY_ALIAS` and
+  `UTUBOT_PHONE_KEY_PASSWORD` from the environment or from a gitignored `phone/keystore.properties`: with all four the release type
+  is signed, without them `assembleRelease` passes and writes `app-release-unsigned.apk` instead of stopping the build. The release
+  type stays not debuggable, minify stays off, and `*.jks` and `phone/keystore.properties` are gitignored.
+- Assumption: the TV's four names are kept as a fallback, because `utubot-release.yml` passes only those and its manifest step
+  refuses a phone APK whose version differs from the release's, so a phone build without the fallback would ship unsigned. A build
+  named by that workflow carries the release version, whose patch can be above 100 and so give a code below 0.4.0's 400; the
+  phone's own file keeps patch under 100, which is what the code rule needs.
+- Tests: `VersionSourceTest` (new) checks the built app against `phone/phone.version`; `check.sh --base origin/main --heavy` pass
+  (app-unit-tests, app-preview-manifest, phone-unit-tests), 526 phone unit tests, and `aapt2 dump badging` of the release APK says
+  0.4.0 / 400 with no `application-debuggable` line. No key was created or looked for.
+- Parity: n/a, the phone app only; no AI feature and no wire change.
+
 ## 2026-12-25 (UTB-2656: the stand soak after review r2 — the step-d precondition, the trailing newline)
 
 - Why: review r2 found that step d's "listening stops within 2 s of Home" holds only on a phone set to the wake word on with
