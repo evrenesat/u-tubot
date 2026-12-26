@@ -340,8 +340,8 @@ CREATE TABLE IF NOT EXISTS user_usage(
    user TEXT NOT NULL, day TEXT NOT NULL, cost REAL NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(user, day));
 CREATE TABLE IF NOT EXISTS screen_state(
-   device_id TEXT PRIMARY KEY, user TEXT NOT NULL, rev INTEGER NOT NULL, received_at REAL NOT NULL,
-   body TEXT NOT NULL, changed_at REAL);
+  device_id TEXT PRIMARY KEY, user TEXT NOT NULL, rev INTEGER NOT NULL, received_at REAL NOT NULL,
+  body TEXT NOT NULL, changed_at REAL);
 CREATE INDEX IF NOT EXISTS screen_state_user ON screen_state(user, received_at DESC);
 CREATE TABLE IF NOT EXISTS screen_history(
   id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, user TEXT NOT NULL, rev INTEGER NOT NULL,
