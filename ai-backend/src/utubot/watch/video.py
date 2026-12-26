@@ -1,8 +1,10 @@
 """The small video copy Watched keeps: archive lookup, one gated download, no audio.
 
 The download goes through the same YouTube gate class as audio (`media`) and is stored in the
-media archive under `kind = "video"`. Its selector prefers a 360-line video-only stream; the
-length limit is checked before any download. Offline mode only uses the archive.
+media archive under `kind = "video"`. One player client per call: `ensure_video` runs it through the
+gate with `players`, so a refused client is retried with the next, as the caption audio is. Its
+selector prefers a 360-line video-only stream; the length limit is checked before any download.
+Offline mode only uses the archive.
 """
 
 from __future__ import annotations
@@ -31,8 +33,7 @@ from ..youtube import (
     YoutubeVideoError,
     classify_failure,
     media_clients,
-    retry_forbidden,
-    with_client,
+    with_player_client,
 )
 
 log = logging.getLogger("utubot.watch")
@@ -65,7 +66,12 @@ async def download_video(
     cfg: Config,
     network_retry_s: float,
 ) -> Path:
-    """One video-only download through yt-dlp, with the watched length cap."""
+    """One video-only download through yt-dlp, with the watched length cap.
+
+    One player client per call: the caller runs this through the gate with `players`, so the client
+    this attempt asks comes from `with_player_client` and a refusal is the gate's to retry. The
+    yt-dlp error of the attempt is classified here, because the gate retries on the classified error.
+    """
     watched = cfg.cuts.watched
 
     def hook(_status: dict[str, Any]) -> None:
@@ -73,20 +79,22 @@ async def download_video(
 
     def _run() -> Path:
         verdict: dict[str, str] = {}
-        opts: dict[str, Any] = {
-            "quiet": True,
-            "no_warnings": True,
-            "noprogress": True,
-            "noplaylist": True,
-            "format": watched.video_format,
-            "outtmpl": str(out_dir / "video.%(ext)s"),
-            "match_filter": _filter(watched.max_video_minutes, verdict),
-            "max_filesize": watched.video_max_bytes,
-            "progress_hooks": [hook],
-        }
+        opts: dict[str, Any] = with_player_client(
+            {
+                "quiet": True,
+                "no_warnings": True,
+                "noprogress": True,
+                "noplaylist": True,
+                "format": watched.video_format,
+                "outtmpl": str(out_dir / "video.%(ext)s"),
+                "match_filter": _filter(watched.max_video_minutes, verdict),
+                "max_filesize": watched.video_max_bytes,
+                "progress_hooks": [hook],
+            }
+        )
 
-        def run(player: str | None) -> Path:
-            with yt_dlp.YoutubeDL(with_client(opts, player)) as ythelper:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ythelper:
                 info = ythelper.extract_info(VIDEO_URL.format(video_id), download=True)
                 path = Path(ythelper.prepare_filename(info))
                 if not path.is_file():
@@ -100,11 +108,6 @@ async def download_video(
                     duration_s=info.get("duration"),
                 )
                 return path
-
-        try:
-            return retry_forbidden(
-                run, media_clients(cfg.youtube.player_clients), cfg.youtube.forbidden_backoff_s
-            )
         except yt_dlp.utils.YoutubeDLError as exc:
             raise classify_failure(exc, network_retry_s, media=True, klass=CLASS_MEDIA) from None
 
@@ -155,7 +158,12 @@ async def ensure_video(
         return path, notes
 
     src, notes = await gate.run_started(
-        fetch, priority, key=f"video:{video_id}", classes=MEDIA_CLASSES
+        fetch,
+        priority,
+        key=f"video:{video_id}",
+        classes=MEDIA_CLASSES,
+        players=media_clients(cfg.youtube.player_clients),
+        forbidden_backoff_s=cfg.youtube.forbidden_backoff_s,
     )
     with events.stage(events.ARCHIVE) as stage_holder:
         stored = await asyncio.to_thread(

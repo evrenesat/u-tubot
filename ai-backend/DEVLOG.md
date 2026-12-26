@@ -36,6 +36,14 @@
   not about the screen is not overridden; a recommendation on a screen with no titles changes nothing; a watch-along
   remark does not use the judgement rule; the forced search is not repeated for the same question and screen. Slice 8
   of 10 for UTB-1085.
+## 2026-12-25 (UTB-2556: the watched cut's video download retries a refused download with the next player client)
+
+- `watch/video.py`: `download_video` loses its own `retry_forbidden` walk and its `with_client` step. One call asks the player client the gate set (`with_player_client`) and classifies its own yt-dlp error inside the attempt (`classify_failure(..., media=True, klass=CLASS_MEDIA)`), because the gate retries on the classified error.
+- `watch/video.py`: `ensure_video` passes `players=media_clients(cfg.youtube.player_clients)` and `forbidden_backoff_s=` to `gate.run_started`, so every player client is its own paced start, the wait between two is on the gate's clock (never a blocking sleep), and the breakers hear the outcome once: an intermediate refusal opens nothing and adds no strike. The length cap, the archive and the job events are unchanged, and a cut whose every client refuses ends as before (`failed` with the refusal message).
+- Assumption: `players` is `media_clients(...)`, not the bare `[youtube] player_clients` the plan names. The plan was checked against `08e0db8d`, before #855: the bare list would drop yt-dlp's default clients and `android_vr` from this walk, losing #855's fix on the path (UTB-2317 kept it on the audio path the same way). The walk is the default set, `android_vr`, then the configured clients, as `ai/CONTRACT.md` ("Refused download") says.
+- Not done here, and why: `retry_forbidden` and `with_client` stay for their last caller, `screens.youtube_stream` (UTB-513-4).
+- Tests: `tests/test_cuts_watched.py` (`TestRefusedVideoDownload`, three: a refusal of the first clients is retried with the next and the cut builds, every client asked in the order the gate walks them; every client refusing ends the request as a refused watched download always did — `failed`, the refusal message, no slot held, nothing archived; a too-long video is refused before any download, so no client is walked), `tests/test_media_client_order.py` (the two watched video tests drive `download_video` through the gate now, as `ensure_video` does).
+- Contract: `ai/CONTRACT.md` ("Refused download"): the gate's paced retry names the watched cut's own video download beside the caption audio.
 
 ## 2026-12-25 (UTB-2479: the settings page says what it holds of the Real-Debrid proxy)
 

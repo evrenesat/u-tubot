@@ -2,13 +2,21 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
+import yt_dlp
 
 from tests.synth_video import ffmpeg_available, make_video
 from tests.test_job_report import event
 from utubot.config import LLMTask
+from utubot.watch import video as video_mod
 from utubot.watch import watched_deps_installed
+from utubot.youtube import (
+    REASON_FORBIDDEN_MEDIA,
+    YoutubeVideoError,
+    media_clients,
+)
 
 VID = "abcdefghijk"
 pytestmark = pytest.mark.skipif(
@@ -493,3 +501,119 @@ class TestShortAnswer:
         doc = await self._build(watched_env, tmp_path, 0.95)
         assert doc["state"] == "failed"
         assert "kept only" in doc["error"]
+
+
+FORBIDDEN_DOWNLOAD = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+
+
+class FakeVideoYDL:
+    """yt-dlp stand-in for the watched video: the client of each step comes from the options (the
+    gate sets it), `answers` says what each client does, and a client that answers writes a real
+    clip, so the rest of the build runs as it does in production."""
+
+    answers: dict[str | None, str] = {}
+    asked: list[str | None] = []
+    out_dir: Path | None = None
+
+    def __init__(self, opts):
+        self.opts = opts
+        self.client = (
+            opts.get("extractor_args", {}).get("youtube", {}).get("player_client") or [None]
+        )[0]
+        self.video: Path | None = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=True):
+        FakeVideoYDL.asked.append(self.client)
+        failure = FakeVideoYDL.answers.get(self.client)
+        if failure:
+            raise yt_dlp.utils.DownloadError(failure)
+        self.video = make_video(FakeVideoYDL.out_dir)
+        return {"duration": 60, "requested_formats": [{"format_id": "18", "vcodec": "avc1"}]}
+
+    def prepare_filename(self, info):
+        return str(self.video)
+
+
+@pytest.fixture
+def fake_video_ydl(monkeypatch, tmp_path):
+    FakeVideoYDL.answers, FakeVideoYDL.asked = {}, []
+    FakeVideoYDL.out_dir = tmp_path / "downloaded"
+    monkeypatch.setattr(video_mod.yt_dlp, "YoutubeDL", FakeVideoYDL)
+    return FakeVideoYDL
+
+
+async def wait_ready_paced(env, request_id: str):
+    """Like `wait_ready`, moving the gate's clock with the poll: a refused watched download waits
+    `forbidden_backoff_s` on that clock before the next player client."""
+    deadline = time.monotonic() + WAIT_DEADLINE_S
+    while True:
+        doc = (
+            await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": WAIT_POLL_MS})
+        ).json()
+        if doc.get("state") in FINAL_STATES or time.monotonic() > deadline:
+            return doc
+        await env.clock.advance(0.05)
+
+
+class TestRefusedVideoDownload:
+    """The watched video download walks the player clients through the gate, as the caption audio
+    does: one 403 is one client's, and the next client may still serve the cut."""
+
+    def _quiet_gate(self, env):
+        env.cfg.youtube.min_interval_s = 0.0
+        env.cfg.youtube.jitter_s = 0.0
+        env.cfg.youtube.forbidden_backoff_s = 0.0
+
+    async def test_a_refused_watched_download_is_retried_with_the_next_player_client(
+        self, watched_env, fake_video_ydl
+    ):
+        self._quiet_gate(watched_env)
+        set_transcript(watched_env.fetcher)
+        watched_env.llm.cut_answer = {
+            "parts": [{"from": 1, "to": 4, "label": "The demo"}],
+            "summary": "The demo.",
+            "kept_s": 20,
+        }
+        players = media_clients(watched_env.cfg.youtube.player_clients)
+        fake_video_ydl.answers = {client: FORBIDDEN_DOWNLOAD for client in players[:-1]}
+        r = await post_watched(watched_env)
+        doc = await wait_ready_paced(watched_env, r.json()["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+        # Every client before the last one refused, in the order the gate walks them: yt-dlp's
+        # default set, `android_vr`, then the configured `[youtube] player_clients`.
+        assert fake_video_ydl.asked == players
+        assert watched_env.svc.archive.lookup(VID, "video") is not None
+
+    async def test_a_watched_download_refused_by_every_player_ends_as_before(
+        self, watched_env, fake_video_ydl
+    ):
+        self._quiet_gate(watched_env)
+        set_transcript(watched_env.fetcher)
+        players = media_clients(watched_env.cfg.youtube.player_clients)
+        fake_video_ydl.answers = {client: FORBIDDEN_DOWNLOAD for client in players}
+        r = await post_watched(watched_env)
+        doc = await wait_ready_paced(watched_env, r.json()["request_id"])
+        assert doc["state"] == "failed"
+        assert doc["error"] == YoutubeVideoError(REASON_FORBIDDEN_MEDIA).message
+        assert fake_video_ydl.asked == players
+        assert watched_env.svc.archive.lookup(VID, "video") is None
+        assert watched_env.svc.cuts._watched_running == 0
+
+    async def test_a_too_long_video_is_not_retried(self, watched_env, fake_video_ydl):
+        self._quiet_gate(watched_env)
+        watched_env.cfg.cuts.watched.max_video_minutes = 1
+        set_transcript(watched_env.fetcher, n=12, seconds_each=10.0)
+        watched_env.svc.transcripts.store_meta(VID, {"duration_s": 120})
+        r = await post_watched(watched_env)
+        doc = await wait_ready_paced(watched_env, r.json()["request_id"])
+        assert doc["state"] == "failed" and "longer" in doc["error"]
+        # The length cap is about this video, not about the client that answered: no player client
+        # is walked, so nothing is retried.
+        assert fake_video_ydl.asked == []
+        assert watched_env.svc.archive.lookup(VID, "video") is None

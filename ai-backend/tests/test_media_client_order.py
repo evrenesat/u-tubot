@@ -113,6 +113,27 @@ async def audio(tmp_path):
     )
 
 
+async def watched_video(tmp_path):
+    """The watched video download the way `ensure_video` runs it: the gate walks the player clients,
+    one paced slot each, and `download_video` asks the client the gate set."""
+    config = cfg()
+    gate = YoutubeGate(config.youtube, None)
+
+    async def fetch(started):
+        return await video_mod.download_video(
+            VID, tmp_path, started, cfg=config, network_retry_s=60.0
+        )
+
+    return await gate.run_started(
+        fetch,
+        BACKGROUND,
+        key=VID,
+        classes=(CLASS_MEDIA,),
+        players=media_clients(config.youtube.player_clients),
+        forbidden_backoff_s=config.youtube.forbidden_backoff_s,
+    )
+
+
 def test_the_client_order_is_default_then_android_vr_then_the_configured_ones():
     assert media_clients(["web", "android"]) == [None, "android_vr", "web", "android"]
     assert media_clients(["android_vr", "tv"]) == [None, "android_vr", "tv"]
@@ -181,14 +202,14 @@ def test_a_missing_format_is_told_apart_from_a_refused_download_by_the_classifie
 
 async def test_the_watched_video_download_walks_the_same_clients(tmp_path, ydl):
     ydl.answers = {None: NO_FORMAT}
-    await video_mod.download_video(VID, tmp_path, lambda: None, cfg=cfg(), network_retry_s=60.0)
+    await watched_video(tmp_path)
     assert ydl.asked == [None, "android_vr"]
 
 
 async def test_the_watched_video_download_with_no_format_anywhere_is_not_a_refusal(tmp_path, ydl):
     ydl.answers = {client: NO_FORMAT for client in (None, "android_vr", "web", "android")}
     with pytest.raises(YoutubeVideoError) as caught:
-        await video_mod.download_video(VID, tmp_path, lambda: None, cfg=cfg(), network_retry_s=60.0)
+        await watched_video(tmp_path)
     assert caught.value.reason == REASON_NO_AUDIO_FORMAT
 
 
