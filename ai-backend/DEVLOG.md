@@ -7,6 +7,29 @@
 - Tests (`tests/test_research.py`): `World.handle` answers 403 at `members.example/a` and 500 at `broken.example/a`; a refused page
   is reported as needing a sign-in while the other page still reads (task `done`), and a 500 keeps the old step text.
 - Docs: `ai/CONTRACT.md` ("Phone research" addendum) states the two step texts of the plain read.
+## 2026-12-26 (UTB-671-1: the server keeps each spoken sentence as its own file as soon as it is made)
+
+- `research_speech.py`: new `FIRST_SEGMENT_MAX_CHARS` (120) and `CLAUSE_MARKS` (`,`, `;`, `:`) — assumptions from the first measurement of
+  the wait, not tuned on a service. New `first_clause(sentence, limit)` (a first sentence longer than `limit` is cut after its last clause
+  mark within `limit`, and stays whole without one) and `split_sentences(text, limit, first=None)` applying it to the first sentence only.
+  New `synthesize_sentences(sentences, ..., on_segment)`: the sentences are asked for in order, one request at a time, and `on_segment(index,
+  mp3)` runs as each comes back; `synthesize` is now a wrapper over it, so watch along (`watchalong/voices.py`) is unchanged.
+- `research.py`: `_speak` splits the spoken answer, stores `speech_count` once before the first request, writes `<data_dir>/research-speech/
+  <id>-<n>.mp3` as each sentence returns and keeps `speech` `pending`; the joined file and `ready` come when the last one is stored. A
+  refused sentence (or a store that fails) deletes the segment files of that task and marks `failed`, as today. New `_segment_path`,
+  `_drop_segments`, `_drop_speech` (used by cancel, prune and `resume_speech`, which also drops the stale segments of a task it makes
+  again), and `segments_of`/`segment_of` for the two routes. `_start_speech` clears `speech_count` with the pending state.
+- `db.py`: `"speech_count": "INTEGER"` in `RESEARCH_COLUMNS` (additive; `tests/test_db_migrations.py` stays green).
+- `research_routes.py`: `GET /v1/me/research/{id}/speech/segments` (`{"count","ready","done","state"}`, `no-store`) and
+  `GET /v1/me/research/{id}/speech/segments/{index}` (`audio/mpeg`, `private, max-age=3600`, 404 until the file exists). Both depend on
+  `current_user`; a ready task with no segment files (a cached copy, or one made before this change) answers count 1 and ready [0], the
+  joined file being its segment 0.
+- `ai/CONTRACT.md`: the "Server speech" bullet and the research view line, plus the addendum "each spoken sentence is a file of its own".
+- Tests: `tests/test_research_speech_split.py` (new, the pure splitting); `tests/test_research.py` — the first segment exists before the
+  last is made, the segments are served in order and unknown ones are 404, a refused sentence fails the voice and removes the segments, a
+  cached answer has one segment, deleting a task removes its segments, the route is per user. `tests/test_research_cancel.py` keeps its
+  `_synthesize` fakes on the new signature. The joined-file test is unchanged. Slice 1 of 2 for UTB-671 (the page plays the segments in
+  UTB-671-2).
 
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
 

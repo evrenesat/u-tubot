@@ -1281,6 +1281,133 @@ async def test_speech_is_private_to_its_user_and_the_writer_is_told_how_to_sound
     assert (await other.get(f"/v1/me/research/{task}/speech")).status_code in (401, 403)
 
 
+async def segments(env, task_id, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        got = (await env.client.get(f"/v1/me/research/{task_id}/speech/segments")).json()
+        if got["done"]:
+            return got
+        await asyncio.sleep(0.02)
+    raise AssertionError(got)
+
+
+def speech_folder(env):
+    return env.svc.cfg.data_dir / "research-speech"
+
+
+async def test_the_first_segment_exists_before_the_last_is_made(env, world):
+    from utubot.research_speech import join_mp3
+
+    release = asyncio.Event()
+    seen: list[str] = []
+
+    class Hold(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            body = json.loads(request.content)
+            seen.append(body["input"])
+            if len(seen) > 1:
+                await release.wait()
+            return httpx.Response(200, content=b"MP3[" + body["input"].encode() + b"]")
+
+    env.svc.research.speech_transport = Hold()
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one."})]
+    task = (await ask(env, "quick: segments", spoken_detail="short"))["id"]
+    for _ in range(300):
+        got = (await env.client.get(f"/v1/me/research/{task}/speech/segments")).json()
+        if got["ready"] == [0]:
+            break
+        await asyncio.sleep(0.02)
+    assert got == {"count": 2, "ready": [0], "done": False, "state": "pending"}
+    assert (await env.client.get(f"/v1/me/research/{task}")).json()["speech"] == "pending"
+    first = await env.client.get(f"/v1/me/research/{task}/speech/segments/0")
+    assert first.status_code == 200 and first.content == b"MP3[First one.]"
+    release.set()
+    view = await speech_ready(env, task)
+    assert view["speech"] == "ready"
+    assert await segments(env, task) == {
+        "count": 2,
+        "ready": [0, 1],
+        "done": True,
+        "state": "ready",
+    }
+    joined = await env.client.get(f"/v1/me/research/{task}/speech")
+    assert joined.content == join_mp3([b"MP3[First one.]", b"MP3[Second one.]"])
+
+
+async def test_segments_are_served_in_order_and_unknown_ones_are_404(env, world):
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one. Third?"})]
+    task = (await ask(env, "quick: order", spoken_detail="short"))["id"]
+    await speech_ready(env, task)
+    for index, text in enumerate(("First one.", "Second one.", "Third?")):
+        got = await env.client.get(f"/v1/me/research/{task}/speech/segments/{index}")
+        assert got.status_code == 200, index
+        assert got.headers["content-type"] == "audio/mpeg"
+        assert got.headers["cache-control"] == "private, max-age=3600"
+        assert got.content == b"MP3[" + text.encode() + b"]"
+    for unknown in (3, 99, -1):
+        assert (
+            await env.client.get(f"/v1/me/research/{task}/speech/segments/{unknown}")
+        ).status_code == 404
+
+
+async def test_a_refused_sentence_fails_the_voice_and_removes_the_segments(env, world):
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one. Third?"})]
+    world.speech_codes = [200, 500, 500]
+    task = (await ask(env, "quick: refused", spoken_detail="short"))["id"]
+    view = await speech_ready(env, task)
+    assert view["speech"] == "failed" and view["status"] == "done"
+    assert not list(speech_folder(env).glob(f"{task}-*.mp3"))
+    assert await segments(env, task) == {
+        "count": 3,
+        "ready": [],
+        "done": True,
+        "state": "failed",
+    }
+    assert (await env.client.get(f"/v1/me/research/{task}/speech")).status_code == 404
+
+
+async def test_a_cached_answer_has_one_segment(env, world):
+    first = (await ask(env, "who built the harbour bridge?", mode="quick"))["id"]
+    await speech_ready(env, first)
+    second = (await ask(env, "who built the harbour bridge?", mode="quick"))["id"]
+    view = await finished(env, second)
+    assert view["cached"] and view["speech"] == "ready"
+    assert await segments(env, second) == {
+        "count": 1,
+        "ready": [0],
+        "done": True,
+        "state": "ready",
+    }
+    segment = await env.client.get(f"/v1/me/research/{second}/speech/segments/0")
+    joined = await env.client.get(f"/v1/me/research/{second}/speech")
+    assert segment.status_code == 200 and segment.content == joined.content
+
+
+async def test_deleting_a_task_removes_its_segments(env, world):
+    world.replies = [json.dumps({**GOOD, "spoken": "First one. Second one."})]
+    task = (await ask(env, "quick: deleted", spoken_detail="short"))["id"]
+    await speech_ready(env, task)
+    assert list(speech_folder(env).glob(f"{task}-*.mp3"))
+    env.svc.db.execute(
+        "UPDATE research_tasks SET updated_at=? WHERE id=?",
+        [env.svc.research.clock() - (env.svc.cfg.research.keep_days + 1) * 86400, int(task)],
+    )
+    env.svc.research.prune()
+    assert not list(speech_folder(env).glob(f"{task}*"))
+
+
+async def test_the_segments_route_is_per_user(env, world):
+    task = (await ask(env, "quick: mine", spoken_detail="short"))["id"]
+    await speech_ready(env, task)
+    other = anon_client(env)
+    other.headers["Authorization"] = f"Bearer {OTHER_TOKEN}"
+    assert (await other.get(f"/v1/me/research/{task}/speech/segments")).status_code == 404
+    assert (await other.get(f"/v1/me/research/{task}/speech/segments/0")).status_code == 404
+    assert (
+        await anon_client(env).get(f"/v1/me/research/{task}/speech/segments")
+    ).status_code == 401
+
+
 # ---- sessions and follow-ups ---------------------------------------------------------------------
 
 VIDEO_A = {"screen": "player", "video_id": "aaaaaaaaaaa", "title": "Video A", "position_s": 5}

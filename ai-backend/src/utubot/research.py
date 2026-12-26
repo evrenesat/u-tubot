@@ -68,7 +68,13 @@ from .research_reply import (
     sanitise_spoken,
 )
 from .research_sessions import KIND_OTHER, SessionStore, subject_of
-from .research_speech import SpeechFailed, read_key, synthesize
+from .research_speech import (
+    FIRST_SEGMENT_MAX_CHARS,
+    SpeechFailed,
+    read_key,
+    split_sentences,
+    synthesize_sentences,
+)
 from .research_spoken import (
     DEFAULT_LEVEL,
     attach_levels,
@@ -2473,7 +2479,7 @@ class ResearchService:
                 "UPDATE research_tasks SET speech_state=?, speech_reason=NULL WHERE id=?",
                 [SPEECH_NONE, task_id],
             )
-            self._speech_path(task_id).unlink(missing_ok=True)
+            self._drop_speech(task_id)
             row = self.one(user, task_id)
         return self.view(row)
 
@@ -2506,7 +2512,7 @@ class ResearchService:
             for table in ("research_steps", "research_urls"):
                 self.db.execute(f"DELETE FROM {table} WHERE task_id=?", [task_id])
             self.db.execute("DELETE FROM research_tasks WHERE id=?", [task_id])
-            self._speech_path(task_id).unlink(missing_ok=True)
+            self._drop_speech(task_id)
         self.db.execute(
             "DELETE FROM research_sessions WHERE id NOT IN"
             " (SELECT session_id FROM research_tasks WHERE session_id IS NOT NULL)"
@@ -2556,6 +2562,7 @@ class ResearchService:
             [SPEECH_PENDING, DONE],
         ):
             task_id = int(row["id"])
+            self._drop_segments(task_id)
             try:
                 answer = json.loads(row["answer"]) if row["answer"] else {}
                 spoken = spoken_for(answer, row["spoken_detail"])
@@ -2713,6 +2720,18 @@ class ResearchService:
     def _speech_path(self, task_id: int):
         return self.cfg.data_dir / SPEECH_DIR / f"{task_id}.mp3"
 
+    def _segment_path(self, task_id: int, index: int):
+        return self.cfg.data_dir / SPEECH_DIR / f"{task_id}-{index}.mp3"
+
+    def _drop_segments(self, task_id: int) -> None:
+        """The sentence files of one task, whatever the run left behind."""
+        for path in (self.cfg.data_dir / SPEECH_DIR).glob(f"{task_id}-*.mp3"):
+            path.unlink(missing_ok=True)
+
+    def _drop_speech(self, task_id: int) -> None:
+        self._speech_path(task_id).unlink(missing_ok=True)
+        self._drop_segments(task_id)
+
     def _copy_speech(self, source: int, state: str | None, target: int) -> bool:
         """A cached answer has the same words: its voice file is copied, not made again."""
         if state != SPEECH_READY or not self._speech_path(source).is_file():
@@ -2762,7 +2781,7 @@ class ResearchService:
                 speech_reason=SPEECH_NO_VOICE.format(language=language_name(lang)),
             )
             return
-        self._set(task_id, DONE, speech_state=SPEECH_PENDING, speech_reason=None)
+        self._set(task_id, DONE, speech_state=SPEECH_PENDING, speech_reason=None, speech_count=None)
         job = asyncio.create_task(self._speak(task_id, spoken[: rc.tts_max_chars], lang, voice))
         self._speech_jobs.add(job)
         self._speaking[task_id] = job
@@ -2783,8 +2802,16 @@ class ResearchService:
             if not spoken.strip():
                 self._set(task_id, DONE, speech_state=SPEECH_FAILED)
                 return
+            sentences = split_sentences(spoken, rc.tts_sentence_max_chars, FIRST_SEGMENT_MAX_CHARS)
+            self._set(task_id, DONE, speech_count=len(sentences))
+
+            async def segment(index: int, piece: bytes) -> None:
+                path = self._segment_path(task_id, index)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(piece)
+
             async with self._tts_gate:
-                audio = await self._synthesize(spoken, voice)
+                audio = await self._synthesize(sentences, voice, segment)
             path = self._speech_path(task_id)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(audio)
@@ -2793,23 +2820,25 @@ class ResearchService:
             raise
         except SpeechFailed as exc:
             log.warning("the spoken answer could not be made: %s", exc)
+            self._drop_segments(task_id)
             self._set(task_id, DONE, speech_state=SPEECH_FAILED)
         except Exception as exc:
             log.warning("the spoken answer could not be stored: %s", type(exc).__name__)
+            self._drop_segments(task_id)
             self._set(task_id, DONE, speech_state=SPEECH_FAILED)
 
-    async def _synthesize(self, spoken: str, voice: str) -> bytes:
+    async def _synthesize(self, sentences: list[str], voice: str, on_segment=None) -> bytes:
         rc = self.cfg.research
-        return await synthesize(
-            spoken,
+        return await synthesize_sentences(
+            sentences,
             url=rc.tts_url,
             model=rc.tts_model,
             voice=voice,
             speed=rc.tts_speed,
             key=read_key(rc.tts_key_file),
             timeout_s=rc.tts_timeout_s,
-            sentence_max=rc.tts_sentence_max_chars,
             retry_wait_s=rc.tts_retry_wait_s,
+            on_segment=on_segment,
             transport=self.speech_transport,
         )
 
@@ -2826,6 +2855,47 @@ class ResearchService:
             return None
         try:
             return self._speech_path(task_id).read_bytes()
+        except OSError:
+            return None
+
+    def segments_of(self, user: str, task_id: int) -> dict[str, Any] | None:
+        """The sentences of the spoken answer as they are made: `count` (null until the sentences are split),
+        `ready` (the indexes whose MP3 exists, in order), `done` (the voice is over: ready or failed) and `state`.
+        A voice with no segment files (copied from the cache, or made before the segments) is the joined file
+        alone: count 1 and ready [0], so a page has one code path."""
+        row = self.db.one(
+            "SELECT speech_state, speech_count FROM research_tasks WHERE id=? AND user=?",
+            [task_id, user],
+        )
+        if row is None:
+            return None
+        state = row["speech_state"] or SPEECH_NONE
+        count = row["speech_count"]
+        ready = [i for i in range(count or 0) if self._segment_path(task_id, i).is_file()]
+        if state == SPEECH_READY and not ready:
+            count, ready = 1, [0]
+        return {
+            "count": count,
+            "ready": ready,
+            "done": state in (SPEECH_READY, SPEECH_FAILED),
+            "state": state,
+        }
+
+    def segment_of(self, user: str, task_id: int, index: int) -> bytes | None:
+        """One sentence's MP3; 404 until it is stored. Segment 0 of a voice with no segments is the joined file."""
+        row = self.db.one(
+            "SELECT speech_state FROM research_tasks WHERE id=? AND user=?", [task_id, user]
+        )
+        if row is None:
+            return None
+        if (
+            index == 0
+            and row["speech_state"] == SPEECH_READY
+            and not self._segment_path(task_id, 0).is_file()
+        ):
+            return self.speech_of(user, task_id)
+        try:
+            return self._segment_path(task_id, index).read_bytes()
         except OSError:
             return None
 

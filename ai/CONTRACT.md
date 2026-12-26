@@ -2119,7 +2119,8 @@ All routes take a user token or browser session (a state-changing call from a se
   repair call, and when the second reply still has a bad document the document is built from the validated blocks (`document_from_blocks`).
   The fallback answer has one too. Stored inside the answer JSON (no new column).
 - `GET /v1/me/research/{id}` adds `answer.document` (hero and Markdown pictures as `/v1/me/research/image?u=` addresses; `frame` becomes
-  `frame_url`), `mode_reason` (`toggle`, `cue:<words said>` or `default`), `session_id`, `parent_id` and `speech` (`none|pending|ready|failed`).
+  `frame_url`), `mode_reason` (`toggle`, `cue:<words said>` or `default`), `session_id`, `parent_id` and `speech` (`none|pending|ready|failed`;
+  the sentences of a voice being made do not add a value, so a page that does not know the segments keeps waiting for `ready`).
   The raw question is logged in the first (context) step: `Asked: "..." . On screen: ...`.
 - Sessions: `research_sessions(id,user,subject_kind video|film|other,subject_id,subject_key,title,thumbnail,created_at,updated_at)`; a task has
   `session_id` and `parent_id` (the task it follows up). A task joins the user's session of its subject (YouTube video id, film id); screens with no
@@ -2141,6 +2142,31 @@ All routes take a user token or browser session (a state-changing call from a se
   `GET /v1/me/research/{id}/speech` -> `audio/mpeg`, 404 until `speech` is `ready`. The voice is `[research] tts_voices[answer_lang]`, and the default map has an entry for every language of `answer_languages` (`{en = "Jasper", tr = "Bella", de = "Luna", fr = "Bruno", es = "Rosie", it = "Hugo", pt = "Kiki", nl = "Leo"}`: the built-in voice names, `answer_default_lang` keeping `tts_voice`), so an answer is read in the language it was written in and never with the English default; the built-in service speaks English only, so these are the names to replace with the voices of the service `tts_url` points at. A language with no voice gets no audio: `speech` is `none` and `speech_reason` is `no voice for <Language>` (the phone shows it, never its own voice), the one fallback being `answer_default_lang`, which is read with `tts_voice`. Off by default (`tts_enabled`, `tts_url` empty): the server's own config turns it on; the page then uses `UtubotNative.speak`.
   The level of the task decides first: `spoken_detail` `off` makes no voice at all — no job, no call to the service, no file copied for a cached
   answer — and `speech` is `none` with `speech_reason` `off`.
+
+### Phone research: each spoken sentence is a file of its own (addendum, 2026-12-26, UTB-671-1)
+
+The voice starts after the first sentence instead of after the whole answer: every sentence is stored as its own MP3 as soon as the speech
+service returns it, and two routes tell the page which ones exist. The joined file and `speech` are as before, so a page that does not know
+the segments keeps waiting for `ready`. Server only (the phone page plays the segments in UTB-671-2; the TV app has no research voice; the
+extension opens the phone page, row `phone-research`).
+
+- Splitting (`research_speech.split_sentences(text, limit, first=FIRST_SEGMENT_MAX_CHARS)`): a first sentence longer than `FIRST_SEGMENT_MAX_CHARS`
+  (120) is cut after its last comma, semicolon or colon within those 120 characters, so sound starts sooner; with no such mark it stays whole.
+  Only the first sentence is cut, and only for the spoken answer (watch along reads its remarks whole). The 120 and the three marks are
+  assumptions from the first measurement of the wait, not tuned on a service.
+- Storage: the sentences are asked for in order, one request at a time under the shared lock. Sentence `n` is written to
+  `<data_dir>/research-speech/<id>-<n>.mp3` (the bytes as received) as it comes back, and `research_tasks.speech_count` holds the number of
+  sentences (set once before the first request, null until then). `speech` stays `pending` until the last one is stored; then the joined file
+  is written and `speech` becomes `ready`. A sentence the service refuses (after its one 429 retry) stops the run, deletes the segment files
+  of that task and sets `speech` to `failed`, as today. A restart deletes the stale segment files of every task it makes again; cancelling,
+  pruning and deleting a task remove the segment files with the joined one.
+- `GET /v1/me/research/{id}/speech/segments` -> `{"count","ready","done","state"}`: `count` the number of sentences (null until they are
+  split), `ready` the indexes whose MP3 exists in ascending order, `done` true when `speech` is `ready` or `failed`, `state` the `speech`
+  value. 404 for an unknown task or one of another user. A task whose `speech` is `ready` but that has no segment files (an answer copied
+  from the cache, or one made before this change) answers `{"count":1,"ready":[0],"done":true,"state":"ready"}`: the joined file is its
+  segment 0, so a page needs one code path. `no-store`.
+- `GET /v1/me/research/{id}/speech/segments/{index}` -> `audio/mpeg`, `Cache-Control: private, max-age=3600`; 404 until that file exists (an
+  index past `count` is a 404, never a 500). Both routes take a user token or browser session like every other research route.
 - One language end to end (`ai-backend/src/utubot/research_lang.py`, `research.py`). Each task has `answer_lang` (a code of `[research] answer_languages`) and `lang_source`: `asked` (the speech recogniser's language, sent as `question_language` on `POST /v1/me/research` by the phone's voice path — a spoken question carries `source: "voice"` and the plain code the recogniser heard, a region dropped; a code outside `answer_languages` or an unreadable one is no instruction), `typed` (the `lingua-language-detector` library on the question, restricted to `answer_languages`, unsure below a confidence floor, offline), `last` (the user's last answer's language, for a short or unclear question) or `default` (`[research] answer_default_lang`, English). The language is enforced at every level, in this order: the decision above (`asked` beats the words of the transcript, so a question spoken in Turkish is not read as English because the recogniser's text looks English); the writer, told `Write every field (spoken, blocks, document) in <Language>.`; the reply, checked on its prose (quotes, citations, links and marks ignored) — a field not in `answer_lang` gets one repair round naming it, and if still foreign only the conforming parts are published (a foreign text block and sentences dropped), never a mixed answer; the spoken sentences, the ones not in the language dropped before synthesis (logged); and the voice, `tts_voices[answer_lang]` or none. The view carries `answer_lang` and `speech_reason`. Chatter acknowledgements are kept in English and the languages listed in `CHATTER_ANSWERS`.
 - Page: `/phone/?theme=auto|light|dark&spoken=off|short|medium|full` (theme default auto, auto follows `prefers-color-scheme` live; the
   spoken-answer level is the shell's, default `medium`, and a page with no app around it picks it itself, UTB-682-6); routes `#/r/<id>` (document view, opened
