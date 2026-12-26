@@ -7,6 +7,19 @@
 - Tests (`tests/test_research.py`): `World.handle` answers 403 at `members.example/a` and 500 at `broken.example/a`; a refused page
   is reported as needing a sign-in while the other page still reads (task `done`), and a 500 keeps the old step text.
 - Docs: `ai/CONTRACT.md` ("Phone research" addendum) states the two step texts of the plain read.
+## 2026-12-26 (UTB-665: review r1 — the heartbeat detection fires against a real TV, and the phone predicts the new tiebreak)
+
+- `_screen_identity` (`screens.py`) now drops `at` and `film.subtitles_near` beside `position_s`. The TV stamps a fresh
+  `at` on every report, heartbeats included (`UtubotScreenReporter`/`UtubotScreenState`), so the two identities always
+  differed and `changed_at` was carried entirely by `changed_ago_ms`; the comparison is no longer dead against a real TV.
+- `GET /v1/me/screen/tvs` carries `changed_age_s` (seconds since the screen last changed; `received_at`-based on a row
+  that predates the column), so the phone can reproduce the server's `changed_at` ranking. `autoRow`
+  (`web/ui/js/phone/tvlogic.js`) ranks live TVs by a playing one first, then the smallest `changed_age_s`, not the newest
+  report. `ai/CONTRACT.md` documents the field and the ranking.
+- Tests: `tests/test_screen_tvs.py` — the two-tv and real-change no-turn tests drive Auto the way `UtubotScreenReporter`
+  does (a moving `at` plus a `changed_ago_ms`), and a new test holds Auto on an old TV that heartbeats with a moving `at`
+  and no `changed_ago_ms` (the identity fallback; it takes turns without the fix). `tests/js/tvselect.test.mjs` — Auto
+  follows the TV whose screen changed last, not the one that reported last, and falls back to the report age.
 
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
 
