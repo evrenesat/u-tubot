@@ -27,12 +27,13 @@ import dev.utubot.phone.update.UpdateBanner
 import dev.utubot.phone.update.UpdatePrompt
 import dev.utubot.phone.update.UpdatePromptDialogPanel
 import dev.utubot.phone.voice.MicStatus
+import dev.utubot.phone.voice.SLEEP_NEVER
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.VoiceState
 
 private const val PREVIEW_WIDTH_DP = 360
 private const val PREVIEW_HEIGHT_DP = 800
-private const val SETTINGS_HEIGHT_DP = 2850
+private const val SETTINGS_HEIGHT_DP = 3000
 private const val DIALOG_MIN_WIDTH_DP = 280
 private const val DIALOG_MAX_WIDTH_DP = 560
 private const val FIXED_SERVER = "utubot.example.com"
@@ -81,14 +82,11 @@ private fun PairScreenErrorPreview() {
     }
 }
 
-@PreviewTest
-@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = SETTINGS_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
-@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = SETTINGS_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-private fun SettingsScreenPreview() {
+private fun SettingsPreview(settings: VoiceSettings) {
     PreviewSurface {
         SettingsScreen(
-            settings = VoiceSettings(),
+            settings = settings,
             appSettings = AppSettings(),
             server = FIXED_SERVER,
             onSave = {},
@@ -99,6 +97,23 @@ private fun SettingsScreenPreview() {
             debuggable = true,
         )
     }
+}
+
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = SETTINGS_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = SETTINGS_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsScreenPreview() {
+    SettingsPreview(VoiceSettings())
+}
+
+/** The sleep block with "Never" picked, the other state of the two new rows. */
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = SETTINGS_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = SETTINGS_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsScreenSleepNeverPreview() {
+    SettingsPreview(VoiceSettings(sleepAfterMin = SLEEP_NEVER))
 }
 
 @PreviewTest

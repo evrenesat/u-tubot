@@ -141,7 +141,7 @@ def test_the_phone_screen_has_a_search_field_over_the_shared_rule():
 
 def test_the_phone_rows_carry_the_help_text_of_the_screen():
     screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
-    rows = screen[screen.index("private fun settingsRows") :]
+    rows = screen[screen.index("fun settingsRows") :]
     # a phrase only the help text holds must be in a row's help, as on the screen
     for phrase in (
         "dictation",

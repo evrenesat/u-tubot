@@ -19,6 +19,14 @@ const val SLEEP_WARNING_MS = 60_000L
 fun clampSleepAfter(min: Int): Int =
     if (min == SLEEP_NEVER || min in SLEEP_CHOICES_MIN) min else DEFAULT_SLEEP_AFTER_MIN
 
+/** The Settings label of an idle choice: "Never" at [SLEEP_NEVER], an hour and two hours by name, minutes for the rest. */
+fun sleepChoiceLabel(min: Int): String = when (min) {
+    SLEEP_NEVER -> "Never"
+    60 -> "1 hour"
+    120 -> "2 hours"
+    else -> "$min min"
+}
+
 /**
  * The sleep phase for the idle rule. `Active` when never set to sleep, while a turn is busy, while the app is on
  * screen, while charging with "stay awake while charging" on, or when the clock went backwards; otherwise the idle

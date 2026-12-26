@@ -4,6 +4,55 @@
 - What: every committed file under `ai-backend/` that is not code, a document, a web asset or the example config is data now — a module or a test that names it by file name joins the changed set and the usual import closure picks the tests, exactly as UTB-2526 did for a `.json` file under `src/`. Data nobody names still runs the whole suite, and so do the two dependency files (`pyproject.toml`, `uv.lock`: a dependency change reaches any test), the settings schema, the test setup and a deleted module. The whole-suite path drops from 4 of the last 60 pull requests to 3, and those three are the dependency files and `ai/settings/server_schema.json`, which are right to run everything.
 - Tests: `scripts/tests/test_check_select.py` gains the two rules (a fixture is followed by the test that names it; a phrase table under `src/` by the module that names it) and the dependency test now says what it checks; 23 pass. `sh scripts/check.sh --base origin/main`: `check: pass` in 39 s, the backend step 12 of 233 test files. No app or phone file changed, so there is no heavy step.
 - Assumption: the 15-minute accept limit is the conductor's and stays, as in UTB-2526, so the repo side fits the gate under it. What is left over the limit is not a code change here: a pull request that touches the backend dependencies still runs all 233 test files, and the worker runs several gates at once, so the 4-process budget is shared. Raising `[scheduler.max_minutes] accept` or `CHECK_PROCESS_BUDGET` is the conductor's call.
+## 2026-12-26 (UTB-2738 r1: the Settings search finds the two sleep rows, and the parity line says why)
+
+- Why: review r0 of PR #1030 asked for changes. The two new rows were the only rows of the screen missing from
+  `settingsRows`, the search index, so typing "sleep" (or "charging", "awake") answered `No setting matches "sleep"` while the
+  rows sat right above the field — against the rule `ai/PHONE_SETTINGS_SEARCH_PLAN.md` states ("`settingsRows` carries every
+  row of the screen"). And the parity line of the entry below said the extension "has no settings screen", which is not true:
+  it has an options page (`ai/BROWSER_EXTENSION_PLAN.md`, row `settings-sync`).
+- `settingsRows` gained the two rows beside the other Voice ones, `SettingsRow("Voice", SLEEP_TITLE, SLEEP_HELP)` and
+  `SettingsRow("Voice", SLEEP_CHARGER_ROW, "")`, reusing the constants this pull request already adds, so no new string and no
+  screen change. It is `internal` now (it was `private`) so a unit test can read the screen's own index, and the source-reading
+  backend test looks for `fun settingsRows` instead of `private fun settingsRows`.
+- Parity line corrected to the reason the earlier slice of the series used: the extension has no microphone of its own, and the
+  two fields are phone DataStore values with no server counterpart (`ai/CONTRACT.md`, "Clients": phone only). The conclusion
+  (phone only) is unchanged.
+- Kept as a follow-up (the review's minor, not a defect of these rows): the Settings picture is still cut at layoutlib's 3000 dp
+  cap, so the Theme rows and Back are in no reference. Raising `SETTINGS_HEIGHT_DP` to 3400 and re-running `screenshotUpdate`
+  renders the same 7875 px (3000 dp at 2.625), which confirms the cap; pinning those rows needs a preview of the screen's own.
+- Tests: `SettingsSearchTest.theSleepRowsOfTheScreenAreInTheIndex` over the screen's own `settingsRows` — both rows are indexed,
+  "sleep" returns the idle row with its help, "awake" returns the charger row and "charging" finds it among the two charging
+  rows; it fails with the two rows removed. `ai-backend/tests/test_settings_search_help.py` (7) green, and
+  `sh scripts/check.sh --base origin/main --gate` → `check: pass` (phone-unit-tests: `testDebugUnitTest` 531, 0 failures, and
+  `validateDebugScreenshotTest`).
+
+## 2026-12-26 (UTB-2738: the phone's Settings offers the sleep time and the stay-awake-while-charging switch)
+
+- Why: owner 6 Dec (UTB-984): "a configurable auto sleep mode, by default half an hour." Slice 4 of the sleep series: slice 1 gave the
+  rule and its two stored fields (UTB-2318), slice 2 the service that sleeps (UTB-2394) and slice 3 the wake on opening the app
+  (UTB-2694); the owner still had no way to pick the idle time or to keep the phone awake on the charger (UTB-995: that switch is off
+  by default).
+- What: `sleepChoiceLabel(min)` in `SleepPolicy.kt` ("Never" at 0, "<n> min" below an hour, "1 hour" at 60, "2 hours" at 120).
+  `SettingsScreen` keeps two `remember` states from `settings` (`sleepAfter`, `awakeCharging`) and shows, under the
+  release-the-microphone help, the title `Sleep when unused`, one radio row per `SLEEP_CHOICES_MIN` plus `SLEEP_NEVER` (label from
+  `sleepChoiceLabel`, saving `sleepAfterMin`) and `ToggleRow("Stay awake while charging", ...)` (saving
+  `sleepAwakeWhileCharging`), with the help line "The phone stops listening and background updates after this long without use.
+  Opening the app wakes it." Both save through `onSave(currentSettings.copy(...))`, so the store writes `sleep_after_min` and
+  `sleep_awake_charging` and the pick survives leaving and reopening Settings. No other row changed.
+- Assumption: the screen is now taller than layoutlib renders (its tallest preview is 3000 dp, the screen is about 3347 dp), so
+  `SETTINGS_HEIGHT_DP` went to that cap and the last rows (Theme, Back) are cut from the Settings picture; pinning them needs a
+  change to the screen, not to this row.
+- Tests: `SleepPolicyTest.sleepChoiceLabelsAreShort` (0 is Never, 5/15/30 are minutes, 60 is 1 hour, 120 is 2 hours). The Compose rows
+  have no unit test in this project, so `ScreenPreviews.kt` gained `SettingsScreenSleepNeverPreview` (the same screen with
+  `sleepAfterMin = SLEEP_NEVER`) beside the default one: the two references pin both states and differ only in the sleep radio
+  column. `:app:testDebugUnitTest --tests 'dev.utubot.phone.voice.SleepPolicyTest'` and `:app:assembleDebug` green,
+  `screenshotUpdate` then `screenshotCheck` green, `sh scripts/check.sh --base origin/main --heavy` → `check: pass`
+  (phone-unit-tests: `testDebugUnitTest` and `validateDebugScreenshotTest`).
+- Parity: phone only — the TV app has no wake word service that idles, and the extension has no microphone of its own, so neither
+  has the idle rule to show; the two fields are phone DataStore values with no server counterpart (`ai/CONTRACT.md`, "Clients").
+  What the owner sees: Settings → Voice offers 5, 15, 30, 60 and 120 minutes or Never, and a switch that keeps the phone awake
+  while it charges.
 
 ## 2026-12-26 (UTB-2708: the score ask carries only the ids the server takes, keeps "no score", and frees the store while it waits)
 

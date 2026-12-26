@@ -796,11 +796,13 @@ first step.
 ### Phone screenshots
 
 The phone screens are pinned by JVM screenshot tests (Compose Preview Screenshot Testing) without an emulator: the previews in
-`phone/app/src/screenshotTest/` render to PNGs under layoutlib at 360 x 800 dp in the light and dark schemes (SettingsScreen at its
-whole scroll height as the debug build, so the preview forces `debuggable = true`; the dialogs render their content panel because
-layoutlib does not capture Dialog windows), and the references live in `phone/app/src/screenshotTestDebug/reference/`. The previews
-cover PairScreen (empty and error), SettingsScreen, ShellChrome for every microphone status label and its error line, ShellError,
-UpdateBanner, the two UpdatePrompt dialogs, MobileDataDialog and MicButton's recording and transcribing states.
+`phone/app/src/screenshotTest/` render to PNGs under layoutlib at 360 x 800 dp in the light and dark schemes (SettingsScreen as tall
+as layoutlib renders, 3000 dp, as the debug build, so the preview forces `debuggable = true`; the screen is taller than that now, so
+its last rows are cut from the picture and raising `SETTINGS_HEIGHT_DP` further changes nothing; the dialogs render their content
+panel because layoutlib does not capture Dialog windows), and the references live in `phone/app/src/screenshotTestDebug/reference/`.
+The previews cover PairScreen (empty and error), SettingsScreen (its default state and the sleep choice set to Never), ShellChrome
+for every microphone status label and its error line, ShellError, UpdateBanner, the two UpdatePrompt dialogs, MobileDataDialog and
+MicButton's recording and transcribing states.
 
 ```sh
 cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotUpdate
