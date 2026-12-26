@@ -67,9 +67,22 @@ class SelectBackendTests(unittest.TestCase):
     def test_the_test_setup_means_everything(self):
         self.assertIsNone(self.select(["ai-backend/tests/conftest.py"]))
 
-    def test_dependency_and_unknown_backend_files_mean_everything(self):
+    def test_the_dependency_files_and_data_nobody_names_mean_everything(self):
         for rel in ("ai-backend/pyproject.toml", "ai-backend/uv.lock", "ai-backend/prompts/a.txt", "ai-backend/fixtures/x.json"):
             self.assertIsNone(self.select([rel]), rel)
+
+    def test_a_fixture_is_followed_by_the_test_that_names_it(self):
+        write(self.root, "ai-backend/tests/fixtures/cases.json", "[]")
+        write(self.root, "ai-backend/tests/test_cases.py", "CASES = 'fixtures/cases.json'\n")
+        got = self.select(["ai-backend/tests/fixtures/cases.json"])
+        self.assertEqual(got, ["tests/test_cases.py", "tests/test_reads_source.py"])
+
+    def test_a_phrase_table_under_src_is_followed_by_the_module_that_names_it(self):
+        write(self.root, "ai-backend/src/utubot/voices.py", "TABLE = 'phrases/en.toml'\n")
+        write(self.root, "ai-backend/src/utubot/phrases/en.toml", "[hello]\n")
+        write(self.root, "ai-backend/tests/test_voices.py", "from utubot.voices import TABLE\n")
+        got = self.select(["ai-backend/src/utubot/phrases/en.toml"])
+        self.assertEqual(got, ["tests/test_reads_source.py", "tests/test_voices.py"])
 
     def test_a_data_file_is_followed_through_the_module_that_names_it(self):
         write(self.root, "ai-backend/src/utubot/data.py", "from pathlib import Path\nP = Path(__file__).with_name('values.json')\n")

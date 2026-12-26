@@ -3,9 +3,10 @@
 
 `select_backend_tests(root, files)` returns a sorted list of test file paths (relative to ai-backend/) or None
 when the whole suite must run. The rule is sound for plain Python changes and falls back to the whole suite for
-everything it cannot follow: configuration, fixtures, prompts, web assets, the test setup, a deleted module.
-A committed data file (`.json`) under `src/` that a source module names is followed through that module like its
-code; data no module names, and data outside `src/`, still mean the whole suite.
+everything it cannot follow: the two dependency files, the settings schema, the test setup, a deleted module.
+Any other committed file under `ai-backend/` is data — a fixture, a phrase table, a cassette — and is followed by
+the modules and tests that name it by file name, like the code that loads it; data no module or test names still
+means the whole suite. Web assets and the example config keep their own rule below.
 """
 from __future__ import annotations
 
@@ -18,8 +19,9 @@ TESTS_DIR = f"{BACKEND_DIR}/tests"
 PACKAGE = "utubot"
 TEST_PACKAGE = "tests"
 EVERYTHING_UNDER = ("ai/settings/",)
+# A dependency change can reach any test, so these two never narrow: the whole suite runs for them.
+EVERYTHING_FILES = (f"{BACKEND_DIR}/pyproject.toml", f"{BACKEND_DIR}/uv.lock")
 BACKEND_DOCS = (".md",)
-DATA_SUFFIX = ".json"
 WEB_ASSETS = f"{SRC_DIR}/{PACKAGE}/web/"
 # The wire contract is read by name; a change to it reaches the tests that mention it.
 CONTRACT_FILE = "ai/CONTRACT.md"
@@ -122,7 +124,9 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
             continue  # run by `node --test`, not by pytest
         elif rel.startswith(BACKEND_DIR + "/"):
             inner = rel[len(BACKEND_DIR) + 1 :]
-            if rel.endswith(".py") and (rel.startswith(SRC_DIR + "/") or rel.startswith(TESTS_DIR + "/")):
+            if rel in EVERYTHING_FILES:
+                return None
+            elif rel.endswith(".py") and (rel.startswith(SRC_DIR + "/") or rel.startswith(TESTS_DIR + "/")):
                 if inner == "tests/conftest.py" or inner == "tests/__init__.py":
                     return None
                 if not (root / rel).exists():
@@ -135,10 +139,8 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
                 named.add(PurePosixPath(rel).name)
             elif rel.startswith(WEB_ASSETS) or inner == "config.example.toml":
                 touches_assets = True
-            elif rel.startswith(SRC_DIR + "/") and rel.endswith(DATA_SUFFIX):
-                data_files.append(rel)
             else:
-                return None
+                data_files.append(rel)  # a fixture, a phrase table, a cassette: followed by the name it is read by
         else:
             named.add(PurePosixPath(rel).name)
     paths, graph = build_graph(root)
@@ -147,10 +149,10 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
         loaders = {
             module
             for module, mrel in paths.items()
-            if mrel.startswith(SRC_DIR + "/") and base in (root / mrel).read_text(encoding="utf-8", errors="replace")
+            if base in (root / mrel).read_text(encoding="utf-8", errors="replace")
         }
         if not loaders:
-            return None  # data no module loads by name: the whole suite, as before
+            return None  # data no module or test reads by name: the whole suite, as before
         changed_modules |= loaders
         named.add(base)
     reverse: dict[str, set[str]] = {module: set() for module in graph}
