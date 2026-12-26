@@ -973,7 +973,8 @@ judge_max_words = 8
 judge_hold_max_words = 5
 judge_timeout_s = 3.0
 judge_tier = "fast"
-tv_audio_max_chars = 400       # a voice text longer than this without a final "?" is taken for the show's dialogue
+tv_audio_max_chars = 400       # a voice text longer than this, and not the viewer's question, is taken for the show's dialogue
+tv_audio_repeat_words = 8      # ...and with a transcript of the video it must repeat this many of its consecutive words
 question_words = ["who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "does", "do", "did", "can", "could", "should", "would", "will", "has", "have", "kim", "bu", "bunu", "ne", "nerede", "nasıl", "neden", "hangi", "mi", "mı", "mu", "mü"]
 command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "tell", "show", "find", "search", "open", "skip", "rewind", "repeat", "translate", "define", "describe", "remind", "list", "name", "give", "read", "turn", "set", "go", "oynat", "durdur", "özetle", "anlat", "göster", "bul", "aç", "söyle"]
 

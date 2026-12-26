@@ -13,7 +13,14 @@ from tests.test_screens import PLAYER, tv
 from tests.wa_helpers import VIDEO, captions, cfg, stage, talk  # noqa: F401
 from utubot import intentgate
 from utubot.config import IntentConfig
-from utubot.intentgate import ACCIDENTAL, CLEAR, UNCLEAR, Verdict, rules
+from utubot.intentgate import (
+    ACCIDENTAL,
+    CLEAR,
+    UNCLEAR,
+    Verdict,
+    repeats_the_show,
+    rules,
+)
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "intent_cases.json").read_text())
 
@@ -108,6 +115,50 @@ def test_a_very_long_voice_text_without_a_question_mark_is_held_as_the_show():
     )
 
 
+# The show's own words, as the stored transcript of the video in focus holds them, and a voice text over the limit
+# that is not a question: the shape the microphone hears when it picks up the TV (UTB-2671).
+SHOW_LINES = (
+    "and then the keeper walked down to the shore in the rain and the letter was in his coat pocket"
+)
+LONG_STATEMENT = (
+    "the keeper walked down to the shore in the rain and the letter was in his coat pocket "
+    "and nobody in the village ever heard him read it aloud to anybody else at all "
+) * 3
+LONG_QUESTION = "can you tell me why " + LONG_STATEMENT
+OTHER_SHOW = (
+    "a different story about a fisherman and a storm at sea and a boat that never came back home"
+)
+
+
+def test_a_long_voice_text_must_repeat_the_shows_own_words_to_be_held_as_the_show():
+    assert len(LONG_STATEMENT) > IntentConfig().tv_audio_max_chars
+    assert rules(LONG_STATEMENT, IntentConfig()) == Verdict(ACCIDENTAL, "tv_audio_suspect")
+    assert rules(LONG_STATEMENT, IntentConfig(), SHOW_LINES) == Verdict(
+        ACCIDENTAL, "tv_audio_suspect"
+    )
+    assert rules(LONG_STATEMENT, IntentConfig(), OTHER_SHOW) == Verdict(CLEAR, "long")
+
+
+def test_a_long_voice_text_that_is_the_viewers_question_is_never_held_as_the_show():
+    for show in (None, SHOW_LINES, OTHER_SHOW):
+        assert rules(LONG_QUESTION, IntentConfig(), show) == Verdict(CLEAR, "question-start")
+        assert rules(LONG_QUESTION + "?", IntentConfig(), show) == Verdict(CLEAR, "question-start")
+    assert rules("tell me what the keeper did", IntentConfig(tv_audio_max_chars=10)) == Verdict(
+        CLEAR, "question-start"
+    )
+
+
+def test_a_repeat_is_a_run_of_the_shows_words_and_a_shorter_quote_is_not():
+    assert repeats_the_show("the keeper walked down to the shore", SHOW_LINES, 5)
+    assert not repeats_the_show("the keeper walked away from the shore", SHOW_LINES, 5)
+    assert not repeats_the_show("the letter was lost in the storm", SHOW_LINES, 5)
+    assert not repeats_the_show("the keeper walked down to the shore", "", 5)
+    assert not repeats_the_show("hi", SHOW_LINES, 5)
+    assert repeats_the_show("the keeper walked down to the shore in the rain", SHOW_LINES, 10)
+    assert not repeats_the_show("the keeper walked down to the shore in the rain", SHOW_LINES, 11)
+    assert IntentConfig().tv_audio_repeat_words == 8
+
+
 RULE_OVER_LABEL = {"where the store"}
 
 
@@ -169,6 +220,32 @@ async def test_a_held_very_long_text_goes_through_with_force(env, judge, researc
     res = await voice(env, LONG_TV_TEXT, force=True)
     assert res.status_code == 202, res.text
     assert tasks(env) == 1
+
+
+async def test_a_long_voice_text_is_answered_when_the_show_s_own_words_are_elsewhere(
+    env, judge, research_world
+):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    env.svc.transcripts.store_asr(VIDEO, OTHER_SHOW, "en", engine="mac", model="m")
+    research_world.replies = [model_answer()]
+    res = await voice(env, LONG_STATEMENT)
+    assert res.status_code == 202, res.text
+    assert tasks(env) == 1
+    assert judge.calls == []
+
+
+async def test_a_long_voice_text_that_repeats_the_show_is_held_with_a_transcript_stored(
+    env, judge, research_world
+):
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    env.svc.transcripts.store_asr(VIDEO, "and then " + SHOW_LINES, "en", engine="mac", model="m")
+    res = await voice(env, LONG_STATEMENT)
+    assert res.status_code == 200
+    assert res.json() == {"held": True, "text": LONG_STATEMENT, "reason": "tv_audio_suspect"}
+    assert tasks(env) == 0
+    assert judge.calls == []
 
 
 async def test_a_clear_judgement_runs_the_request(env, judge, research_world):

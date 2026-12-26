@@ -572,14 +572,26 @@ class TranscriptService:
             [video_id, json.dumps({**existing, **clean}), time.time()],
         )
 
+    def _usable(self, row: Any) -> bool:
+        """A stored row carries words worth using: it has text, it is not metadata only, and it has not expired.
+        Speech-to-text costs real effort and captions the TV sent cannot be refetched when YouTube refuses the
+        server, so neither expires; only captions the server fetched itself do."""
+        if not row["text"] or row["source"] == METADATA_ONLY:
+            return False
+        expired = time.time() - row["fetched_at"] > self.cfg.transcripts.cache_ttl_s
+        return not (expired and row["source"] != SOURCE_ASR and row["origin"] != ORIGIN_CLIENT)
+
+    def cached_text(self, video_id: str) -> str | None:
+        """The stored words of a video, without its segments and word times: what the intent gate needs to tell the
+        show's own dialogue from the viewer's words. None where `cached` returns None."""
+        row = self.db.one(
+            "SELECT text, source, origin, fetched_at FROM transcripts WHERE video_id=?", [video_id]
+        )
+        return row["text"] if row and self._usable(row) else None
+
     def cached(self, video_id: str) -> Transcript | None:
         row = self.db.one("SELECT * FROM transcripts WHERE video_id=?", [video_id])
-        if not row or not row["text"] or row["source"] == METADATA_ONLY:
-            return None
-        expired = time.time() - row["fetched_at"] > self.cfg.transcripts.cache_ttl_s
-        # Speech-to-text costs real effort and captions the TV sent cannot be refetched when YouTube
-        # refuses the server, so neither expires; only captions the server fetched itself do.
-        if expired and row["source"] != SOURCE_ASR and row["origin"] != ORIGIN_CLIENT:
+        if not row or not self._usable(row):
             return None
         return Transcript(
             video_id,

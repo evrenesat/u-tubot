@@ -1,9 +1,10 @@
 """The intent gate: a voice question that is accidental or partial is held, never answered or spoken.
 
 Rules first, with no model: empty text, filler and greetings, the wake phrase alone, speech-engine filler on silence,
-a voice text longer than `[intent] tv_audio_max_chars` that does not end with a question mark (the show's own dialogue),
-a text that starts with a question word or a command verb (or ends with a question mark) and has `min_words` words is clear,
-and texts shorter than `[intent] min_words` are held. A text the rules do not decide and that has at most `judge_max_words`
+a text that starts with a question word or a command verb (or ends with a question mark) and has `min_words` words is
+clear, a voice text longer than `[intent] tv_audio_max_chars` that is not the viewer's question and that repeats the
+show's own words (or, when the server holds no transcript of the video, on its length alone), and texts shorter than
+`[intent] min_words` are held. A text the rules do not decide and that has at most `judge_max_words`
 words gets one call to the fast tier, and the judge holds only a short text (at most `judge_hold_max_words`) with no
 question or command cue. A failed or timed-out judgement counts as clear: an outage never blocks a real question. Only the verdict's reason code is logged or counted,
 never the text. `ai/CONTRACT.md` ("Intent gate") and `docs/server.md` describe the wire.
@@ -147,8 +148,27 @@ def start_of(words: list[str], cfg: IntentConfig) -> str:
     return "other"
 
 
-def rules(text: str, cfg: IntentConfig) -> Verdict | None:
-    """The verdict the rules decide, or None when the judgement must decide."""
+def flat(text: str) -> str:
+    """The text as single-spaced words, lower case: what two texts are compared on."""
+    return " ".join(words_of(text))
+
+
+def repeats_the_show(text: str, show: str, size: int) -> bool:
+    """True when the voice text carries `size` consecutive words of the show's own words: the microphone heard the
+    TV, not the viewer. A shorter run is the viewer quoting a line of the show, which is not the show speaking."""
+    if size < 1:
+        return False
+    heard, said = flat(text), flat(show)
+    words = heard.split(" ") if heard else []
+    if len(words) < size:
+        return False
+    return any(" ".join(words[i : i + size]) in said for i in range(len(words) - size + 1))
+
+
+def rules(text: str, cfg: IntentConfig, show: str | None = None) -> Verdict | None:
+    """The verdict the rules decide, or None when the judgement must decide. `show` is the show's own words (the
+    stored transcript of the video in focus) when the server holds them: the show's-dialogue rule then needs the text
+    to repeat them, so a viewer's own long question is not held for the show's sake."""
     if not words_of(text):
         return Verdict(ACCIDENTAL, R_EMPTY)
     words = body_words(text)
@@ -156,12 +176,14 @@ def rules(text: str, cfg: IntentConfig) -> Verdict | None:
         return Verdict(ACCIDENTAL, R_WAKE)
     if " ".join(words) in FILLER:
         return Verdict(ACCIDENTAL, R_FILLER)
-    if len(text) > cfg.tv_audio_max_chars and not text.strip().endswith("?"):
-        return Verdict(ACCIDENTAL, R_TV_AUDIO)
     if len(words) >= cfg.min_words and start_of(words, cfg) != "other":
         return Verdict(CLEAR, R_QUESTION)
     if len(words) >= cfg.min_words and text.strip().endswith("?"):
         return Verdict(CLEAR, R_QUESTION_MARK)
+    if len(text) > cfg.tv_audio_max_chars and (
+        show is None or repeats_the_show(text, show, cfg.tv_audio_repeat_words)
+    ):
+        return Verdict(ACCIDENTAL, R_TV_AUDIO)
     if len(words) > cfg.judge_max_words:
         return Verdict(CLEAR, R_LONG)
     if len(words) < cfg.min_words:
@@ -184,8 +206,13 @@ async def held_by_gate(
         return None
     latest = svc.screens.latest(user, device)
     state = (latest or {}).get("state") or {}
+    video = state.get("video_id")
+    show = svc.transcripts.cached_text(video) if isinstance(video, str) and video else None
     verdict = await svc.intent.judge(
-        text, {"screen": state.get("screen"), "title": state.get("title")}, body.get("source")
+        text,
+        {"screen": state.get("screen"), "title": state.get("title")},
+        body.get("source"),
+        show,
     )
     if verdict.clear:
         return None
@@ -203,13 +230,18 @@ class IntentGate:
         return self.cfg.intent
 
     async def judge(
-        self, text: str, screen_context: dict[str, Any] | None = None, source: str | None = None
+        self,
+        text: str,
+        screen_context: dict[str, Any] | None = None,
+        source: str | None = None,
+        show: str | None = None,
     ) -> Verdict:
-        """The verdict for a voice text. Counted and logged by reason code; the text is never logged."""
+        """The verdict for a voice text. Counted and logged by reason code; the text is never logged. `show` is the
+        show's own words when the server holds a transcript of the video in focus."""
         conf = self.conf
         if not conf.enabled:
             return Verdict(CLEAR, R_JUDGE_CLEAR)
-        verdict = rules(text, conf)
+        verdict = rules(text, conf, show)
         if verdict is None:
             verdict = await self._model(text, screen_context or {})
         self.record(verdict, text, source)

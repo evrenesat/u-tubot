@@ -564,8 +564,11 @@ class IntentConfig(BaseModel):
     judge_hold_max_words: int = Field(5, ge=1)
     judge_timeout_s: float = Field(3.0, gt=0)
     judge_tier: str = "fast"
-    # About 70 words; a longer voice text that does not end with a question mark is taken for the show's dialogue.
+    # About 70 words. A longer voice text that is not the viewer's question is taken for the show's dialogue: when the
+    # server holds a transcript of the video in focus it must repeat `tv_audio_repeat_words` of its consecutive words,
+    # and with no transcript the length alone decides.
     tv_audio_max_chars: int = Field(400, ge=1)
+    tv_audio_repeat_words: int = Field(8, ge=1)
     question_words: list[str] = Field(
         default_factory=lambda: [
             "who",
