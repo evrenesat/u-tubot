@@ -287,7 +287,7 @@ CREATE INDEX IF NOT EXISTS failures_ts ON failures(ts DESC);
 CREATE INDEX IF NOT EXISTS failures_category ON failures(category, ts DESC);
 CREATE TABLE IF NOT EXISTS user_providers(
    user TEXT PRIMARY KEY, base_url TEXT NOT NULL, api_key_hash TEXT NOT NULL, api_key TEXT NOT NULL,
-   updated_at REAL NOT NULL);
+   updated_at REAL NOT NULL, model TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS films_library(
    user TEXT PRIMARY KEY, json TEXT NOT NULL, synced_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS film_titles(
@@ -498,6 +498,7 @@ CUT_REQUEST_SESSION_COLUMNS = {"session_id": "TEXT"}
 # The extension version a paired browser last reported and when it did (UTB-1641). Empty on a TV, on the
 # phone and on a browser that has not called this server since the revision added the columns.
 DEVICE_TOKEN_COLUMNS = {"ext_version": "TEXT NOT NULL DEFAULT ''", "ext_seen_at": "REAL"}
+USER_PROVIDER_COLUMNS = {"model": "TEXT NOT NULL DEFAULT ''"}
 DEVICE_REPORT_COLUMNS = {"app_flavor": "TEXT NOT NULL DEFAULT ''"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
@@ -571,6 +572,7 @@ class Database:
         self._add_missing_columns("cut_requests", CUT_REQUEST_SESSION_COLUMNS)
         self._add_missing_columns("device_tokens", DEVICE_TOKEN_COLUMNS)
         self._add_missing_columns("device_reports", DEVICE_REPORT_COLUMNS)
+        self._add_missing_columns("user_providers", USER_PROVIDER_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -59,15 +60,16 @@ def test_set_describe_and_remove_roundtrip():
     # nothing stored yet
     assert ups.describe("owner") is None and ups.get_live("owner") is None
     doc = ups.set("owner", "https://models.example.com", "pk-secret")
-    # describe shows the host and a short key fingerprint, never the key
+    # describe shows the host, a short key fingerprint and the named model, never the key
     assert doc == {
         "host": "https://models.example.com",
         "key_sha256": _sha("pk-secret")[:KEY_HASH_PREFIX],
+        "model": "",
     }
-    assert ups.get_live("owner") == ("https://models.example.com", "pk-secret")
+    assert ups.get_live("owner") == ("https://models.example.com", "pk-secret", "")
     # a second set replaces the first
     ups.set("owner", "https://other.example.com", "pk-two")
-    assert ups.get_live("owner") == ("https://other.example.com", "pk-two")
+    assert ups.get_live("owner") == ("https://other.example.com", "pk-two", "")
     assert ups.remove("owner") is True and ups.remove("owner") is False
     assert ups.describe("owner") is None
 
@@ -299,7 +301,11 @@ async def test_get_provider_reports_configured_without_a_key(env):
         headers=hdrs,
     )
     got = (await client.get("/v1/me/provider")).json()
-    assert got == {"host": "https://h.example.com", "key_sha256": _sha("pk")[:KEY_HASH_PREFIX]}
+    assert got == {
+        "host": "https://h.example.com",
+        "key_sha256": _sha("pk")[:KEY_HASH_PREFIX],
+        "model": "",
+    }
     assert "pk" not in str(got)
 
 
@@ -585,6 +591,7 @@ async def test_admin_users_report_per_user_usage_and_provider(env):
     assert owner["provider"] == {
         "host": "https://h.example.com",
         "key_sha256": _sha("pk-owner")[:KEY_HASH_PREFIX],
+        "model": "",
     }
     # the key itself is never in the admin listing
     assert "pk-owner" not in str(users)
@@ -853,6 +860,7 @@ async def test_describe_user_does_not_raise_on_an_unreadable_key(env):
     assert doc["provider"] == {
         "host": "https://user-models.example.com",
         "key_sha256": _sha("pk-partner")[:KEY_HASH_PREFIX],
+        "model": "",
     }
 
 
@@ -981,3 +989,133 @@ async def test_a_replaced_upstream_is_checked_again(env):
     assert r2.status_code == 400
     got = (await client.get("/v1/me/provider")).json()
     assert got["host"] == "https://models.example.com"
+
+
+# --- the named model -------------------------------------------------------------------------
+
+
+def test_set_stores_and_trims_the_named_model():
+    db = Database(":memory:")
+    ups = UserProviders(db)
+    ups.set("owner", "https://h.example.com/v1", "pk", "  smart  ")
+    assert ups.describe("owner")["model"] == "smart"
+    assert ups.get_live("owner") == ("https://h.example.com/v1", "pk", "smart")
+    # a replacement without a model drops the named one
+    ups.set("owner", "https://h.example.com/v1", "pk")
+    assert ups.get_live("owner") == ("https://h.example.com/v1", "pk", "")
+
+
+async def test_a_named_model_is_stored_and_shown(env):
+    client, hdrs = await browser(env)
+    assert "smart" in env.llm.models
+    r = await client.put(
+        "/v1/me/provider",
+        json={
+            "base_url": "https://models.example.com/v1",
+            "api_key": "pk-owner",
+            "model": "smart",
+        },
+        headers=hdrs,
+    )
+    assert r.status_code == 200
+    assert r.json()["model"] == "smart"
+    assert (await client.get("/v1/me/provider")).json()["model"] == "smart"
+
+
+async def test_a_model_the_upstream_does_not_serve_is_refused(env):
+    client, hdrs = await browser(env)
+    r = await client.put(
+        "/v1/me/provider",
+        json={
+            "base_url": "https://models.example.com/v1",
+            "api_key": "pk-owner",
+            "model": "no-such-model",
+        },
+        headers=hdrs,
+    )
+    assert r.status_code == 400
+    assert "no-such-model" in r.text
+    assert (await client.get("/v1/me/provider")).json() == {"configured": False}
+
+
+async def test_a_named_model_routes_the_next_call(env):
+    client, hdrs = await browser(env)
+    await client.put(
+        "/v1/me/provider",
+        json={
+            "base_url": "https://models.example.com/v1",
+            "api_key": "pk-owner",
+            "model": "smart",
+        },
+        headers=hdrs,
+    )
+    await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert env.llm.calls, "an LLM call should have been made"
+    assert all(call["model"] == "smart" for call in env.llm.calls)
+
+
+def _ok_chat(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }
+            ]
+        },
+    )
+
+
+async def test_the_named_model_replaces_every_name_of_the_chain():
+    cfg = Config()
+    cfg.llm.providers["default"].base_url = "http://mock/v1"
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return _ok_chat(request)
+
+    llm = LLMClient(cfg, transport=httpx.MockTransport(handler), db=Database(":memory:"))
+    task = LLMTask(model="server-model", fallback=["other-model"], feature="summary")
+    messages = [{"role": "user", "content": "hi"}]
+    # the user named the model their upstream serves: the chain collapses onto it, the server's
+    # names (and the fallback) never reach the upstream
+    bound = bind_call("owner", UserProvider("https://models.example.com/v1", "pk", "my-model"))
+    try:
+        await llm.complete(task, messages, priority=INTERACTIVE)
+    finally:
+        unbind_call(bound)
+    assert [body["model"] for body in seen] == ["my-model"]
+    # without a named model the requested name goes as before (the first of the chain wins)
+    seen.clear()
+    bound = bind_call("owner", UserProvider("https://models.example.com/v1", "pk"))
+    try:
+        await llm.complete(task, messages, priority=INTERACTIVE)
+    finally:
+        unbind_call(bound)
+    assert [body["model"] for body in seen] == ["server-model"]
+
+
+def test_an_old_user_providers_table_gains_the_model_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE user_providers(user TEXT PRIMARY KEY, base_url TEXT NOT NULL,"
+        " api_key_hash TEXT NOT NULL, api_key TEXT NOT NULL, updated_at REAL NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO user_providers VALUES('owner','https://h.example.com/v1','h','pk',1.0)"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    ups = UserProviders(db)
+    # the old row reads with no named model, and a new write stores one
+    assert ups.get_live("owner") == ("https://h.example.com/v1", "pk", "")
+    ups.set("owner", "https://h.example.com/v1", "pk", "smart")
+    assert ups.get_live("owner") == ("https://h.example.com/v1", "pk", "smart")

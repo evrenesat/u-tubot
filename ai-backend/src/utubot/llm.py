@@ -302,9 +302,13 @@ class LLMClient:
     def resolve(self, task: LLMTask, model: str | None) -> tuple[str, str]:
         up = current_user_provider()
         if up is not None:
-            # The caller's own upstream is the endpoint (its base url and key are bound separately);
-            # the model is the requested one, with any `provider:` prefix dropped since the endpoint
-            # is fixed. Every fallback in the chain runs on the same upstream.
+            # The caller's own upstream is the endpoint (its base url and key are bound separately).
+            # When they named the model their upstream serves, every call runs on it (the server's
+            # model names need not exist there); otherwise the model is the requested one, with any
+            # `provider:` prefix dropped since the endpoint is fixed. Every fallback in the chain
+            # runs on the same upstream.
+            if up.model:
+                return USER_PROVIDER, up.model
             name = model or task.model
             _, sep, rest = name.partition(":")
             return USER_PROVIDER, (rest if sep else name)

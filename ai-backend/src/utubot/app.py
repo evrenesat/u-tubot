@@ -1148,13 +1148,16 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         try:
-            await svc.llm.list_upstream_models(
+            models = await svc.llm.list_upstream_models(
                 UserProvider(base, body.api_key), svc.cfg.models.timeout_s
             )
         except LLMError as exc:
             raise HTTPException(400, f"the upstream is unreachable: {exc}") from None
+        model = body.model.strip()
+        if model and model not in models:
+            raise HTTPException(400, f"the upstream does not serve a model named {model}") from None
         try:
-            doc = svc.user_providers.set(user.name, base, body.api_key)
+            doc = svc.user_providers.set(user.name, base, body.api_key, model)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {**doc, "configured": True}

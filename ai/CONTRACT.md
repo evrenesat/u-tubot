@@ -2635,14 +2635,18 @@ TV only, no wire change. The setting `ui.sidebarHideAfterDays` (0 Off, 1, 2, 3, 
   newest phone build the server knows, from the published `phone.json` feed, `null` when none is published — see "Phone builds on the wire"),
   `DELETE /v1/me/devices/{id}` (own devices
   only), `POST /v1/me/pair` -> `{"user","code","expires_in_s"}` (a one-time pairing code for the caller).
-- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256"}` (a short key fingerprint, never the key) or
-   `{"configured": false}`; any token works (a paired device may read the fingerprint). `PUT /v1/me/provider` `{"base_url","api_key"}`
+- `GET /v1/me/provider` -> the caller's own upstream as `{"host","key_sha256","model"}` (a short key fingerprint, never the key; `model` is the model
+   they named for their upstream, `""` when they named none) or
+   `{"configured": false}`; any token works (a paired device may read the fingerprint). `PUT /v1/me/provider` `{"base_url","api_key","model"?}`
    stores it and returns that plus `"configured": true`; requires a browser session (cookie plus `X-CSRF-Token`) and answers `403 {"error":"forbidden"}`
     to every other token (a paired device's token, a config-file token, or a session a one-time web-login link made). A base url without a scheme, an
     empty key, or one that points a non-admin at a private/internal address is `400`; admins are exempt from the SSRF guard. A base url the server cannot
     reach before storing is `400` too: after the guard, the server sends `GET <base_url>/models` with the caller's key (`[models] timeout_s`, default 10 s)
     and a transport error, any status >= 400 or an unreadable body answers `400 {"error":"the upstream is unreachable: <detail>"}` — the detail names the
     exception type, the status code or "unreadable model list", never the address or the key — and nothing is stored (a previously stored upstream stays).
+    The same list checks an optional named `model`: a model the upstream does not serve is `400 {"error":"the upstream does not serve a model named <model>"}`
+    and nothing is stored. A named model is what every one of the caller's calls runs on (the chain's fallbacks collapse onto it, the server's model names
+    never reach the upstream); with none, the model is requested as before (any `provider:` prefix dropped since the endpoint is fixed).
    `DELETE /v1/me/provider`
    clears it (`404` when none) and also requires a browser session; the server default is used for the caller's next calls. The key is stored on
     the server, encrypted at rest in the secret store when `[security] secrets_key_env` is set, never returned.
@@ -2661,7 +2665,7 @@ password); `PUT /v1/users/{name}` `{"admin":true,"prime":true}` (either field op
 one-time web-login link made) with `403 {"error":"forbidden"}`, as `PUT /v1/me/password` does ("Auth"). The older `GET /v1/admin/users`,
 `POST /v1/admin/pair`, `DELETE /v1/admin/devices/{id}` and `PUT /v1/admin/users/{name}/policy` stay. Each user also carries `usage`
 (`{"cost","calls","day"}`, the caller's own cost and calls for the UTC day), `usage_window` (`{"cost","calls"}`, the same over the last
-`[usage] window_days` days, for the owner's page) and `provider` (`{"host","key_sha256"}` or `{"configured": false}`); neither carries a key.
+`[usage] window_days` days, for the owner's page) and `provider` (`{"host","key_sha256","model"}` or `{"configured": false}`); neither carries a key.
 
 ### Media archive (admin only)
 
