@@ -98,9 +98,10 @@ def parity_fails(files: Iterable[str], body: str) -> bool:
 def ci_green(runs: object, jobs: object, *, auto: bool, needed: Iterable[str] = ("extension", "backend")) -> bool:
     """Pure rule of the APK workflow's ci_green, with the extension job in place of the app job.
 
-    `runs` is the workflow-runs JSON (a list or its `.workflow_runs` wrapper); `jobs` is the jobs JSON of the
-    dispatching run. A completed successful run is green; only an automatic release accepts the in-progress run
-    whose needed jobs are green or skipped.
+    `runs` is the workflow-runs JSON (a list or its `.workflow_runs` wrapper); `jobs` is the jobs JSON of the run
+    picked from it (the open one, else the newest started one). A completed successful run is green; only an automatic
+    release also accepts a run whose needed jobs are green or skipped, so a job the release does not gate on (the
+    extension, the phone, the live server) being red costs no release.
     """
     run_list = runs.get("workflow_runs", []) if isinstance(runs, dict) else runs
     if not isinstance(run_list, list):
@@ -110,8 +111,12 @@ def ci_green(runs: object, jobs: object, *, auto: bool, needed: Iterable[str] = 
     if not auto:
         return False
 
-    in_progress = next((run for run in run_list if run.get("status") == "in_progress"), None)
-    if in_progress is None:
+    started = next((run for run in run_list if run.get("status") == "in_progress"), None)
+    if started is None:
+        # A run that finished with a job the release does not gate on red (the extension, the phone, the live server)
+        # answers with its own app and backend jobs, as the CI release job does before it dispatches the release.
+        started = next((run for run in run_list if run.get("status") != "queued"), None)
+    if started is None:
         return False
 
     job_list = jobs.get("jobs", []) if isinstance(jobs, dict) else jobs

@@ -879,8 +879,10 @@ creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only o
   Gradle build gets the name from the tag, the unit tests run first, and the numbers must agree with the APKs or the release stops.
   The tag must be the newest `utubot-v*` tag, its release must not exist yet, its commit must be on `main` and CI must have finished green
   for it, so a hand release can neither go backwards nor skip the tests.
-- **Guards, every path**: the commit is on `main` and its CI run is green (the app tests, and the backend tests when they ran: a red
-  backend blocks the automatic release too, because the app and the backend are one contract and a red commit is never deployed).
+- **Guards, every path**: the commit is on `main` and its app and backend tests passed — the two jobs the CI `release` job
+  checks before it dispatches this workflow, and the only two the workflow asks for (a red backend blocks the automatic
+  release too, because the app and the backend are one contract and a red commit is never deployed; a red extension, phone
+  or live-server job does not, the APK does not come from them).
 - **Check on the server**: `utubot app sync-github` also reads each APK's own manifest and refuses a package other than `dev.utubot.tv`
   or a version that differs from `release.json`.
 - Secrets needed: `UTUBOT_KEYSTORE_B64` (`base64 -w0` of the keystore), `UTUBOT_KEYSTORE_PASSWORD`, `UTUBOT_KEY_ALIAS`,

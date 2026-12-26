@@ -104,8 +104,11 @@ jobs:
           set -euo pipefail
           gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/utubot-v" --jq '.[].ref' \
             | sed -n 's#^refs/tags/utubot-v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' > "$RUNNER_TEMP/versions.txt"
-          # Only a commit whose CI is green is released. CI starts an automatic release while its own run is still open, so
-          # then its app and backend jobs must be green (a skipped backend job counts); otherwise a finished run must be green.
+          # Only a commit whose app and backend tests passed is released: the same two jobs the CI release job checks
+          # before it dispatches this workflow, so a red job the APK does not come from (the extension, the phone, the
+          # live server) cannot cost the commit its release. A run that finished green answers without asking; one that
+          # is still open, or that finished with another job red, answers with its app and backend jobs (a skipped
+          # backend counts), as the CI job does.
           ci_green() {
             local runs id
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/utubot-ci.yml/runs?head_sha=$1&event=push&branch=main&per_page=20" \
@@ -114,6 +117,7 @@ jobs:
             if grep -q $'\tcompleted\tsuccess$' <<<"$runs"; then return 0; fi
             [ "$AUTO" = true ] || return 1
             id=$(awk -F '\t' '$2 == "in_progress" { print $1; exit }' <<<"$runs")
+            [ -n "$id" ] || id=$(awk -F '\t' '$2 != "queued" { print $1; exit }' <<<"$runs")
             [ -n "$id" ] || return 1
             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '
               [.jobs[] | select(.name == "app" or .name == "backend")]
