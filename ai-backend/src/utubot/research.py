@@ -430,6 +430,50 @@ SPOKEN_RULE = (
     " not know, say so plainly in the first sentence. No lists, no markdown, no citation markers, no URLs, no"
     " spelled-out symbols; write numbers and years the way they are spoken."
 )
+# a recommendation question on a browse screen is never answered with a refusal (UTB-1085-9): the writer is told to
+# pick from the titles on screen when the search finds nothing, and a refusal that gets through is replaced by a
+# short pick list that is not cached
+NO_WEB_SOURCES = (
+    "Sources: no web results. Answer from the screen context; when it lists titles and the question asks for a"
+    " pick, recommend from that list."
+)
+RECOMMEND_RULE = (
+    "When the context lists titles on the screen and the question asks for a recommendation, an opinion or how good"
+    " a title is, never say you cannot answer. Recommend 2 to 4 titles from the list, one line each, and say what"
+    " you based the picks on (the screen list and the sources, when there are some)."
+)
+# the shapes of a refusal that a pick question must not end with, English and Turkish
+NO_ANSWER_RE = re.compile(
+    r"(?<!\w)(?:can(?:'|\u2019)?t\s+(?:answer|tell)|cannot\s+(?:answer|tell)|can\s+not\s+(?:answer|tell)"
+    r"|no\s+sources?\s+(?:were\s+|was\s+)?found"
+    r"|no\s+web\s+results"
+    r"|cevaplayam[ıi]yorum"
+    r"|kaynak\s+bulunamad[ıi])(?!\w)",
+    re.IGNORECASE,
+)
+# the share of the answer's text the matched words must make for it to count as a refusal: a good answer that
+# mentions one of them in passing is below the share and is kept
+NO_ANSWER_SHARE = 0.6
+BEST_PICKS = 4
+# the one-line head of a pick list, per answer language, English when the language has none (the same shape as
+# CHATTER_ANSWERS)
+PICKS_HEAD = {
+    "en": "Here are picks from what is on screen:",
+    "tr": "İşte ekranda olanlardan öneriler:",
+    "de": "Hier sind Empfehlungen aus dem, was auf dem Bildschirm ist:",
+    "fr": "Voici des choix parmi ce qui est à l'écran :",
+    "es": "Estas son recomendaciones de lo que hay en pantalla:",
+    "it": "Ecco dei consigli da ciò che è sullo schermo:",
+    "pt": "Aqui estão sugestões do que está no ecrã:",
+    "nl": "Hier zijn suggesties uit wat op het scherm staat:",
+}
+
+
+def picks_head(lang: str) -> str:
+    """The pick list head in the answer's language, English when the language has none."""
+    return PICKS_HEAD.get(lang, PICKS_HEAD["en"])
+
+
 # the opening of the spoken line (UTB-669-2): a small model opens with what is playing although SPOKEN_RULE forbids
 # it, so the first attempt is checked and asked once more. The two pattern sources are parts of the prompt version,
 # so a changed rule is a changed cache key and an answer of the old rules is never served.
@@ -750,6 +794,22 @@ def is_giveup(answer: dict[str, Any]) -> bool:
     film or episode. Only the spoken line counts: the text and the article legitimately say what a source does not
     tell ("historians cannot determine...") inside a good answer (UTB-1238 final review)."""
     return bool(GIVEUP_RE.search(answer.get("spoken") or ""))
+
+
+def refused(answer: dict[str, Any]) -> bool:
+    """A refusal is an answer whose wording is mostly refusal ("can't answer", "no sources found") or a give-up:
+    a good answer that mentions one of them in passing is below the share and is kept."""
+    if is_giveup(answer):
+        return True
+    texts = [str(answer.get("spoken") or "").strip()]
+    texts += [
+        str(b.get("markdown") or "").strip()
+        for b in answer.get("blocks") or []
+        if isinstance(b, dict)
+    ]
+    total = sum(len(t) for t in texts)
+    matched = sum(len(m.group(0)) for t in texts for m in NO_ANSWER_RE.finditer(t))
+    return matched > 0 and matched >= NO_ANSWER_SHARE * total
 
 
 def stored_giveup(answer: str | None) -> bool:
@@ -2022,6 +2082,44 @@ def screen_fallback(screen: str) -> str:
     return SCREEN_FALLBACK_TEXT.format(screen=line) if line else ""
 
 
+def _pick_line(card: dict[str, Any]) -> str:
+    facts = [str(card[k]) for k in ("kind", "year") if card.get(k)]
+    if card.get("rating") is not None:
+        facts.append(f"{card['rating']:g}/100")
+    head = f"{card['title']} ({', '.join(facts)})" if facts else str(card["title"])
+    return f"- {head}"
+
+
+def best_effort_answer(
+    question: str,
+    titles: list[str],
+    found: Found,
+    cfg: ResearchConfig,
+    state: dict[str, Any],
+    lang: str = "en",
+) -> dict[str, Any]:
+    """The pick list a refused recommendation falls back to: up to BEST_PICKS of the titles on screen, the focused
+    one first, each a line with only the facts the card has and no prose. Built with fallback_answer, so it lists
+    the sources that were read and is never cached."""
+    focus = (state.get("focused") or {}).get("title")
+    rich: dict[str, dict[str, Any]] = {}
+    for card in [
+        *(c for r in state.get("rows") or [] for c in r.get("cards") or []),
+        *(state.get("visible") or []),
+    ]:
+        if isinstance(card, dict) and card.get("title"):
+            rich.setdefault(card["title"], card)
+    picks: list[tuple[bool, str]] = []
+    for title in titles[:BEST_PICKS]:
+        is_focus = title == focus
+        picks.append((is_focus, _pick_line(dict(rich.get(title, {"title": title})))))
+    picks.sort(key=lambda pick: not pick[0])
+    text = picks_head(lang) + "\n" + "\n".join(line for _, line in picks)
+    # the JSON wrapper keeps fallback_answer from running clean_text on the lines, which would flatten them
+    raw = json.dumps({"blocks": [{"type": "text", "markdown": text}]})
+    return fallback_answer(raw, found, cfg, question, lang=lang)
+
+
 def first_image(answer: dict[str, Any] | None) -> str | None:
     for block in (answer or {}).get("blocks", []):
         if block["type"] == "image":
@@ -2961,6 +3059,7 @@ class ResearchService:
             known,
             names=opening_names,
             stable=stable,
+            titles=pick_titles,
         )
         if not quick:
             # a give-up in front of a paused film and a question about it searches the film again even when the
@@ -2993,7 +3092,19 @@ class ResearchService:
                     known,
                     names=opening_names,
                     stable=stable,
+                    titles=pick_titles,
                 )
+        if pick_titles and refused(answer):
+            # a refusal of a pick question with titles on screen is never the answer: the pick list stands in for
+            # it, built as a fallback so it is not cached (UTB-1085-9)
+            answer = best_effort_answer(
+                resolved_question,
+                pick_titles,
+                found,
+                rc,
+                state,
+                row["answer_lang"] or rc.answer_default_lang,
+            )
         if sign_in:
             # a site the research browser met a sign-in wall on is never silent: the answer says so, in its language
             answer["blocks"].extend(
@@ -3869,6 +3980,7 @@ class ResearchService:
         names: tuple[str, ...] = (),
         *,
         stable: StableCaptions = StableCaptions(),
+        titles: list[str] | None = None,
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -3887,12 +3999,14 @@ class ResearchService:
             .replace("{document_style}", QUICK_DOCUMENT_STYLE if quick else ACCURATE_DOCUMENT_STYLE)
             .replace("{language_rule}", LANGUAGE_RULE.format(language=language_name(lang)))
         )
+        if titles:
+            system = system + " " + RECOMMEND_RULE
         messages = [
             {"role": "system", "content": system},
             {
                 "role": "user",
                 "content": _write_prompt(
-                    question, context, description, found, quick, stable=stable.text
+                    question, context, description, found, quick, stable=stable.text, titles=titles
                 ),
             },
         ]
@@ -4329,6 +4443,7 @@ def _write_prompt(
     quick: bool = False,
     *,
     stable: str = "",
+    titles: list[str] | None = None,
 ) -> str:
     parts = [stable] if stable else []
     parts.append(f"Question: {question}")
@@ -4343,6 +4458,9 @@ def _write_prompt(
             if source.text:
                 lines.append("Page text: " + source.text)
         parts.append("Sources (numbered; copy urls exactly):\n" + "\n".join(lines))
+    elif titles:
+        parts.append(NO_WEB_SOURCES)
+        parts.append("Titles on screen: " + "; ".join(titles))
     elif quick:
         parts.append("Sources: none were found; answer from the context only and say so.")
     else:

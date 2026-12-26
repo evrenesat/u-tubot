@@ -9,6 +9,33 @@
   main's behaviour. What remains is the test coverage main lacked: `tests/test_device_settings.py` asserts the code on `GET`/`POST
   /v1/device/settings` and `GET /v1/device/secrets` for a browser session or config token.
 
+## 2026-12-24 (UTB-1085-9: a recommendation is never a refusal)
+
+- `research.py`: new constants `NO_WEB_SOURCES` (the no-source "Sources:" line when titles are on screen, both modes),
+  `RECOMMEND_RULE` (appended to the writer's system text when the pipeline has titles: never say you cannot answer,
+  recommend 2 to 4 titles from the list, say what the picks are based on), `NO_ANSWER_RE` (the refusal shapes the
+  English and Turkish answers use: "can't/cannot answer", "can't/cannot tell", "no sources (were) found", "no web
+  results", "cevaplayamıyorum", "kaynak bulunamadı"), `NO_ANSWER_SHARE` (0.6: the share of the answer's text the
+  matched words must make for it to count as a refusal), `BEST_PICKS` (4) and `PICKS_HEAD` with `picks_head(lang)`
+  (the pick list head per answer language, the same eight as `CHATTER_ANSWERS`, English fallback). New functions
+  `refused(answer)` (a give-up, or a refusal whose matched words are at least the share of the spoken line plus the
+  text blocks) and `best_effort_answer(question, titles, found, cfg, state, lang)` (up to `BEST_PICKS` titles, the
+  focused one first, each `- <title> (<kind>, <year>, <rating>/100)` with only the facts the card has, no prose,
+  under the head of the answer language, built with `fallback_answer` so it lists the sources read and is not cached).
+- `_write_prompt` and `_write` take `titles`: with no sources and titles, the "Sources:" line is `NO_WEB_SOURCES`
+  plus "Titles on screen: …" in both modes; the old no-source lines stay when no titles are listed. `_pipeline`
+  passes `pick_titles` to both `_write` calls and, after the accurate give-up rounds, replaces a `refused` answer
+  with `best_effort_answer` when `pick_titles` is not empty; a refusal with no titles is kept, and the replaced
+  answer is never cached. No extra writer call or round is added.
+- `ai/CONTRACT.md`: bullet under the browse addendum — a recommendation question never ends as a refusal when titles
+  are on screen.
+- Tests: `tests/test_research_browse.py` — the quick no-source line asks for a pick when titles are listed; the old
+  no-source lines stay when none are; the writer prompt carries the recommend rule only with titles; a refusal with
+  titles on screen becomes a pick list; the pick list puts the focused title first and has at most four lines; the
+  head follows the answer language and falls back to English; a refusal without titles is kept; a good answer that
+  only mentions "no sources" in passing is kept; the replaced pick list is not cached; the replacement adds no extra
+  writer call. Slice 9 of 10 for UTB-1085.
+
 ## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
 
 - `research.py`: new patterns `RECOMMEND_RE` and `JUDGE_RE` (English and Turkish: "what should I watch", "recommend",

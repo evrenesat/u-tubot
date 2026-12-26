@@ -1962,6 +1962,8 @@ for the answers that use it (slice 2 of UTB-1085). The old `visible` list keeps 
   the cache key follows the rows.
 - A recommendation or judgement question on a screen that lists titles is answered with one search on those titles, in
   quick and accurate mode.
+- A recommendation question never ends as a refusal when titles are on screen: the writer is told to pick from the
+  list, and a refusal is replaced by a short pick list that is not cached.
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 
