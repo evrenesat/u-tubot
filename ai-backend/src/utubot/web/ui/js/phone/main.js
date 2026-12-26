@@ -1,6 +1,7 @@
 import { ApiError, api, loadSession } from "../api.js";
 import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
+import { createStallDetector, reportStall } from "./stalls.js";
 import { createToast } from "./toast.js";
 import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, standExit, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
 import { createStand } from "./stand.js";
@@ -736,6 +737,11 @@ async function speakAnswer(id, spoken, state, reason) {
 audio.addEventListener("play", () => updatePlayers());
 audio.addEventListener("pause", () => updatePlayers());
 audio.addEventListener("ended", () => updatePlayers());
+// A stall of the audio element (waiting for data mid-answer) is a log line, not a change on screen.
+const stalls = createStallDetector(reportStall);
+for (const type of ["waiting", "stalled", "playing", "pause", "ended", "emptied", "error"]) {
+  audio.addEventListener(type, () => stalls.event(type, { id: app.audioId, currentTime: audio.currentTime }));
+}
 audio.addEventListener("timeupdate", () => updatePlayers());
 audio.addEventListener("error", () => {
   const id = app.audioId;

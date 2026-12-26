@@ -1,3 +1,14 @@
+## 2026-12-26 (UTB-1000-1: measuring the spoken-answer stall)
+
+- New `src/utubot/web/ui/js/phone/stalls.js`: a pure stall detector. `waiting`/`stalled` open a stall (start time, answer id,
+  position); `playing`, `ended`, `pause`, `emptied` and `error` close it, and a stall of at least `STALL_MIN_MS` (200 ms) is
+  reported once as `{ id, at_ms, stalled_ms, currentTime }`. `reportStall` writes it as one `speech_stall {...}` console line, which
+  a WebView puts in logcat, so `adb logcat -d | grep speech_stall` says whether the answer really waits for data.
+- `phone/main.js` builds the detector with `reportStall` and listens to the seven events on its audio element; the player UI's own
+  listeners are unchanged. Log only: no server change, no contract change. Next slice fixes the cause once this measures it.
+- Tests: `tests/js/stalls.test.mjs` (the reported line, a `stalled` after `waiting` not opening a second stall, a short blip,
+  an end with no stall open, an error closing one, the console line).
+
 ## 2026-12-26 (UTB-2728 / UTB-513-4: the stream lookup joins the gate walk)
 
 - `screens.youtube_stream` no longer walks the player clients itself: one `YoutubeDL` call per attempt, the client from the gate's
