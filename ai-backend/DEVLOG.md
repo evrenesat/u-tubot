@@ -28,7 +28,8 @@
 - Tests: `tests/test_research_speech_split.py` (new, the pure splitting); `tests/test_research.py` — the first segment exists before the
   last is made, the segments are served in order and unknown ones are 404, a refused sentence fails the voice and removes the segments, a
   cached answer has one segment, deleting a task removes its segments, the route is per user. `tests/test_research_cancel.py` keeps its
-  `_synthesize` fakes on the new signature. The joined-file test is unchanged. Slice 1 of 2 for UTB-671 (the page plays the segments in
+  `_synthesize` fakes on the new signature. The joined-file test is unchanged. `tests/test_rd_proxy_audit.py`: the speech-engine entry
+  follows the call into `synthesize_sentences`. Slice 1 of 2 for UTB-671 (the page plays the segments in
   UTB-671-2).
 
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
