@@ -71,6 +71,16 @@
 - Not done here, and why: `retry_forbidden` and `with_client` stay for their last caller, `screens.youtube_stream` (UTB-513-4).
 - Tests: `tests/test_cuts_watched.py` (`TestRefusedVideoDownload`, three: a refusal of the first clients is retried with the next and the cut builds, every client asked in the order the gate walks them; every client refusing ends the request as a refused watched download always did — `failed`, the refusal message, no slot held, nothing archived; a too-long video is refused before any download, so no client is walked), `tests/test_media_client_order.py` (the two watched video tests drive `download_video` through the gate now, as `ensure_video` does).
 - Contract: `ai/CONTRACT.md` ("Refused download"): the gate's paced retry names the watched cut's own video download beside the caption audio.
+## 2026-12-24 (UTB-1093-6: the taste brief reaches the writer)
+
+- The writer gets the user's stored taste brief (`TasteService.brief_for`) for a question about taste (the cue words; the planner returns no class) and only when every `(provider, model)` of the writer's own routed chain (`llm.chain`, fallbacks included) is an engine the gateway's cached class list names `local`. A cloud, unknown, empty chain or the user's own upstream gets none, and the answer is written as today.
+- `TasteService`: the `_classes` cache, `is_local`, `refresh_classes` (the daily pass runs it first; a failed read keeps the last good map, a provider never inherits another's). The request path reads the cached map only, never the gateway.
+- `research.py`: `_taste_part` and `_write(taste_question=)`; `_pipeline` passes the viewer's words in both writer calls, not the resolver's rewrite, so a rewrite cannot add a taste cue. The gate and the call use the same chain, so they cannot differ.
+- An answer written with a brief carries the internal `taste` flag (copied by `conform_language` like `fallback`); `_reuse` never serves it, so a switched-off or cleared profile, or a writer moved to a cloud engine, answers again with the current switch and engine. The flag is bare and never holds brief text, and is not in the task view (like `fallback`).
+- Privacy: the brief is never logged, never in a step text and never in the prompt log (which stores sizes only); the context step says "Using your viewing history" when a brief was added.
+- `app.py`: `svc.research.taste = svc.taste`.
+- Tests: `tests/test_taste_research.py` (the brief in the writer prompt, none for a factual question, a cloud alias or a cloud fallback, no cache reuse, the flag through the language clean-up, no brief in steps or logs, the viewer's words not the rewrite) and the engine-gate tests in `tests/test_taste_store.py` (stored brief only, cloud, unknown, cloud fallback, per-user upstream, empty chain, factual, switch off, failed read keeps the map, no inheritance).
+- Contract: the taste heading with the writer bullets (the routes and pages are UTB-1093-7 to 9).
 
 ## 2026-12-25 (UTB-2479: the settings page says what it holds of the Real-Debrid proxy)
 

@@ -2401,6 +2401,7 @@ def create_app(
             svc.db, cfg.films, cfg.taste, svc.film_episodes.transport, svc.film_episodes.resolver
         ),
     )
+    svc.research.taste = svc.taste
     svc.watchalong = WatchAlongService(
         cfg,
         svc.db,

@@ -3128,3 +3128,11 @@ is not a command reaches the intent gate and the model exactly as today.
   is the owner's pipeline; this repo carries no backend change.
 - Clients: TV only — the browser extension has no film player and no film subtitle picker (row `film-subtitle-sync`
   in the plan's parity matrix).
+
+## Taste profile (addendum, UTB-1093)
+
+- The writer gets the user's stored taste brief only for a question about taste (the cue words; the planner returns no question class yet) and only when every `(provider, model)` in the writer's own routed chain (`llm.chain`, fallbacks included) is an engine the gateway's cached class list names `local`. A cloud, unknown, empty chain, or the user's own upstream gets no brief and the answer is written as without it.
+- The engine classes come from the daily pass (`TasteService.refresh_classes`), never from a request; a failed read keeps the last good map and a provider never inherits another's classes.
+- An answer written with a brief carries an internal `taste` flag (like `fallback`: a bare flag, never brief text, never sent to a client): the question cache never serves it, so a switched-off or cleared profile, or a writer moved to a cloud engine, always answers again.
+- The brief is personal data: never logged, never in a step text; the context step says only "Using your viewing history" when a brief was added.
+- Clients: server only — the phone, the TV app and the extension questions all pass through the writer. Not in this version: the pages to see or switch off the profile (UTB-1093-7 to 9).

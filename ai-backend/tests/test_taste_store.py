@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 
@@ -12,6 +13,7 @@ from utubot.app import create_app
 from utubot.auth import hash_token
 from utubot.config import Config, UserConfig, UserPolicy
 from utubot.db import Database
+from utubot.llm import LLMError
 from utubot.taste_profile import TasteService
 
 TOKEN = "utb_testtoken"
@@ -177,3 +179,113 @@ class TestTasteStore:
         app = create_app(cfg)
         assert isinstance(app.state.svc.taste, TasteService)
         app.state.svc.db.close()
+
+
+LOCAL = {"default": {"utubot-haiku": "local", "utubot-fallback": "local"}}
+CLOUD = {"default": {"utubot-haiku": "local", "utubot-cloud": "cloud"}}
+
+
+class FakeLLM:
+    """A gateway whose engine list is `classes` (provider -> model -> class); a provider in `broken` fails."""
+
+    def __init__(self, classes, broken=()):
+        self.classes = classes
+        self.broken = set(broken)
+        self.calls = 0
+
+    async def list_model_classes(self, provider, timeout_s):
+        self.calls += 1
+        if provider in self.broken:
+            raise LLMError("down")
+        return dict(self.classes.get(provider, {}))
+
+
+def gateway(db, classes=LOCAL, broken=()):
+    llm = FakeLLM(classes, broken)
+    svc = TasteService(Config(), db, llm, clock=lambda: NOW / 1000)
+    asyncio.run(svc.refresh_classes())
+    return svc, llm
+
+
+class TestBriefRouting:
+    """The writer gate: the stored brief goes only to a question about taste whose whole routed chain is local."""
+
+    def test_request_path_reads_only_the_stored_brief(self, db):
+        svc, llm = gateway(db)
+        seed(db)
+        svc.recompute("alice")
+        calls = llm.calls
+        text = svc.brief_for("alice", "what should I watch?", targets=[("default", "utubot-haiku")])
+        assert text
+        assert llm.calls == calls
+
+    def test_a_cloud_writer_gets_no_brief(self, db):
+        svc, _ = gateway(db, classes=CLOUD)
+        seed(db)
+        svc.recompute("alice")
+        assert (
+            svc.brief_for("alice", "what should I watch?", targets=[("default", "utubot-cloud")])
+            == ""
+        )
+
+    def test_an_unknown_writer_gets_no_brief(self, db):
+        svc, _ = gateway(db)
+        seed(db)
+        svc.recompute("alice")
+        assert (
+            svc.brief_for("alice", "what should I watch?", targets=[("default", "utubot-unlisted")])
+            == ""
+        )
+
+    def test_one_cloud_fallback_in_the_chain_withholds_the_brief(self, db):
+        svc, _ = gateway(db, classes=CLOUD)
+        seed(db)
+        svc.recompute("alice")
+        targets = [("default", "utubot-haiku"), ("default", "utubot-cloud")]
+        assert svc.brief_for("alice", "what should I watch?", targets=targets) == ""
+
+    def test_a_per_user_upstream_never_gets_the_brief(self, db):
+        svc, _ = gateway(db)
+        seed(db)
+        svc.recompute("alice")
+        assert svc.brief_for("alice", "what should I watch?", targets=[("self", "x")]) == ""
+
+    def test_an_empty_chain_gets_no_brief(self, db):
+        svc, _ = gateway(db)
+        seed(db)
+        svc.recompute("alice")
+        assert svc.brief_for("alice", "what should I watch?", targets=[]) == ""
+
+    def test_a_question_that_is_factual_gets_no_brief(self, db):
+        svc, _ = gateway(db)
+        seed(db)
+        svc.recompute("alice")
+        text = svc.brief_for(
+            "alice",
+            "who plays the sheriff, is it better than the book?",
+            targets=[("default", "utubot-haiku")],
+            question_class="scene",
+        )
+        assert text == ""
+
+    def test_the_switch_off_gives_no_brief(self, db):
+        svc, _ = gateway(db)
+        seed(db)
+        svc.recompute("alice")
+        svc.set_enabled("alice", False)
+        assert (
+            svc.brief_for("alice", "what should I watch?", targets=[("default", "utubot-haiku")])
+            == ""
+        )
+
+    def test_a_failed_class_read_keeps_the_last_good_map(self, db):
+        svc, llm = gateway(db)
+        llm.broken = {"default"}
+        asyncio.run(svc.refresh_classes())
+        assert svc.is_local("default", "utubot-haiku") is True
+
+    def test_a_provider_never_inherits_another_providers_classes(self, db):
+        classes = {"default": {"shared": "local"}, "other": {}}
+        svc, _ = gateway(db, classes=classes)
+        assert svc.is_local("default", "shared") is True
+        assert svc.is_local("other", "shared") is False

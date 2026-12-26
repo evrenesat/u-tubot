@@ -183,6 +183,7 @@ CANCELLED_TEXT = "the research was cancelled"
 TOO_LONG_TEXT = "the research took too long"
 MODEL_DOWN_TEXT = "the answer model did not respond"
 FALLBACK_KEY = "fallback"
+TASTE_KEY = "taste"
 QUALITY_KEY = "answer_quality"
 QUALITY_FALLBACK = "fallback"
 SCREEN_FALLBACK_TEXT = "On screen: {screen}."
@@ -643,6 +644,8 @@ LANGUAGE_SOURCE_TYPED = "typed"
 LANGUAGE_SOURCE_LAST = "last"
 LANGUAGE_SOURCE_DEFAULT = "default"
 STEP_LANGUAGE_FIX = "Fixing the answer language"
+TASTE_HEAD = "The user's taste (their own watching, for this answer only):"
+TASTE_STEP = "Using your viewing history"
 SPEECH_NO_VOICE = "no voice for {language}"
 SPEECH_OFF_REASON = "off"
 SPOKEN_OFF = "off"
@@ -2670,7 +2673,7 @@ class ResearchService:
             if not candidate["answer"]:
                 continue
             stored = json.loads(candidate["answer"])
-            if not (stored.get(FALLBACK_KEY) or stored.get(GIVEUP_KEY)):
+            if not (stored.get(FALLBACK_KEY) or stored.get(GIVEUP_KEY) or stored.get(TASTE_KEY)):
                 earlier = candidate
                 break
         if earlier is None:
@@ -3060,6 +3063,7 @@ class ResearchService:
             names=opening_names,
             stable=stable,
             titles=pick_titles,
+            taste_question=question,
         )
         if not quick:
             # a give-up in front of a paused film and a question about it searches the film again even when the
@@ -3093,6 +3097,7 @@ class ResearchService:
                     names=opening_names,
                     stable=stable,
                     titles=pick_titles,
+                    taste_question=question,
                 )
         if pick_titles and refused(answer):
             # a refusal of a pick question with titles on screen is never the answer: the pick list stands in for
@@ -3965,6 +3970,15 @@ class ResearchService:
                 return image
         return None
 
+    def _taste_part(self, user: UserConfig, question: str, chain: list[tuple[str, str]]) -> str:
+        """The user's stored taste brief for the writer, when the question is about taste and every model in the
+        writer's own routed chain is local. `chain` is what `_write` calls, so the gate and the call cannot differ."""
+        taste = getattr(self, "taste", None)
+        if taste is None:
+            return ""
+        brief = taste.brief_for(user.name, question, targets=chain)
+        return f"{TASTE_HEAD}\n{brief}" if brief else ""
+
     async def _write(
         self,
         task_id,
@@ -3981,6 +3995,7 @@ class ResearchService:
         *,
         stable: StableCaptions = StableCaptions(),
         titles: list[str] | None = None,
+        taste_question: str | None = None,
     ):
         rc = self.cfg.research
         lang = lang or rc.answer_default_lang
@@ -3993,6 +4008,11 @@ class ResearchService:
             update={"max_tokens": rc.write_max_tokens}
         )
         model = (rc.quick_model if quick else rc.accurate_model) or None
+        chain = self.llm.chain(task, model, task.feature)
+        taste_part = self._taste_part(user, taste_question, chain) if taste_question else ""
+        if taste_part:
+            context = "\n\n".join(part for part in (context, taste_part) if part)
+            self.step(task_id, STEP_CONTEXT, TASTE_STEP)
         self.step(task_id, STEP_WRITE, "Writing the answer")
         system = (
             WRITE_SYSTEM.replace("{style}", QUICK_STYLE if quick else ACCURATE_STYLE)
@@ -4043,6 +4063,8 @@ class ResearchService:
                     )
                 except (TypeError, AttributeError, KeyError):
                     answer, problems = None, ["the reply had the wrong shape"]
+                if taste_part and answer is not None:
+                    answer[TASTE_KEY] = True
             if parsed.truncated and answer is None:
                 shorter = True
                 problems = [TRUNCATED_NOTE]
@@ -4430,6 +4452,8 @@ def conform_language(
     out[DOCUMENT_KEY] = document_from_blocks(out, found, question)
     if answer.get(FALLBACK_KEY):
         out[FALLBACK_KEY] = True
+    if answer.get(TASTE_KEY):
+        out[TASTE_KEY] = True
     if answer.get(QUALITY_KEY):
         out[QUALITY_KEY] = answer[QUALITY_KEY]
     return out

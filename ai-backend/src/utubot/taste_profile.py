@@ -29,6 +29,8 @@ from .config import Config, TasteConfig
 from .db import Database
 from .film_progress import STREMIO_DEVICE, WATCHED_SHARE
 from .film_states import DISLIKED, LIKED, WATCHED
+from .llm import LLMError
+from .userproviders import USER_PROVIDER
 
 TASTE_VERSION = 1
 MS_PER_S = 1000
@@ -475,6 +477,7 @@ class TasteService:
         self._dirty: set[str] = set()
         self._lock = threading.Lock()
         self._compute_locks: dict[str, threading.Lock] = {}
+        self._classes: dict[str, dict[str, str]] = {}
 
     @property
     def tcfg(self) -> TasteConfig:
@@ -551,6 +554,46 @@ class TasteService:
             out.setdefault(row["kind"], []).append(row["key"])
         return out
 
+    def brief_for(
+        self,
+        user: str,
+        question: str,
+        *,
+        targets: list[tuple[str, str]],
+        question_class: str | None = None,
+    ) -> str:
+        """The stored brief for a writer whose every routed target is a local engine; never a cloud one.
+
+        `targets` is the provider and model list the writer call goes through (`LLMService.chain`), fallbacks
+        included. Reads only: the engine classes come from `refresh_classes` (daily pass), never from a request.
+        """
+        if not self.enabled(user) or not wants_taste(question, self.tcfg, question_class):
+            return ""
+        if not targets or not all(self.is_local(provider, name) for provider, name in targets):
+            return ""
+        row = self.db.one("SELECT brief FROM taste_profiles WHERE user=?", [user])
+        return row["brief"] if row is not None else ""
+
+    def is_local(self, provider: str, name: str) -> bool:
+        """Whether the cached gateway list names this model on this provider as a local engine.
+
+        A user's own upstream is never local (it is not in the gateway list). An unknown or stale-unknown model is not local.
+        """
+        if provider == USER_PROVIDER:
+            return False
+        return self._classes.get(provider, {}).get(name) == "local"
+
+    async def refresh_classes(self) -> None:
+        """Read the gateway's engine classes for every configured provider. A failed read keeps the last good map."""
+        if self.llm is None:
+            return
+        for provider in self.cfg.llm.providers:
+            try:
+                found = await self.llm.list_model_classes(provider, self.cfg.models.timeout_s)
+            except LLMError:
+                continue
+            self._classes[provider] = found
+
     # -- writing
 
     def recompute(self, user: str) -> dict[str, Any]:
@@ -621,10 +664,12 @@ class TasteService:
         return row is None or now - row["computed_at"] >= self.tcfg.max_age_s
 
     async def daily(self, now: float | None = None) -> int:
-        """The daily pass: fill the title facts, then recompute every user whose profile is due.
+        """The daily pass: refresh the engine classes, fill the title facts, then recompute every user whose
+        profile is due.
 
         Returns how many profiles were recomputed. The facts fill is a background step; a failed one keeps the old facts.
         """
+        await self.refresh_classes()
         for user in self.users():
             await self.fill_meta(user)
         return await asyncio.to_thread(self.recompute_due, now)
