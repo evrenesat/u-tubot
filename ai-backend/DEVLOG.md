@@ -1,3 +1,24 @@
+## 2026-12-26 (UTB-2671: a voice text is held as the show's dialogue only when it repeats the show's words)
+
+- Why (the owner's issue: "a voice text that repeats the show's own subtitles is held"): UTB-2334's rule held every voice text over
+  `[intent] tv_audio_max_chars` (400 characters, about 25 s of speech) that did not end with "?", and it ran above the two rules that
+  know a question. The phone records up to 240 s (`VoiceSettings.DEFAULT_MAX_RECORD_S`) and the research path accepts a question of
+  1000 characters (`[research] question_max_chars`), so a viewer's own long question, and a question that quotes a line of the show,
+  was held as "sounded like the show" and never answered. Assumption: the issue is this rule and not the device's own-voice echo
+  (`SpokenEcho.kt`, UTB-2350's window), which is a different mechanism for what the device itself said.
+- `intentgate.py`: the question rules (`question-start`, `question-mark`) decide before the show's-dialogue rule, and that rule holds a
+  long text only when the server holds no transcript of the video in focus (as before) or the text repeats
+  `tv_audio_repeat_words` (8) consecutive words of the show's own words (`repeats_the_show`). `held_by_gate` reads them with the new
+  `TranscriptService.cached_text`, so a video with no stored transcript keeps UTB-2334's behaviour.
+- `transcripts.py`: `cached_text` reads `text`, `source`, `origin` and `fetched_at` only (no segments, no word times); `cached` and it
+  share `_usable`, the one rule of when a stored transcript is used.
+- `config.py` + `config.example.toml`: `[intent] tv_audio_repeat_words = 8`. `ai/CONTRACT.md` ("Intent gate") and `docs/server.md`
+  match.
+- Not in this change: the limit itself (400) is UTB-2334's; a viewer's question over it is now answered only when a transcript of the
+  video is stored or the text carries a question cue. The native echo filter of the phone app is its own task (UTB-682-7 item 6).
+- Tests: `tests/test_intent.py` — the rules with and without the show's words, a question cue over the limit, the repeat run and one
+  word too few, and the route (a long voice text answered when the show's words are elsewhere, held when it repeats them).
+
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
 
 - The settings routes answer a caller that is no paired device with `400` and `no_device`, or `no_device_proxy` when its user keeps a

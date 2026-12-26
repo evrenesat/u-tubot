@@ -2223,10 +2223,12 @@ All routes take a user token or browser session (a state-changing call from a se
 - Voice input that is accidental or partial is held before anything thinks or speaks. `source: "voice"` or `"listen"` on `POST /v1/me/research`
   and `POST /v1/me/watch/ask` runs the gate; typed text (`source` absent or `text`) is never gated; `force: true` skips it.
 - The gate (`intentgate.py`): rules first, no model: empty text, filler and greetings, speech-engine filler on silence (`thank you`, `you`,
-  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). A voice text longer than
-  `[intent] tv_audio_max_chars` (400, about 70 words) that does not end with a question mark is held as the show's own dialogue (`tv_audio_suspect`). Then clear by rule
+  `bye`, `thanks for watching`), the wake phrase alone (`hey jarvis`, `jarvis`, `ok jarvis`; stripped before the other rules). Then clear by rule
   (no model call): a text that starts with a question word or a command verb (`question-start`) or ends with a question mark (`question-mark`), with at
-  least `[intent] min_words` (3) words; a text of 2 words that starts with one is also clear (`question-start`). Texts longer than `judge_max_words`
+  least `[intent] min_words` (3) words; a text of 2 words that starts with one is also clear (`question-start`). A voice text longer than
+  `[intent] tv_audio_max_chars` (400, about 70 words) that is not the viewer's question is held as the show's own dialogue (`tv_audio_suspect`): when the
+  server holds a transcript of the video in focus it must repeat `[intent] tv_audio_repeat_words` (8) consecutive words of it, and with no transcript of
+  that video its length alone decides (UTB-2671). Texts longer than `judge_max_words`
   (8) are clear (`long`). Texts shorter than `min_words` are held (`short`). Then, for the rest, one fast-tier call with timeout `judge_timeout_s`
   (3 s) answering `{"clear": true|false, "why": "..."}`. The judge holds only when it says `clear: false`, the text has at most
   `judge_hold_max_words` (5) words and no question word or command verb; otherwise the text is clear (`judge-clear`).
