@@ -1904,10 +1904,12 @@ the TV it ranks first: one that is active and in the app, then playing, then the
 a change), then the TV the client already follows. The phone page lets the owner pick one. Screens are per user: another person's
 TV is never in this user's list, and a device of another user is 404 on every call that takes `device`.
 
-- `GET /v1/me/screen/tvs` (user token or browser session) -> `{"tvs":[{"device","name","age_s","active","screen","title"}]}`, newest report first
+- `GET /v1/me/screen/tvs` (user token or browser session) -> `{"tvs":[{"device","name","age_s","changed_age_s","active","screen","title"}]}`, newest report first
   (`no-store`). Only this user's devices that reported a screen are listed (a paired TV that never reported, or a revoked one, is not).
   - `device`: the device id to send as `device`. `name`: the device's pairing name.
   - `age_s`: seconds since its last report, on the server clock (one decimal).
+  - `changed_age_s`: seconds since its screen last changed (a heartbeat is not a change), on the server clock (one decimal);
+    equal to `age_s` on a row that predates the change column. The phone ranks the live TVs by it (a playing one first) to predict Auto.
   - `active`: `age_s <= 2 x [screens] heartbeat_s` (120 s with the default 60) and the screen is not `away`.
   - `screen`: the screen kind of its latest state. `title`: one short line of what it shows, at most 80 characters: the video title, the film name,
     `Search: <query>`, the channel title, else `Menu` (browse), `Search`, `Channel`, `Settings`, `In the app` (other), `Not in the app` (away).
@@ -1923,8 +1925,9 @@ TV is never in this user's list, and a device of another user is 404 on every ca
   start) and the strip names the TV the server answered for.
 - The list is read at start, every 20 s, when the list is opened, and when a poll answers for a device the page does not know. A stored choice
   that is no longer listed (revoked) falls back to Auto with a short message. The Auto row says `Following <name>` under Auto and `Currently <name>`
-  under a choice, with the TV the ranking above picks. A TV with no report for 15 minutes (`age_s >= 900`, a page constant) is `off` in the list and
-  the strip says `No report for <age>` (an older TV app reports only while it plays, so the words say what is known, not that the TV is off) and
+  under a choice, naming the TV the ranking above picks (the page ranks the live TVs by a playing one first, then the smallest `changed_age_s`). A TV
+  with no report for 15 minutes (`age_s >= 900`, a page constant) is `off` in the list and the strip says `No report for <age>` (an older TV app
+  reports only while it plays, so the words say what is known, not that the TV is off) and
   offers "Switch to <name>" for the TV Auto would follow; a list older than 60 s shows no notice (the phone may have lost its network). The page
   never switches by itself. A watch-along session keeps the TV it started on; a new choice applies to the next session.
 - Clients: the phone page. Not applicable to the TV app (it is the screen) and to the extension (row `tv-selector` in the parity matrix).

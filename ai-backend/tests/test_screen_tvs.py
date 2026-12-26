@@ -50,14 +50,24 @@ async def test_only_tvs_that_reported_are_listed_newest_first(env, box):
         "device": bedroom_id,
         "name": "Bedroom TV",
         "age_s": 10.0,
+        "changed_age_s": 11.0,
         "active": True,
         "screen": "settings",
         "title": "Settings",
     }
     assert listed[1]["device"] == den_id
     assert listed[1]["age_s"] == 40.0
+    assert listed[1]["changed_age_s"] == 41.0
     assert listed[1]["screen"] == "player" and listed[1]["title"] == "A video"
-    assert set(listed[0]) == {"device", "name", "age_s", "active", "screen", "title"}
+    assert set(listed[0]) == {
+        "device",
+        "name",
+        "age_s",
+        "changed_age_s",
+        "active",
+        "screen",
+        "title",
+    }
 
 
 async def test_nothing_is_listed_before_any_tv_reports(env, box):
@@ -132,6 +142,13 @@ async def auto_device(env):
     return (await env.client.get("/v1/me/screen")).json()["device"]
 
 
+def report(state, box, changed_at):
+    """A POST body shaped like `UtubotScreenReporter` builds one: a moving wall-clock `at` on every report and a
+    `changed_ago_ms` that puts the server's `changed_at` back at `changed_at` (the TV's last real change), however
+    long ago that was. This is the production path: the server recovers the change time from the age, not from `at`."""
+    return {**state, "at": box.t, "changed_ago_ms": round((box.t - changed_at) * 1000)}
+
+
 async def test_auto_does_not_flip_between_tvs_on_every_heartbeat(env, box):
     """One TV plays (heartbeat every 30 s), the other idles on the menu (every 60 s, offset): the playing one stays the pick."""
     den_id, den = await tv(env, "Den TV")
@@ -148,60 +165,105 @@ async def test_auto_does_not_flip_between_tvs_on_every_heartbeat(env, box):
 
 
 async def test_two_tvs_playing_do_not_take_turns(env, box):
-    """Both TVs play and heartbeat (every 30 s, 15 s apart): Auto stays on the one whose screen changed last."""
+    """Both TVs play and heartbeat (every 30 s, 15 s apart), each stamping a moving `at` and a `changed_ago_ms`
+    the way the real reporter does: Auto stays on the one whose screen changed last."""
     den_id, den = await tv(env, "Den TV")
     bed_id, bed = await tv(env, "Bedroom TV")
-    await den.post("/v1/device/screen", json=PLAYER)
+    den_change = START
+    await den.post("/v1/device/screen", json=report(PLAYER, box, den_change))
     box.t += 5
-    await bed.post("/v1/device/screen", json={**PLAYER, "position_s": 3})
+    bed_change = box.t
+    await bed.post("/v1/device/screen", json=report({**PLAYER, "position_s": 3}, box, bed_change))
     picks = []
     for step in range(30, 250, 5):
         box.t = START + step
         if step % 30 == 0:
-            await den.post("/v1/device/screen", json={**PLAYER, "position_s": 40 + step})
+            await den.post(
+                "/v1/device/screen",
+                json=report({**PLAYER, "position_s": 40 + step}, box, den_change),
+            )
         if step % 30 == 15:
-            await bed.post("/v1/device/screen", json={**PLAYER, "position_s": 90 + step})
+            await bed.post(
+                "/v1/device/screen",
+                json=report({**PLAYER, "position_s": 90 + step}, box, bed_change),
+            )
         picks.append(await auto_device(env))
     assert set(picks) == {bed_id} and den_id not in picks
 
 
 async def test_two_tvs_on_the_menu_do_not_take_turns(env, box):
-    """Both TVs sit on the menu and heartbeat: Auto stays on the one whose screen changed last."""
+    """Both TVs sit on the menu and heartbeat with a moving `at` and `changed_ago_ms`: Auto stays on the one whose
+    screen changed last."""
     den_id, den = await tv(env, "Den TV")
     bed_id, bed = await tv(env, "Bedroom TV")
-    await den.post("/v1/device/screen", json={"screen": "browse"})
+    den_change = START
+    await den.post("/v1/device/screen", json=report({"screen": "browse"}, box, den_change))
     box.t += 5
-    await bed.post("/v1/device/screen", json={"screen": "browse"})
+    bed_change = box.t
+    await bed.post("/v1/device/screen", json=report({"screen": "browse"}, box, bed_change))
     picks = []
     for step in range(30, 250, 5):
         box.t = START + step
         if step % 30 == 0:
-            await den.post("/v1/device/screen", json={"screen": "browse"})
+            await den.post("/v1/device/screen", json=report({"screen": "browse"}, box, den_change))
         if step % 30 == 15:
-            await bed.post("/v1/device/screen", json={"screen": "browse"})
+            await bed.post("/v1/device/screen", json=report({"screen": "browse"}, box, bed_change))
         picks.append(await auto_device(env))
     assert set(picks) == {bed_id} and den_id not in picks
 
 
 async def test_a_real_change_moves_auto_and_a_heartbeat_does_not(env, box):
-    """Both play; a different title on one TV is a real change and moves Auto, a position heartbeat is not."""
+    """Both play with a moving `at` and `changed_ago_ms`; a different title on one TV is a real change and moves
+    Auto, a position heartbeat is not."""
     den_id, den = await tv(env, "Den TV")
     bed_id, bed = await tv(env, "Bedroom TV")
-    await bed.post("/v1/device/screen", json=PLAYER)
+    bed_change = START
+    await bed.post("/v1/device/screen", json=report(PLAYER, box, bed_change))
     box.t += 5
-    await den.post("/v1/device/screen", json=PLAYER)
+    den_change = box.t
+    await den.post("/v1/device/screen", json=report(PLAYER, box, den_change))
     assert await auto_device(env) == den_id
     box.t += 5
-    await bed.post("/v1/device/screen", json={**PLAYER, "title": "B video"})
+    bed_change = box.t
+    await bed.post(
+        "/v1/device/screen", json=report({**PLAYER, "title": "B video"}, box, bed_change)
+    )
     assert await auto_device(env) == bed_id
     box.t += 5
-    await den.post("/v1/device/screen", json={**PLAYER, "position_s": 200})
+    await den.post("/v1/device/screen", json=report({**PLAYER, "position_s": 200}, box, den_change))
     box.t += 5
-    await bed.post("/v1/device/screen", json={**PLAYER, "title": "B video", "position_s": 300})
+    await bed.post(
+        "/v1/device/screen",
+        json=report({**PLAYER, "title": "B video", "position_s": 300}, box, bed_change),
+    )
     assert await auto_device(env) == bed_id
     box.t += 5
-    await den.post("/v1/device/screen", json={**PLAYER, "position_s": 260})
+    await den.post("/v1/device/screen", json=report({**PLAYER, "position_s": 260}, box, den_change))
     assert await auto_device(env) == bed_id
+
+
+async def test_an_old_tv_heartbeat_with_a_moving_at_does_not_take_turns(env, box):
+    """A TV that sends no `changed_ago_ms` still stamps a fresh `at` on every report. The screen identity ignores
+    `at`, so an unchanged screen holds its change time and Auto does not flip between two such TVs (a position-only
+    heartbeat is not a change). Without the identity fix the moving `at` would make them take turns."""
+    den_id, den = await tv(env, "Den TV")
+    bed_id, bed = await tv(env, "Bedroom TV")
+    await den.post("/v1/device/screen", json={**PLAYER, "at": START})
+    box.t += 5
+    await bed.post("/v1/device/screen", json={**PLAYER, "position_s": 3, "at": box.t})
+    picks = []
+    for step in range(30, 250, 5):
+        box.t = START + step
+        if step % 30 == 0:
+            await den.post(
+                "/v1/device/screen", json={**PLAYER, "position_s": 40 + step, "at": box.t}
+            )
+        if step % 30 == 15:
+            await bed.post(
+                "/v1/device/screen", json={**PLAYER, "position_s": 90 + step, "at": box.t}
+            )
+        picks.append(await auto_device(env))
+    assert set(picks) == {bed_id} and den_id not in picks
 
 
 async def test_on_a_full_tie_the_tv_the_client_follows_wins(env, box):

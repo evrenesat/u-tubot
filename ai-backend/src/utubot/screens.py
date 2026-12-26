@@ -578,8 +578,14 @@ def about_of(state: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _screen_identity(state: dict[str, Any]) -> dict[str, Any]:
-    """What the TV shows, without the playback position (it moves on every heartbeat of a playing TV)."""
-    return {k: v for k, v in state.items() if k != "position_s"}
+    """What the TV shows, without the fields that move on every report of one unchanged screen: the playback
+    position, the report time (`at`, a log value the contract never orders by) and the subtitle lines near the
+    playhead. Two reports of an unchanged screen share an identity even as the TV stamps a fresh `at`."""
+    identity = {k: v for k, v in state.items() if k not in ("position_s", "at")}
+    film = identity.get("film")
+    if isinstance(film, dict):
+        identity["film"] = {k: v for k, v in film.items() if k != "subtitles_near"}
+    return identity
 
 
 class ScreenStore:
@@ -811,7 +817,7 @@ class ScreenStore:
         """The user's devices that reported a screen, newest report first (a revoked device is not listed)."""
         now = self.clock()
         rows = self.db.all(
-            "SELECT s.device_id, s.received_at, s.body, d.device AS name"
+            "SELECT s.device_id, s.received_at, s.changed_at, s.body, d.device AS name"
             " FROM screen_state s JOIN device_tokens d ON d.id = s.device_id"
             " WHERE s.user=? AND d.user=? ORDER BY s.received_at DESC, s.device_id",
             [user, user],
@@ -819,12 +825,18 @@ class ScreenStore:
         out = []
         for row in rows:
             age = max(0.0, now - float(row["received_at"]))
+            changed = (
+                float(row["changed_at"])
+                if row["changed_at"] is not None
+                else float(row["received_at"])
+            )
             state = json.loads(row["body"])
             out.append(
                 {
                     "device": row["device_id"],
                     "name": row["name"],
                     "age_s": round(age, 1),
+                    "changed_age_s": round(max(0.0, now - changed), 1),
                     "active": self.present(age, state),
                     "screen": state.get("screen"),
                     "title": tv_title(state),
