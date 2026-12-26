@@ -41,7 +41,7 @@ from .subsync_audio import AudioWindowError, AudioWindowTruncated, Window, extra
 from .urlguard import Resolver, system_resolver
 from .videoref import VIDEO_ID_RE
 from .watch import ffmpeg
-from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate
+from .youtube import CLASS_MEDIA, YoutubeError, YoutubeGate, media_clients
 
 SAMPLE_RATE = 16000
 FFMPEG_THREADS = 1
@@ -252,7 +252,14 @@ async def _youtube_source(deps: TranscribeDeps, video_id: Any) -> StreamSource:
         return await asyncio.to_thread(youtube_stream, deps.cfg, video_id, YOUTUBE_AUDIO_FORMAT)
 
     try:
-        return await deps.gate.run(resolve, BACKGROUND, key=video_id, classes=(CLASS_MEDIA,))
+        return await deps.gate.run(
+            resolve,
+            BACKGROUND,
+            key=video_id,
+            classes=(CLASS_MEDIA,),
+            players=media_clients(deps.cfg.youtube.player_clients),
+            forbidden_backoff_s=deps.cfg.youtube.forbidden_backoff_s,
+        )
     except YoutubeError:
         raise SliceUnavailable(YOUTUBE_DOWN) from None
 

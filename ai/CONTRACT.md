@@ -696,7 +696,11 @@ Refused download (addendum, 2026-11-26, issue #205): when YouTube answers the se
 the next client after `forbidden_backoff_s` (24 Dec: yt-dlp's default clients first, then `android_vr`, then the `[youtube] player_clients` entries; a client with no usable format, "Requested format is not available", goes on the same way, and none having one is the reason `no_audio_format`, not `forbidden`).
 25 Dec: for the caption audio and the watched cut's own video download that retry is the gate's — every player client is its own paced slot
 (`YoutubeGate.run_started` with `players=`), the wait between two is on the gate's clock and never a blocking sleep, and the breakers hear
-the outcome once at the end, so an intermediate refusal opens nothing and adds no strike. The metadata and caption request still walks `[youtube] caption_clients` itself:
+the outcome once at the end, so an intermediate refusal opens nothing and adds no strike.
+26 Dec: the frame's stream lookup (`ScreenFrames._video` → `youtube_stream`) and the research slice's audio-stream lookup
+(`_youtube_source`) go through the same gate walk, so a 403 there retries the next player client the same way; when every client refuses,
+the frame answers `404` "YouTube could not be reached just now" and the research slice fails with the same message.
+The old hand-rolled `retry_forbidden`/`with_client` walk in `screens.py` is gone with its last caller. The metadata and caption request still walks `[youtube] caption_clients` itself:
 it asks the next client when one lists no caption track, not only when one refuses, which the gate's refusal-only retry cannot express.
 If that fails too, a cut waits up to `[cuts] client_captions_wait_s`
 for the TV to upload its captions (`POST /v1/videos/{id}/captions/client`) instead of failing: the request stays `needs_transcript` with

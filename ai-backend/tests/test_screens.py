@@ -13,9 +13,11 @@ import time
 import pytest
 
 from tests.conftest import OTHER_TOKEN
+from tests.fakes import settle
 from tests.test_voice_api import anon_client, as_device, pair_device
 from utubot import screens
 from utubot.screens import ScreenRefused, validate_state
+from utubot.youtube import CLASS_MEDIA, REASON_FORBIDDEN_MEDIA, YoutubeVideoError, current_player
 
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
 PLAYER = {
@@ -773,6 +775,48 @@ def test_the_youtube_lookup_asks_for_a_single_video_format_and_keeps_its_headers
     source = screens.youtube_stream(cfg, "abcdefghijk")
     assert seen["format"] == screens.YOUTUBE_FORMAT == "bv*[height<=720]/bv*/b"
     assert source == screens.StreamSource("https://s.example/v.mp4", {"User-Agent": "ua"})
+
+
+async def test_a_refused_stream_lookup_is_retried_with_the_next_player_client(env, monkeypatch):
+    seen = []
+
+    def stream(cfg_, video_id):
+        seen.append(current_player())
+        if len(seen) == 1:
+            raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+        return screens.StreamSource("https://s.example/v.mp4", {})
+
+    monkeypatch.setattr(screens, "youtube_stream", stream)
+    monkeypatch.setattr(screens, "grab_frame", lambda *a, **kw: JPEG)
+    env.cfg.youtube.forbidden_backoff_s = 0.0
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    task = asyncio.create_task(env.client.get("/v1/me/screen/frame"))
+    for _ in range(6):
+        await settle()
+        await env.clock.advance(0.0)
+    assert (await task).status_code == 200
+    assert seen == [None, "android_vr"]
+
+
+async def test_a_stream_lookup_refused_by_every_player_is_frame_unavailable(env, monkeypatch):
+    seen = []
+
+    def stream(cfg_, video_id):
+        seen.append(current_player())
+        raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+
+    monkeypatch.setattr(screens, "youtube_stream", stream)
+    env.cfg.youtube.forbidden_backoff_s = 0.0
+    _, client = await tv(env)
+    await client.post("/v1/device/screen", json=PLAYER)
+    task = asyncio.create_task(env.client.get("/v1/me/screen/frame"))
+    for _ in range(6):
+        await settle()
+        await env.clock.advance(0.0)
+    resp = await task
+    assert resp.status_code == 404
+    assert seen == [None, "android_vr", "web", "android"]
 
 
 async def test_the_stream_headers_reach_the_grab(env, monkeypatch):

@@ -54,8 +54,7 @@ from .youtube import (
     YoutubeGate,
     classify_failure,
     media_clients,
-    retry_forbidden,
-    with_client,
+    with_player_client,
 )
 
 log = logging.getLogger("utubot.screens")
@@ -966,24 +965,22 @@ def _header_block(headers: dict[str, str]) -> str:
 
 def youtube_stream(cfg: Config, video_id: str, fmt: str = YOUTUBE_FORMAT) -> StreamSource:
     """The direct address of a YouTube video's stream, with the headers yt-dlp says it needs, through yt-dlp.
-    Blocking; failures are classified."""
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "skip_download": True,
-        "format": fmt,
-        "socket_timeout": cfg.screens.frame_timeout_s,
-    }
-
-    def ask(player: str | None) -> Any:
-        with yt_dlp.YoutubeDL(with_client(opts, player)) as ydl:
-            return ydl.extract_info(WATCH_URL.format(video_id), download=False)
-
+    Blocking; failures are classified. One player client per call: the caller runs this through the gate
+    with `players`, so the client this lookup asks comes from `with_player_client` and a refusal is the
+    gate's to retry."""
+    opts = with_player_client(
+        {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "skip_download": True,
+            "format": fmt,
+            "socket_timeout": cfg.screens.frame_timeout_s,
+        }
+    )
     try:
-        info = retry_forbidden(
-            ask, media_clients(cfg.youtube.player_clients), cfg.youtube.forbidden_backoff_s
-        )
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(WATCH_URL.format(video_id), download=False)
     except yt_dlp.utils.YoutubeDLError as exc:
         raise classify_failure(
             exc, cfg.youtube.network_retry_s, media=True, klass=CLASS_MEDIA
@@ -1316,7 +1313,12 @@ class ScreenFrames:
         async def make() -> bytes:
             try:
                 stream = await self.gate.run(
-                    resolve, BACKGROUND, key=video_id, classes=(CLASS_MEDIA,)
+                    resolve,
+                    BACKGROUND,
+                    key=video_id,
+                    classes=(CLASS_MEDIA,),
+                    players=media_clients(self.cfg.youtube.player_clients),
+                    forbidden_backoff_s=self.cfg.youtube.forbidden_backoff_s,
                 )
             except YoutubeError:
                 raise FrameUnavailable(YOUTUBE_DOWN) from None

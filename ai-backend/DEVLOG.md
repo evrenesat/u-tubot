@@ -1,3 +1,17 @@
+## 2026-12-26 (UTB-2728 / UTB-513-4: the stream lookup joins the gate walk)
+
+- `screens.youtube_stream` no longer walks the player clients itself: one `YoutubeDL` call per attempt, the client from the gate's
+  `CURRENT_PLAYER` (`with_player_client`). `ScreenFrames._video` and `research_transcribe._youtube_source` now run it through
+  `YoutubeGate.run(..., players=media_clients(...), forbidden_backoff_s=...)`, so a refused download (403, `REASON_FORBIDDEN_MEDIA`)
+  retries the next player client on the gate's clock, one paced slot each, breakers hear the outcome once. A lookup every client refuses
+  ends as before: `FrameUnavailable`/`SliceUnavailable` with `YOUTUBE_DOWN` (frame route answers `404`).
+- `retry_forbidden` and `with_client` are deleted from `youtube.py` — `screens.py` was their last caller (the DEVLOG's UTB-2556 entry
+  reserved this deletion for exactly this slice). `is_forbidden_error` and `each_player` stay: `transcripts.py` still uses them.
+- Tests: the two frame-stream tests in `test_media_client_order.py` now drive the lookup through a real gate (they asserted the old
+  hand-rolled walk's order); new `test_screens.py` tests for a refused-then-retried lookup and an all-refused lookup; new
+  `test_research_transcribe_tool.py` test for the slice path's retry. `test_youtube_retry.py` loses the four `retry_forbidden` tests.
+- Contract: the "Refused download" addendum in `ai/CONTRACT.md` gains the 26 Dec sentence.
+
 ## 2026-12-24 (UTB-1093-7: the taste endpoint)
 
 - Port of `conduktor/UTB-1101` (slice 7 of UTB-1093). New `src/utubot/taste_routes.py`: `GET /v1/me/taste` returns the

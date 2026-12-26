@@ -4,6 +4,7 @@ player client."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,6 @@ from utubot.youtube import (
     YoutubeVideoError,
     classify_failure,
     media_clients,
-    with_client,
 )
 
 VID = "abcdefghijk"
@@ -140,13 +140,6 @@ def test_the_client_order_is_default_then_android_vr_then_the_configured_ones():
     assert media_clients([]) == [None, "android_vr"]
 
 
-def test_the_default_set_names_no_client_and_another_names_one():
-    assert with_client({"a": 1}, None) == {"a": 1}
-    assert with_client({"a": 1}, "android_vr")["extractor_args"] == {
-        "youtube": {"player_client": ["android_vr"]}
-    }
-
-
 async def test_audio_is_asked_with_the_default_clients_first(tmp_path, ydl):
     await audio(tmp_path)
     assert ydl.asked == [None]
@@ -213,15 +206,34 @@ async def test_the_watched_video_download_with_no_format_anywhere_is_not_a_refus
     assert caught.value.reason == REASON_NO_AUDIO_FORMAT
 
 
-def test_the_frame_stream_lookup_walks_the_same_clients(ydl):
+async def frame_stream():
+    """The frame's stream lookup the way `ScreenFrames._video` runs it: the gate walks the player
+    clients, one paced slot each, and `youtube_stream` asks the client the gate set."""
+    config = cfg()
+    gate = YoutubeGate(config.youtube, None)
+
+    async def resolve():
+        return await asyncio.to_thread(screens.youtube_stream, config, VID)
+
+    return await gate.run(
+        resolve,
+        BACKGROUND,
+        key=VID,
+        classes=(CLASS_MEDIA,),
+        players=media_clients(config.youtube.player_clients),
+        forbidden_backoff_s=config.youtube.forbidden_backoff_s,
+    )
+
+
+async def test_the_frame_stream_lookup_walks_the_same_clients(ydl):
     ydl.answers = {None: NO_FORMAT}
-    source = screens.youtube_stream(cfg(), VID)
+    source = await frame_stream()
     assert ydl.asked == [None, "android_vr"]
     assert source.url == "https://s.example/v.mp4"
 
 
-def test_the_frame_stream_lookup_with_no_format_anywhere_is_not_a_refusal(ydl):
+async def test_the_frame_stream_lookup_with_no_format_anywhere_is_not_a_refusal(ydl):
     ydl.answers = {client: NO_FORMAT for client in (None, "android_vr", "web", "android")}
     with pytest.raises(YoutubeVideoError) as caught:
-        screens.youtube_stream(cfg(), VID)
+        await frame_stream()
     assert caught.value.reason == REASON_NO_AUDIO_FORMAT
