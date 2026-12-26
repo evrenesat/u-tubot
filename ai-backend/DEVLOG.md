@@ -19,6 +19,16 @@
   main's behaviour. What remains is the test coverage main lacked: `tests/test_device_settings.py` asserts the code on `GET`/`POST
   /v1/device/settings` and `GET /v1/device/secrets` for a browser session or config token.
 
+## 2026-12-24 (UTB-1085-10: extension parity row for the browse context)
+
+- `ai/BROWSER_EXTENSION_PLAN.md`: new matrix row `screen-browse-context` after `screen-share`: when the extension's screen share is
+  built it sends `section`, `row`, `rows` (video, channel and playlist cards with progress) and `filter` for YouTube pages, in page
+  order with the focused shelf and card marked `focused`; film and series cards, years and scores of films and `detail` are not
+  applicable in a browser (no Films section). No code, no endpoint.
+- `ai/CONTRACT.md` ("Screen state: what is being browsed"): one "Client scope" bullet — the TV sends all keys, the extension sends
+  `section`, `rows`, `row` and `filter` when its screen share lands, `detail` and film or series cards are TV only, the phone page
+  sends none.
+
 ## 2026-12-24 (UTB-1085-9: a recommendation is never a refusal)
 
 - `research.py`: new constants `NO_WEB_SOURCES` (the no-source "Sources:" line when titles are on screen, both modes),

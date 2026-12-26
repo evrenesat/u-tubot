@@ -1958,6 +1958,7 @@ for the answers that use it (slice 2 of UTB-1085). The old `visible` list keeps 
   (32 KiB, above it 413 as before); the TV app trims itself under that limit.
 - Clients: the TV app sends these keys from slice 6 of UTB-1085; the phone page only reads answers (nothing to do); the
   extension sending the same keys for YouTube pages is slice 10.
+- Client scope: the TV app sends all keys. The extension sends `section`, `rows` (video, channel and playlist cards), `row` and `filter` for YouTube pages when its screen share is built; `detail` and film or series cards are TV only, because a browser has no Films section (parity row `screen-browse-context` in `ai/BROWSER_EXTENSION_PLAN.md`). The phone page sends none: it only asks and reads.
 - The answer context lists the section, the search filter, the film page, and the rows with their cards, cut at 1500 characters;
   the cache key follows the rows.
 - A recommendation or judgement question on a screen that lists titles is answered with one search on those titles, in
