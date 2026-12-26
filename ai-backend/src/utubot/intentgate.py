@@ -207,7 +207,12 @@ async def held_by_gate(
     latest = svc.screens.latest(user, device)
     state = (latest or {}).get("state") or {}
     video = state.get("video_id")
-    show = svc.transcripts.cached_text(video) if isinstance(video, str) and video else None
+    # The show's words are read only for a text the length rule could hold, so an ordinary question costs no query.
+    show = (
+        svc.transcripts.cached_text(video)
+        if isinstance(video, str) and video and len(text) > svc.cfg.intent.tv_audio_max_chars
+        else None
+    )
     verdict = await svc.intent.judge(
         text,
         {"screen": state.get("screen"), "title": state.get("title")},
