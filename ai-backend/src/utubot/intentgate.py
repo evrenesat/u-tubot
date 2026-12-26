@@ -148,7 +148,7 @@ def start_of(words: list[str], cfg: IntentConfig) -> str:
     return "other"
 
 
-def flat(text: str) -> str:
+def _flat(text: str) -> str:
     """The text as single-spaced words, lower case: what two texts are compared on."""
     return " ".join(words_of(text))
 
@@ -158,7 +158,7 @@ def repeats_the_show(text: str, show: str, size: int) -> bool:
     TV, not the viewer. A shorter run is the viewer quoting a line of the show, which is not the show speaking."""
     if size < 1:
         return False
-    heard, said = flat(text), flat(show)
+    heard, said = _flat(text), _flat(show)
     words = heard.split(" ") if heard else []
     if len(words) < size:
         return False
