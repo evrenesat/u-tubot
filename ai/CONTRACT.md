@@ -3141,3 +3141,14 @@ is not a command reaches the intent gate and the model exactly as today.
 - An answer written with a brief carries an internal `taste` flag (like `fallback`: a bare flag, never brief text, never sent to a client): the question cache never serves it, so a switched-off or cleared profile, or a writer moved to a cloud engine, always answers again.
 - The brief is personal data: never logged, never in a step text; the context step says only "Using your viewing history" when a brief was added.
 - Clients: server only — the phone, the TV app and the extension questions all pass through the writer. Not in this version: the pages to see or switch off the profile (UTB-1093-7 to 9).
+
+## Taste profile (addendum, 2026-12-24, UTB-1093-7)
+
+- `GET /v1/me/taste` returns `{enabled, profile, brief, computed_at, version, source_counts, exclude: {title: [...], channel: [...]}}` for the signed-in user only. `profile` is the structured document (genres, kinds, `series_in_progress`, `finished_recent`, `abandoned`, `liked`, `disliked`, `liked_shares`, `viewing`, `trends`, `source_counts`); `brief` is at most `[taste] brief_max_chars` characters.
+- `PUT /v1/me/taste` takes `{"enabled"?: bool, "exclude"?: {"title"?: [ids], "channel"?: [keys]}, "clear"?: bool, "refresh"?: bool}`. Exclusions replace the list they name; `clear` deletes the stored profile (the next pass rebuilds it); `refresh`, an exclusion change or a switch change schedules a debounced recompute. Returns the view. 400 on a bad body: the whole body is checked before anything is written, so a bad field changes nothing.
+- The profile is recomputed off the request path: daily (`FilmsLibrary.run`) and debounced after a progress write, a state change or a Stremio library refresh.
+- The writer gets the brief only for a question about taste (cue words, then the preset flag; never a factual or scene class) and only when the writer alias is listed by the gateway as `local`. A cloud, unknown or unreachable alias gets no brief. A user who switches it off, or who excludes a title, gets no brief that uses it.
+- Stremio import is one input (source `stremio`): a title the server has progress for is not counted from Stremio.
+- The profile is personal data: it is shown to its owner only, never with a shared link, and never logged in full.
+- Clients: the phone page (`/phone/#/t`) and the web admin page (`#/taste`) show and control this; the TV app and the browser extension do not yet (parity row `taste`, slice 10).
+- Not in this version: YouTube watch or search history (none on the server), per-title genres (`taste_title_meta` is empty until a genre pass fills it), a planner question class. Channel exclusions are stored but change nothing until a YouTube watch history exists on the server.

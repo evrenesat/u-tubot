@@ -1,3 +1,21 @@
+## 2026-12-24 (UTB-1093-7: the taste endpoint)
+
+- Port of `conduktor/UTB-1101` (slice 7 of UTB-1093). New `src/utubot/taste_routes.py`: `GET /v1/me/taste` returns the
+  stored profile document, brief, source counts, exclusions and switch for the signed-in user only; `PUT /v1/me/taste`
+  takes `{"enabled"?, "exclude"?: {"title"?, "channel"?}, "clear"?, "refresh"?}` and returns the same view. Exclusions
+  replace the list they name; `clear` deletes the stored profile (the next pass rebuilds it); a switch change, an exclusion
+  change or `refresh` schedules a debounced recompute through `taste.mark`. The whole body is checked before anything is
+  written (`check_body`: unknown kind, long key, too many excludes, non-bool flags, blank keys, a non-object body), so a
+  bad field changes nothing.
+- `app.py` installs the routes after the film continue routes. `taste.mark` is called through `getattr` because this port
+  lands before slice 4's change to it (the method exists on main already; the guard keeps the route working if it does not).
+- Tests: `tests/test_taste_routes.py` (view with no profile yet, signed-in only, switch off and on, exclusion replace,
+  clear, per-user isolation, bad body writes nothing, non-object body refused, PUT while switched off still stores, another
+  user never reads the profile, eight `check_body` cases). The route walk in `test_webui.py` (anonymous gets 401) and
+  `test_classes_p1.py` (no 5xx on spoofed bodies) cover the new routes.
+- Docs: `ai/CONTRACT.md` ("Taste profile" addendum, UTB-1093-7): the endpoint, the privacy rule, and the clients note
+  (phone page and web admin in slices 8 and 9; TV and extension not yet, parity row `taste` in slice 10).
+
 ## 2026-12-26 (UTB-1027-1: a page the pipeline read refused says it may need a sign-in)
 
 - `src/utubot/research.py`: `SIGN_IN_STATUSES = frozenset({401, 403, 429})`; `_get` takes an optional `refused: list[int] | None`

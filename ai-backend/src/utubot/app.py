@@ -165,6 +165,7 @@ from .stremio_routes import install_stremio_routes
 from .studioroutes import install_studio_routes
 from .taste_meta import TasteMeta
 from .taste_profile import TasteService
+from .taste_routes import install_taste_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
@@ -2440,6 +2441,7 @@ def create_app(
     install_film_state_routes(app, deps)
     install_film_progress_routes(app, deps)
     install_film_continue_routes(app, deps)
+    install_taste_routes(app, deps)
     install_film_ratings_routes(app, deps)
     install_studio_routes(app, deps)
     return app
