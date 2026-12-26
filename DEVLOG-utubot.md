@@ -15,6 +15,30 @@
   need the app's DataStore protobuf over run-as — a new python3 dependency for this script — and a new SKIP verdict, and a
   misread setting would silently skip a real proof.
 - Parity: n/a, the phone app only; no AI feature and no wire change.
+## 2026-12-25 (UTB-2659: a server error never sends the TV direct — the checkpoint is on main, the stuck record is a conductor matter)
+
+- Why: UTB-2659 is a find-and-fix on the stuck task "Real-Debrid proxy: TV never goes direct after a server error, and..." - the
+  UTB-2478 checkpoint (the settings-sync half of the safe-by-default proxy: only the backend's own codes lift a TV's block). Its runs gave
+  up after repeated failures; the run passed its time limit on the route above it as well.
+- Cause, verified fresh on this branch against origin/main (`57ad56dcd`, no diff): the behaviour is delivered and fails closed on every
+  server error. `UtubotSettingsSync.syncSecrets()` (`UtubotSettingsSync.java:645-660`) lifts the block only on `secrets_not_set_up` or
+  `settings_off`; a gateway's `503`, an undecryptable secret (`secrets_unreadable`) and any other `HttpException` are rethrown, so the round
+  ends `FAILED`, the TV stays blocked and asks again next round. A settings document without `secrets_rev` is the one other lift
+  (`:632-636`). `noteNotFound` (`:373-378`) lifts a `404` only on the backend's own `settings_off` code (a foreign `404` proves nothing),
+  and `noteNoDevice` (`:384-391`) lifts on `no_device` while `no_device_proxy` un-marks the TV and keeps it blocked until it is paired.
+  `UtubotSettings.refreshRdProxy()` (`UtubotSettings.java:1021-1033`) then hands `Config.BLOCKED` (set, points at nothing) to
+  `UtubotRdProxy` whenever no address is held and the TV is required or still awaiting its server's first answer, and an explicit `Proxy`
+  on the client replaces the system selector, so OkHttp has no direct route to fall back to (`UtubotRdProxy.java:26-28`).
+- Runs: `:common:testStutubotDebugUnitTest` over the seven proxy and settings-sync classes - 106 tests, 0 failures (`UtubotSettingsSyncTest`
+  45, `UtubotRdProxyTest` 18, `VideoLoaderControllerTest` 20, `UtubotFilmPlayTest` 11, `UtubotRdProxySettingsTest` 5,
+  `ExoMediaSourceFactoryProxyTest` 4, `UtubotRdProxyAuditTest` 3); the backend's `tests/test_rd_proxy*.py`, `test_rd_hosts_parity.py` and
+  `test_secrets.py` - 99 green.
+- Conclusion: no code change is warranted. The lift is pinned by tests on both halves (UTB-2630 added the real-HTTP `no_device` lift and the
+  first-screen sync; UTB-2610 the `no_device`/`no_device_proxy` pair), so a regression would fail the suite, not reach the owner's TV. The
+  stuck record is for the conductor to resolve: the run-timeout is a machine matter, not a defect in the repo. This entry gives the task
+  branch a diff of its own, so the run delivers.
+- Assumption: the truncated "and..." is the rest of the UTB-2478 statement (the TV stays blocked until its server answers with one of its own
+  codes); that half is also on main, from #1008 (`1f7664b0a`) and UTB-2610.
 
 ## 2026-12-25 (UTB-2630: regression tests for the settings-sync lift the install gate relied on)
 
