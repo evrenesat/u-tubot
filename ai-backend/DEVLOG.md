@@ -18,6 +18,10 @@
   video is stored or the text carries a question cue. The native echo filter of the phone app is its own task (UTB-682-7 item 6).
 - Tests: `tests/test_intent.py` — the rules with and without the show's words, a question cue over the limit, the repeat run and one
   word too few, and the route (a long voice text answered when the show's words are elsewhere, held when it repeats them).
+- Verified: `uv run pytest -q tests/test_intent.py` (44 pass), `tests/test_transcript_flow.py
+  tests/test_transcript_source.py tests/test_transcript_parts.py tests/test_caption_source.py` (111 pass), `uv run ruff check`,
+  `uv run ruff format --check`, and `sh scripts/check.sh --base origin/main`: `check: pass` (backend-tests, 211 of 231 files). No
+  test contacts YouTube.
 
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
 
