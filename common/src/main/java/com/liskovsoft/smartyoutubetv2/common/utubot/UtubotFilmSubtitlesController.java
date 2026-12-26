@@ -790,15 +790,14 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
     }
 
     /**
-     * Downloads the subtitle if it is not on the TV yet, retimes it by the sync and the delay (every cue = scale * time + sync + delay)
-     * and gives the player the file
+     * Downloads the subtitle if it is not on the TV yet, deletes the retimed copies an earlier release left in the cache, and gives
+     * the player the plain file with the timing (the sync and the delay are the renderer's map, not another file of the track)
      */
     private void applyExternal(Video video, Choice choice) {
         mSubtitleSettled = true; // applied once: the late checks do not repeat the same track
         UtubotFilmPlay film = video.film;
         UtubotSettings settings = UtubotSettings.instance(getContext());
-        File raw = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id, 0);
-        File shifted = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice);
+        File plain = UtubotFilmSubtitles.file(getContext(), film.videoId(), choice.id);
 
         if (UtubotPlayerLog.isEnabled()) {
             UtubotPlayerLog.event("subtitle.external.load", choice.lang + " delay " + choice.delayMs + " ms"
@@ -811,20 +810,21 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         RxHelper.disposeActions(mAction);
         mAction = UtubotRx.fromCallable(() -> {
-                    if (!shifted.isFile()) {
-                        String text = raw.isFile() ? new String(Files.readAllBytes(raw.toPath()), StandardCharsets.UTF_8)
-                                : new UtubotClient(settings.getUrl(), settings.getToken()).quiet().filmSubtitleFile(film, choice.id, TIMEOUT_MS);
-                        write(raw, text);
-                        write(shifted, UtubotFilmSubtitles.retimeVtt(text, choice.syncMs + choice.delayMs, choice.syncScale));
+                    if (!plain.isFile()) {
+                        write(plain, new UtubotClient(settings.getUrl(), settings.getToken()).quiet()
+                                .filmSubtitleFile(film, choice.id, TIMEOUT_MS));
                     }
 
-                    return shifted;
+                    UtubotFilmSubtitles.deleteRetimedCopies(getContext(), film.videoId(), choice.id);
+
+                    return plain;
                 })
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(file -> {
                     if (getPlayer() != null && video == getVideo()) {
                         getPlayer().setFilmSubtitle(file, choice.id, choice.lang);
+                        getPlayer().setFilmSubtitleTiming(choice.syncMs + choice.delayMs, choice.syncScale);
                     }
                 }, error -> {
                     Log.e(TAG, "Subtitle download failed: %s", error.getMessage());

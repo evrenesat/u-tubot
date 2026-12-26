@@ -41,8 +41,22 @@ import java.util.List;
  * {@link Subtitle}s are decoded from sample data using {@link SubtitleDecoder} instances obtained
  * from a {@link SubtitleDecoderFactory}. The actual rendering of the subtitle {@link Cue}s is
  * delegated to a {@link TextOutput}.
+ * <p>
+ * u-tubot: the renderer carries a timing map (an offset in microseconds and a scale) for a film's
+ * subtitle from the internet: {@link #render} looks the events and the cues up at {@code (positionUs
+ * - offsetUs) / scale} instead of {@code positionUs}, so a delay or a sync applied while the film
+ * plays never needs a retimed file. The map is set with a player message
+ * ({@link #MSG_SET_TIMING_MAP}, payload {@code double[]{offsetUs, scale}}) and is the identity by
+ * default, so every other track behaves as before.
  */
 public final class TextRenderer extends BaseRenderer implements Callback {
+
+  /**
+   * Message type of {@link #handleMessage(int, Object)}: the timing map to apply, as {@code
+   * double[]{offsetUs, scale}}. Every cue time is looked up at {@code (positionUs - offsetUs) /
+   * scale}; the identity map (0, 1) is the default.
+   */
+  public static final int MSG_SET_TIMING_MAP = 1;
 
   /**
    * @deprecated Use {@link TextOutput}.
@@ -91,6 +105,11 @@ public final class TextRenderer extends BaseRenderer implements Callback {
   private SubtitleOutputBuffer subtitle;
   private SubtitleOutputBuffer nextSubtitle;
   private int nextSubtitleEventIndex;
+  /** u-tubot: the timing map (the identity by default), set with {@link #MSG_SET_TIMING_MAP} */
+  private long timingOffsetUs;
+  private double timingScale = 1;
+  /** u-tubot: where the last {@link #render} looked, so a change of the map updates the output at once */
+  private long lastRenderPositionUs = C.TIME_UNSET;
 
   /**
    * @param output The output.
@@ -163,6 +182,12 @@ public final class TextRenderer extends BaseRenderer implements Callback {
       return;
     }
 
+    lastRenderPositionUs = positionUs;
+    // u-tubot: the events and the cues are looked up in the subtitle's own time, which the timing
+    // map moves against the player's position (the identity map by default: positionUs itself).
+    // The decoders of the default factory ignore setPositionUs, so it stays the player's position.
+    long textPositionUs = mapPositionUs(positionUs);
+
     if (nextSubtitle == null) {
       decoder.setPositionUs(positionUs);
       try {
@@ -181,7 +206,7 @@ public final class TextRenderer extends BaseRenderer implements Callback {
       // We're iterating through the events in a subtitle. Set textRendererNeedsUpdate if we
       // advance to the next event.
       long subtitleNextEventTimeUs = getNextEventTime();
-      while (subtitleNextEventTimeUs <= positionUs) {
+      while (subtitleNextEventTimeUs <= textPositionUs) {
         nextSubtitleEventIndex++;
         subtitleNextEventTimeUs = getNextEventTime();
         textRendererNeedsUpdate = true;
@@ -198,21 +223,21 @@ public final class TextRenderer extends BaseRenderer implements Callback {
             outputStreamEnded = true;
           }
         }
-      } else if (nextSubtitle.timeUs <= positionUs) {
+      } else if (nextSubtitle.timeUs <= textPositionUs) {
         // Advance to the next subtitle. Sync the next event index and trigger an update.
         if (subtitle != null) {
           subtitle.release();
         }
         subtitle = nextSubtitle;
         nextSubtitle = null;
-        nextSubtitleEventIndex = subtitle.getNextEventTimeIndex(positionUs);
+        nextSubtitleEventIndex = subtitle.getNextEventTimeIndex(textPositionUs);
         textRendererNeedsUpdate = true;
       }
     }
 
     if (textRendererNeedsUpdate) {
       // textRendererNeedsUpdate is set and we're playing. Update the renderer.
-      updateOutput(subtitle.getCues(positionUs));
+      updateOutput(subtitle.getCues(textPositionUs));
     }
 
     if (decoderReplacementState == REPLACEMENT_STATE_WAIT_END_OF_STREAM) {
@@ -302,6 +327,42 @@ public final class TextRenderer extends BaseRenderer implements Callback {
     return nextSubtitleEventIndex == C.INDEX_UNSET
         || nextSubtitleEventIndex >= subtitle.getEventTimeCount()
         ? Long.MAX_VALUE : subtitle.getEventTime(nextSubtitleEventIndex);
+  }
+
+  /** u-tubot: where the events and the cues are looked up for a player position (the timing map's job) */
+  private long mapPositionUs(long positionUs) {
+    return timingOffsetUs == 0 && timingScale == 1 ? positionUs : (long) ((positionUs - timingOffsetUs) / timingScale);
+  }
+
+  // PlayerMessage.Target implementation (u-tubot: the timing map of a film's subtitle from the internet).
+  @Override
+  public void handleMessage(int messageType, @Nullable Object message) throws ExoPlaybackException {
+    if (messageType == MSG_SET_TIMING_MAP && message instanceof double[]) {
+      setTimingMap((double[]) message);
+    }
+  }
+
+  /**
+   * u-tubot: puts the timing map on and, when a subtitle is on, recomputes the next event index at
+   * the last rendered position and updates the output at once, so the words move with the map and
+   * not at the next event.
+   */
+  private void setTimingMap(double[] timing) {
+    long offsetUs = (long) timing[0];
+    double scale = timing[1];
+
+    if (offsetUs == timingOffsetUs && scale == timingScale) {
+      return;
+    }
+
+    timingOffsetUs = offsetUs;
+    timingScale = scale > 0 ? scale : 1;
+
+    if (subtitle != null && lastRenderPositionUs != C.TIME_UNSET) {
+      long textPositionUs = mapPositionUs(lastRenderPositionUs);
+      nextSubtitleEventIndex = subtitle.getNextEventTimeIndex(textPositionUs);
+      updateOutput(subtitle.getCues(textPositionUs));
+    }
   }
 
   private void updateOutput(List<Cue> cues) {

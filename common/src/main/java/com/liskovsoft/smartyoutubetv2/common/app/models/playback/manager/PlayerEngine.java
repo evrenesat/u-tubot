@@ -21,9 +21,17 @@ public interface PlayerEngine extends PlayerConstants {
     /**
      * A film's subtitle from the internet, side-loaded next to the file's own tracks and selected; null takes it away
      *
-     * @param file the WebVTT file, already shifted by the viewer's delay
+     * @param file the plain WebVTT file of the subtitle (its delay and its sync go with {@link #setFilmSubtitleTiming}, not a retimed
+     *             copy of it)
      */
     void setFilmSubtitle(@androidx.annotation.Nullable java.io.File file, String id, String lang);
+
+    /**
+     * The timing the player applies to the subtitle from the internet selected now: every cue is looked up at (position - offsetMs) /
+     * scale, so a new delay or a new sync is a message to the renderer and not a new file. The map is the identity (0, 1) for any
+     * other track.
+     */
+    void setFilmSubtitleTiming(long offsetMs, double scale);
     void openMerged(MediaItemFormatInfo formatInfo, String hlsPlaylistUrl);
     void openMerged(InputStream dashManifest, String hlsPlaylistUrl);
     long getPositionMs();

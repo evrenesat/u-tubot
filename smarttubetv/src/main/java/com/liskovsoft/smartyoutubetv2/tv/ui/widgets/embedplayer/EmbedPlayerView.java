@@ -312,6 +312,11 @@ public class EmbedPlayerView extends PlayerView implements PlaybackView {
     }
 
     @Override
+    public void setFilmSubtitleTiming(long offsetMs, double scale) {
+        mExoPlayerController.setFilmSubtitleTiming(offsetMs, scale);
+    }
+
+    @Override
     public void openUrlList(List<String> urlList) {
         mExoPlayerController.openUrlList(urlList);
     }
@@ -609,6 +614,7 @@ public class EmbedPlayerView extends PlayerView implements PlaybackView {
         mExoPlayerController.setPlayer(mPlayer);
         // Its frames as counted: a tunneled decoder that doesn't report each one isn't a frozen picture (see isRenderedCountKnown)
         mExoPlayerController.setVideoRenderer(renderersFactory.getVideoRenderer());
+        mExoPlayerController.setTextRenderer(renderersFactory.getTextRenderer());
         mExoPlayerController.selectFormat(mQuality == QUALITY_LOW ? FormatItem.VIDEO_SUB_SD_AVC_30 : FormatItem.VIDEO_SD_AVC_30);
         // Don't use subs! Not efficient. High cpu load. Cause input lags.
         mExoPlayerController.selectFormat(FormatItem.SUBTITLE_NONE);

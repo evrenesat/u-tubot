@@ -67,6 +67,8 @@ public class UtubotFilmSubtitlesSyncButtonTest {
     public final TemporaryFolder mFolder = new TemporaryFolder();
     private final List<FormatItem> mTracks = new ArrayList<>();
     private final List<File> mFilmSubtitles = new ArrayList<>();
+    /** The timing calls the player got, as {offsetMs, scale} */
+    private final List<double[]> mTimings = new CopyOnWriteArrayList<>();
     private final List<String> mPlayerCalls = new CopyOnWriteArrayList<>();
     private final Video mVideo = new Video();
     private PlaybackView mPlayer;
@@ -157,8 +159,8 @@ public class UtubotFilmSubtitlesSyncButtonTest {
 
     /**
      * Press Sync: the job is started (POST with the stream's address in the body) and polled; the done answer with a shift and high
-     * confidence is stored on the choice with the delay dropped to 0 and applied at once — the player gets the retimed file. The film
-     * keeps playing: nothing of the player is touched while waiting.
+     * confidence is stored on the choice with the delay dropped to 0 and applied at once — the player gets the plain file and the
+     * timing (2400 ms, scale 1), never a retimed copy. The film keeps playing: nothing of the player is touched while waiting.
      */
     @Test
     public void pressingSyncAppliesTheServersShiftWhileTheFilmPlays() throws Exception {
@@ -185,9 +187,13 @@ public class UtubotFilmSubtitlesSyncButtonTest {
             assertEquals(2_400, stored.syncMs);
             assertEquals(1, stored.syncScale, 0.0);
             assertEquals(0, stored.delayMs);
-            assertTrue(mFilmSubtitles.get(0).getName(), mFilmSubtitles.get(0).getName().contains(".sync2400"));
+            assertEquals(UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), SUB), mFilmSubtitles.get(0));
+            assertFalse(mFilmSubtitles.get(0).getName(), mFilmSubtitles.get(0).getName().contains("sync"));
             String text = new String(Files.readAllBytes(mFilmSubtitles.get(0).toPath()), StandardCharsets.UTF_8);
-            assertTrue(text, text.contains("00:00:03.400 --> 00:00:04.400")); // 1 s + 2.4 s
+            assertTrue(text, text.contains("00:00:01.000 --> 00:00:02.000")); // the plain cues, unretimed
+            assertEquals(1, mTimings.size());
+            assertEquals(2_400, mTimings.get(0)[0], 0.0); // the sync is the renderer's timing map
+            assertEquals(1, mTimings.get(0)[1], 0.0);
             assertEquals(mContext.getString(R.string.utubot_films_subtitles_sync_applied), ShadowToast.getTextOfLatestToast());
             assertTrue(logged("subtitle.sync.start"));
             assertTrue(logged("subtitle.sync.done shift 2400 ms"));
@@ -195,8 +201,9 @@ public class UtubotFilmSubtitlesSyncButtonTest {
             for (int i = callsBefore; i < mPlayerCalls.size(); i++) { // the film was not paused or touched while waiting
                 String call = mPlayerCalls.get(i);
 
-                if (!"setFilmSubtitle".equals(call) && !"getDurationMs".equals(call) && !"getAudioFormat".equals(call)
-                        && !"getSubtitleFormats".equals(call) && !"getSubtitleFormat".equals(call) && !"getVideoFormats".equals(call)) {
+                if (!"setFilmSubtitle".equals(call) && !"setFilmSubtitleTiming".equals(call) && !"getDurationMs".equals(call)
+                        && !"getAudioFormat".equals(call) && !"getSubtitleFormats".equals(call) && !"getSubtitleFormat".equals(call)
+                        && !"getVideoFormats".equals(call)) {
                     throw new AssertionError("The player was touched while the sync ran: " + call);
                 }
             }
@@ -205,7 +212,7 @@ public class UtubotFilmSubtitlesSyncButtonTest {
         }
     }
 
-    /** A delay on top of the sync: the synced copy is retimed by sync + delay, and the sync stays on the choice */
+    /** A delay on top of the sync: the timing stacks sync + delay and the file stays the plain one, and the sync stays on the choice */
     @Test
     public void aDelayOnASyncedChoiceKeepsTheSyncAndStacksOnTop() throws Exception {
         stub();
@@ -234,13 +241,18 @@ public class UtubotFilmSubtitlesSyncButtonTest {
 
             assertNotNull(step);
             mFilmSubtitles.clear();
+            mTimings.clear();
             step.onSelect(true);
             awaitFilmSubtitles(1);
             Choice moved = new UtubotFilmSubtitles.Store(mContext).get(SERIES);
             assertEquals(2_400, moved.syncMs); // the sync stays
             assertEquals(250, moved.delayMs);
+            assertEquals(UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), SUB), mFilmSubtitles.get(0)); // the plain file
             String text = new String(Files.readAllBytes(mFilmSubtitles.get(0).toPath()), StandardCharsets.UTF_8);
-            assertTrue(text, text.contains("00:00:03.650 --> 00:00:04.650")); // 1 s + 2.4 s + 0.25 s
+            assertTrue(text, text.contains("00:00:01.000 --> 00:00:02.000")); // unretimed: the timing is the renderer's
+            assertEquals(1, mTimings.size());
+            assertEquals(2_650, mTimings.get(0)[0], 0.0); // 2.4 s + 0.25 s in one offset
+            assertEquals(1, mTimings.get(0)[1], 0.0);
         } finally {
             stopServer();
         }
@@ -270,16 +282,16 @@ public class UtubotFilmSubtitlesSyncButtonTest {
         }
     }
 
-    /** Undo: the sync comes off the choice, it is stored and applied, and the line says so */
+    /** Undo: the sync comes off the choice, it is stored and applied (the timing goes back to the identity), and the line says so */
     @Test
     public void undoSyncTakesTheSyncBackOffAndAppliesThePlainSubtitle() throws Exception {
         stub();
         Choice synced = new Choice(Choice.EXTERNAL, SUB, "tur", 0).withSync(2_400, 1);
         new UtubotFilmSubtitles.Store(mContext).set(SERIES, synced);
         playFilm();
-        File raw = UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), SUB, 0);
-        Files.createDirectories(raw.getParentFile().toPath());
-        Files.write(raw.toPath(), VTT.getBytes(StandardCharsets.UTF_8));
+        File plain = UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), SUB);
+        Files.createDirectories(plain.getParentFile().toPath());
+        Files.write(plain.toPath(), VTT.getBytes(StandardCharsets.UTF_8));
         TestController controller = new TestController();
 
         try {
@@ -288,16 +300,19 @@ public class UtubotFilmSubtitlesSyncButtonTest {
             assertNotNull(undo);
             undo.onSelect(true);
             awaitFilmSubtitles(1);
-            Choice plain = new UtubotFilmSubtitles.Store(mContext).get(SERIES);
+            Choice plainChoice = new UtubotFilmSubtitles.Store(mContext).get(SERIES);
 
-            assertFalse(plain.hasSync());
-            assertEquals(0, plain.syncMs);
-            assertEquals(1, plain.syncScale, 0.0);
+            assertFalse(plainChoice.hasSync());
+            assertEquals(0, plainChoice.syncMs);
+            assertEquals(1, plainChoice.syncScale, 0.0);
             assertEquals(mContext.getString(R.string.utubot_films_subtitles_sync_undone), ShadowToast.getTextOfLatestToast());
             assertTrue(logged("subtitle.sync.undo"));
             String text = new String(Files.readAllBytes(mFilmSubtitles.get(0).toPath()), StandardCharsets.UTF_8);
             assertTrue(text, text.contains("00:00:01.000 --> 00:00:02.000")); // the plain cues, unretimed
             assertFalse(mFilmSubtitles.get(0).getName(), mFilmSubtitles.get(0).getName().contains("sync"));
+            assertEquals(1, mTimings.size());
+            assertEquals(0, mTimings.get(0)[0], 0.0); // the map is the identity again
+            assertEquals(1, mTimings.get(0)[1], 0.0);
         } finally {
             stopServer();
         }
@@ -505,9 +520,9 @@ public class UtubotFilmSubtitlesSyncButtonTest {
         }
     }
 
-    /** The synced file is the one the next play of the release carries in its first source */
+    /** The plain file is the one the next play of the release carries in its first source, with the sync riding on the choice */
     @Test
-    public void theSyncedFileIsCarriedByTheNextPlay() throws Exception {
+    public void thePlainFileIsCarriedByTheNextPlayWithTheSyncOnTheChoice() throws Exception {
         stub();
         syncRoutes(null, null, request -> "POST".equals(request.method)
                 ? new TinyHttpServer.Response(200, "{\"state\":\"waiting\"}")
@@ -524,7 +539,10 @@ public class UtubotFilmSubtitlesSyncButtonTest {
 
             assertNotNull(carried);
             assertEquals(2_400, carried.syncMs);
-            assertTrue(UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), carried).isFile());
+            File plain = UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), carried);
+            assertTrue(plain.isFile());
+            assertEquals(UtubotFilmSubtitles.file(mContext, mVideo.film.videoId(), SUB), plain); // the plain file, not a copy
+            assertFalse(plain.getName(), plain.getName().contains("sync"));
         } finally {
             stopServer();
         }
@@ -588,6 +606,7 @@ public class UtubotFilmSubtitlesSyncButtonTest {
 
     private void playFilm() {
         mFilmSubtitles.clear();
+        mTimings.clear();
         mPlayerCalls.clear();
         mVideo.film = new UtubotFilmPlay(SERIES, UtubotRealDebridClient.TYPE_SERIES, SERIES, "A film", null, 0, 0,
                 "https://utubot.example.com/stream.mkv", "720p.mkv", 0, 0);
@@ -706,6 +725,9 @@ public class UtubotFilmSubtitlesSyncButtonTest {
                             return mTracks;
                         case "setFilmSubtitle":
                             mFilmSubtitles.add((File) args[0]);
+                            return null;
+                        case "setFilmSubtitleTiming":
+                            mTimings.add(new double[]{(Long) args[0], (Double) args[1]});
                             return null;
                         case "getDurationMs":
                             return 600_000L;

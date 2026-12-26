@@ -14,7 +14,9 @@ import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.video.ColorInfo;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.PlayerMessage;
 import com.google.android.exoplayer2.SimpleExoPlayer;
+import com.google.android.exoplayer2.text.TextRenderer;
 import com.google.android.exoplayer2.analytics.AnalyticsListener;
 import com.google.android.exoplayer2.audio.AudioClockInfo;
 import com.google.android.exoplayer2.decoder.DecoderCounters;
@@ -123,6 +125,21 @@ public class ExoPlayerController implements Player.EventListener {
     /** The subtitle the film carries: its own pick when its file is on the TV, else what the viewer chose while it played */
     private FilmSubtitle mFilmSubtitle;
     private String mFilmSelectPendingId;
+    /**
+     * The timing of the subtitle the film carries now (its sync and its delay in one offset, and the sync's scale): the text renderer
+     * looks every cue up at (position - offset) / scale while it is selected, so a new delay or sync is a message and not a new file.
+     * The identity is the default, and a change of the pick starts from it again.
+     */
+    private long mFilmTimingOffsetMs;
+    private double mFilmTimingScale = 1;
+    /** The map the renderer was last told to apply (the identity is its default): a sync sends only a change of it */
+    private long mFilmTimingSentOffsetMs;
+    private double mFilmTimingSentScale = 1;
+    /**
+     * Of the player set (see {@link #setTextRenderer}): the text renderer the timing map goes to, null when the view did not pass one
+     */
+    @Nullable
+    private PlayerMessage.Target mTextRenderer;
     private boolean mUtubotCaptionsAttached;
     private boolean mUtubotCaptionsEnabled = true;
     private final UtubotCaptionsFollower.Listener mUtubotCaptionsListener = this::onUtubotCaptionsReady;
@@ -543,7 +560,7 @@ public class ExoPlayerController implements Player.EventListener {
      * source once more (UTB-1247). Null too while the account default is off: no title's subtitle is carried then (UTB-1319).
      */
     @Nullable
-    private FilmSubtitle rememberedFilmSubtitle(@Nullable Video video) {
+    private UtubotFilmSubtitles.Choice rememberedFilmSubtitleChoice(@Nullable Video video) {
         if (video == null || !video.isFilm() || mContext == null) {
             return null;
         }
@@ -557,7 +574,7 @@ public class ExoPlayerController implements Player.EventListener {
 
         File file = UtubotFilmSubtitles.file(mContext, video.film.videoId(), choice);
 
-        return file.isFile() ? FilmSubtitle.of(file, choice.id, choice.lang) : null;
+        return file.isFile() ? choice : null;
     }
 
     /**
@@ -638,8 +655,7 @@ public class ExoPlayerController implements Player.EventListener {
 
     /**
      * Puts {@code subtitle} at the end of the list of the subtitles the open source carries: it takes the place of the same track with
-     * another file (a new delay of a subtitle is another file of the same track, and the source carries one file per track) and, past
-     * {@code limit}, the oldest one goes.
+     * another file (the source carries one file per track), and past {@code limit}, the oldest one goes.
      */
     static void attachFilmSubtitle(List<FilmSubtitle> attached, FilmSubtitle subtitle, int limit) {
         for (int i = attached.size() - 1; i >= 0; i--) {
@@ -679,13 +695,14 @@ public class ExoPlayerController implements Player.EventListener {
     }
 
     /**
-     * A film's subtitle from the internet: merged with the file's source as a text track and selected. A subtitle the open source
-     * already carries is only selected; a file that is not there yet is fetched in the background and the source is opened once more
-     * with every subtitle it carries, at the same position (the way the HQ captions of a video are added while it plays). Opening the
-     * source again drops its buffer, so it happens only for a file the source does not carry yet (UTB-1247).
+     * A film's subtitle from the internet: merged with the file's source as a text track and selected. The file is always the plain
+     * file of the subtitle — its delay and its sync are the renderer's timing map (see {@link #setFilmSubtitleTiming}), never a retimed
+     * copy. A subtitle the open source already carries is only selected; a file that is not there yet is fetched in the background and
+     * the source is opened once more with every subtitle it carries, at the same position (the way the HQ captions of a video are added
+     * while it plays). Opening the source again drops its buffer, so it happens only for a file the source does not carry yet (UTB-1247).
      */
     public void setFilmSubtitle(@Nullable File file, String id, String lang) {
-        mFilmSubtitle = file == null ? null : FilmSubtitle.of(file, id, lang);
+        setFilmSubtitlePick(file == null ? null : FilmSubtitle.of(file, id, lang));
 
         if (mPlayer == null || mFilmBaseSource == null || mPlayer.getPlaybackState() == Player.STATE_IDLE) {
             return;
@@ -705,6 +722,7 @@ public class ExoPlayerController implements Player.EventListener {
             }
 
             UtubotFilmStart.subtitle(false, lang + " off");
+            syncFilmSubtitleTiming(); // the pick is not from the internet: the renderer's map goes back to the identity
 
             return;
         }
@@ -722,6 +740,61 @@ public class ExoPlayerController implements Player.EventListener {
 
         UtubotFilmStart.subtitle(false, lang);
         selectFilmSubtitle();
+    }
+
+    /**
+     * The internet subtitle the film carries now. A change of the pick (another subtitle, a track of the file, off, another video)
+     * starts the timing from the identity: what was kept for the pick before belongs to it, not to the new one.
+     */
+    private void setFilmSubtitlePick(@Nullable FilmSubtitle pick) {
+        FilmSubtitle previous = mFilmSubtitle;
+        mFilmSubtitle = pick;
+
+        if ((previous == null) != (pick == null) || (previous != null && pick != null && !previous.id.equals(pick.id))) {
+            mFilmTimingOffsetMs = 0;
+            mFilmTimingScale = 1;
+        }
+    }
+
+    /**
+     * The timing of the subtitle from the internet the film carries now: every cue is looked up at (position - offsetMs) / scale by
+     * the text renderer (see {@link TextRenderer#MSG_SET_TIMING_MAP}), so a new delay or a new sync is a message to the renderer and
+     * not a new file of the track. The map is the identity for any other track (see {@link #syncFilmSubtitleTiming}).
+     */
+    public void setFilmSubtitleTiming(long offsetMs, double scale) {
+        mFilmTimingOffsetMs = offsetMs;
+        mFilmTimingScale = scale > 0 ? scale : 1;
+        syncFilmSubtitleTiming();
+    }
+
+    /**
+     * Puts the renderer's map to the timing of the subtitle selected now: the one kept for it when a subtitle from the internet is the
+     * selection (its track is the pick's), the identity for any other track — a track of the file, off, another video. The tracks
+     * change re-prepare the source (a quality switch, an audio-track switch, a retry), so the selection is read again there and the
+     * map is put back when the subtitle is the one selected.
+     */
+    private void syncFilmSubtitleTiming() {
+        FilmSubtitle subtitle = mFilmSubtitle;
+        FormatItem selected = getSubtitleFormat();
+        String selectedId = selected != null ? selected.getFormatId() : null;
+        boolean applies = subtitle != null && subtitle.id != null && subtitle.id.equals(selectedId);
+        long offsetMs = applies ? mFilmTimingOffsetMs : 0;
+        double scale = applies ? mFilmTimingScale : 1;
+
+        if (offsetMs == mFilmTimingSentOffsetMs && scale == mFilmTimingSentScale) {
+            return; // the renderer already has this map
+        }
+
+        if (mPlayer == null || mTextRenderer == null) {
+            return; // no renderer to put it on: the next sync sends it (a fresh renderer starts at the identity)
+        }
+
+        mPlayer.createMessage(mTextRenderer)
+                .setType(TextRenderer.MSG_SET_TIMING_MAP)
+                .setPayload(new double[]{offsetMs * 1000, scale})
+                .send();
+        mFilmTimingSentOffsetMs = offsetMs;
+        mFilmTimingSentScale = scale;
     }
 
     /** Whether the track selected now is one of the subtitles from the internet */
@@ -1016,6 +1089,10 @@ public class ExoPlayerController implements Player.EventListener {
         mFilmBaseSource = null;
         FilmBufferPlan.setFilmBitsPerS(0);
         mFilmAttached.clear(); // the source is gone: what it carried is gone with it (the pick itself stays for the next open)
+        mFilmTimingOffsetMs = 0; // the renderer is gone with the player: the next one starts at the identity
+        mFilmTimingScale = 1;
+        mFilmTimingSentOffsetMs = 0;
+        mFilmTimingSentScale = 1;
         mTrackSelectorManager.release();
         mMediaSourceFactory.release();
         releasePlayer();
@@ -1040,6 +1117,14 @@ public class ExoPlayerController implements Player.EventListener {
     public void setVideoRenderer(DebugInfoMediaCodecVideoRenderer renderer) {
         mFrameStepper.setPlayer(mPlayer, renderer);
         mVideoRenderer = renderer;
+    }
+
+    /**
+     * Enables {@link #setFilmSubtitleTiming(long, double)}. Pass the text renderer of the player set with {@link #setPlayer(SimpleExoPlayer)}
+     * (see CustomOverridesRenderersFactory#getTextRenderer); null drops the timing of the subtitles from the internet.
+     */
+    public void setTextRenderer(@Nullable PlayerMessage.Target renderer) {
+        mTextRenderer = renderer;
     }
 
     /**
@@ -1093,7 +1178,15 @@ public class ExoPlayerController implements Player.EventListener {
     public void setVideo(Video video) {
         // Another video: the subtitle it carries from its first source is its own pick when its file is on the TV already, the rest
         // of its choice is applied by UtubotFilmSubtitlesController once the tracks are there
-        mFilmSubtitle = rememberedFilmSubtitle(video);
+        UtubotFilmSubtitles.Choice carried = rememberedFilmSubtitleChoice(video);
+        setFilmSubtitlePick(carried == null ? null
+                : FilmSubtitle.of(UtubotFilmSubtitles.file(mContext, video.film.videoId(), carried), carried.id, carried.lang));
+
+        if (carried != null) { // the carried choice's sync and delay are the renderer's map from the first selection on
+            mFilmTimingOffsetMs = carried.syncMs + carried.delayMs;
+            mFilmTimingScale = carried.syncScale;
+        }
+
         mFilmBaseSource = null;
         mFilmSelectPendingId = null;
         mFilmAttached.clear();
@@ -1205,6 +1298,7 @@ public class ExoPlayerController implements Player.EventListener {
         notifyOnVideoLoad();
         selectUtubotCaptions();
         selectFilmSubtitle();
+        syncFilmSubtitleTiming(); // the selection changed (or the source was prepared again): the renderer's map follows it
         handleFilmAudio(trackGroups, trackSelections);
         SubtitleTrackLog.logTracks(trackGroups, trackSelections);
 
@@ -1549,6 +1643,7 @@ public class ExoPlayerController implements Player.EventListener {
         LastState.onPlayer(mContext, false, false);
         mFrameStepper.setPlayer(null, null);
         mVideoRenderer = null;
+        mTextRenderer = null;
         mRangeMuter.setPlayer(null);
 
         if (mPlayer == null) {

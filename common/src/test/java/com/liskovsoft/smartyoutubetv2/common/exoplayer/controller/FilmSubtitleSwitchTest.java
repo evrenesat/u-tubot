@@ -139,7 +139,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void aFilmWhoseSubtitleIsOnTheTv_carriesItFromTheFirstSource() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        File file = onTv(film, "en", "en", 0);
+        File file = onTv(film, "en", "en");
         new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
 
         mController.setVideo(Video.fromFilm(film));
@@ -151,16 +151,18 @@ public class FilmSubtitleSwitchTest {
         assertEquals("en", carried.format.language);
     }
 
-    /** The pick is kept with its delay: the file of the title is the shifted one */
+    /** The pick is kept with its delay: the file the title carries is the plain one, the delay is the renderer's timing map (b3) */
     @Test
-    public void aDelayedPick_carriesTheShiftedFile() throws Exception {
+    public void aDelayedPick_carriesThePlainFileAndKeepsTheDelayAsTiming() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        File file = onTv(film, "en", "en", -500);
+        File file = onTv(film, "en", "en");
         new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", -500));
 
         mController.setVideo(Video.fromFilm(film));
 
         assertEquals(file, carried().file);
+        assertEquals(-500, ReflectionHelpers.<Long>getField(mController, "mFilmTimingOffsetMs").longValue());
+        assertEquals(1, ReflectionHelpers.getField(mController, "mFilmTimingScale"), 0.0);
     }
 
     @Test
@@ -200,7 +202,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void aFilmWithTheAccountOff_carriesNothingThoughItsPickIsOnTheTv() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        onTv(film, "en", "en", 0);
+        onTv(film, "en", "en");
         new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
         new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(false, "en", null));
 
@@ -228,11 +230,11 @@ public class FilmSubtitleSwitchTest {
         assertNull(UtubotFilmSubtitles.carriedChoice(mContext, film, "en"));
         store.set(film.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
         assertNull(UtubotFilmSubtitles.carriedChoice(mContext, film, "en")); // its file is not on the TV
-        File file = onTv(film, "en", "en", 0);
+        File file = onTv(film, "en", "en");
         Choice carried = UtubotFilmSubtitles.carriedChoice(mContext, film, "en");
         assertNotNull(carried);
         assertEquals("en", carried.id);
-        assertEquals(file, UtubotFilmSubtitles.file(mContext, film.videoId(), carried.id, carried.delayMs));
+        assertEquals(file, UtubotFilmSubtitles.file(mContext, film.videoId(), carried.id));
         assertNull(UtubotFilmSubtitles.carriedChoice(mContext, null, "en"));
     }
 
@@ -243,7 +245,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void theSubtitleThisReleaseEndedUpWith_carriesItFromTheFirstSource() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        File file = onTv(film, "en", "en", 0);
+        File file = onTv(film, "en", "en");
         new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
         UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
 
@@ -260,7 +262,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void aSubtitleResolvedForAnotherLanguage_carriesNothing() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        onTv(film, "fr", "fr", 0);
+        onTv(film, "fr", "fr");
         new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
         UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "fr", new Choice(Choice.EXTERNAL, "fr", "fr", 0));
 
@@ -285,7 +287,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void aPickOfATrackOfTheFile_carriesNothingThoughASubtitleIsResolved() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        onTv(film, "en", "en", 0);
+        onTv(film, "en", "en");
         new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
         UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
         new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.EMBEDDED, "2", "en", 0));
@@ -299,7 +301,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void aTitleTurnedOff_carriesNothingThoughASubtitleIsOnTheTv() throws Exception {
         UtubotFilmPlay film = film("tt0111161");
-        onTv(film, "en", "en", 0);
+        onTv(film, "en", "en");
         new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
         UtubotFilmSubtitles.Resolved.set(mContext, film.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
         new UtubotFilmSubtitles.Store(mContext).set(film.progressId, new Choice(Choice.OFF, "", "", 0));
@@ -314,7 +316,7 @@ public class FilmSubtitleSwitchTest {
     public void anEpisodeCarriesTheSubtitleResolvedForItsSeriesLanguage() throws Exception {
         UtubotFilmPlay episode = new UtubotFilmPlay("tt0111161:1:2", "series", "tt0111161", "The Film", null, 1, 2,
                 "https://h/e2.mkv", "Film 1080p", 0, 0);
-        File file = onTv(episode, "en", "en", 0);
+        File file = onTv(episode, "en", "en");
         new UtubotFilmSubtitlePrefs(mContext).setDefault(new UtubotFilmSubtitlePrefs.Entry(true, "en", null));
         new UtubotFilmSubtitles.Store(mContext).set(episode.titleId, new Choice(Choice.EXTERNAL, "", "en", 0));
         UtubotFilmSubtitles.Resolved.set(mContext, episode.progressId, "en", new Choice(Choice.EXTERNAL, "en", "en", 0));
@@ -338,7 +340,7 @@ public class FilmSubtitleSwitchTest {
     @Test
     public void anotherVideo_dropsWhatThePreviousOneCarried() throws Exception {
         UtubotFilmPlay first = film("tt0111161");
-        onTv(first, "en", "en", 0);
+        onTv(first, "en", "en");
         new UtubotFilmSubtitles.Store(mContext).set(first.progressId, new Choice(Choice.EXTERNAL, "en", "en", 0));
         mController.setVideo(Video.fromFilm(first));
         assertNotNull(carried());
@@ -423,9 +425,9 @@ public class FilmSubtitleSwitchTest {
         return new UtubotFilmPlay(progressId, "movie", progressId, "The Film", null, 0, 0, "https://h/film.mkv", "Film 1080p", 0, 0);
     }
 
-    /** The subtitle of a title as it is after it was downloaded: the file the picker hands to the player */
-    private File onTv(UtubotFilmPlay film, String id, String lang, long delayMs) throws Exception {
-        File file = UtubotFilmSubtitles.file(mContext, film.videoId(), id, delayMs);
+    /** The subtitle of a title as it is after it was downloaded: the plain file the picker hands to the player */
+    private File onTv(UtubotFilmPlay film, String id, String lang) throws Exception {
+        File file = UtubotFilmSubtitles.file(mContext, film.videoId(), id);
         File dir = file.getParentFile();
 
         if (dir != null && !dir.isDirectory()) {

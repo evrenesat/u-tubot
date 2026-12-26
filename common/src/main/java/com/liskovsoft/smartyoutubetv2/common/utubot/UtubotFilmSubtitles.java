@@ -12,12 +12,11 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The subtitles of a film from the internet: the list the backend builds from the Stremio OpenSubtitles add-on (the same client and cache
- * as the film cuts), the file as WebVTT, a shifted copy for the viewer's delay, and the choice kept per title.
+ * as the film cuts), the file as WebVTT, and the choice kept per title. The viewer's delay and the server's sync are the player's timing
+ * map (see ExoPlayerController#setFilmSubtitleTiming), never a retimed copy of the file.
  */
 public final class UtubotFilmSubtitles {
     /** The id of the text track of an internet subtitle: a caption track id, so the track selector picks it by its id (see TrackSelectorManager), and not one of the HQ captions of a video */
@@ -25,7 +24,6 @@ public final class UtubotFilmSubtitles {
     public static final long DELAY_LIMIT_MS = 60_000;
     private static final String DIR = "utubot_film_subtitles";
     private static final String PREFS = "utubot_film_subtitles";
-    private static final Pattern VTT_TIME = Pattern.compile("(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})");
 
     private UtubotFilmSubtitles() {
     }
@@ -49,8 +47,8 @@ public final class UtubotFilmSubtitles {
 
     /**
      * What the viewer picked for a title: nothing, one of the file's tracks, or a subtitle from the internet, with its delay and — when
-     * the server synced it to the film's audio — the offset and scale the sync gave (a synced choice is applied with
-     * {@link #retimeVtt}, every cue time = scale * time + offset).
+     * the server synced it to the film's audio — the offset and scale the sync gave (the delay and the sync are the player's timing
+     * map — every cue time is looked up at (position - (sync + delay)) / scale — and not a retimed file).
      */
     public static final class Choice {
         public static final String OFF = "off";
@@ -145,51 +143,9 @@ public final class UtubotFilmSubtitles {
         return list;
     }
 
-    /** A WebVTT file with every cue time rescaled and moved: new time = {@code scale * old + offsetMs} (positive offset: later); a cue
-     * that ends up before the start is moved to zero */
-    public static String retimeVtt(String vtt, long offsetMs, double scale) {
-        if (offsetMs == 0 && scale == 1) {
-            return vtt;
-        }
-
-        StringBuilder out = new StringBuilder(vtt.length());
-
-        for (String line : vtt.split("\n", -1)) {
-            out.append(line.contains("-->") ? retimeLine(line, offsetMs, scale) : line).append('\n');
-        }
-
-        out.setLength(Math.max(0, out.length() - 1));
-
-        return out.toString();
-    }
-
-    /** A WebVTT file with every cue moved by {@code delayMs} (the scale 1 case of {@link #retimeVtt}) */
-    public static String shiftVtt(String vtt, long delayMs) {
-        return retimeVtt(vtt, delayMs, 1);
-    }
-
-    private static String retimeLine(String line, long offsetMs, double scale) {
-        Matcher matcher = VTT_TIME.matcher(line);
-        StringBuffer out = new StringBuffer();
-
-        while (matcher.find()) {
-            long hours = matcher.group(1) == null ? 0 : Long.parseLong(matcher.group(1));
-            long ms = ((hours * 60 + Long.parseLong(matcher.group(2))) * 60 + Long.parseLong(matcher.group(3))) * 1000 + Long.parseLong(matcher.group(4));
-            matcher.appendReplacement(out, format(Math.max(0, Math.round(scale * ms) + offsetMs)));
-        }
-
-        matcher.appendTail(out);
-
-        return out.toString();
-    }
-
-    static String format(long ms) {
-        return String.format(java.util.Locale.US, "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
-    }
-
     /**
-     * The subtitle a film opens with, without asking the server: the viewer's pick when its file is on the TV, else the subtitle this
-     * release ended up with last time in the language the account asks now, when its file is on the TV. Null when neither is there, for
+     * The subtitle a film opens with, without asking the server: the viewer's pick when its file is on the TV already, else the subtitle
+     * this release ended up with last time in the language the account asks now, when its file is on the TV. Null when neither is there, for
      * a pick that is a track of the file or off, and when subtitles are off: the controller then resolves one while the film plays and
      * the source is opened once more for it (UTB-1247), which is the pause this keeps off a film that was played before (UTB-1654).
      *
@@ -292,34 +248,43 @@ public final class UtubotFilmSubtitles {
     }
 
     /**
-     * Where a subtitle of a release is kept after it was downloaded, with its delay and its sync applied: the name carries both, so a
-     * synced copy and the plain one are different files and each is found on its own.
+     * Where a subtitle of a release is kept after it was downloaded: the plain file of its id. The delay and the sync are the player's
+     * timing map (see ExoPlayerController#setFilmSubtitleTiming), so a new delay or sync is not another file of the track.
      */
     public static File file(Context context, String releaseId, Choice choice) {
-        return file(context, releaseId, choice.id, choice.delayMs, choice.syncMs, choice.syncScale);
+        return file(context, releaseId, choice.id);
     }
 
-    public static File file(Context context, String releaseId, String subtitleId, long delayMs) {
-        return file(context, releaseId, subtitleId, delayMs, 0, 1);
+    public static File file(Context context, String releaseId, String subtitleId) {
+        return new File(new File(new File(context.getCacheDir(), DIR), releaseId), safe(subtitleId) + ".vtt");
     }
 
-    private static File file(Context context, String releaseId, String subtitleId, long delayMs, long syncMs, double syncScale) {
-        File dir = new File(new File(context.getCacheDir(), DIR), releaseId);
-        StringBuilder name = new StringBuilder(safe(subtitleId));
+    /**
+     * Deletes the retimed copies an earlier release left in a release's folder (a name with a delay or a sync in it): the timing is
+     * the renderer's now, so a copy is never read again. The plain file of {@code subtitleId} is kept, and so is any other plain file
+     * (another subtitle of the release the viewer tried before).
+     */
+    public static void deleteRetimedCopies(Context context, String releaseId, String subtitleId) {
+        deleteRetimedCopies(new File(new File(context.getCacheDir(), DIR), releaseId), safe(subtitleId) + ".vtt");
+    }
 
-        if (delayMs != 0) {
-            name.append('.').append(delayMs);
+    static void deleteRetimedCopies(File dir, String keptFileName) {
+        File[] files = dir.listFiles();
+
+        if (files == null) {
+            return;
         }
 
-        if (syncMs != 0 || syncScale != 1) {
-            name.append(".sync").append(syncMs);
-
-            if (syncScale != 1) {
-                name.append('@').append(syncScale);
+        for (File file : files) {
+            if (file.getName().endsWith(".vtt") && !file.getName().equals(keptFileName) && isRetimedCopyName(file.getName())) {
+                file.delete();
             }
         }
+    }
 
-        return new File(dir, name + ".vtt");
+    /** A name of the retimed-copy days: a delay (".500", ".-500") or a sync (".sync2400", ".sync0@1.008") before the extension */
+    private static boolean isRetimedCopyName(String name) {
+        return name.contains(".sync") || name.matches("^.+\\.-?\\d+\\.vtt$");
     }
 
     private static String safe(String text) {

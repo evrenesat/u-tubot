@@ -567,6 +567,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
 
         mExoPlayerController.setPlayer(mPlayer);
         mExoPlayerController.setVideoRenderer(renderersFactory.getVideoRenderer());
+        mExoPlayerController.setTextRenderer(renderersFactory.getTextRenderer());
         mExoPlayerController.setAudioClockInfo(renderersFactory.getAudioClockInfo());
     }
 
@@ -1237,6 +1238,11 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     @Override
     public void setFilmSubtitle(java.io.File file, String id, String lang) {
         mExoPlayerController.setFilmSubtitle(file, id, lang);
+    }
+
+    @Override
+    public void setFilmSubtitleTiming(long offsetMs, double scale) {
+        mExoPlayerController.setFilmSubtitleTiming(offsetMs, scale);
     }
 
     @Override

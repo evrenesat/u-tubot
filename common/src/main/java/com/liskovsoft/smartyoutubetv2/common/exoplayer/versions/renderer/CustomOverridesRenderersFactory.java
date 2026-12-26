@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.exoplayer.versions.renderer;
 
 import android.content.Context;
 import android.os.Handler;
+import android.os.Looper;
 import androidx.annotation.Nullable;
 import com.google.android.exoplayer2.Renderer;
 import com.google.android.exoplayer2.audio.AudioCapabilities;
@@ -13,6 +14,8 @@ import com.google.android.exoplayer2.audio.MediaCodecAudioRenderer;
 import com.google.android.exoplayer2.drm.DrmSessionManager;
 import com.google.android.exoplayer2.drm.FrameworkMediaCrypto;
 import com.google.android.exoplayer2.mediacodec.MediaCodecSelector;
+import com.google.android.exoplayer2.text.TextOutput;
+import com.google.android.exoplayer2.text.TextRenderer;
 import com.google.android.exoplayer2.util.AmazonQuirks;
 import com.google.android.exoplayer2.video.VideoRendererEventListener;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.SilenceDetector;
@@ -36,6 +39,7 @@ public class CustomOverridesRenderersFactory extends CustomRenderersFactoryBase 
     private final PlayerTweaksData mPlayerTweaksData;
     private DebugInfoMediaCodecVideoRenderer mVideoRenderer;
     private AudioClockInfo mAudioClockInfo;
+    private TextRenderer mTextRenderer;
     // 2.12, 2.13
     //private int mOperationMode = MediaCodecRenderer.OPERATION_MODE_SYNCHRONOUS;
 
@@ -220,6 +224,29 @@ public class CustomOverridesRenderersFactory extends CustomRenderersFactoryBase 
     @Nullable
     public AudioClockInfo getAudioClockInfo() {
         return mAudioClockInfo;
+    }
+
+    // 2.10, 2.11
+    @Override
+    protected void buildTextRenderers(Context context, TextOutput output, Looper outputLooper,
+                                      @ExtensionRendererMode int extensionRendererMode, ArrayList<Renderer> out) {
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out);
+
+        for (Renderer renderer : out) {
+            if (renderer instanceof TextRenderer) {
+                mTextRenderer = (TextRenderer) renderer;
+                break;
+            }
+        }
+    }
+
+    /**
+     * The text renderer built for the player, once the player has been created with this factory. It carries the timing map of a
+     * film's subtitle from the internet (see {@link com.liskovsoft.smartyoutubetv2.common.exoplayer.controller.ExoPlayerController#setFilmSubtitleTiming}).
+     */
+    @Nullable
+    public TextRenderer getTextRenderer() {
+        return mTextRenderer;
     }
 
     // Exo 2.12, 2.13
