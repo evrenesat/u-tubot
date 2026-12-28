@@ -177,6 +177,45 @@
   "No profile yet" and "No titles yet.". Nothing retries by itself.
 - Tests: `tests/js/taste.test.mjs` (the helpers, the off summary naming no TV, titles as the only exclusion kind, the route in
   `main.js`; the phone route test is slice 9).
+## 2026-12-28 (UTB-2908: every listed subtitle is scored against the stored transcript, checkpoint b1)
+
+- Why (plan run 15, checkpoint b1): a2 stores what was heard of a release and a3 exposes the sync of one subtitle, so a
+  viewer who opens the picker on a film the server has already listened to gets nothing until each file is synced one by
+  one. This scores the whole list from the evidence at hand, without reading the film again.
+- `subsync_service.py`: `SubtitleSync.fit_all(source, file_name, size_bytes, lang, duration_ms)` reads the release's
+  evidence (`film_audio_evidence`) and answers `{"evidence": false, "subtitles": []}` when there is none; else it takes
+  the ids of `FilmSubtitles.listing(..., show_all=True)` with the picker's own facts, downloads each through the
+  add-on's one-hour cache (`cues_of`), matches the stored windows against its cues (`text_anchors` + `subsync_fit.fit`
+  in `asyncio.to_thread`, `_match`), stores each verdict in `film_subtitle_sync` by the sha1 of the file's bytes (the
+  same rows a sync job writes, so a later `start` of that file answers from the store), and answers
+  `{"evidence": true, "best": <id|null>, "subtitles": [...]}`. `best` (`_best_row`) is the `in_sync` or `shift` at
+  confidence `high` with the most anchors, a tie going to the smaller absolute offset, and `null` when none qualifies.
+  A subtitle whose file cannot be downloaded is listed `uncertain` with 0 anchors and no row. No proxy, no window, no
+  speech engine: the listener is never called and no film byte is read.
+- `_store_result` now takes the two keys instead of the `_Job` (the job's caller passes `job.file_key`,
+  `job.subtitle_sha`), so the scoring stores through the same statement.
+- `filmroutes.py`: `GET /v1/films/subtitles/fit` with the list route's query (`source_key`, `file_name`, `size`, `lang`,
+  `duration_ms`), `current_user`, the release key checked as everywhere else (400) and a refused list answered with the
+  list's own refusal (`refused`).
+- Assumptions: (1) the scoring always refits rather than answering a stored row for the same sha1, as the checkpoint
+  says ("run `text_anchors` per stored window and `subsync_fit.fit`, store each result"); the stored row is what makes
+  the next `start` cheap. (2) The language check of a job (`other_language`) is not part of the scoring: the checkpoint
+  names the fit's own verdicts, and a subtitle in another language lands as `uncertain` anyway. (3) A list the add-on
+  refuses is the route's refusal, not an empty score: the viewer sees the same line the picker shows.
+- Tests: `tests/test_subsync_fit_all.py` (18) — no evidence means the list is never asked and nothing is stored, another
+  release's evidence is not used, every listed subtitle is scored and stored with its sha1 and anchor count, a shift
+  keeps its offset, the picker's facts arrive as the list route's, no confident verdict means no `best`, an
+  undownloadable subtitle is `uncertain` with no row, the matching runs in a thread, `_best_row` on its own (most
+  anchors, the tie, nothing confident, empty), and the route: the body and the facts, the optional ones, a bad release
+  key as 400, the anonymous caller, a refused list, and a real service over the fake picker whose listener fails the
+  test when called. `tests/test_webui.py`'s route walk covers the new route's authentication without a change.
+- Docs: `ai/CONTRACT.md` ("Subtitle sync": "Scoring every listed subtitle at once"), `docs/server.md` ("Subtitle sync
+  of a film"), `ai/BROWSER_EXTENSION_PLAN.md` (the b1 note under the parity notes).
+- Checks: `uv run pytest -q tests/test_subsync_fit_all.py tests/test_subsync_service.py tests/test_webui.py` (66 pass),
+  `uv run ruff check`, `uv run ruff format --check`.
+- `sh scripts/check.sh --base origin/main`: `check: pass` (8 changed files, 13 steps; `backend-tests` ran 130 of the 239 test
+  files, the rest cannot see this change; the two heavy app steps were skipped on this host, no app or phone code changed).
+
 ## 2026-12-28 (UTB-2808: the two subtitle sync routes and the contract, checkpoint a3)
 
 - Why (plan run 15, checkpoint a3): a2 built the job (`subsync_service.py`) and a4 the TV button, but no route reached

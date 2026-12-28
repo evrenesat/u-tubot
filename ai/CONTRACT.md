@@ -2403,6 +2403,9 @@ extension opens the phone page, row `phone-research`).
   as the film cuts. The add-on's lists and files are cached in memory for an hour (64 entries), shared with the cut builder.
 - `POST`/`GET /v1/films/subtitles/{id}/sync?source_key=&file_name=&size=` -> the sync of that listed subtitle against the stream: the job's
   state, the verdict and the one line for the viewer ("Subtitle sync" below). Signed-in users only.
+- `GET /v1/films/subtitles/fit?source_key=&file_name=&size=&lang=&duration_ms=` -> every listed subtitle scored against the
+  words already heard of that release, with the one to apply at once ("Subtitle sync", "Scoring every listed subtitle at
+  once" below). Signed-in users only.
 - The TV (`UtubotFilmSubtitlesController`) side-loads the file as a text track merged with the stream, applies the viewer's delay by shifting
   the cues of its copy, and keeps the choice and the delay per title on the TV. Clients: TV only (no film player in the browser extension).
 
@@ -3218,7 +3221,7 @@ both sides.
 
 #### Film buffer setting (UTB-1335-1)
 
-### Subtitle sync (addendum, 2026-12-25, UTB-2467; the server routes 2026-12-28, UTB-2808)
+### Subtitle sync (addendum, 2026-12-25, UTB-2467; the server routes 2026-12-28, UTB-2808; the scoring of a whole list 2026-12-28, UTB-2908)
 
 The server listens to a few sampled windows of a film, hears what is said, and works out how the timing of one
 listed subtitle differs from the stream (`ai-backend/src/utubot/subsync_service.py`, the fit in `subsync_fit.py`).
@@ -3239,6 +3242,26 @@ It changes nothing itself: the answer is a verdict and one line, and the TV re-t
   bad fact (a release key the server cannot read, a body it cannot validate), `404` a subtitle the server does
   not offer for this film — which is also what an older server with no sync route answers, and the TV shows one
   line and changes nothing — `409` another film is being synced right now.
+
+#### Scoring every listed subtitle at once
+
+- `GET /v1/films/subtitles/fit?source_key=&file_name=&size=&lang=&duration_ms=` scores every subtitle of
+  the picker's list (`show_all`, the same facts as the list route) against the words already heard of that
+  release. No film byte is read and no speech engine runs: the stored evidence is matched against each
+  subtitle's cues and fitted, and every verdict is stored in `film_subtitle_sync` exactly as the sync of
+  that file would store it, so a later `POST .../sync` of the same file answers at once. Signed-in users
+  only; 400 for a bad release key, and the list's own refusal (`502`, or `404`) when the add-on fails.
+- The body is `{"evidence": false, "subtitles": []}` when nothing was heard of this release yet, else
+  `{"evidence": true, "best": <id|null>, "subtitles": [{"id","verdict","offset_ms","scale","confidence",
+  "anchors"}]}` — the same verdicts, offsets and confidences as the one body above, with the number of
+  anchors behind each. A subtitle whose file cannot be downloaded is `uncertain` with `0` anchors and no
+  stored row.
+- `best` is the subtitle the client may apply at once: the one whose verdict is `in_sync` or `shift` at
+  confidence `high` with the most anchors, a tie going to the smaller absolute offset; `null` when none
+  qualifies. A client that wants a subtitle synced starts the job for it as usual — `best` only says which
+  one is worth starting.
+- Clients: TV only (no film player and no film subtitle picker in the browser extension, as for the sync
+  routes above).
 
 #### The one body, from both routes
 

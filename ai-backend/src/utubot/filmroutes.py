@@ -110,6 +110,30 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
             body["reason"] = found.reason
         return body
 
+    @app.get("/v1/films/subtitles/fit")
+    async def film_subtitle_fit(
+        source_key: str = Query(..., max_length=64),
+        file_name: str = Query(..., min_length=1, max_length=MAX_FILE_NAME_CHARS),
+        size: int | None = Query(None, ge=0),
+        lang: str | None = Query(None, max_length=MAX_LANG_CHARS),
+        duration_ms: int | None = Query(None, ge=1),
+        user=Depends(current_user),
+    ):
+        """`{"evidence": false, "subtitles": []}`, or `{"evidence": true, "best": <id|null>,
+        "subtitles": [{"id","verdict","offset_ms","scale","confidence","anchors"}]}`.
+
+        Every listed subtitle of this stream scored against the words already heard of the release:
+        no film byte is read and no speech engine runs. `best` is the subtitle the TV may apply at once
+        (a confident `in_sync` or `shift`, the most anchors). The facts are the list route's own.
+        """
+        source = source_of(source_key, file_name)
+        if isinstance(source, JSONResponse):
+            return source
+        try:
+            return await svc.subsync.fit_all(source, file_name, size, lang, duration_ms)
+        except FilmRefused as exc:
+            return refused(exc)
+
     @app.get("/v1/films/prefs/subtitles")
     async def film_subtitle_prefs_get(user=Depends(current_user)):
         """`{"default":{"on","lang","last"},"titles":{"<title id>":{"on","lang","last"}}}`: the remembered subtitle choice."""

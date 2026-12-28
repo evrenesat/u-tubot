@@ -13,6 +13,13 @@ facts about two files.
 `status` answers the same body from the running job, the stored result or the stored evidence; jobs
 live in memory, so after a restart `status` answers `none` unless the result is stored.
 
+`fit_all` scores every subtitle of the picker's list against the evidence already stored for the
+release, without listening to the film at all (no proxy, no window, no speech to text): the words
+that were heard are matched against each subtitle's cues and fitted, and every verdict is stored as
+the sync of that file would have stored it. `{"evidence": false, "subtitles": []}` when nothing was
+heard of the release yet, else `{"evidence": true, "best": <id|null>, "subtitles": [...]}`, `best`
+being the confident verdict with the most anchors.
+
 The body of every answer, from `start` and `status` alike:
 
     {"state": "none"|"running"|"done"|"failed",
@@ -65,7 +72,15 @@ from .subsync_audio import (
     extract_window,
     plan_windows,
 )
-from .subsync_fit import CONF_HIGH, IN_SYNC, SHIFT, UNCERTAIN, SyncResult, fit
+from .subsync_fit import (
+    CONF_HIGH,
+    CONF_LOW,
+    IN_SYNC,
+    SHIFT,
+    UNCERTAIN,
+    SyncResult,
+    fit,
+)
 from .urlguard import Resolver, system_resolver
 
 log = logging.getLogger(__name__)
@@ -214,6 +229,29 @@ def _body(
     return body
 
 
+def _fit_row(subtitle: str, result: SyncResult) -> dict:
+    """One listed subtitle's row of the `fit_all` answer."""
+    return {
+        "id": subtitle,
+        "verdict": result.verdict,
+        "offset_ms": result.offset_ms,
+        "scale": result.scale,
+        "confidence": result.confidence,
+        "anchors": result.anchors,
+    }
+
+
+def _best_row(rows: list[dict]) -> str | None:
+    """The row the TV may apply at once: a confident `in_sync` or `shift`, the most anchors, and on a
+    tie the smaller absolute offset."""
+    sure = [
+        row for row in rows if row["verdict"] in (IN_SYNC, SHIFT) and row["confidence"] == CONF_HIGH
+    ]
+    if not sure:
+        return None
+    return min(sure, key=lambda row: (-row["anchors"], abs(row["offset_ms"])))["id"]
+
+
 def _ignore_progress(_fraction: float) -> None:
     return None
 
@@ -313,6 +351,75 @@ class SubtitleSync:
             )
         return _body(STATE_NONE, message=NONE_MESSAGE)
 
+    async def fit_all(
+        self,
+        source: FilmSource,
+        file_name: str,
+        size_bytes: int | None,
+        lang: str | None,
+        duration_ms: int | None,
+    ) -> dict:
+        """Every listed subtitle scored against the evidence already stored for the release (checkpoint
+        b1): no film byte is read and no speech engine runs, so the listener is never called.
+
+        `{"evidence": false, "subtitles": []}` when nothing was heard of this release; else
+        `{"evidence": true, "best": <id|null>, "subtitles": [{"id","verdict","offset_ms","scale",
+        "confidence","anchors"}]}`, each verdict stored as the sync of that file would store it.
+        `best` is the confident `in_sync` or `shift` with the most anchors (a tie goes to the smaller
+        absolute offset); a subtitle whose file cannot be downloaded is `uncertain`.
+        """
+        key = file_key(source, size_bytes)
+        stored = self._read_evidence(key)
+        if stored is None:
+            return {"evidence": False, "subtitles": []}
+        heard, _heard_lang = stored
+        listed = await self._films.listing(
+            source,
+            file_name=file_name,
+            size_bytes=size_bytes,
+            preferred_language=lang,
+            duration_ms=duration_ms,
+            show_all=True,
+        )
+        rows: list[dict] = []
+        for entry in listed.subtitles:
+            subtitle = str(entry.get("id") or "")
+            if not subtitle:
+                continue
+            rows.append(await self._fit_one(key, heard, source, file_name, size_bytes, subtitle))
+        return {"evidence": True, "best": _best_row(rows), "subtitles": rows}
+
+    async def _fit_one(
+        self,
+        key: str,
+        heard: list[WindowEvidence],
+        source: FilmSource,
+        file_name: str,
+        size_bytes: int | None,
+        subtitle: str,
+    ) -> dict:
+        """One listed subtitle against the stored words: its cues, the fit, the stored verdict."""
+        try:
+            cues, _lang, body = await self._films.cues_of(
+                source, file_name=file_name, size_bytes=size_bytes, subtitle=subtitle
+            )
+        except FilmRefused:
+            return _fit_row(subtitle, SyncResult(UNCERTAIN, 0, 1.0, CONF_LOW, 0, 0, 0))
+        sha = hashlib.sha1(body).hexdigest()
+        result = await asyncio.to_thread(self._match, heard, cues)
+        self._store_result(key, sha, result)
+        return _fit_row(subtitle, result)
+
+    def _match(
+        self, heard: list[WindowEvidence], cues: list[tuple[float, float, str]]
+    ) -> SyncResult:
+        """The anchors of the stored windows against one subtitle's cues, and the fit (pure CPU work,
+        run off the event loop by `_fit_one`)."""
+        timed = [Cue(start, end, [text]) for start, end, text in cues]
+        return fit(
+            [text_anchors(evidence.words, timed) for evidence in heard], self._cfg.films.sync
+        )
+
     # ---- the job --------------------------------------------------------------------------------------
 
     def _running(self) -> int:
@@ -349,7 +456,7 @@ class SubtitleSync:
         if fresh and heard:
             self._store_evidence(job, heard, heard_lang)  # a failed job keeps what was heard
         if reason is None and result is not None:
-            self._store_result(job, result)
+            self._store_result(job.file_key, job.subtitle_sha, result)
         else:
             job.failed = True
             job.reason = reason or REASON_FAILED
@@ -525,7 +632,7 @@ class SubtitleSync:
             row["median_error_ms"],
         )
 
-    def _store_result(self, job: _Job, result: SyncResult) -> None:
+    def _store_result(self, file_key: str, subtitle_sha: str, result: SyncResult) -> None:
         now = int(time.time() * 1000)
         self._db.execute(
             "INSERT INTO film_subtitle_sync(file_key, subtitle_sha, verdict, offset_ms, scale,"
@@ -535,8 +642,8 @@ class SubtitleSync:
             " confidence=excluded.confidence, anchors=excluded.anchors, windows=excluded.windows,"
             " median_error_ms=excluded.median_error_ms, updated_ms=excluded.updated_ms",
             [
-                job.file_key,
-                job.subtitle_sha,
+                file_key,
+                subtitle_sha,
                 result.verdict,
                 result.offset_ms,
                 result.scale,

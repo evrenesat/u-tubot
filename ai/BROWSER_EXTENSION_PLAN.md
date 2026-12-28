@@ -518,6 +518,12 @@ extension has no film player and no film subtitle picker, so its side stays "Not
 already there from a4 and unchanged here; no `extension/` file changed. This note is the extension's side of the parity box for that pull
 request.
 
+The scoring of a whole list (checkpoint b1 of the same plan: `GET /v1/films/subtitles/fit`, every subtitle of the picker's list scored against
+the words already heard of that release, reading no film byte and running no speech engine) is served for the TV's film subtitle picker only,
+as the two routes above are. The extension has no film player and no film subtitle picker, so its side stays "Not applicable" — row
+`film-subtitle-sync` in the matrix above, unchanged here; no `extension/` file changed. This note is the extension's side of the parity box for
+that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it

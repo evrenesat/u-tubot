@@ -845,6 +845,14 @@ the verdict â€” `subtitle sync done: 12.3s 481234B 3 windows 36 anchors shift` â
 against a subtitle file and prints the verdict and the offset, reading no film and contacting nothing: the proof that the
 fit and the stored evidence agree.
 
+`GET /v1/films/subtitles/fit?source_key=&file_name=&size=&lang=&duration_ms=` scores every subtitle of the picker's list
+against the evidence already stored for that release, reading no film byte and running no speech engine: the heard words
+are matched against each subtitle's cues and fitted, and each verdict is stored in `film_subtitle_sync` as the sync of
+that file would store it. The answer is `{"evidence": false, "subtitles": []}` when nothing was heard of the release yet,
+else `{"evidence": true, "best": <id|null>, "subtitles": [{"id","verdict","offset_ms","scale","confidence","anchors"}]}`,
+`best` being the confident `in_sync` or `shift` with the most anchors (a subtitle whose file cannot be downloaded is
+`uncertain`). The wire is in [../ai/CONTRACT.md](../ai/CONTRACT.md), "Subtitle sync".
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan
