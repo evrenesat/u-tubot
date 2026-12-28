@@ -46,7 +46,7 @@ NOT_REAL_DEBRID = {
     ("llm.py", "LLMClient.__init__"): "model engines",
     ("prompts.py", "PromptStore.fetch"): "a prompt page the owner named",
     ("research.py", "ResearchService._get"): "research page fetch",
-    ("research_speech.py", "synthesize"): "speech engine",
+    ("research_speech.py", "synthesize_sentences"): "speech engine",
     ("researchmode/fetch.py", "PageFetcher._read"): "research page fetch",
     ("researchmode/fetch.py", "PageFetcher._fetch_robots"): "research page robots.txt",
     ("researchmode/search.py", "SearchService._request"): "search engine",

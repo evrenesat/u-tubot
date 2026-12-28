@@ -185,7 +185,7 @@ async def test_cancel_stops_the_speech_of_the_answer(env, world, monkeypatch):  
     await with_tv(env)
     gate = asyncio.Event()
 
-    async def slow_synthesize(self, spoken, voice):
+    async def slow_synthesize(self, sentences, voice, on_segment=None):
         await gate.wait()
         return b"mp3"
 
@@ -240,7 +240,7 @@ async def test_cancel_releases_the_speech_lock(env, world, monkeypatch):  # noqa
     await with_tv(env)
     gate = asyncio.Event()
 
-    async def slow_synthesize(self, spoken, voice):
+    async def slow_synthesize(self, sentences, voice, on_segment=None):
         await gate.wait()
         return b"mp3"
 
