@@ -17,6 +17,7 @@ import * as more from "./pages/more.js";
 import * as prompts from "./pages/prompts.js";
 import * as settings from "./pages/settings.js";
 import * as studio from "./pages/studio.js";
+import * as taste from "./pages/taste.js";
 import * as changelog from "./pages/changelog.js";
 import * as transcripts from "./pages/transcripts.js";
 import * as updates from "./pages/updates.js";
@@ -36,6 +37,7 @@ const ROUTES = [
   { path: "later", label: "Later", icon: "run", page: later },
   { path: "settings", label: "Settings", icon: "settings", page: settings, settingsOnly: true },
   { path: "tvs", label: "TVs", icon: "tv", page: devices },
+  { path: "taste", label: "Taste", icon: "films", page: taste },
   { path: "films", label: "Films", icon: "films", page: films },
   { path: "history", label: "Voice", icon: "mic", page: history, voiceOnly: true },
   { path: "updates", label: "Updates", icon: "updates", page: updates },

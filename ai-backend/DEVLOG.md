@@ -35,6 +35,24 @@
   (262 pass), `uv run ruff check`, `uv run ruff format --check`, and
   `uv run python -c "...print(p('dune için ara', 'tr'))"` printing
   `Command(action='search', args={'query': 'dune', 'scope': 'all'}, confirm=False)`.
+## 2026-12-24 (UTB-1093-8: the Taste page in the web admin)
+
+- Port of `conduktor/UTB-1101` (slice 8 of UTB-1093). New `src/utubot/web/ui/js/taste.js`: the pure helpers of the page (heading,
+  summary, brief, lists, key parsing, and the count and length check that refuses before anything is sent). New
+  `src/utubot/web/ui/js/pages/taste.js`: the page itself — the switch and "Clear profile", the brief the answers see, the lists the
+  server holds (Genres, Languages, In progress, Finished recently, Stopped early, Liked, Disliked) and the titles to leave out.
+  `main.js` gains the import and the route after `tvs`, so the page is in "More" and opens at `/#/taste`.
+- Two changes from the branch: the sentence under the switch names the answers only (the TV does not use the profile) and the off
+  summary reads "Your taste is not used until you turn it back on."; the page offers titles only (`EXCLUDE_KINDS = ["title"]`),
+  because channel exclusions are stored by the server but change nothing until a YouTube watch history exists on it, so a channel
+  editor would promise something that does not happen. Not in this slice: channel exclusions.
+- The page's `MAX_EXCLUDE` and `MAX_KEY_CHARS` mirror the `[taste] max_exclude` and `max_key_chars` settings; the server's
+  `check_body` stays the real check, so the page's check only saves a round trip.
+- Failure paths stay on the page: a load that fails shows one error line and no cards, a save that fails toasts the reason and
+  keeps what was typed (no redraw, no success claim), a refused switch goes back to where it was, and an empty profile reads
+  "No profile yet" and "No titles yet.". Nothing retries by itself.
+- Tests: `tests/js/taste.test.mjs` (the helpers, the off summary naming no TV, titles as the only exclusion kind, the route in
+  `main.js`; the phone route test is slice 9).
 
 ## 2026-12-28 (the server stops at once while a taste recompute waits)
 
