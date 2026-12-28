@@ -1,8 +1,12 @@
-"""The TV's subtitle picker for a film: a list of subtitles for the stream, one of them as WebVTT, and the remembered choice.
+"""The TV's subtitle picker for a film: a list of subtitles for the stream, one of them as WebVTT, the remembered choice,
+and the sync of one of them against the stream (`subsync_service.py`).
 
 The TV asks the server, which already has the add-on client and its cache (`films.py`), instead of
 holding a second client. Only the IMDb id, season and episode, the stream's file name and size and the
 viewer's language reach the add-on; the TV names a subtitle by the id of the list, never by an address.
+
+The sync routes carry the stream's address in the body (as a film cut does: kept in memory, never stored,
+logged or echoed) and the release facts as the query parameters of the list and the file routes.
 
 It also answers the name of an episode (`GET /v1/films/episode-title`, `episode_titles.py`) and keeps a name the TV found
 (`POST`), so the title of an episode is whole on every screen.
@@ -14,16 +18,30 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Query
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
 from .episode_titles import MAX_NAME_CHARS
 from .film_states import IMDB_RE
 from .film_subtitle_prefs import SubtitlePrefs, SubtitlePrefsError
 from .films import FilmRefused, film_source
+from .subsync_service import REASON_BUSY, REASON_SUBTITLE, STATE_RUNNING
 
 MAX_LANG_CHARS = 16
 MAX_FILE_NAME_CHARS = 400
 MAX_SUBTITLE_ID_CHARS = 64
+MAX_STREAM_URL_CHARS = 4096  # as long as a cut's `stream_url`
 STATUS_BY_REASON = {"none": 404, "service": 502}
+SYNC_RUNNING = 202  # the job runs; the client polls the same route
+SYNC_BUSY = 409  # another film is being synced right now
+
+
+class SubtitleSyncBody(BaseModel):
+    """What the TV sends to start one sync: the stream's address and the two release facts the job needs
+    beyond the subtitle itself. The address is never stored, logged or echoed (`repr=False`)."""
+
+    stream_url: str = Field(min_length=1, max_length=MAX_STREAM_URL_CHARS, repr=False)
+    duration_ms: int | None = Field(None, ge=1)
+    audio_lang: str | None = Field(None, max_length=MAX_LANG_CHARS)
 
 
 def install_film_routes(app: FastAPI, d: Any) -> None:
@@ -41,6 +59,18 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
         return JSONResponse(
             {"error": exc.message}, status_code=STATUS_BY_REASON.get(exc.reason, 502)
         )
+
+    def sync_answer(answer: dict) -> JSONResponse:
+        """The job's body (`subsync_service.py`) with its status: 202 while it runs, 409 while another
+        film is synced, 404 for a subtitle the server does not offer, 200 for a stored or a finished one."""
+        reason = answer.get("reason")
+        if reason == REASON_BUSY:
+            return JSONResponse(answer, status_code=SYNC_BUSY)
+        if reason == REASON_SUBTITLE:
+            return JSONResponse(answer, status_code=404)
+        if answer.get("state") == STATE_RUNNING:
+            return JSONResponse(answer, status_code=SYNC_RUNNING)
+        return JSONResponse(answer, status_code=200)
 
     @app.get("/v1/films/subtitles")
     async def film_subtitles(
@@ -113,6 +143,55 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
         except FilmRefused as exc:
             return refused(exc)
         return Response(body, media_type="text/vtt; charset=utf-8")
+
+    @app.post("/v1/films/subtitles/{subtitle}/sync")
+    async def film_subtitle_sync_start(
+        subtitle: str,
+        body: SubtitleSyncBody,
+        source_key: str = Query(..., max_length=64),
+        file_name: str = Query(..., min_length=1, max_length=MAX_FILE_NAME_CHARS),
+        size: int | None = Query(None, ge=0),
+        user=Depends(current_user),
+    ):
+        """Starts the sync of one listed subtitle against the stream and answers the job's state.
+
+        The body is `{"stream_url","duration_ms"?,"audio_lang"?}`; the release facts are the query
+        parameters of the list and the file routes. 202 while the job runs, 200 when a stored result
+        answers, 400 for a bad fact, 404 for a subtitle the server does not offer, 409 while another
+        film is being synced. The address is never stored, logged or echoed.
+        """
+        if not subtitle or len(subtitle) > MAX_SUBTITLE_ID_CHARS:
+            return JSONResponse({"error": "unknown subtitle"}, status_code=404)
+        source = source_of(source_key, file_name)
+        if isinstance(source, JSONResponse):
+            return source
+        answer = await svc.subsync.start(
+            source,
+            file_name,
+            size,
+            subtitle,
+            body.stream_url,
+            body.duration_ms,
+            body.audio_lang,
+        )
+        return sync_answer(answer)
+
+    @app.get("/v1/films/subtitles/{subtitle}/sync")
+    async def film_subtitle_sync_status(
+        subtitle: str,
+        source_key: str = Query(..., max_length=64),
+        file_name: str = Query(..., min_length=1, max_length=MAX_FILE_NAME_CHARS),
+        size: int | None = Query(None, ge=0),
+        user=Depends(current_user),
+    ):
+        """The same body for one listed subtitle: the running job, the stored verdict, the last failure
+        of this process, or `none`. The same statuses as the start, without a body."""
+        if not subtitle or len(subtitle) > MAX_SUBTITLE_ID_CHARS:
+            return JSONResponse({"error": "unknown subtitle"}, status_code=404)
+        source = source_of(source_key, file_name)
+        if isinstance(source, JSONResponse):
+            return source
+        return sync_answer(await svc.subsync.status(source, file_name, size, subtitle))
 
     @app.get("/v1/films/episode-title")
     async def film_episode_title(

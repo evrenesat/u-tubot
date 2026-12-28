@@ -512,6 +512,12 @@ one body whose every failure is one line) is a backend-only change: no route rea
 no `extension/` file and no matrix row change were needed. The TV trigger and the extension side land with the route in the plan's a3/a4
 checkpoints; this note is the extension's side of the parity box for that pull request.
 
+The two subtitle sync routes (checkpoint a3 of the same plan: `POST`/`GET /v1/films/subtitles/{id}/sync`, the job's state, the verdict and one
+line, with the stream's address in the body and never in an answer or a log line) are served for the TV's film subtitle picker only. The
+extension has no film player and no film subtitle picker, so its side stays "Not applicable" — row `film-subtitle-sync` in the matrix above,
+already there from a4 and unchanged here; no `extension/` file changed. This note is the extension's side of the parity box for that pull
+request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it

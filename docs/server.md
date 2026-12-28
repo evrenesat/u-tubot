@@ -815,6 +815,32 @@ never in the config, never logged and never sent to a client, and without it the
 screens show no score. Only the IMDb id leaves the server. Tunables: `[films.ratings] max_ids` (120 per call), `max_parallel` (6 at a
 time), `timeout_s` (10 s). Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Scores of a title: IMDb and Rotten Tomatoes".
 
+## Subtitle sync of a film
+
+The TV can ask the server to align one of a film's listed subtitles with the stream: the server listens to a few sampled
+windows of the film through the guarded seek proxy, hears what is said, matches the words against the subtitle's cues and
+answers one verdict (`ai-backend/src/utubot/subsync_service.py`). `POST /v1/films/subtitles/{id}/sync` starts the job and
+`GET /v1/films/subtitles/{id}/sync` answers its state; the wire, the verdicts and every line the server can answer are in
+[../ai/CONTRACT.md](../ai/CONTRACT.md), "Subtitle sync". Nothing of the film is changed on the server and no sound is
+stored: what is kept is the heard words with their times, per film file (`film_audio_evidence`), and the verdict per
+subtitle file (`film_subtitle_sync`), both shared by all users and both in the one database file the backups above cover.
+
+One job runs at a time (`[films.sync] max_jobs`, 1): a second film is answered `busy` (409) and the same release joins
+the running job. The limit of one job is `[films.sync] max_bytes` (2 GiB of film bytes through the proxy),
+`window_timeout_s` (45 s for one window's ffmpeg run) and `job_timeout_s` (180 s for the whole job); the evidence of the
+last `evidence_max_files` (200) releases is kept and the oldest goes. The fit's own rules — when a shift is confident,
+when the file is a different cut, the dead band around zero and the frame-rate ratios it tries — are the other nine keys
+of `[films.sync]` (`min_anchors`, `min_windows`, `inlier_share`, `tolerance_s`, `scale_gain`, `cut_spread_s`,
+`dead_band_ms`, `max_offset_s`, `max_median_error_ms`; every one with its default in `config.example.toml`).
+
+The stream's address reaches the server in the request body only: it is kept in memory for the job, never stored, never
+logged and never echoed. One log line per finished job carries the seconds, the bytes read, the windows, the anchors and
+the verdict — `subtitle sync done: 12.3s 481234B 3 windows 36 anchors shift` — and no address.
+
+`uv run python scripts/try_subsync.py <file_key> <subtitle.srt> [--shift-ms N] [--scale F]` fits a stored evidence row
+against a subtitle file and prints the verdict and the offset, reading no film and contacting nothing: the proof that the
+fit and the stored evidence agree.
+
 ## Web settings
 
 `[settings_sync] enabled = true` switches on the Settings page of the web UI and the TV's settings sync (plan

@@ -2400,6 +2400,8 @@ extension opens the phone page, row `phone-research`).
 - `GET /v1/films/subtitles/{id}.vtt?source_key=&file_name=&size=` -> the listed subtitle as WebVTT (`text/vtt`). The TV names it by the
   id of the list, never by an address; the server looks the id up in its own list of that stream and downloads it with the same guarded client
   as the film cuts. The add-on's lists and files are cached in memory for an hour (64 entries), shared with the cut builder.
+- `POST`/`GET /v1/films/subtitles/{id}/sync?source_key=&file_name=&size=` -> the sync of that listed subtitle against the stream: the job's
+  state, the verdict and the one line for the viewer ("Subtitle sync" below). Signed-in users only.
 - The TV (`UtubotFilmSubtitlesController`) side-loads the file as a text track merged with the stream, applies the viewer's delay by shifting
   the cues of its copy, and keeps the choice and the delay per title on the TV. Clients: TV only (no film player in the browser extension).
 
@@ -3169,24 +3171,92 @@ change, and a text that is not a command reaches the intent gate and the model e
 
 #### Film buffer setting (UTB-1335-1)
 
-### Film subtitle sync (addendum, 2026-12-25, UTB-2467)
+### Subtitle sync (addendum, 2026-12-25, UTB-2467; the server routes 2026-12-28, UTB-2808)
 
-- `POST /v1/films/subtitles/{id}/sync?source_key=&file_name=&size=` with the JSON body `{"stream_url", "duration_ms"?, "audio_lang"?}`
-  starts a sync job for one of the listed subtitles: the stream's address goes in the body (the TV never logs it) and the release facts
-  are the query parameters of the list and file routes. It answers the job's state. Signed-in users only.
-- `GET /v1/films/subtitles/{id}/sync` with the same facts answers the job's state:
-  `{"state","reason","message","verdict","offset_ms","scale","confidence"}`. `state` is `waiting` while the job runs, then `done` or
-  `failed`; `reason` is why it stopped (never an address), "" otherwise; `message` is the one line for the viewer, possibly ""; `verdict`
-  is `shift`, `in_sync`, `uncertain` or `different_cut` ("" while it runs); `offset_ms` and `scale` are the shift (a new cue time is
-  `scale` * the old time + `offset_ms`), 0 and 1 when there is none; `confidence` is `high` or `low`. 404 when the server has no sync
-  route (an older server): the TV shows one line and changes nothing.
-- TV (`UtubotFilmSubtitlesController`): the picker offers "Sync this subtitle" for an internet subtitle with an id. The TV starts the job
-  once and polls every 2 s up to 240 s while the film keeps playing. It applies the answer only when the job is `done`, the verdict is
-  `shift` and the confidence is `high`; the remembered choice keeps the sync (the next retime is `scale` * time + sync + delay) and the
-  shifted file is named by it, so the next play carries it. "Undo sync" drops the sync and keeps the delay. The server side of the route
-  is the owner's pipeline; this repo carries no backend change.
-- Clients: TV only — the browser extension has no film player and no film subtitle picker (row `film-subtitle-sync`
-  in the plan's parity matrix).
+The server listens to a few sampled windows of a film, hears what is said, and works out how the timing of one
+listed subtitle differs from the stream (`ai-backend/src/utubot/subsync_service.py`, the fit in `subsync_fit.py`).
+It changes nothing itself: the answer is a verdict and one line, and the TV re-times the WebVTT it downloads.
+
+#### The two routes
+
+- `POST /v1/films/subtitles/{id}/sync?source_key=&file_name=&size=` starts the sync of one listed subtitle. The
+  release facts are the query parameters of the list and the file routes; the body is
+  `{"stream_url": "...", "duration_ms"?: >= 1, "audio_lang"?: "..."}`. The stream's address goes in the body, as
+  a film cut's does: kept in memory for the job, never stored, never logged, never echoed, at most 4096
+  characters; `duration_ms` is the stream's length and `audio_lang` the language of the audio track the film
+  plays in, both optional. Signed-in users only; an empty subtitle id or one over 64 characters is 404.
+- `GET /v1/films/subtitles/{id}/sync` with the same facts and no body answers the same body: the running job,
+  the stored verdict, the last failure of this process, or `none` (jobs live in memory, so a restart answers
+  `none` unless the verdict is stored).
+- The statuses of both: `200` a stored or a finished answer, `202` the job runs and the client polls, `400` a
+  bad fact (a release key the server cannot read, a body it cannot validate), `404` a subtitle the server does
+  not offer for this film — which is also what an older server with no sync route answers, and the TV shows one
+  line and changes nothing — `409` another film is being synced right now.
+
+#### The one body, from both routes
+
+    {"state": "none"|"running"|"done"|"failed",
+     "reason": <str|null>, "message": <str>,
+     "verdict": <str|null>, "offset_ms": <int|null>, "scale": <float|null>,
+     "confidence": <str|null>}
+
+- `state` is `running` while the job listens, `done` when a verdict is stored, `failed` when the job stopped
+  with a `reason`, and `none` when nothing is known for this subtitle of this release.
+- `reason` is why it stopped (one of the ten below, or `subtitle_unavailable`), never an address, and null
+  whenever the job runs or finished. `verdict` is `shift`, `in_sync`, `uncertain`, `different_cut` or
+  `other_language`, `confidence` is `high` or `low`, and all three are null while the job runs and when it
+  failed. A client reads a null as the empty string it is told to be.
+- The line is `new cue time = scale * old time + offset_ms`: `offset_ms` is added to a cue's own time, so a
+  negative offset moves every cue earlier (the speech was heard before the cue was timed) and a positive one
+  moves them later; `scale` is the frame-rate ratio and 1 when the file is timed at the stream's rate. Both are
+  null until a verdict is stored.
+- `message` is the one line for the viewer, in the server's words, and is never empty on a finished or a failed
+  answer.
+
+#### Every message the server can answer
+
+| `reason` | `message` |
+|---|---|
+| `busy` (409) | Another film is being synced right now; try again in a moment. |
+| `subtitle_unavailable` (404) | the refusal's own line: "That subtitle is not offered for this film." or "That subtitle file has no readable lines." |
+| `no_audio` | This film has no audio track, so its subtitles cannot be checked. |
+| `tracks_unreadable` | The film's audio tracks could not be read. |
+| `budget` | The film is too large to check within the byte limit of a sync. |
+| `stream_refused` | The film stream could not be read for syncing. |
+| `window_failed` | A window of the film could not be read. |
+| `asr_failed` | Speech to text failed for this film. |
+| `timeout` | Checking the subtitles against the film took too long; nothing was changed. |
+| `failed` | The subtitles could not be checked against the film; nothing was changed. |
+
+And the lines of an answer that has a state of its own: `running` — "The subtitles are being checked against
+the film."; `none` — "These subtitles have not been checked against this film yet."; the verdict
+`other_language` — "The film is spoken in another language than these subtitles, so they cannot be checked.";
+and the four verdicts of the fit: `in_sync` — "The subtitles already match the film. Nothing was changed.";
+`different_cut` — "This subtitle file is a different cut of the film, so it cannot be synced to this stream.";
+`uncertain` — "The subtitles could not be checked against the film closely enough. Nothing was changed.";
+`shift` — "The subtitles run <n> s ahead of the film; syncing moves every cue <n> s earlier." (or "behind the
+film" and "later"), or "The subtitles are timed for another frame rate and run <n> s ahead of the film; syncing
+rescales and shifts them." when `scale` is not 1.
+
+#### What is stored, and the limit
+
+- Two shared tables, keyed by the release and the subtitle file and never by a user: `film_audio_evidence`
+  (the words heard in the sampled windows, with their times, per film file) and `film_subtitle_sync` (the
+  verdict per subtitle file, by the sha1 of its bytes). Only text with times is stored: no sound, no film
+  bytes, no address, no key. The evidence of the last `[films.sync] evidence_max_files` releases (200) is
+  kept, the oldest goes.
+- The limit of one job: at most `[films.sync] max_bytes` (2 GiB) of film bytes read through the guarded seek
+  proxy, `[films.sync] job_timeout_s` (180 s) for the whole job, and `[films.sync] max_jobs` (1) job server
+  wide — a second film is answered `busy` (409) while one runs, and the same release joins its running job.
+  The fit's own rules are the first nine `[films.sync]` keys (`docs/server.md`).
+- One log line per finished job (seconds, bytes read, windows, anchors, verdict), never an address.
+- TV (`UtubotFilmSubtitlesController`): the picker offers "Sync this subtitle" for an internet subtitle with an
+  id. The TV starts the job once and polls every 2 s up to 240 s while the film keeps playing. It applies the
+  answer only when the job is `done`, the verdict is `shift` and the confidence is `high`; the remembered
+  choice keeps the sync (the next retime is `scale` * time + sync + delay) and the shifted file is named by
+  it, so the next play carries it. "Undo sync" drops the sync and keeps the delay.
+- Clients: TV only — the browser extension has no film player and no film subtitle picker (row
+  `film-subtitle-sync` in the plan's parity matrix).
 
 ## Taste profile (addendum, UTB-1093)
 

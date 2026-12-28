@@ -79,6 +79,43 @@
   "No profile yet" and "No titles yet.". Nothing retries by itself.
 - Tests: `tests/js/taste.test.mjs` (the helpers, the off summary naming no TV, titles as the only exclusion kind, the route in
   `main.js`; the phone route test is slice 9).
+## 2026-12-28 (UTB-2808: the two subtitle sync routes and the contract, checkpoint a3)
+
+- Why (plan run 15, checkpoint a3): a2 built the job (`subsync_service.py`) and a4 the TV button, but no route reached
+  the job, so the TV's "Sync this subtitle" got a 404 and told the owner the server does not support it. This is the wire.
+- `filmroutes.py`: `POST /v1/films/subtitles/{subtitle}/sync` and `GET /v1/films/subtitles/{subtitle}/sync`, the query
+  facts (`source_key`, `file_name`, `size`) and the id length check exactly as the `.vtt` route, and the body a small
+  pydantic model `SubtitleSyncBody` (`stream_url` at most 4096 characters and `repr=False`, `duration_ms >= 1`,
+  `audio_lang` at most `MAX_LANG_CHARS`), which the app's validation handler answers 400 for. Both call
+  `svc.subsync.start` / `.status` and answer its body through `sync_answer`: 202 `running`, 409 `busy`, 404
+  `subtitle_unavailable`, 200 for a stored or a finished answer (`done`, `failed`, `none`). The address is never echoed:
+  the body the service answers has no field for it and the model keeps it out of its `repr`.
+- New `scripts/try_subsync.py <file_key> <subtitle.srt> [--shift-ms N] [--scale F] [--db PATH]`: the coordinator's proof.
+  It opens the server's database read-only, reads one release's stored evidence, shifts the listed subtitle's cues by
+  `scale * old + shift`, fits them with `subsync_fit.fit` and prints the verdict and the offset (exit 0 for `in_sync`, 1
+  for any other verdict, 2 with no evidence or no cue). No film is read, no address is used, nothing is stored and no
+  engine runs. Checked by hand on a stored row of three windows: `shift` at -2400 ms unshifted, `in_sync` at 0 with
+  `--shift-ms -2400`.
+- Assumptions: (1) `SubtitleSync` collapses both subtitle refusals into `reason=subtitle_unavailable` (`cues_of` raises
+  `FilmRefused` reason `none` for an id the list does not carry, `service` for a file it cannot read) while the plan asks
+  for 404 on reason `none`, so the route answers 404 for the whole reason; the TV shows its "not supported" line for a
+  404, which is the right line for a subtitle the server cannot use, and carrying the refusal's own reason would mean
+  editing a2's file, which this checkpoint does not touch. (2) `state=none` (nothing known for this subtitle yet) is
+  answered 200 like every other finished answer: the plan names 200/202/400/404/409 and `none` is no failure. (3) The
+  parity row `film-subtitle-sync` is already in the matrix from a4 and says "Not applicable", so this checkpoint's
+  extension side is the note under section 3a, not a second row.
+- Tests: `tests/test_film_subtitle_sync_routes.py` (24): the facts and the body the job is given (and the two optional
+  ones left out), every answer's status on both routes (eight cases), a bad release fact, six bad bodies, the unknown id
+  on both routes, the anonymous caller, and the whole round trip over a real `SubtitleSync` with the window step
+  injected (202, then the stored `shift` at -2400 ms, then a second start answered from the store with no second job), a
+  subtitle the server does not offer as 404, and no address in an answer or in the job's one log line. The route walk in
+  `tests/test_webui.py` covers the authentication of both new routes without a change. No real service is contacted.
+- Docs: `ai/CONTRACT.md` ("Subtitle sync": the two routes and their statuses, the one body, the verdicts, the sign of
+  `offset_ms`, every message, what is stored and the byte and job limits, `Clients: TV only`; the picker's endpoint list
+  points at it), `docs/server.md` ("Subtitle sync of a film": `[films.sync]`, the one log line, the script),
+  `ai/BROWSER_EXTENSION_PLAN.md` (the a3 note under the parity notes).
+- `sh scripts/check.sh --base origin/main`: `check: pass` (6 changed files, 10 steps; `backend-tests` ran 126 of the 235
+  test files, the rest cannot see this change).
 
 ## 2026-12-28 (the server stops at once while a taste recompute waits)
 
