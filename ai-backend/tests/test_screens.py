@@ -792,7 +792,9 @@ async def test_a_refused_stream_lookup_is_retried_with_the_next_player_client(en
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)
     task = asyncio.create_task(env.client.get("/v1/me/screen/frame"))
-    for _ in range(6):
+    for _ in range(200):
+        if task.done():
+            break
         await settle()
         await env.clock.advance(0.0)
     assert (await task).status_code == 200
@@ -811,10 +813,14 @@ async def test_a_stream_lookup_refused_by_every_player_is_frame_unavailable(env,
     _, client = await tv(env)
     await client.post("/v1/device/screen", json=PLAYER)
     task = asyncio.create_task(env.client.get("/v1/me/screen/frame"))
-    for _ in range(6):
+    for _ in range(
+        200
+    ):  # each player's turn waits on the test clock; how many rounds that takes varies
+        if task.done():
+            break
         await settle()
         await env.clock.advance(0.0)
-    resp = await task
+    resp = await asyncio.wait_for(task, timeout=10)
     assert resp.status_code == 404
     assert seen == [None, "android_vr", "web", "android"]
 
