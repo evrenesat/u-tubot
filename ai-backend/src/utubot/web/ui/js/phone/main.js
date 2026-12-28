@@ -10,6 +10,7 @@ import { aboutLine, createOnsetTracker } from "./onset.js";
 import { galleryImages, inlineImages, renderArticle, renderGallery, renderSources, sourceId } from "./article.js";
 import { linksOf, renderBlocks } from "./blocks.js";
 import { applyPhoneTheme } from "./theme.js";
+import { watchVisibility } from "./visibility.js";
 import { createVoiceControls } from "./voiceui.js";
 import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDevice, deviceQuery, followText, pickerModel, quietLine, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
 import { createTvPicker } from "./tvpicker.js";
@@ -1290,6 +1291,7 @@ async function start() {
   clear(strip);
   buildAskbar();
   textFocus = trackTextFocus(document);
+  watchVisibility(document, { onHidden: () => { app.loop += 1; }, onVisible: () => { if (!app.signedOut) startScreenLoop(); } });
   renderStrip();
   renderStage();
   const bridge = install({ ask: (text, mode, meta) => queueAsk(text, voiceMode(mode, app.toggle, text), true, followUp.take(openAnswerId()), meta), voice: setVoice, level: setLevel, stopPlayback: silenceAll, duck: setDuck, spokenDetail: setSpokenDetail, sendAfter: (seconds) => { app.sendAfter = sendAfterOf(seconds); }, cancel: cancelAnswer, stand: (on) => setStand(on) });
