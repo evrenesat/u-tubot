@@ -1,0 +1,96 @@
+# The Dutch words of the voice command grammar (UTB-1104 A1 step A1b, card UTB-2803): the same
+# grammar as English (`en.toml`) and Turkish (`tr.toml`), the same actions and the same arguments.
+# The rules live in `voice_commands.py`; the Dutch verb stands first, as in English. Every list is
+# read once per language.
+
+language = "nl"
+
+verb_last = false
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = ["alstublieft", "alsjeblieft", "please", "um", "uh", "ok", "okay", "hé", "hey", "nu", "even"]
+
+# A text that starts with one of these is a question and stays one (never a command).
+question_words = [
+  "wat", "wie", "waar", "wanneer", "waarom", "hoe", "welke", "wiens",
+  "is", "ben", "bent", "zijn", "was", "waren", "geweest",
+  "kan", "kunnen", "kon", "moet", "moeten", "mag", "mogen",
+  "heb", "heeft", "hebben", "had", "hadden", "zal", "zullen", "zou", "zouden",
+  "doe", "doet", "gaan", "gaat",
+]
+
+# Dutch has no particle that marks a question anywhere: its questions start with a question word.
+[question]
+anywhere = []
+
+[phrases]
+play = ["speel", "afspelen", "start", "begin", "video afspelen", "speel maar"]
+pause = ["pauze", "pauzeer", "onderbreken", "pauzeer even"]
+resume = ["hervatten", "verder", "ga verder", "doorgaan"]
+restart = ["herstart", "begin opnieuw", "opnieuw beginnen", "vanaf het begin", "opnieuw afspelen"]
+stop = ["stop", "stoppen", "beëindig", "einde", "stop de video"]
+next_episode = ["volgende aflevering", "ga naar de volgende aflevering", "speel de volgende aflevering"]
+previous_episode = ["vorige aflevering", "ga naar de vorige aflevering", "de vorige aflevering", "speel de vorige aflevering"]
+next_part = ["volgende deel", "volgende scène", "spring naar het volgende deel"]
+previous_part = ["vorige deel", "vorige scène", "ga terug naar het vorige deel"]
+back = ["terug", "ga terug", "vorige scherm", "ga naar het vorige scherm"]
+home = ["home", "hoofdscherm", "hoofdmenu", "naar home"]
+subtitles = ["ondertitels", "ondertiteling", "zet de ondertitels aan", "zet de ondertitels uit", "ondertitels aan", "ondertitels uit"]
+whats_playing = ["wat speelt er", "wat is er", "wat spelen we", "wat is dit"]
+
+[numbers]
+nul = 0
+een = 1
+twee = 2
+drie = 3
+vier = 4
+vijf = 5
+zes = 6
+zeven = 7
+acht = 8
+negen = 9
+tien = 10
+elf = 11
+twaalf = 12
+dertien = 13
+veertien = 14
+vijftien = 15
+zestien = 16
+zeventien = 17
+achttien = 18
+negentien = 19
+twintig = 20
+dertig = 30
+veertig = 40
+vijftig = 50
+zestig = 60
+
+[units]
+seconde = 1
+seconden = 1
+sec = 1
+secs = 1
+minuut = 60
+minuten = 60
+min = 60
+mins = 60
+
+# The words that lead a seek, per direction; the count and the unit may stand anywhere
+# ("30 seconden vooruit", "spring 30 seconden vooruit").
+[seek]
+forward = ["snel vooruit", "vooruit"]
+backward = ["achteruit", "terug"]
+gap = ["spring", "door"]
+
+[search]
+verbs = ["opzoeken", "zoeken", "zoek", "vind"]
+link = ["naar", "op", "voor"]
+empty = ["naar", "op", "voor", "the", "a", "an", "de", "het", "een"]
+on = ["op"]
+rows = { youtube = "youtube", film = "films", films = "films", movie = "films", movies = "films", serie = "films", series = "films", alles = "all" }
+
+[open_title]
+verbs = ["openen", "open", "bekijk", "kijk", "speel", "afspelen"]
+lead = ["de", "het", "een", "naar"]
+kinds = ["film", "serie", "series", "movie", "aflevering"]

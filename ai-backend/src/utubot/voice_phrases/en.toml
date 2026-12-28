@@ -1,8 +1,12 @@
-# The English words of the voice command grammar (UTB-1104 A1). The rules live in
-# `voice_commands.py`, the words live here, so a phrase can be added without a code change.
-# Turkish and Dutch are UTB-1104-2. Every list is read once per language and cached.
+# The English words of the voice command grammar (UTB-1104 A1, step A1b of UTB-2803). The rules live
+# in `voice_commands.py`, the words live here, so a phrase can be added without a code change and a
+# language (Turkish `tr.toml`, Dutch `nl.toml`) is words alone. Every list is read once and cached.
 
 language = "en"
+
+# true when the verb of a search or of an open stands at the end of the sentence (Turkish); the
+# English verb stands first.
+verb_last = false
 
 # A leading wake word is dropped before anything else ("hey jarvis, pause" is "pause").
 wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
@@ -18,6 +22,11 @@ question_words = [
   "did", "does", "do", "can", "could", "should", "would", "will",
   "has", "have", "had", "may", "might", "shall",
 ]
+
+# A word that marks a question wherever it stands, not only first ("bu film iyi mi" in Turkish).
+# English has none: its questions start with a question word.
+[question]
+anywhere = []
 
 # Exact commands: the whole normalised text, one per line. A line that starts with a question
 # word is only allowed for `whats_playing` (the loader refuses any other).
@@ -73,3 +82,27 @@ minute = 60
 minutes = 60
 min = 60
 mins = 60
+
+# The words that lead a seek, per direction, and the word that may stand between them and the count
+# ("go forward 2 minutes"). The longest entry wins, so "go back" is never read as "go" plus "back".
+[seek]
+forward = ["skip", "jump", "go", "fast forward", "forward"]
+backward = ["rewind", "go back", "skip back", "jump back", "back"]
+gap = ["forward", "ahead"]
+
+# The search verb, the rows a query can be narrowed to with the scope each names, the preposition
+# that carries a query to a row ("on YouTube"), and the words that alone are no query at all
+# ("search for", with nothing behind it).
+[search]
+verbs = ["search"]
+link = ["for", "on"]
+empty = ["for", "on", "the", "a", "an"]
+on = ["on"]
+rows = { youtube = "youtube", film = "films", films = "films", movie = "films", movies = "films", series = "films", everything = "all" }
+
+# The verbs that open a title, and the article or preposition and the kind word that may stand
+# between them and the name ("open the series The Expanse").
+[open_title]
+verbs = ["open", "play"]
+lead = ["the"]
+kinds = ["series", "movie", "film"]

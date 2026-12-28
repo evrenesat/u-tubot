@@ -1,3 +1,41 @@
+## 2026-12-28 (UTB-2803: the voice command grammar in Turkish and Dutch, step A1b)
+
+- Why (step A1b of the voice remote plan, after UTB-2400 landed English only): the owner speaks Turkish and Dutch, and
+  `parse_command` could only read English. The words were half in the phrase file and half in the code — the seek verbs,
+  the search rows and their scopes, the link words and the `open|play` + article + kind pattern were Python constants and
+  English regexes — so a second language meant editing the rules, and the earlier three-language branches
+  (`origin/conduktor/UTB-1105`, `UTB-1149`) carried a different parser shape that main had dropped on purpose.
+- `src/utubot/voice_commands.py`: every word of a family now comes from the phrase file and nothing else. `[seek]` names
+  the words that lead a seek per direction plus the gap words between them and the count; the count, its unit and the
+  direction words are read as a set, so they may stand in any order and in any language ("skip 30 seconds",
+  "30 seconden vooruit", "30 saniye ileri git"), and a body naming both directions is no seek. `[search]` names the
+  search verb, the rows with the scope each one names, the preposition that carries a query to a row and the words that
+  alone are no query; `[open_title]` the verbs that open a title and the article or preposition and the kind word behind
+  them. `verb_last` (top level) reads the search and the open from the end of the sentence, which is how Turkish says
+  them ("dune ara", "dune aç"); English and Dutch keep the verb first. New `[question] anywhere`: a word that marks a
+  question wherever it stands — the Turkish particle `mi`/`mı`/`mu`/`mü` and its forms — so "bu film iyi mi" stays a
+  question instead of opening a title. The loader refuses a phrase file without `[search] verbs` or `[open_title] verbs`,
+  and a row that names no scope of `youtube|films|all`.
+- `src/utubot/voice_phrases/en.toml`: the same words, moved into the new sections; the 125 English tests pass unchanged.
+- `src/utubot/voice_phrases/tr.toml` and `nl.toml` (new): the wake words, the fillers, the question words, the exact
+  phrases of the thirteen actions that carry no argument, the numbers, the units (second and minute, as in English), the
+  seek, search and open words. Turkish is `verb_last`; its seek direction words are `ileri`/`geri` with `atla`/`git` as
+  gap words, so "geri sar" stays one word. Dutch has no question particle. Both keep the casefolded query and title of
+  the transcript, Turkish suffixes with an apostrophe and all ("stargate'i" is the title it heard).
+- Not in this change: still no route, no client and no wire change (`ai/CONTRACT.md`, "Voice command grammar", says so),
+  so nothing calls the grammar in any language yet and the rollback is a revert. The hour is not a unit in any language:
+  the clamp is the same ±86400 s.
+- Tests: `tests/test_voice_command_grammar_languages.py` (new) — a command table per language (36 and 37 rows over every
+  action at least twice, the wake word, the politeness, the seek at the clamp, every search scope, the open), a question
+  table per language that must stay `None`, a cross-language table of 22 commands where the same command said in English,
+  Turkish and Dutch must give one action and one set of arguments, that the three files hold the same shape and name the
+  same actions, and that the Turkish particle makes a question anywhere. `tests/test_voice_command_grammar.py` is
+  unchanged and still passes.
+- Verified: `uv run pytest -q tests/test_voice_command_grammar.py tests/test_voice_command_grammar_languages.py`
+  (262 pass), `uv run ruff check`, `uv run ruff format --check`, and
+  `uv run python -c "...print(p('dune için ara', 'tr'))"` printing
+  `Command(action='search', args={'query': 'dune', 'scope': 'all'}, confirm=False)`.
+
 ## 2026-12-28 (the server stops at once while a taste recompute waits)
 
 - Since the taste profile is recomputed after a film event, the shutdown sat out the 60 s debounce: every server stop took up

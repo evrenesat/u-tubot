@@ -1,0 +1,90 @@
+# The Turkish words of the voice command grammar (UTB-1104 A1 step A1b, card UTB-2803): the same
+# grammar as English (`en.toml`) and Dutch (`nl.toml`), the same actions and the same arguments.
+# The rules live in `voice_commands.py`; a Turkish sentence puts its verb last, so `verb_last` is
+# true and the search and the open are read from the end. Every list is read once per language.
+
+language = "tr"
+
+# Turkish says the verb last: "dune ara" (search Dune), "dune aç" (open Dune).
+verb_last = true
+
+wake = ["hey jarvis", "ok jarvis", "okay jarvis", "jarvis"]
+
+fillers = ["lütfen", "rica ederim", "ee", "ıı", "ah", "tamam", "peki", "haydi", "şey"]
+
+# A text that starts with one of these is a question and stays one (never a command).
+question_words = [
+  "ne", "kim", "kimin", "nerede", "nereye", "nereden", "neden", "niye",
+  "nasıl", "hangi", "kaç", "kimde", "nin", "nın",
+]
+
+# The question particle stands as its own word and marks a question wherever it is ("bu film iyi mi"
+# is "is this film good"), so a text holding one of these is never a command.
+[question]
+anywhere = ["mi", "mı", "mu", "mü", "midir", "mıdır", "mudur", "müdır", "midır", "mıyım", "mısın", "misin", "musun", "müsün"]
+
+[phrases]
+play = ["oynat", "çal", "başlat", "videoyu oynat", "oynatmaya başla"]
+pause = ["duraklat", "beklet", "videoyu duraklat", "şimdilik duraklat"]
+resume = ["devam et", "devam", "kaldığın yerden devam et"]
+restart = ["yeniden başlat", "baştan başlat", "tekrar oynat", "ilkten başla"]
+stop = ["durdur", "bitir", "sonlandır", "oynatmayı durdur"]
+next_episode = ["sonraki bölüm", "sonraki bölüme geç", "sonraki bölümü oynat"]
+previous_episode = ["önceki bölüm", "önceki bölüme geç", "son bölümü oynat"]
+next_part = ["sonraki sahne", "sonraki kısım", "sonraki sahneye geç"]
+previous_part = ["önceki sahne", "önceki kısım", "önceki sahneye dön"]
+back = ["geri", "geri git", "önceki ekran", "geri dön"]
+home = ["ana ekran", "ana menü", "eve git", "ana sayfa"]
+subtitles = ["altyazılar", "altyazı", "altyazı aç", "altyazı kapat", "altyazıları aç", "altyazıları kapat"]
+whats_playing = ["ne oynuyor", "ne var", "şu an ne var", "hangi video oynuyor"]
+
+[numbers]
+bir = 1
+iki = 2
+"üç" = 3
+"dört" = 4
+"beş" = 5
+"altı" = 6
+yedi = 7
+sekiz = 8
+dokuz = 9
+on = 10
+"onbeş" = 15
+yirmi = 20
+otuz = 30
+"kırk" = 40
+elli = 50
+"altmış" = 60
+"yetmiş" = 70
+seksen = 80
+doksan = 90
+"yüz" = 100
+
+[units]
+saniye = 1
+saniyeler = 1
+sn = 1
+dakika = 60
+dakikalar = 60
+dk = 60
+
+# The words that lead a seek, per direction; the longest entry wins, so "geri sar" is one word and
+# never read as "geri" plus "sar". The count and the unit may stand anywhere ("30 saniye ileri git").
+[seek]
+forward = ["ileri git", "hızlı ileri", "ileri"]
+backward = ["geri git", "geri sar", "geri atla", "geri dön", "geri"]
+gap = ["atla", "git"]
+
+# The search verb, the rows a query can be narrowed to, and the preposition that carries it.
+[search]
+verbs = ["araştır", "arama yap", "ara", "bul"]
+link = ["için"]
+empty = ["için"]
+on = []
+rows = { youtube = "youtube", film = "films", filmler = "films", dizi = "films", diziler = "films", hepsi = "all" }
+
+# The verbs that open a title; Turkish has no article and no kind word before the name.
+[open_title]
+verbs = ["göster", "oynat", "başlat", "aç"]
+lead = []
+kinds = []
