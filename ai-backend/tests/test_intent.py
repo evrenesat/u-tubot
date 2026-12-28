@@ -108,6 +108,134 @@ def test_a_very_long_voice_text_without_a_question_mark_is_held_as_the_show():
     )
 
 
+FILM_STATE = {
+    "screen": "film",
+    "title": "Blade Runner 2099",
+    "film": {
+        "id": "imdb:tt9999",
+        "name": "Blade Runner 2099",
+        "season": 1,
+        "episode": 3,
+        "subtitles_near": [
+            {"t_s": 71.0, "text": "Where were you last night?"},
+            {"t_s": 73.0, "text": "Nowhere I want to go back to."},
+        ],
+    },
+    "position_s": 73.4,
+}
+SHOW_LINE = "Nowhere I want to go back to"
+
+# The reference the TV really sends: up to 30 lines in [position_s - 20, position_s + 5], ~190 words of dialogue.
+# Every word of a short question ("who", "is", "that", ...) occurs in it, so the overlap alone cannot tell a
+# question from the show's lines; only the rules can (review r0, UTB-2599).
+BIG_DIALOGUE = [
+    "You shouldn't be here this late.",
+    "I had to come back for the file.",
+    "Who told you about the file?",
+    "No one knows about the file.",
+    "This is not what it looks like.",
+    "That is what he said last night.",
+    "He is not who you think he is.",
+    "Is he really the one we trusted?",
+    "Where is the man in the red coat?",
+    "That man is gone now.",
+    "What is his name again?",
+    "Nobody asked for his name.",
+    "Who is that standing by the door?",
+    "That is the man I told you about.",
+    "Is he the one who called you?",
+    "This is the part where it gets worse.",
+    "Where were you when it started?",
+    "I was standing right where you are.",
+    "Who is he talking to now?",
+    "That is none of your business.",
+    "What is this place?",
+    "This is the last place we should be.",
+    "Is he dead?",
+    "That is what they want you to think.",
+    "Who is the man in the red coat?",
+    "He is nobody you have ever met.",
+    "Where is he now?",
+    "That is a question for the dead.",
+    "What is his name?",
+    "This is how it always ends.",
+]
+BIG_FILM_STATE = {
+    "screen": "film",
+    "title": "Blade Runner 2099",
+    "film": {
+        "id": "imdb:tt9999",
+        "name": "Blade Runner 2099",
+        "subtitles_near": [
+            {"t_s": 53.4 + i * 0.8, "text": line} for i, line in enumerate(BIG_DIALOGUE)
+        ],
+    },
+    "position_s": 73.4,
+}
+BIG_SHOW_LINE = "That is what he said last night"
+
+
+def test_tv_audio_overlap_is_the_share_of_the_words_heard_in_order():
+    reference = ["where", "were", "you", "last", "night"]
+    assert intentgate.tv_audio_overlap("where were you last night", reference) == 1.0
+    assert intentgate.tv_audio_overlap("hey jarvis where were you last night", reference) == 1.0
+    assert intentgate.tv_audio_overlap("where were you last night", []) == 0.0
+    assert intentgate.tv_audio_overlap("", reference) == 0.0
+    assert intentgate.tv_audio_overlap("the blue one there", reference) == 0.0
+    assert intentgate.tv_audio_overlap("where were blue night", reference) == pytest.approx(0.5)
+    assert intentgate.tv_audio_overlap("where night", reference) == 1.0
+    assert intentgate.tv_audio_overlap("night where", reference) == 0.5
+
+
+def test_subtitle_words_reads_the_lines_near_the_position_and_not_the_screen():
+    conf = IntentConfig()
+    words = intentgate.subtitle_words(FILM_STATE, conf)
+    assert words == [
+        "where",
+        "were",
+        "you",
+        "last",
+        "night",
+        "nowhere",
+        "i",
+        "want",
+        "to",
+        "go",
+        "back",
+        "to",
+    ]
+    assert intentgate.subtitle_words({**FILM_STATE, "screen": "player"}, conf) == words
+    assert intentgate.subtitle_words({**FILM_STATE, "position_s": None}, conf) == []
+    assert intentgate.subtitle_words(PLAYER, conf) == []
+    assert (
+        intentgate.subtitle_words({"film": {"subtitles_near": [{"text": "no time"}]}}, conf) == []
+    )
+    outside = conf.tv_audio_window_s + 1
+    far = {
+        "film": {"subtitles_near": [{"t_s": 73.4 + outside, "text": "a line far away"}]},
+        "position_s": 73.4,
+    }
+    assert intentgate.subtitle_words(far, conf) == []
+    at_edge = {
+        "film": {
+            "subtitles_near": [{"t_s": 73.4 + conf.tv_audio_window_s, "text": "in the window"}]
+        },
+        "position_s": 73.4,
+    }
+    assert intentgate.subtitle_words(at_edge, conf) == ["in", "the", "window"]
+
+
+def test_heard_from_subtitles_is_true_for_a_line_of_the_show_and_false_for_a_question():
+    conf = IntentConfig()
+    assert intentgate.heard_from_subtitles(SHOW_LINE, FILM_STATE, conf) is True
+    assert intentgate.heard_from_subtitles("Where were you last night?", FILM_STATE, conf) is True
+    assert (
+        intentgate.heard_from_subtitles("who is the man in the red coat", FILM_STATE, conf) is False
+    )
+    assert intentgate.heard_from_subtitles("Nowhere I", FILM_STATE, conf) is False
+    assert intentgate.heard_from_subtitles(SHOW_LINE, PLAYER, conf) is False
+
+
 RULE_OVER_LABEL = {"where the store"}
 
 
@@ -169,6 +297,78 @@ async def test_a_held_very_long_text_goes_through_with_force(env, judge, researc
     res = await voice(env, LONG_TV_TEXT, force=True)
     assert res.status_code == 202, res.text
     assert tasks(env) == 1
+
+
+async def stage_film(env, state=FILM_STATE):
+    _, client = await tv(env)
+    res = await client.post("/v1/device/screen", json=state)
+    assert res.status_code == 204, res.text
+
+
+async def test_a_voice_text_that_repeats_the_shows_own_subtitles_is_held(
+    env, judge, research_world
+):
+    await stage_film(env)
+    res = await voice(env, SHOW_LINE)
+    assert res.status_code == 200
+    assert res.json() == {"held": True, "text": SHOW_LINE, "reason": "tv_audio_subtitles"}
+    assert tasks(env) == 0
+    assert judge.calls == []
+    assert research_world.calls == [] and research_world.speech == []
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(ACCIDENTAL, "tv_audio_subtitles"): 1}
+
+
+async def test_a_text_of_the_shows_subtitles_goes_through_with_force(env, judge, research_world):
+    await stage_film(env)
+    research_world.replies = [model_answer()]
+    res = await voice(env, SHOW_LINE, force=True)
+    assert res.status_code == 202, res.text
+    assert tasks(env) == 1
+
+
+async def test_a_real_question_about_the_same_film_is_not_held(env, judge, research_world):
+    await stage_film(env)
+    research_world.replies = [model_answer()]
+    res = await voice(env, "who is the man in the red coat")
+    assert res.status_code == 202, res.text
+    assert res.json().get("held") is None
+    assert tasks(env) == 1
+
+
+async def test_a_short_question_is_not_held_over_a_tv_sized_reference(env, judge, research_world):
+    await stage_film(env, BIG_FILM_STATE)
+    conf = IntentConfig()
+    reference = intentgate.subtitle_words(BIG_FILM_STATE, conf)
+    assert len(reference) >= 150
+    for question in ["who is that?", "what is this", "who is he", "where is he", "is he dead"]:
+        assert intentgate.tv_audio_overlap(question, reference) >= conf.tv_audio_overlap, question
+        verdict = rules(question, conf)
+        assert verdict is not None and verdict.clear, question
+    research_world.replies = [model_answer()]
+    res = await voice(env, "who is that?")
+    assert res.status_code == 202, res.text
+    assert res.json().get("held") is None
+    assert judge.calls == []
+    assert tasks(env) == 1
+
+
+async def test_a_line_of_the_show_is_still_held_over_a_tv_sized_reference(
+    env, judge, research_world
+):
+    await stage_film(env, BIG_FILM_STATE)
+    assert rules(BIG_SHOW_LINE, IntentConfig()) is None
+    res = await voice(env, BIG_SHOW_LINE)
+    assert res.status_code == 200
+    assert res.json() == {
+        "held": True,
+        "text": BIG_SHOW_LINE,
+        "reason": "tv_audio_subtitles",
+    }
+    assert tasks(env) == 0
+    assert judge.calls == []
+    counts = {(c["kind"], c["reason"]): c["n"] for c in env.svc.intent.counts()}
+    assert counts == {(ACCIDENTAL, "tv_audio_subtitles"): 1}
 
 
 async def test_a_clear_judgement_runs_the_request(env, judge, research_world):

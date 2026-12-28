@@ -566,6 +566,11 @@ class IntentConfig(BaseModel):
     judge_tier: str = "fast"
     # About 70 words; a longer voice text that does not end with a question mark is taken for the show's dialogue.
     tv_audio_max_chars: int = Field(400, ge=1)
+    # The subtitle lines the TV reported within this many seconds of the position are the show's own words. The TV
+    # itself sends only [-20 s, +5 s] around the position, so this wider window only bounds a state from another client.
+    tv_audio_window_s: int = Field(90, ge=1)
+    # A voice text the rules do not decide, whose words appear in order in those lines up to this share, is held.
+    tv_audio_overlap: float = Field(0.6, gt=0, le=1)
     question_words: list[str] = Field(
         default_factory=lambda: [
             "who",

@@ -20,6 +20,7 @@ test("each ignored reason maps to its plain chip text", () => {
   assert.equal(ignoredNotice("the", "short"), 'Heard "the" and ignored it (not a question)');
   assert.equal(ignoredNotice("um", "empty"), 'Heard "um" and ignored it (empty)');
   assert.equal(ignoredNotice("long text", "tv_audio_suspect"), 'Heard "long text" and ignored it (sounded like the show)');
+  assert.equal(ignoredNotice("long text", "tv_audio_subtitles"), 'Heard "long text" and ignored it (sounded like the show)');
   assert.equal(ignoredNotice("the film is about a lighthouse", "own-voice"), 'Heard "the film is about a lighthouse" and ignored it (my own voice)');
   assert.equal(ignoredNotice("  Yes  ", "unknown-code"), 'Heard "Yes" and ignored it (not a question)');
 });
