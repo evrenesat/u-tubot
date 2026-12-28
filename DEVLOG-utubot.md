@@ -1,3 +1,23 @@
+## 2026-12-28 (UTB-2442: the Works/Broken mark on the What's new page waits for UTB-2441 and the owner's go-ahead)
+
+- Why: UTB-2442 asks for a mark ("Works" / "Broken") the owner sets on a change in the TV's What's new, so he stops reporting by chat. The
+  task says it is built only if the owner chooses it and never before UTB-2441 merges. Measured here, UTB-2441 is not on main: its commit
+  `c530bb14c` ("What's new lists everything since the last update in plain words") sits only on `conduktor/UTB-2480` and
+  `fix/whats-new-notes` (PR #983 and the review fixes of UTB-2480), and `git merge-base --is-ancestor c530bb14c origin/main` fails. The
+  owner card was raised for the go-ahead and nobody answers in this run, so the recommended option stands: build after UTB-2441 merges,
+  nothing today.
+- What: no code, this entry only. It records the decision and the shape the follow-up builds, so its research is not redone. On main the
+  What's new is one dialog of text over one string (`UtubotWhatsNew.show` -> `UtubotChangelog.text`, from `GET /v1/changelog?kind=app`
+  through `UtubotClient.changelogJson`) plus Settings > Updates > What's new (`UpdatesSettingsPresenter`, app and backend rows); there is
+  no row per change and no per-change field on the wire, so the mark needs a row per change on both screens, a `POST` naming the version
+  and the change, and a table on the server. Precedents to reuse: the history itself in `ai-backend/src/utubot/changelog.py`, a TV-uploaded
+  record in `POST /v1/device/reports` (`devicereports.py`), a per-title verdict route in `film_ratings_routes.py`.
+- Assumption: the mark is the owner's verdict kept on his own server, not a note on the TV, because the point of the task is to replace the
+  chat report; and "Broken" only records, it never changes playback or hides a change.
+- Parity: TV only for now — the extension has no What's new page at all (`extension/` names no changelog), so the follow-up adds its row to
+  `ai/BROWSER_EXTENSION_PLAN.md` section 3 in the same pull request.
+- Not run: no build and no test, the branch changes no file but this one. `sh scripts/check.sh --base origin/main` (docs only).
+
 ## 2026-12-26 (UTB-2763: the TV says when Real-Debrid refuses the account instead of playing the add-on's notice)
 
 - Why: on 25 and 26 Dec a TV opened a film and played a 150 KB clip. Torrentio answers a request Real-Debrid refused with its own video
