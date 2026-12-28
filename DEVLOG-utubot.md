@@ -17,6 +17,38 @@
 - Not verified: whether the refreshed plan is attached to UTB-1113 and how the owner answers 523. Both are outside the repo; the first is a Conduktor document, the second an owner card already open.
 - Conclusion: the checkpoint is blocked by its own gate and carries no code. It stays blocked until the plan is attached to UTB-1113 and 523 is answered; the entry and the `findings` document give the task branch a diff of its own and leave the build free to start.
 - Assumption: the Description's gate is a rule that already answers whether to proceed, and the layout choice is already with the owner as question 523, so no second owner card was raised. Parity when it is built: `ai/CONTRACT.md:598-600` (re-pinned 28 Dec; `:596-598` at `97cab114a`) makes the post-update "What's new" TV only and puts the two lists in the extension options page as row `whats-new` (`ai/BROWSER_EXTENSION_PLAN.md:441`), so the contract line and that row change in the same pull request.
+## 2026-12-28 (UTB-2453: the subtitle that fits the film best waits for the server to score the list, which is not on main)
+
+- Why: UTB-2453 is checkpoint b2 of the `subsync-autosync` plan on UTB-852 — the picker should offer the listed subtitle that fits the film
+  best, not the best release-name match. Its own Description gates it on b1 (the server scores all listed subtitles) and a4 (the TV button)
+  on main, and says the behaviour depends on the owner's answer on the task. a4 is on main (`21a099421`, #993, "Sync this subtitle", with
+  b3's renderer timing `ee693a5cc`, #1017); b1 is not, measured on `5a9142d17`, the main this branch merges during the run (#1036 and #1039
+  landed as documentation only, no code). No `ai-backend/src/utubot/subsync_service.py` (only `subsync.py`, a1's anchors,
+  `subsync_audio.py`, the windows, and `subsync_fit.py`, the fit verdicts — which no production file imports, only `config.py`'s section and
+  `tests/test_subsync_fit.py`); no sync route (`filmroutes.py` carries the list at `:46`, the prefs at `:84` and `:89`, the `.vtt` at `:97`);
+  no subtitle-sync table in `db.py`; and the listing entry (`films.py:1096`) scores with `release_score(item, file_name)` — the release name
+  against the stream's file name — beside `hash_match` and `best` (the first listed). Nothing compares a subtitle's cues with the film's
+  stored speech, which is what b1 is. No branch carries it either: over `refs/remotes/origin/conduktor` and `refs/heads/conduktor` no
+  `films.py` imports `subsync_service` and no entry carries a fit field. The unmerged a2 branch `conduktor/flow-f612887a-570` (head
+  `6f7e81aaa`) adds the job — `subsync_service.py` (549 lines), `cues_of`, the two tables and its tests — and changes no route, so it is the
+  job, not the scored list. The task's own answer has not arrived (`Latest comments: (none)`); the two answers on record belong to other
+  tasks of the same plan (Q521 on UTB-2438: syncing only from the button, no automatic run; Q522 on UTB-2439: translate and compare) and
+  neither names a scored list. The refreshed plan is not attached (`Documents: (none)`) and Conduktor is unreachable from this host (its API
+  on `127.0.0.1:8080` refuses the connection, as the UTB-2439 entry below records), so the checkpoint's invariants, forbidden implementations
+  and acceptance lines cannot be read; that is a conductor matter and not an owner question.
+- What: no code, this entry only. It records the decision and the shape the follow-up builds, so its research is not redone. b1 scores every
+  listed subtitle in `films.py`'s listing from the stored evidence — the heard words per release and the fit of `subsync_fit.py` — with no
+  new read of the film, adds the field to the entry at `films.py:1096` and to `ai/CONTRACT.md:2361`; the TV then reads it in
+  `UtubotFilmSubtitles.parse` (`:139`) and lets `UtubotSubtitlePicker.build` order by it instead of the release match (`:112` keeps the
+  server's order and marks `i == 0` best, and `External.score` is assigned and never read today).
+- Assumption: the Description's gate is a rule that already answers whether to proceed — b1 is not on main, so b2 builds nothing today; the
+  missing owner answer changes nothing, because with no scored field on the wire the TV has nothing to prefer and no behaviour to get wrong.
+- Assumption: when b1 lands, the score orders and marks the list only. Q521 keeps every re-timing behind the owner's button, so a fit score
+  may say which listed subtitle the picker takes first, and never syncs one by itself.
+- Parity: TV only, and no new row — `ai/BROWSER_EXTENSION_PLAN.md:465` already records `film-subtitle-sync` as not applicable to the
+  extension (`ai/CONTRACT.md:3138`); the follow-up keeps that row's wording.
+- Not run: no build and no test, the branch changes no file but this one (and merges `origin/main`, `837005aef`).
+  `sh scripts/check.sh --base origin/main` (docs only).
 
 ## 2026-12-28 (UTB-2442: the Works/Broken mark on the What's new page waits for UTB-2441 and the owner's go-ahead)
 
