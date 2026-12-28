@@ -5,11 +5,13 @@
                                    each other: the suite (a detached worker, see gate-worker) and the installs (all devices at once).
     driver.py status [--json]      print the status line; exit 0 live, 75 wait, 1 red
     driver.py await [DEPLOY_TAG] [--timeout S] [--json]   wait until the status is no longer `wait`; same exit codes (Conduktor's install step)
-    driver.py gate-worker VERSION [--priority]   (started by a tick as a transient unit) hold gate.lock, wait for the host lease, run gate-exec in it
-    driver.py gate-exec            (inside the lease) run the suite for the newest release and record the result
+    driver.py gate-worker VERSION [--priority]   (started by a tick as a transient unit) hold gate.lock, wait for a machine under the limits
+                                   (train.MAX_LOAD, train.MIN_FREE_MB), then for the two host leases (the suite's own and `android-build`)
+    driver.py gate-exec            (inside both leases) run the suite for the newest release and record the result with the machine readings
 
 The last stdout line of tick, status and await is `train: <state>: <plain line> | <code>: <subject>, ...`; the codes after ` | ` are the
-reasons (train.Reason): device_off, device_in_use, install_pending, install_failing, gate_waiting_host, gate_running, not_promoted.
+reasons (train.Reason): device_off, device_in_use, install_pending, install_failing, gate_waiting_host, gate_waiting_machine, gate_running,
+not_promoted.
 
 State lives in $UTUBOT_TRAIN_DIR (default /var/lib/utubot-train, world readable): state.json (one record per device, busy-since),
 gates.json (gate runs, written by the worker), gate-target.json (the newest release, written by every tick), gate-worker.json (what the
@@ -62,9 +64,14 @@ PHONE_APK_RE = re.compile(r"^utubot-phone-(\d+\.\d+\.\d+)\.apk$")
 PHONE_DOWNLOAD_TIMEOUT_S = 300
 LEASE = "conduktor-lease"
 LEASE_NAME = "android-build"
+SUITE_LEASE_NAME = "suite-host"  # the machine is the suite's while it runs; Conduktor's worker takes the same lease before a new job
 LEASE_DIR = Path(os.environ.get("CONDUKTOR_HOST_LEASE_DIR") or "/run/lock/conduktor-lease")
 GATE_LEASE_WAIT_S = 120
 GATE_PRIORITY_WAIT_S = 3600
+GATE_MACHINE_WAIT_S = 1800  # at most this long the worker waits for load and free memory under the limits (train.MAX_LOAD, train.MIN_FREE_MB)
+GATE_MACHINE_POLL_S = 60
+LOADAVG_FILE = "/proc/loadavg"
+MEMINFO_FILE = "/proc/meminfo"
 GATE_TIMEOUT_S = 3600
 GATE_UNIT_MAX_S = 3 * 3600
 GATE_PRIORITY_NICE = -5
@@ -194,6 +201,40 @@ def lock_held(path: str) -> bool:
 def lease_free(run=subprocess.run) -> bool:
     code, _ = sh([LEASE, "--wait", "0", LEASE_NAME, "--", "true"], run, timeout=30)
     return code == 0
+
+
+def host_load() -> train.HostLoad:
+    """What the machine looks like now: the 1-minute load average and the memory free (MemAvailable, in MiB). A file that cannot
+    be read leaves its number at 0, which is over the memory limit: an unreadable /proc holds a suite back, it does not let it start blind."""
+    try:
+        load = float(Path(LOADAVG_FILE).read_text(encoding="utf-8").split()[0])
+    except (OSError, ValueError, IndexError):
+        load = 0.0
+    try:
+        lines = Path(MEMINFO_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    free_mb = 0
+    for name in ("MemAvailable", "MemFree"):
+        parts = next((line.split() for line in lines if line.startswith(name + ":")), [])
+        if len(parts) > 1 and parts[1].isdigit():
+            free_mb = int(parts[1]) // 1024
+            break
+    return train.HostLoad(load, free_mb)
+
+
+def wait_for_machine(wait_s: int = GATE_MACHINE_WAIT_S, poll_s: int = GATE_MACHINE_POLL_S, load=host_load,
+                     sleep=time.sleep, clock=time.monotonic) -> train.HostLoad | None:
+    """The machine once load and free memory are under the limits, or None when it stayed busy past `wait_s`: a suite that never
+    started records nothing, as one that never got the lease records nothing."""
+    until = clock() + wait_s
+    while True:
+        reading = load()
+        if not reading.busy():
+            return reading
+        if clock() >= until:
+            return None
+        sleep(poll_s)
 
 
 def gate_running() -> bool:
@@ -354,10 +395,11 @@ def collect(state: dict, run=subprocess.run, waker=waker_busy) -> train.Facts:
     worker_up = lock_held(gate_lock_path())
     info = read_json(STATE_DIR / GATE_WORKER_FILE) if worker_up else {}
     free = lease_free(run)
-    facts = train.Facts(releases, passes, runs, free, worker_up or gate_running(), tuple(devices), 0, "", str(info.get("version", "")), str(info.get("phase", "")))
+    phase = str(info.get("phase", ""))
+    facts = train.Facts(releases, passes, runs, free, worker_up or gate_running(), tuple(devices), 0, "", str(info.get("version", "")), phase, host_load())
     newest = train.candidate(facts)
     wants_gate = newest is not None and newest.version not in passes and train.gate_verdict(runs.get(newest.version, ()))[0] == "open"
-    blocked = wants_gate and ((not worker_up and not free) or info.get("phase") == "waiting")
+    blocked = wants_gate and ((not worker_up and not free) or phase in (train.LEASE_PHASE, train.MACHINE_PHASE))
     return dataclasses.replace(facts, busy_minutes=track_busy(state, blocked), holder=lease_holder() if blocked else "")
 
 
@@ -378,27 +420,36 @@ def fetch_gate_script(version: str, target: Path, run=subprocess.run) -> bool:
     return True
 
 
-def run_gate(version: str, run=subprocess.run) -> train.GateRun:
-    """Run the suite of one release now (the caller holds the host lease) and record the result in gates.json."""
+def run_gate(version: str, run=subprocess.run, load=host_load) -> train.GateRun:
+    """Run the suite of one release now (the caller holds both host leases) and record the result in gates.json, with the machine
+    before the run and when it ended."""
     runs = read_json(STATE_DIR / GATES_FILE).get("runs", {})
     log = STATE_DIR / f"gate-{version}-{len(runs.get(version, [])) + 1}.log"
     started = time.time()
+    before = load()
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "happy_path_release.sh"
         if fetch_gate_script(version, script, run):
             code, output = sh(["bash", str(script), version], run, timeout=GATE_TIMEOUT_S, env=dict(os.environ, HOME="/root"), cwd=str(CLONE))
         else:
             code, output = 2, f"no scripts/happy_path_release.sh in {TAG_PREFIX}{version}"
-    log.write_text(output, encoding="utf-8")
-    outcome = train.classify_gate(code, version in pass_versions(), failed_step(version, started))
+    after = load()
+    watch = train.HostWatch(before, after)
+    log.write_text(output + f"\nmachine before: {before.text()}; at the end: {after.text()}\n", encoding="utf-8")
+    outcome = train.classify_gate(code, version in pass_versions(), failed_step(version, started), watch)
     data = read_json(STATE_DIR / GATES_FILE)
-    data.setdefault("runs", {}).setdefault(version, []).append({"outcome": outcome.outcome, "step": outcome.step})
+    data.setdefault("runs", {}).setdefault(version, []).append(dataclasses.asdict(outcome))
     write_json(STATE_DIR / GATES_FILE, data)
     return outcome
 
 
 def own_command(*args: str) -> list[str]:
     return [sys.executable, "-I", str(Path(__file__).resolve()), *args]
+
+
+def lease_argv(priority: bool, wait: int, name: str, inner: list[str]) -> list[str]:
+    """`conduktor-lease` holding `name` while `inner` runs; with `--priority` when asked, so the waiters in line give way."""
+    return [LEASE, *(["--priority"] if priority else []), "--wait", str(wait), name, "--", *inner]
 
 
 def start_gate(action: train.Action, run=subprocess.run) -> str:
@@ -418,9 +469,10 @@ def start_gate(action: train.Action, run=subprocess.run) -> str:
     return f"gate {version}: started" + (f" with priority ({action.why})" if action.priority else "")
 
 
-def gate_worker(version: str, priority: bool, run=subprocess.run) -> int:
-    """Hold gate.lock, wait for the host lease (with priority when asked, so the holders in line give way) and run gate-exec inside it.
-    Nothing is recorded when the lease never came: waiting is not a result."""
+def gate_worker(version: str, priority: bool, run=subprocess.run, wait_machine=wait_for_machine) -> int:
+    """Hold gate.lock, wait for a machine under the limits (nothing is held while it waits, so a busy host keeps its other work),
+    then for the two host leases (the suite's own machine and `android-build`, with priority when asked so the holders in line give way)
+    and run gate-exec inside both. Nothing is recorded when the machine or a lease never came: waiting is not a result."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     with open(gate_lock_path(), "a+", encoding="utf-8") as lock:
         try:
@@ -429,25 +481,33 @@ def gate_worker(version: str, priority: bool, run=subprocess.run) -> int:
             print("gate worker: another one is running")
             return 0
         worker_file = STATE_DIR / GATE_WORKER_FILE
-        write_json(worker_file, {"version": version, "since": stamp(), "phase": "waiting", "priority": priority})
-        wait = GATE_PRIORITY_WAIT_S if priority else GATE_LEASE_WAIT_S
-        command = [LEASE, *(["--priority"] if priority else []), "--wait", str(wait), LEASE_NAME, "--", *own_command("gate-exec")]
-        code, out = sh(command, run, timeout=wait + GATE_TIMEOUT_S + GATE_TIMEOUT_S // 10, env=dict(os.environ, HOME="/root"), cwd=str(CLONE))
-        worker_file.unlink(missing_ok=True)
-    print(f"gate worker {version}{' (priority)' if priority else ''}: lease command exit {code}\n{out.strip()[-500:]}")
+        try:
+            write_json(worker_file, {"version": version, "since": stamp(), "phase": train.MACHINE_PHASE, "priority": priority})
+            if wait_machine() is None:
+                print(f"gate worker {version}: the machine stayed over the limits for {GATE_MACHINE_WAIT_S} s; nothing was run and nothing is recorded")
+                return 0
+            write_json(worker_file, {**read_json(worker_file), "phase": train.LEASE_PHASE})
+            wait = GATE_PRIORITY_WAIT_S if priority else GATE_LEASE_WAIT_S
+            command = lease_argv(priority, GATE_LEASE_WAIT_S, SUITE_LEASE_NAME,
+                                 lease_argv(priority, wait, LEASE_NAME, own_command("gate-exec")))
+            budget = wait + GATE_LEASE_WAIT_S + GATE_TIMEOUT_S + GATE_TIMEOUT_S // 10
+            code, out = sh(command, run, timeout=budget, env=dict(os.environ, HOME="/root"), cwd=str(CLONE))
+            print(f"gate worker {version}{' (priority)' if priority else ''}: lease command exit {code}\n{out.strip()[-500:]}")
+        finally:
+            worker_file.unlink(missing_ok=True)
     return 0
 
 
-def gate_exec(run=subprocess.run) -> int:
-    """Inside the host lease: run the suite for the newest release as of now, so releases published while the worker waited are skipped."""
+def gate_exec(run=subprocess.run, load=host_load) -> int:
+    """Inside both host leases: run the suite for the newest release as of now, so releases published while the worker waited are skipped."""
     version = str(read_json(STATE_DIR / GATE_TARGET_FILE).get("version", ""))
     runs = {v: tuple(train.GateRun(**item) for item in items) for v, items in load_gates({}).items()}
     if not version or version in pass_versions() or train.gate_verdict(runs.get(version, ()))[0] != "open":
         print(f"gate: nothing to run for {version or 'no release'}")
         return 0
     worker_file = STATE_DIR / GATE_WORKER_FILE
-    write_json(worker_file, {**read_json(worker_file), "version": version, "phase": "running", "started": stamp()})
-    outcome = run_gate(version, run)
+    write_json(worker_file, {**read_json(worker_file), "version": version, "phase": train.RUNNING_PHASE, "started": stamp()})
+    outcome = run_gate(version, run, load)
     print(f"gate {version}: {outcome.outcome}" + (f" at {outcome.step}" if outcome.step else ""))
     return 0
 
@@ -525,7 +585,8 @@ def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run)
     newest = train.candidate(facts)
     version = newest.version if newest else ""
     commit = deploy_check.resolve(MIRROR, f"{TAG_PREFIX}{version}", run) if version else ""
-    gate = {"version": facts.gate_version, "phase": facts.gate_phase, "busy_minutes": facts.busy_minutes, "holder": facts.holder}
+    gate = {"version": facts.gate_version, "phase": facts.gate_phase, "busy_minutes": facts.busy_minutes, "holder": facts.holder,
+            "machine": facts.host.text() if facts.host else ""}
     return {
         "at": stamp(), "state": verdict, "line": line, "reasons": [reason.as_dict() for reason in reasons], "did": did,
         "newest": version, "newest_commit": commit, "gate": gate, "devices": devices,

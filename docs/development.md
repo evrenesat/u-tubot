@@ -451,7 +451,8 @@ scripts/utubot-preview --plan conduktor/UTB-1145             # what it would get
 
 `scripts/train/` is a timer-driven pipeline with no model in it. `train.py` is pure: the facts (the published releases, which versions have a
 pass file, the recorded gate runs, whether the `android-build` lease is free and for how long it has been held back, whether a suite worker is waiting
-or running, and every device with what it runs) go in, the next actions and the reasons come out. `driver.py` collects the facts, does the actions and
+or running, the load and the free memory of the host, and every device with what it runs) go in, the next actions and the reasons come out. `driver.py`
+collects the facts, does the actions and
 writes the status. Install it from a main checkout on p100 with `scripts/train/install.sh` (as root; `--enable` also starts the 5-minute timer
 `utubot-train.timer`). It also installs `tv-install` and `phone-install` from `scripts/train/device-tools/` (the old copies stay as `.before-sync`).
 
@@ -466,9 +467,21 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
     with priority: the worker runs `conduktor-lease --priority` (waiters without `--priority` do not start while its `.want` file is fresh; the holder is
     never stopped) at nice -5 and waits up to an hour. The waiting is in the status: reason `gate_waiting_host` with the minutes and what holds the lease.
     No run is recorded while it only waits.
+  - The machine is the suite's before it starts (UTB-2845: 0.3.252 failed the suite twice on 28 Dec with ten Conduktor jobs beside it, load 27 on 12 cores
+    and under 0.5 GB free, and 0.3.251 passed on 26 Dec on an idle one). The worker waits, holding nothing, until the 1-minute load is under
+    `train.MAX_LOAD` (6) and the memory free (`MemAvailable`) is over `train.MIN_FREE_MB` (2048 MiB, what the emulator alone asks for), at most
+    `driver.GATE_MACHINE_WAIT_S` (30 minutes, read every `GATE_MACHINE_POLL_S`); a machine that never came free records no run, and the status says
+    `waiting for a free machine: load 27.1, 0.4 GB free` (reason `gate_waiting_machine`). It then takes two leases, `suite-host` outside `android-build`
+    (`driver.SUITE_LEASE_NAME`), and runs inside both. What Conduktor needs for that: its worker starts a new job under
+    `conduktor-lease --wait <seconds> suite-host --`, the lease the suite holds while it runs; `android-build` alone does not stop a backend test run,
+    which is what loaded p100 on 28 Dec. Until Conduktor takes it, the suite still runs (the wait and the rule below judge the run) and only the Gradle
+    builds keep off it.
 - A gate run ends `pass`, `fail` or `inconclusive`. Exit 0 plus a pass file is a pass. A fail file written by this run names the failed step; a build that
   failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held), or an exit without a result file (the emulator never
-  booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A release is red when the same step failed twice, or
+  booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A run that ended with the machine over the two limits is
+  `inconclusive` at `host overloaded` whatever the suite said: an overloaded run is no verdict on the version, so it is not a failed run and the suite runs
+  again when the machine is free (three in a row is stuck). Every run keeps the machine it ran under — the load and the free memory before it and when it
+  ended, in `gates.json` and in the last line of its log. A release is red when the same step failed twice, or
   three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
 - Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
   tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the phone build
@@ -484,7 +497,8 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
   has the build. Red: the suite failed, or every reachable device of a kind keeps failing. `utubot-train status` prints it and exits 0, 75 or 1.
 - The last stdout line of `tick`, `status` and `await` is `train: <state>: <plain line> | <code>: <subject>, <code>: <subject>`; the part after ` | ` is
   absent when there is no reason. Codes: `device_off` and `device_in_use` (subject: the device), `install_pending`, `install_failing` (device),
-  `gate_waiting_host` (version; `status.json` also has `minutes` and `holder`), `gate_running` (version), `not_promoted` (version). Conduktor reads these
+  `gate_waiting_host` (version; `status.json` also has `minutes` and `holder`), `gate_waiting_machine` (version: the suite waits for a free machine, and
+  `status.json` has the reading under `gate.machine`), `gate_running` (version), `not_promoted` (version). Conduktor reads these
   to show a device that is off as a note, not as Stuck. A live line with no device on starts `train: live: 0.3.189 passed; no device has it yet`, so it
   never reads as installed. `--json` prints the whole record (`reasons`, `gate`, `devices`) on one line.
 - Whether a TV is playing comes from the TV waker (`GET /state?tv=tcl|onn` on LXC 314, token in the vault item `tv-waker-token`, which the service gets

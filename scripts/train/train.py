@@ -11,7 +11,9 @@ The rules in force (owner):
 - never two suites at once;
 - two independent tracks: (a) the newest signed-off release goes to every device that is on and behind, whatever the suite is doing now; (b) the suite
   runs for the newest release only (the ones in between are skipped) and is never held back by a busy host for more than `PRIORITY_AFTER_MIN` minutes;
-- a device that is off or in use is never a fault: it is a `reason`, a machine-readable code and a subject, and Conduktor reads those.
+- a device that is off or in use is never a fault: it is a `reason`, a machine-readable code and a subject, and Conduktor reads those;
+- the suite runs on a machine that is its own: it starts only while the load and the free memory are under `MAX_LOAD` and `MIN_FREE_MB`, and a run
+  that ended with the machine over them could not run (`OVERLOAD_STEP`), it is no verdict on the version (UTB-2845).
 """
 from __future__ import annotations
 
@@ -32,12 +34,25 @@ SAME_STEP_FAILS = 2
 MAX_INSTALL_FAILURES = 3
 PRIORITY_AFTER_MIN = 30
 
+# The machine has to be the suite's own before it starts (UTB-2845: 0.3.252 failed twice on 28 Dec with ten Conduktor jobs beside it, load 27 on
+# 12 cores and under 0.5 GB free, and passed on 26 Dec on an idle one). The two named limits: the 1-minute load average and the memory free
+# (MemAvailable, in MiB; the emulator alone asks for 2048). A run that ended over them is `OVERLOAD_STEP`, which is no verdict on the version.
+MAX_LOAD = 6.0
+MIN_FREE_MB = 2048
+OVERLOAD_STEP = "host overloaded"
+
+# What the suite worker is doing while it holds gate.lock (gate-worker.json `phase`, read by the tick for the status line).
+LEASE_PHASE = "waiting"
+MACHINE_PHASE = "machine"
+RUNNING_PHASE = "running"
+
 # Reasons the status gives for not being done yet. The subject is a device name for the device_* and install_* codes, a version for the others.
 DEVICE_OFF = "device_off"
 DEVICE_IN_USE = "device_in_use"
 INSTALL_PENDING = "install_pending"
 INSTALL_FAILING = "install_failing"
 GATE_WAITING_HOST = "gate_waiting_host"
+GATE_WAITING_MACHINE = "gate_waiting_machine"
 GATE_RUNNING = "gate_running"
 NOT_PROMOTED = "not_promoted"
 
@@ -71,9 +86,57 @@ def newest_phone(releases: tuple[Release, ...]) -> str:
 
 
 @dataclass(frozen=True)
+class HostLoad:
+    """What the machine looked like at one moment: the 1-minute load average and the memory free (MemAvailable, in MiB)."""
+
+    load: float = 0.0
+    free_mb: int = 0
+
+    def over(self) -> list[str]:
+        """Plain words for every limit this reading is over, empty when the machine is free enough for a suite."""
+        words = []
+        if self.load > MAX_LOAD:
+            words.append(f"load {self.load:.1f} of {MAX_LOAD:g}")
+        if self.free_mb < MIN_FREE_MB:
+            words.append(f"{self.free_mb / 1024:.1f} GB free of {MIN_FREE_MB // 1024} GB")
+        return words
+
+    def busy(self) -> bool:
+        return bool(self.over())
+
+    def text(self) -> str:
+        """Both readings in plain words, for the status line: `load 27.1, 0.4 GB free`."""
+        return f"load {self.load:.1f}, {self.free_mb / 1024:.1f} GB free"
+
+
+@dataclass(frozen=True)
+class HostWatch:
+    """The machine before one suite run and when it ended (driver.py reads it around the run); None when nothing was read."""
+
+    start: HostLoad | None = None
+    end: HostLoad | None = None
+
+    def busy(self) -> bool:
+        """True when the machine was over the limits when the run ended: a failure then says nothing about the version. With no
+        reading there is no proof, so the failure stands."""
+        return bool(self.end.busy()) if self.end else False
+
+
+@dataclass(frozen=True)
 class GateRun:
     outcome: str
     step: str = ""
+    load: float = 0.0  # the 1-minute load when the run ended (0 when nothing was read)
+    free_mb: int = 0  # the memory free when the run ended, in MiB
+    load_start: float = 0.0  # the 1-minute load before the run started
+    free_mb_start: int = 0  # the memory free before the run started, in MiB
+
+    @classmethod
+    def judged(cls, outcome: str, step: str = "", watch: HostWatch | None = None) -> GateRun:
+        """One run with the machine readings it ran under; zeros when nothing was read."""
+        start = watch.start if watch and watch.start else HostLoad()
+        end = watch.end if watch and watch.end else HostLoad()
+        return cls(outcome, step, end.load, end.free_mb, start.load, start.free_mb)
 
 
 @dataclass(frozen=True)
@@ -97,10 +160,11 @@ class Facts:
     lease_free: bool = True
     gate_running: bool = False
     devices: tuple[Device, ...] = ()
-    busy_minutes: int = 0  # how long the host lease has been held while a suite was wanted
+    busy_minutes: int = 0  # how long the suite has been held back, by the host lease or by the machine, while it was wanted
     holder: str = ""  # what holds the lease, in a few words
     gate_version: str = ""  # the release the gate worker is for
-    gate_phase: str = ""  # `waiting` (the worker waits for the host lease) or `running` (the suite runs); empty when no worker
+    gate_phase: str = ""  # `waiting` (the worker waits for the host lease), `machine` (it waits for a free machine) or `running`; empty when no worker
+    host: HostLoad | None = None  # the machine as the tick reads it now, for the line that says the suite waits for it
 
 
 @dataclass(frozen=True)
@@ -145,18 +209,24 @@ def published(releases: tuple[Release, ...]) -> list[Release]:
     return sorted(releases, key=lambda release: version_key(release.version), reverse=True)
 
 
-def classify_gate(exit_code: int, passed: bool, failed_step: str) -> GateRun:
+def classify_gate(exit_code: int, passed: bool, failed_step: str, watch: HostWatch | None = None) -> GateRun:
     """What one run of the gate says. `passed`: the pass file for this version says pass. `failed_step`: the first failed step
-    of a fail file this run wrote, empty when there is none (the emulator never booted, nothing was judged)."""
+    of a fail file this run wrote, empty when there is none (the emulator never booted, nothing was judged). `watch`: the machine
+    before the run and when it ended; a run that ended with the machine over the limits could not run, whatever the suite said."""
+    def judged(outcome: str, step: str = "") -> GateRun:
+        return GateRun.judged(outcome, step, watch)
+
     if exit_code == 0 and passed:
-        return GateRun(PASS)
+        return judged(PASS)
     if exit_code in INFRA_EXITS:
-        return GateRun(INCONCLUSIVE, f"exit {exit_code}")
+        return judged(INCONCLUSIVE, f"exit {exit_code}")
+    if watch is not None and watch.busy():
+        return judged(INCONCLUSIVE, OVERLOAD_STEP)
     if exit_code == BUILD_FAILED_EXIT:
-        return GateRun(FAIL, BUILD_STEP)
+        return judged(FAIL, BUILD_STEP)
     if failed_step:
-        return GateRun(FAIL, failed_step)
-    return GateRun(INCONCLUSIVE, f"exit {exit_code} without a result file")
+        return judged(FAIL, failed_step)
+    return judged(INCONCLUSIVE, f"exit {exit_code} without a result file")
 
 
 def gate_verdict(runs: tuple[GateRun, ...]) -> tuple[str, str]:
@@ -251,16 +321,24 @@ def assess(facts: Facts) -> tuple[str, str, list[Reason]]:
             return RED, f"{newest.version}: the suite could not run: {why}", []
         reasons: list[Reason] = []
         line = f"{newest.version} waits for the happy-path suite"
-        if facts.gate_running and facts.gate_phase == "waiting":
+        runs = facts.gate_runs.get(newest.version, ())
+        note = ""
+        if facts.gate_running and facts.gate_phase == MACHINE_PHASE:
+            reasons.append(Reason(GATE_WAITING_MACHINE, newest.version))
+            note = f" (waiting for a free machine: {facts.host.text()})" if facts.host else " (waiting for a free machine)"
+        elif facts.gate_running and facts.gate_phase == LEASE_PHASE:
             reasons.append(Reason(GATE_WAITING_HOST, newest.version, facts.busy_minutes, facts.holder))
-            line += f" (host busy for {facts.busy_minutes} min, the suite goes next)"
+            note = f" (host busy for {facts.busy_minutes} min, the suite goes next)"
         elif facts.gate_running:
             version = facts.gate_version or newest.version
             reasons.append(Reason(GATE_RUNNING, version))
             line = f"{newest.version} is in the happy-path suite" if version == newest.version else f"{version} is in the happy-path suite, {newest.version} is next"
         elif not facts.lease_free:
             reasons.append(Reason(GATE_WAITING_HOST, newest.version, facts.busy_minutes, facts.holder))
-            line += f" (host busy for {facts.busy_minutes} min)" if facts.busy_minutes else " (host busy)"
+            note = f" (host busy for {facts.busy_minutes} min)" if facts.busy_minutes else " (host busy)"
+        if not note and runs and runs[-1].step == OVERLOAD_STEP:
+            note = " (the last run could not run: the machine was too busy)"
+        line += note
         return WAIT, line, reasons + device_reasons(facts.devices, target)
     return summarize_devices(newest, target, facts.devices)
 

@@ -15,13 +15,41 @@ def tv(name="tv", installed="", reachable=True, in_use=False, failures=0):
     return t.Device(name, t.TV, reachable, in_use, installed, failures)
 
 
-def facts(releases=(), passes=(), runs=None, lease_free=True, gate_running=False, devices=(), busy_minutes=0, holder=""):
-    return t.Facts(tuple(releases), frozenset(passes), runs or {}, lease_free, gate_running, tuple(devices), busy_minutes, holder)
+def facts(releases=(), passes=(), runs=None, lease_free=True, gate_running=False, devices=(), busy_minutes=0, holder="", host=None, phase=""):
+    return t.Facts(tuple(releases), frozenset(passes), runs or {}, lease_free, gate_running, tuple(devices), busy_minutes, holder, "", phase, host)
 
 
 FAIL4 = t.GateRun(t.FAIL, "4")
 FAIL5 = t.GateRun(t.FAIL, "5")
 UNSURE = t.GateRun(t.INCONCLUSIVE, "exit 75")
+OVERLOADED = t.GateRun(t.INCONCLUSIVE, t.OVERLOAD_STEP)
+FREE = t.HostLoad(1.0, 8192)
+BUSY = t.HostLoad(27.1, 400)
+
+
+class HostTests(unittest.TestCase):
+    def test_a_reading_over_either_limit_is_busy_and_names_both_in_plain_words(self):
+        self.assertTrue(BUSY.busy())
+        self.assertEqual(BUSY.over(), ["load 27.1 of 6", "0.4 GB free of 2 GB"])
+        self.assertEqual(BUSY.text(), "load 27.1, 0.4 GB free")
+
+    def test_a_reading_at_either_limit_is_free_enough(self):
+        self.assertFalse(t.HostLoad(t.MAX_LOAD, t.MIN_FREE_MB).busy())
+        self.assertEqual(t.HostLoad(t.MAX_LOAD, t.MIN_FREE_MB).over(), [])
+
+    def test_each_limit_on_its_own(self):
+        self.assertEqual(t.HostLoad(9.0, 8192).over(), ["load 9.0 of 6"])
+        self.assertEqual(t.HostLoad(1.0, 512).over(), ["0.5 GB free of 2 GB"])
+
+    def test_a_watch_is_busy_when_the_machine_was_over_the_limits_when_the_run_ended(self):
+        self.assertTrue(t.HostWatch(FREE, BUSY).busy())
+        self.assertFalse(t.HostWatch(BUSY, FREE).busy())
+        self.assertFalse(t.HostWatch().busy(), "no reading is no proof, so a failure stands")
+
+    def test_a_run_keeps_the_machine_it_ran_under(self):
+        self.assertEqual(t.GateRun.judged(t.FAIL, "4", t.HostWatch(FREE, BUSY)),
+                         t.GateRun(t.FAIL, "4", 27.1, 400, 1.0, 8192))
+        self.assertEqual(t.GateRun.judged(t.PASS), t.GateRun(t.PASS))
 
 
 class VersionTests(unittest.TestCase):
@@ -50,6 +78,20 @@ class ClassifyGateTests(unittest.TestCase):
     def test_exit_1_with_no_result_file_means_nothing_was_judged(self):
         self.assertEqual(t.classify_gate(1, False, "").outcome, t.INCONCLUSIVE)
 
+    def test_a_run_that_ended_on_an_overloaded_machine_could_not_run_whatever_the_suite_said(self):
+        watch = t.HostWatch(FREE, BUSY)
+        self.assertEqual(t.classify_gate(1, False, "4", watch), t.GateRun(t.INCONCLUSIVE, t.OVERLOAD_STEP, 27.1, 400, 1.0, 8192))
+        self.assertEqual(t.classify_gate(6, False, "", watch).outcome, t.INCONCLUSIVE)
+        self.assertEqual(t.classify_gate(1, False, "", watch).outcome, t.INCONCLUSIVE)
+
+    def test_a_pass_and_a_lock_exit_are_judged_as_before_on_an_overloaded_machine(self):
+        watch = t.HostWatch(FREE, BUSY)
+        self.assertEqual(t.classify_gate(0, True, "", watch), t.GateRun(t.PASS, "", 27.1, 400, 1.0, 8192))
+        self.assertEqual(t.classify_gate(75, False, "4", watch).step, "exit 75")
+
+    def test_a_failure_on_a_machine_under_the_limits_is_still_a_failure_of_the_version(self):
+        self.assertEqual(t.classify_gate(1, False, "4", t.HostWatch(FREE, FREE)), t.GateRun(t.FAIL, "4", 1.0, 8192, 1.0, 8192))
+
 
 class GateVerdictTests(unittest.TestCase):
     def verdict(self, *runs):
@@ -75,6 +117,11 @@ class GateVerdictTests(unittest.TestCase):
     def test_three_inconclusive_runs_in_a_row_are_stuck(self):
         self.assertEqual(self.verdict(UNSURE, UNSURE, UNSURE), "stuck")
         self.assertEqual(self.verdict(UNSURE, UNSURE, FAIL4, UNSURE), "open")
+
+    def test_three_runs_that_could_not_run_because_of_the_machine_are_stuck_and_say_so(self):
+        state, why = t.gate_verdict((OVERLOADED, OVERLOADED, OVERLOADED))
+        self.assertEqual((state, why), ("stuck", f"3 runs in a row could not judge: {t.OVERLOAD_STEP}"))
+        self.assertEqual(self.verdict(OVERLOADED, OVERLOADED), "open", "it runs again while the machine is free")
 
     def test_a_pass_wins(self):
         self.assertEqual(self.verdict(FAIL4, FAIL4, t.GateRun(t.PASS)), "passed")
@@ -215,6 +262,29 @@ class ReasonTests(unittest.TestCase):
         self.assertEqual(t.assess(waiting)[2][0].code, t.GATE_WAITING_HOST)
         running = t.Facts((rel("0.3.190", True),), frozenset(), {}, False, True, (), 0, "", "0.3.190", "running")
         self.assertEqual(t.assess(running)[2][0], t.Reason(t.GATE_RUNNING, "0.3.190"))
+
+    def test_a_worker_waiting_for_a_free_machine_says_what_the_machine_looks_like(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.252", True)], gate_running=True, phase=t.MACHINE_PHASE, host=BUSY)
+        self.assertEqual((state, reasons), (t.WAIT, [t.Reason(t.GATE_WAITING_MACHINE, "0.3.252")]))
+        self.assertEqual(line, "0.3.252 waits for the happy-path suite (waiting for a free machine: load 27.1, 0.4 GB free)")
+
+    def test_a_worker_waiting_for_a_machine_no_one_read_says_only_that_it_waits(self):
+        state, line, _ = self.assess(releases=[rel("0.3.252", True)], gate_running=True, phase=t.MACHINE_PHASE)
+        self.assertEqual((state, line), (t.WAIT, "0.3.252 waits for the happy-path suite (waiting for a free machine)"))
+
+    def test_a_worker_waiting_for_the_lease_still_says_the_host_is_busy(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.252", True)], lease_free=False, gate_running=True, phase=t.LEASE_PHASE, busy_minutes=12)
+        self.assertEqual((state, reasons[0].code), (t.WAIT, t.GATE_WAITING_HOST))
+        self.assertIn("host busy for 12 min", line)
+
+    def test_a_run_that_could_not_run_is_said_in_plain_words_while_the_release_waits(self):
+        state, line, reasons = self.assess(releases=[rel("0.3.252", True)], runs={"0.3.252": (OVERLOADED,)})
+        self.assertEqual((state, reasons), (t.WAIT, []))
+        self.assertEqual(line, "0.3.252 waits for the happy-path suite (the last run could not run: the machine was too busy)")
+
+    def test_a_run_that_failed_is_not_said_as_a_machine_problem(self):
+        _, line, _ = self.assess(releases=[rel("0.3.252", True)], runs={"0.3.252": (FAIL4,)})
+        self.assertEqual(line, "0.3.252 waits for the happy-path suite")
 
     def test_a_passed_prerelease_is_not_promoted_yet(self):
         reasons = self.assess(releases=[rel("0.3.190", True)], passes=["0.3.190"])[2]

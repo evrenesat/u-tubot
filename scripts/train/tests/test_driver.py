@@ -29,6 +29,42 @@ RELEASES = [
 
 PHONE_APK = b"a signed phone build"
 
+FREE_MACHINE = train.HostLoad(1.0, 8192)
+BUSY_MACHINE = train.HostLoad(27.1, 400)
+
+
+class FakeClock:
+    """A clock the tests move: `sleep` only advances it, so waiting for a machine never really waits."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def machine_reads(*readings):
+    """A machine that answers with `readings` in order and keeps the last one (the suite reads it twice more)."""
+    left = list(readings) or [FREE_MACHINE]
+
+    def load():
+        return left.pop(0) if len(left) > 1 else left[0]
+
+    return load
+
+
+def lease_name(argv):
+    """The lease a `conduktor-lease` call holds."""
+    return argv[argv.index("--wait") + 2]
+
+
+def lease_call(host, name):
+    """The call that holds `name` and runs a command inside it (the free-space probe of the tick is not one)."""
+    return next(c for c in host.calls if c[0] == driver.LEASE and lease_name(c) == name and c[-1] != "true")
+
 
 def release(version, phone=""):
     """A release as the listing gives it, carrying a phone build when `phone` names its version."""
@@ -39,17 +75,25 @@ def release(version, phone=""):
 class FakeHost:
     """Answers the commands the driver runs; records them."""
 
-    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns="", off=(), lease_acquires=True, manifest=b"{}"):
+    def __init__(self, releases=RELEASES, tv_installed="0.3.170", gate_code=0, tv_code=0, lease_code=0, phone_code=0, mdns="", off=(), lease_acquires=True, manifest=b"{}", machine=None, suite_lease_code=0):
         self.releases, self.tv_installed, self.mdns = releases, tv_installed, mdns
         self.gate_code, self.tv_code, self.lease_code, self.phone_code = gate_code, tv_code, lease_code, phone_code
         self.off, self.lease_acquires, self.manifest = set(off), lease_acquires, manifest
+        self.machine = machine or (lambda: FREE_MACHINE)
+        self.suite_lease_code = suite_lease_code
+        self.clock = FakeClock()
+        self.machine_wait_s = driver.GATE_MACHINE_WAIT_S
         self.calls = []
         self.cwds = []
+        self.leases = []
         self.on_gate = lambda: None
         self.on_install = lambda address: None
 
     def per_device(self, value, address):
         return value.get(address, 0) if isinstance(value, dict) else value
+
+    def wait_for_machine(self):
+        return driver.wait_for_machine(self.machine_wait_s, driver.GATE_MACHINE_POLL_S, self.machine, self.clock.sleep, self.clock)
 
     def __call__(self, argv, **kwargs):
         self.calls.append(argv)
@@ -62,10 +106,16 @@ class FakeHost:
         elif program == "conduktor-lease" and argv[-1] == "true":
             code = self.lease_code
         elif program == "conduktor-lease":
-            if self.lease_acquires:
-                driver.gate_exec(self)
-            else:
+            name = lease_name(argv)
+            self.leases.append(name)
+            held = self.suite_lease_code == 0 if name == driver.SUITE_LEASE_NAME else self.lease_acquires
+            if not held:
                 code = 75
+            else:
+                done = self(argv[argv.index("--", argv.index("--wait")) + 1:], **kwargs)
+                code, out = done.returncode, done.stdout
+        elif program == os.path.basename(sys.executable) and argv[-1] == "gate-exec":
+            driver.gate_exec(self, load=self.machine)
         elif program == "bash":
             self.on_gate()
             code = self.gate_code
@@ -181,7 +231,7 @@ class DriverTests(unittest.TestCase):
         """What the transient unit a tick starts does; the tick before it has written the target."""
         if not (self.root / "state" / "gate-target.json").exists():
             driver.tick(run=host)
-        return driver.gate_worker(version, priority, host)
+        return driver.gate_worker(version, priority, host, wait_machine=host.wait_for_machine)
 
     def seen_today(self, *names):
         """Devices the train has seen before (one never seen is not mentioned as off: it may not exist any more)."""
@@ -206,13 +256,13 @@ class DriverTests(unittest.TestCase):
         host = FakeHost()
         host.on_gate = lambda: self.write_pass("0.3.171")
         self.run_worker(host)
-        lease = next(c for c in host.calls if c[0] == driver.LEASE and c[-1] == "gate-exec")
+        lease = lease_call(host, driver.LEASE_NAME)
         self.assertEqual(lease[:5], [driver.LEASE, "--wait", str(driver.GATE_LEASE_WAIT_S), driver.LEASE_NAME, "--"])
         suite = next(c for c in host.calls if c[0] == "bash")
         self.assertEqual(suite[-1], "0.3.171")
         self.assertEqual(host.cwds[host.calls.index(suite)], str(driver.CLONE))
         gates = json.loads((self.root / "state" / "gates.json").read_text())
-        self.assertEqual(gates["runs"]["0.3.171"], [{"outcome": train.PASS, "step": ""}])
+        self.assertEqual(gates["runs"]["0.3.171"], [dict(outcome=train.PASS, step="", load=1.0, free_mb=8192, load_start=1.0, free_mb_start=8192)])
         self.assertFalse((self.root / "state" / "gate-worker.json").exists())
         record = driver.tick(run=host)
         self.assertIn("promote 0.3.171: done", record["did"])
@@ -240,6 +290,121 @@ class DriverTests(unittest.TestCase):
         self.run_worker(host)
         self.assertEqual(json.loads((self.root / "state" / "gates.json").read_text())["runs"], {})
         self.assertFalse((self.root / "state" / "gate-worker.json").exists())
+
+    def test_the_worker_takes_the_suites_own_lease_before_the_build_lease_and_the_suite_runs_inside_both(self):
+        host = FakeHost()
+        host.on_gate = lambda: self.write_pass("0.3.171")
+        self.run_worker(host)
+        self.assertEqual(host.leases, [driver.SUITE_LEASE_NAME, driver.LEASE_NAME])
+        outside = lease_call(host, driver.SUITE_LEASE_NAME)
+        self.assertEqual(outside[1:5], ["--wait", str(driver.GATE_LEASE_WAIT_S), driver.SUITE_LEASE_NAME, "--"])
+        self.assertEqual(outside[-1], "gate-exec")
+
+    def test_a_worker_that_cannot_take_the_suites_own_lease_records_nothing(self):
+        host = FakeHost(suite_lease_code=75)
+        self.run_worker(host)
+        self.assertEqual(host.leases, [driver.SUITE_LEASE_NAME])
+        self.assertEqual(json.loads((self.root / "state" / "gates.json").read_text())["runs"], {})
+        self.assertFalse([c for c in host.calls if c[0] == "bash"])
+
+    def fail_file(self, version="0.3.171", step="4"):
+        (self.root / "pass" / f"last-fail-{version}.json").write_text(json.dumps({"steps": [{"step": step, "result": "fail"}]}))
+
+    def test_a_free_machine_starts_the_suite_at_once(self):
+        host = FakeHost()
+        host.on_gate = lambda: self.write_pass("0.3.171")
+        self.run_worker(host)
+        self.assertEqual(host.clock.now, 0.0)
+        self.assertTrue([c for c in host.calls if c[0] == "bash"])
+
+    def test_a_busy_machine_is_waited_for_and_the_suite_starts_when_it_is_free(self):
+        host = FakeHost(machine=machine_reads(BUSY_MACHINE, FREE_MACHINE))
+        host.on_gate = lambda: self.write_pass("0.3.171")
+        self.run_worker(host)
+        self.assertGreaterEqual(host.clock.now, driver.GATE_MACHINE_POLL_S)
+        runs = json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"]
+        self.assertEqual(runs[0]["outcome"], train.PASS)
+        self.assertEqual((runs[0]["load_start"], runs[0]["free_mb_start"]), (1.0, 8192))
+
+    def test_a_machine_that_stays_busy_runs_no_suite_and_records_no_run(self):
+        host = FakeHost(machine=machine_reads(BUSY_MACHINE))
+        self.run_worker(host)
+        self.assertGreaterEqual(host.clock.now, driver.GATE_MACHINE_WAIT_S)
+        self.assertEqual(host.leases, [], "a machine that is not free is waited for without holding the host")
+        self.assertFalse([c for c in host.calls if c[0] == "bash"])
+        self.assertEqual(json.loads((self.root / "state" / "gates.json").read_text())["runs"], {})
+        self.assertFalse((self.root / "state" / "gate-worker.json").exists())
+
+    def overload_during_the_suite(self, host, version="0.3.171"):
+        """A machine that is free when the worker starts and over the limits when the suite ends: the shape of the 28 Dec failures."""
+        busy = {"now": False}
+        host.machine = lambda: BUSY_MACHINE if busy["now"] else FREE_MACHINE
+
+        def fail_on_an_overloaded_machine():
+            busy["now"] = True
+            self.fail_file(version)
+
+        host.on_gate = fail_on_an_overloaded_machine
+        return busy
+
+    def test_a_worker_waiting_for_a_free_machine_is_shown_with_what_the_machine_looks_like(self):
+        import fcntl
+
+        host = FakeHost(lease_code=75)
+        with open(self.root / "state" / "gate.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            (self.root / "state" / "gate-worker.json").write_text(json.dumps({"version": "0.3.171", "phase": train.MACHINE_PHASE}))
+            with unittest.mock.patch.object(driver, "host_load", lambda: BUSY_MACHINE):
+                record = driver.tick(run=host)
+        self.assertEqual(host.spawned(), [])
+        self.assertEqual(record["state"], train.WAIT)
+        self.assertEqual(record["reasons"][0]["code"], train.GATE_WAITING_MACHINE)
+        self.assertEqual(record["line"], "0.3.171 waits for the happy-path suite (waiting for a free machine: load 27.1, 0.4 GB free)")
+        self.assertEqual(record["gate"]["machine"], "load 27.1, 0.4 GB free")
+
+    def test_a_run_that_failed_on_an_overloaded_machine_could_not_run_and_is_no_verdict(self):
+        host = FakeHost(gate_code=1)
+        self.overload_during_the_suite(host)
+        self.run_worker(host)
+        runs = json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"]
+        self.assertEqual(runs, [dict(outcome=train.INCONCLUSIVE, step=train.OVERLOAD_STEP, load=27.1, free_mb=400, load_start=1.0, free_mb_start=8192)])
+        self.assertIn("machine before: load 1.0, 8.0 GB free; at the end: load 27.1, 0.4 GB free",
+                      (self.root / "state" / "gate-0.3.171-1.log").read_text())
+        record = driver.tick(run=host)
+        self.assertEqual(record["state"], train.WAIT, "a machine that was too busy is no verdict on the version")
+        self.assertIn("the last run could not run: the machine was too busy", record["line"])
+
+    def test_a_failure_on_a_free_machine_is_still_a_failure_of_the_version(self):
+        host = FakeHost(gate_code=1)
+        host.on_gate = lambda: self.fail_file()
+        self.run_worker(host)
+        runs = json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"]
+        self.assertEqual(runs, [dict(outcome=train.FAIL, step="4", load=1.0, free_mb=8192, load_start=1.0, free_mb_start=8192)])
+
+    def test_three_runs_that_could_not_run_are_stuck_and_the_line_names_the_machine(self):
+        host = FakeHost(gate_code=1)
+        busy = self.overload_during_the_suite(host)
+        for _ in range(3):
+            driver.tick(run=host)
+            self.run_worker(host)
+            busy["now"] = False  # the next worker starts on a machine that is free again
+        record = driver.tick(run=host)
+        self.assertEqual(record["state"], train.RED)
+        self.assertIn("the suite could not run", record["line"])
+        self.assertIn(train.OVERLOAD_STEP, record["line"])
+
+    def test_the_machine_reading_comes_from_proc_and_an_unreadable_file_holds_the_suite_back(self):
+        (self.root / "loadavg").write_text("27.10 15.08 20.07 16/1158 3190115\n")
+        (self.root / "meminfo").write_text("MemTotal:  16384000 kB\nMemFree:    4700808 kB\nMemAvailable: 512000 kB\n")
+        (self.root / "free-only").write_text("MemFree:    4700808 kB\n")
+        with unittest.mock.patch.object(driver, "LOADAVG_FILE", str(self.root / "loadavg")), unittest.mock.patch.object(driver, "MEMINFO_FILE", str(self.root / "meminfo")):
+            reading = driver.host_load()
+        self.assertEqual((reading.load, reading.free_mb), (27.1, 500))
+        self.assertTrue(reading.busy())
+        with unittest.mock.patch.object(driver, "LOADAVG_FILE", str(self.root / "loadavg")), unittest.mock.patch.object(driver, "MEMINFO_FILE", str(self.root / "free-only")):
+            self.assertEqual(driver.host_load().free_mb, 4590)
+        with unittest.mock.patch.object(driver, "LOADAVG_FILE", str(self.root / "gone")), unittest.mock.patch.object(driver, "MEMINFO_FILE", str(self.root / "gone")):
+            self.assertEqual(driver.host_load(), train.HostLoad(0.0, 0), "nothing read holds a suite back")
 
     def test_the_suite_runs_for_the_newest_release_when_the_lease_comes_and_skips_the_ones_in_between(self):
         host = FakeHost(releases=[{"tag_name": "utubot-v0.3.190", "draft": False, "prerelease": True}, {"tag_name": "utubot-v0.3.189", "draft": False, "prerelease": False}])
@@ -296,8 +461,10 @@ class DriverTests(unittest.TestCase):
     def test_the_priority_worker_asks_the_lease_for_priority_and_waits_up_to_an_hour(self):
         host = FakeHost()
         self.run_worker(host, priority=True)
-        lease = next(c for c in host.calls if c[0] == driver.LEASE and c[-1] == "gate-exec")
+        lease = lease_call(host, driver.LEASE_NAME)
         self.assertEqual(lease[1:6], ["--priority", "--wait", str(driver.GATE_PRIORITY_WAIT_S), driver.LEASE_NAME, "--"])
+        outside = lease_call(host, driver.SUITE_LEASE_NAME)
+        self.assertEqual(outside[1:5], ["--priority", "--wait", str(driver.GATE_LEASE_WAIT_S), driver.SUITE_LEASE_NAME])
 
     def test_a_worker_that_waits_is_shown_and_no_second_one_is_started(self):
         self.hold_lease()
