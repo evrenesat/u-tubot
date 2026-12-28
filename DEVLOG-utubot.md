@@ -1,3 +1,33 @@
+## 2026-12-28 (UTB-2802: a TV opened as the home screen checks for updates too - the schedule no longer needs the splash)
+
+- Why: owner report, this task: "TV opened as the home screen never checks for updates". The automatic check (`UtubotUpdates`,
+  `UtubotUpdateSchedule`: 20 s after the start, then every interval of Settings, u·tubot, "Update check interval") had one start,
+  and it hung off the splash screen.
+- Cause: `UtubotUpdates.start` is called from one place only, `BootDialogPresenter.startUpdatePresenter`
+  (`common/.../app/presenters/dialogs/BootDialogPresenter.java:42`), which `SplashPresenter.checkForUpdates` posts 10 s after the
+  splash view initialised (`SplashPresenter.java:128`, `:169-173`). An app opened as the TV's home screen shows no splash
+  (`HomeLauncherActivity` extends `MotherActivity`, picks the section and finishes at once), so the schedule was never built; the
+  `UtubotUpdates.onScreenAvailable` the hooks call on every screen (`UtubotAppHooks.java:111`) does nothing while `sSchedule` is
+  null (`UtubotUpdates.java:65-69`), and `UtubotUpdateSchedule.onScreenAvailable` needs `mIsStarted`
+  (`UtubotUpdateSchedule.java:97-104`). Nothing else of the check is splash-bound: the settings sync, which brings the server's
+  announced version (`UtubotUpdates.onChannelAnnounced`), already starts with the first screen (UTB-1228).
+- What: `UtubotAppHooks.onActivityResumed` calls `UtubotUpdates.start(activity)` beside `UtubotSettingsSyncRunner.start(activity)`
+  for every screen that is not the player and not a dialog (`UtubotAppHooks.java:118`). `start` is once - the schedule is built
+  once and `UtubotUpdateSchedule.start()` returns when it already started (`UtubotUpdateSchedule.java:64-71`) - so the screens that
+  follow change nothing and the splash path is as it was.
+- Tests: `UtubotAppHooksTest.theFirstScreenStartsTheUpdateScheduleWithoutASplash` (the schedule exists after a screen resumes with
+  no splash, reset afterwards, as the UTB-2630 test does for the sync): red without the fix ("a screen without a splash must still
+  start the update schedule"), green with it. `./gradlew :smarttubetv:testStutubotDebugUnitTest --tests "*UtubotAppHooksTest*"`:
+  8 tests, 0 failures. `sh scripts/check.sh --base origin/main --heavy`: check: pass (app-unit-tests 226.2 s,
+  app-preview-manifest 19.0 s).
+- Docs: `ai/APP_INTEGRATION.md` - a row for the new hook and the auto-update paragraph ("20 s after the app starts", now also with
+  the first screen that resumes). `ai/CONTRACT.md` is unchanged: it carries no wire and no setting of this.
+- Assumption: "opened as the home screen" is the app opened without its splash - the launch the happy-path suite uses
+  (`HomeLauncherActivity`, as UTB-1228's report describes it) - and not the TV making this app its home app: the manifest declares
+  no `android.intent.category.HOME` activity, so the system cannot pick it as the home app, and every launch that skips the splash
+  is fixed by this change.
+- Parity: n/a - the TV app's own self-update; the extension has no APK to update and no wire change.
+
 ## 2026-12-28 (UTB-2441: the layout answer has landed, the plan has not - still no code)
 
 - Why: a second run of the same gated checkpoint. The 25 Dec entry below says the page waits on two things: the owner's layout answer and the refreshed plan attached to UTB-1113. One of them arrived: owner question 523 was answered `split` on 28 Dec 09:21 (all changes on the left, the selected one on the right in large text), and 524 was answered `no` on 25 Dec (no Works/Broken buttons per change). The plan has not: UTB-1113's document list is still empty (re-checked 28 Dec 09:25) and its last comment is still the coordinator's 25 Dec note that the refresh waits for the owner's go, so the Description's "Do not build before that plan is attached to UTB-1113" still holds and nothing is built.

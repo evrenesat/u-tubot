@@ -113,6 +113,9 @@ public final class UtubotAppHooks {
                         // paired TV plays no film before its server has answered
                         UtubotSettingsSyncRunner.start(activity);
                         UtubotSettingsSyncRunner.requestNow(activity);
+                        // The update schedule for the same reason: started only by the splash, it never ran on a TV opened as the
+                        // home screen, so that TV never checked for an update (start is once, the later screens change nothing)
+                        UtubotUpdates.start(activity);
                         UtubotProgressConflictDialog.showNext(activity);
                     }
 

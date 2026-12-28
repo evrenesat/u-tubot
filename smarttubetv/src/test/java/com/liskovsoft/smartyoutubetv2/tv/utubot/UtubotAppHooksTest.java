@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettingsSyncRunner;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotUpdates;
 
 import org.junit.Assume;
 import org.junit.Test;
@@ -86,6 +87,28 @@ public class UtubotAppHooksTest {
         } finally {
             controller.pause().stop().destroy();
             setStaticField(UtubotSettingsSyncRunner.class, "sInstance", null);
+        }
+    }
+
+    /**
+     * The update schedule had the same one-way start as the settings sync did: only the splash started it, so a TV opened as the
+     * home screen never checked for an update. A screen that resumes must start it (UTB-2802).
+     */
+    @Test
+    public void theFirstScreenStartsTheUpdateScheduleWithoutASplash() throws Exception {
+        Assume.assumeTrue(UtubotSettings.isBuiltIn());
+        setStaticField(UtubotUpdates.class, "sSchedule", null);
+
+        UtubotAppHooks.install(RuntimeEnvironment.getApplication());
+        org.robolectric.android.controller.ActivityController<UtubotPanelControllerTest.ScreenActivity> controller =
+                Robolectric.buildActivity(UtubotPanelControllerTest.ScreenActivity.class).setup();
+
+        try {
+            assertNotNull("a screen without a splash must still start the update schedule",
+                    getStaticField(UtubotUpdates.class, "sSchedule"));
+        } finally {
+            controller.pause().stop().destroy();
+            setStaticField(UtubotUpdates.class, "sSchedule", null);
         }
     }
 
