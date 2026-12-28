@@ -1,26 +1,26 @@
-The two subtitle sync routes of the film's picker (checkpoint a3 of the `subsync-autosync` plan): `POST` and `GET /v1/films/subtitles/{id}/sync`
-start a sync of one listed subtitle against the stream and answer the job's state, the verdict and one line for the viewer; the stream's address
-travels in the body only, never stored, logged or echoed. Backend only: the TV's "Sync this subtitle" button (already on main) now has the server
-routes it calls, and `scripts/try_subsync.py` proves a stored recording against a subtitle file.
+Voice search on the TV opens the recorder on the voice-recognition source and, when that one cannot open, on the default and the
+plain mic (`AudioCapture.ChainSource`), so a TV whose speech source is stuck, held or missing still records. Every source that
+fails to open, a source used after failures and a read error are one `mic.source`/`mic.read` line of the player log, so a report
+names the reason without a live logcat capture. All sources failing still reports `ERROR_NO_MIC`, a healthy TV adds no line, and
+no speech engine is started.
 
-Changelog: New: The TV's "Sync this subtitle" now aligns an internet subtitle with the film instead of refusing.
+This round fixes what the first review found: a record a failed open built is now released in a `finally` of `RecordSource.open`,
+so a source whose `startRecording()` threw does not hold the microphone for the next one; the logged reason leads with the
+exception message; a read error on the first chunk is one `mic.read` line, not two; `getState()` is read once.
+
+Changelog: Fixed: Voice search tries the TV's other microphone sources before saying there is no microphone, and the log says why.
 
 - [x] AI feature parity: this change works in the TV app and the browser extension, or `ai/CONTRACT.md` ("Clients") says why
       one of them does not have it. Until the extension exists: the feature's row is in `ai/BROWSER_EXTENSION_PLAN.md`.
       (Not an AI feature: tick and write "n/a".)
-      Reason: the TV side is already on main (the "Sync this subtitle" button, the apply and undo) and this change adds the two server routes it
-      calls, so the feature works on the TV; the browser extension has no film player and no film subtitle picker, so its side stays "Not
-      applicable" — the matrix row `film-subtitle-sync` (unchanged, already there from a4) and the note added in `ai/BROWSER_EXTENSION_PLAN.md`,
-      and `ai/CONTRACT.md` ("Clients") says TV only.
+      Reason: n/a - the TV's own microphone path: the extension has no microphone UI (`ai/CONTRACT.md`, "Clients": describe-by-voice
+      recording is TV only), so there is no extension side to add and no parity row to change.
 - [x] `ai/CONTRACT.md` changed together with the code that changes the wire.
-      Reason: the wire changed — the two routes, their body, the five statuses, the verdicts and every message — and `ai/CONTRACT.md` ("Subtitle
-      sync") was rewritten in the same branch as `ai-backend/src/utubot/filmroutes.py`, with `docs/server.md` and the backend DEVLOG entry.
+      Reason: no wire change: the recorder, its source chain and the player-log lines are all inside the app, and no request,
+      field or setup key changes.
 - [x] No test or check contacts YouTube; no host, token or key in the tree.
-      Reason: the new tests inject the window listener and fake the films, the ASR and the track probe on a loopback address (`127.0.0.1`);
-      `ai-backend/tests/conftest.py` `block_youtube()` fails any real YouTube contact, and `scripts/check_no_secrets.py` passes over every
-      changed file (the check run below).
+      Reason: the new tests drive `AudioCapture` with fakes and with a Robolectric shadow of `AudioRecord` (no device, no audio,
+      no network); `scripts/check_no_secrets.py` passes over the changed files.
 - [x] `sh scripts/check.sh --base origin/main` ends with `check: pass` (say here if heavy steps were skipped).
-      Reason: it ends `check: pass (2 heavy steps skipped)`; the two heavy app steps (the Gradle unit tests and the preview manifest) were
-      skipped on this host (no Android SDK) and nothing in the change touches app or phone code. Every light step passed: the backend sync, lint
-      and format, the 126 backend test files this change can see, the JS tests, the extension install, lint, tests and build, and the static and
-      secrets checks.
+      Reason: it ends `check: pass` with every step, the heavy ones included (the Android SDK and the pinned sibling checkouts are
+      on this host, so `--heavy` ran the Gradle unit tests and the app compile).

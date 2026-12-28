@@ -21,6 +21,45 @@
   accepted. The look is checked on the TV, not by these tests.
 - Parity: TV only - the browser extension shows no films section (`ai/CONTRACT.md`, the scores addendum), so it has
   no poster badge; the wire is unchanged.
+## 2026-12-28 (UTB-589: voice search records on the next microphone source when the speech one fails, and the player log says why)
+
+- Why: owner report, this task: "in the last two versions, voice search fails, saying no mic is available on tv". The finding on
+  the task (comment 1798): not a code regression - the voice code is unchanged since #389, the whole TV's mic path was failing
+  (Google's speech service also reported MICROPHONE_UNAVAILABLE in the other SmartTube app), the Google Assistant voice process was
+  stuck and the owner rebooted the TV (question 269 -> UTB-656, done: "the stuck Assistant process is gone", 23 Dec). The task's
+  follow-up named the code fix for a TV whose mic path degrades again: "fall back to the system recogniser or another source". A
+  silent fallback to the platform recogniser stays forbidden (`ModernVoiceSearch`: the engines are opt-in, never a silent
+  fallback), so this slice is the other-source half, plus the diagnosis the follow-up needed: the failure reason was swallowed
+  (`catch (Exception ignored)` in the recorder), so the next failure would need a live logcat capture again.
+- What: `AudioCapture` (`common/.../utubot/`) opens the recorder on `MediaRecorder.AudioSource.VOICE_RECOGNITION` and, when that
+  one cannot open, on `DEFAULT` and then `MIC` (new package-private `ChainSource`, what the default factory hands out; the
+  `Source` seam and every existing test are unchanged). Every source that fails to open is one
+  `UtubotPlayerLog.event("mic.source", "source=<name> failed: <reason>")` line, a source used after failures one
+  `source=<name> used after N failed source(s)` line; a read error, a read that throws and a recorder that opened but read nothing
+  are one `mic.read` line each. `RecordSource` keeps the reason of its failed open (the state name, or the exception's message
+  with the class name after it - the message first, because it is what says what the platform refused; a bare class name is not
+  masked by `ReportRedaction`, which masks opaque segments only inside a URL path). A recorder that fails on every source still
+  reports `ERROR_NO_MIC` and the screen still says "type the description"; a healthy TV adds no line (the first source opens as
+  before) and the platform speech service is still never started.
+- Tests: `AudioCaptureTest` +5: the chain records on the first source that opens and stops there; every source failing reports
+  `ERROR_NO_MIC`, releases every failed source and writes one `mic.source` line each; a healthy TV adds no `mic.source` line; the
+  log off adds none; a read error is one `mic.read` line.
+  `:common:testStutubotDebugUnitTest --tests '*AudioCaptureTest*' --tests '*UtubotSpeechInputTest*' --tests '*UtubotPlayerLogTest*'`:
+  29 tests, 0 failures.
+- Review r0 (PR #1051) fixes: a record a failed open built is released in a `finally` of `RecordSource.open`, so a source whose
+  `startRecording()` threw no longer holds the microphone for the next one (the field was assigned only after a successful start,
+  so neither the catch nor `ChainSource` released it - the one path this change is meant to survive); the reason of a failed open
+  and of a read that throws both lead with the exception message; a read error on the first chunk is one `mic.read` line, not two;
+  `getState()` is read once. `AudioCaptureRecordSourceTest` (Robolectric, whose `AudioRecord` shadow builds a real record) pins the
+  release: with the `finally` removed it fails (0 releases), with it 1 release.
+  `:common:testStutubotDebugUnitTest --tests '*AudioCapture*' --tests '*UtubotSpeechInputTest*' --tests '*UtubotPlayerLogTest*'`:
+  33 tests, 0 failures.
+- Parity: n/a - the TV app's own microphone path. The extension has no microphone UI (`ai/CONTRACT.md`, "Clients": the TV's
+  describe-by-voice recording is TV only; the plan's `cut-speech` row says a TV-side speech change needs no PR parity box).
+- Assumption: the reboot cleared the owner's TV (the last word on it, 23 Dec) and voice search was not re-confirmed working after
+  it; this change hardens the mic path either way - a healthy TV is untouched (the speech source is still tried first) - and the
+  TV's own log now names the reason if the mic path degrades again, so the next report needs no live logcat capture. The task
+  stays open until the owner confirms voice search on the TV.
 
 ## 2026-12-28 (UTB-2802: a TV opened as the home screen checks for updates too - the schedule no longer needs the splash)
 

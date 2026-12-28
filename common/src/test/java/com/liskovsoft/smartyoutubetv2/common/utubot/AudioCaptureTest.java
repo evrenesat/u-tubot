@@ -1,19 +1,34 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntFunction;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-/** The microphone is released on every way out of the recording loop. */
+/** The microphone is released on every way out of the recording loop, and the source chain (UTB-589) falls to the next source. */
 public class AudioCaptureTest {
     private static final short LOUD = 3000;
     private static final int MAX_MS = 1000;
+
+    @Rule
+    public TemporaryFolder mFolder = new TemporaryFolder();
+
+    @After
+    public void tearDown() {
+        UtubotPlayerLog.useForTesting(null);
+        UtubotPlayerLog.setEnabled(true);
+    }
 
     private static class FakeSource implements AudioCapture.Source {
         final AtomicInteger releases = new AtomicInteger();
@@ -239,5 +254,155 @@ public class AudioCaptureTest {
 
         assertEquals(MAX_MS / 100, outcome.levels.get());
         assertEquals(MAX_MS, outcome.lastElapsedMs.get());
+    }
+
+    /** A chain member that opens or not, says why it failed and counts its releases (UTB-589). */
+    private static final class ChainFake implements AudioCapture.Source {
+        final boolean opens;
+        final String failure;
+        final AtomicInteger releases = new AtomicInteger();
+
+        ChainFake(boolean opens, String failure) {
+            this.opens = opens;
+            this.failure = failure;
+        }
+
+        @Override
+        public boolean open() {
+            return opens;
+        }
+
+        @Override
+        public int read(short[] buffer, int length) {
+            java.util.Arrays.fill(buffer, 0, length, LOUD);
+            return length;
+        }
+
+        @Override
+        public void release() {
+            releases.incrementAndGet();
+        }
+
+        @Override
+        public String failure() {
+            return failure;
+        }
+    }
+
+    private static IntFunction<AudioCapture.Source> factory(List<ChainFake> made, Boolean[] opens, String reason) {
+        return source -> {
+            int index = source == AudioCapture.SOURCES[0] ? 0 : source == AudioCapture.SOURCES[1] ? 1 : 2;
+            ChainFake fake = new ChainFake(opens[index], reason);
+            made.add(fake);
+            return fake;
+        };
+    }
+
+    @Test
+    public void theChainRecordsOnTheFirstSourceThatOpens() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        List<ChainFake> made = new ArrayList<>();
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new AudioCapture.ChainSource(AudioCapture.SOURCES, factory(made, new Boolean[]{false, true, false}, "state=uninitialized")))
+                .record(MAX_MS, outcome);
+
+        assertNotNull(outcome.pcm.get());
+        assertEquals("the failed first source is released", 1, made.get(0).releases.get());
+        assertEquals("the source that recorded is released", 1, made.get(1).releases.get());
+        assertEquals("the chain stops at the source that recorded", 2, made.size());
+        List<String> tail = UtubotPlayerLog.tail(10);
+        assertTrue(tail.toString(), tail.stream().anyMatch(line -> line.contains("mic.source") && line.contains("voice-recognition failed: state=uninitialized")));
+        assertTrue(tail.toString(), tail.stream().anyMatch(line -> line.contains("mic.source") && line.contains("default used after 1 failed source(s)")));
+    }
+
+    @Test
+    public void theChainSaysNoMicWhenEverySourceFails() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        List<ChainFake> made = new ArrayList<>();
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new AudioCapture.ChainSource(AudioCapture.SOURCES, factory(made, new Boolean[]{false, false, false}, "state=uninitialized")))
+                .record(MAX_MS, outcome);
+
+        assertNull(outcome.pcm.get());
+        assertEquals(UtubotSpeechInput.ERROR_NO_MIC, outcome.error.get());
+        assertEquals(3, made.size());
+
+        for (ChainFake fake : made) {
+            assertEquals(1, fake.releases.get());
+        }
+
+        long failures = UtubotPlayerLog.tail(10).stream().filter(line -> line.contains("mic.source") && line.contains("failed")).count();
+        assertEquals("every source that failed is one line", 3, failures);
+    }
+
+    @Test
+    public void theChainLogsNothingWhenTheFirstSourceWorks() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        List<ChainFake> made = new ArrayList<>();
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new AudioCapture.ChainSource(AudioCapture.SOURCES, factory(made, new Boolean[]{true, true, true}, null)))
+                .record(MAX_MS, outcome);
+
+        assertNotNull(outcome.pcm.get());
+        assertTrue("a healthy TV adds no mic.source line", UtubotPlayerLog.tail(10).isEmpty());
+    }
+
+    @Test
+    public void noSourceLinesWhenThePlayerLogIsOff() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        UtubotPlayerLog.setEnabled(false);
+        List<ChainFake> made = new ArrayList<>();
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new AudioCapture.ChainSource(AudioCapture.SOURCES, factory(made, new Boolean[]{false, false, false}, null)))
+                .record(MAX_MS, outcome);
+
+        assertEquals(UtubotSpeechInput.ERROR_NO_MIC, outcome.error.get());
+        assertTrue(UtubotPlayerLog.tail(10).isEmpty());
+    }
+
+    @Test
+    public void aReadErrorIsOneMicReadLine() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new FakeSource(true, 2, false, () -> { })).record(MAX_MS, outcome);
+
+        assertNotNull("what was read before the error is kept", outcome.pcm.get());
+        assertTrue(UtubotPlayerLog.tail(10).stream().anyMatch(line -> line.contains("mic.read") && line.contains("read error -1 after 3200 samples")));
+    }
+
+    @Test
+    public void aReadErrorOnTheFirstChunkIsOneMicReadLine() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new FakeSource(true, 0, false, () -> { })).record(MAX_MS, outcome);
+
+        assertNull(outcome.pcm.get());
+        assertEquals(UtubotSpeechInput.ERROR_NO_MIC, outcome.error.get());
+        assertEquals("the error is the one line, not the error and the empty recording", 1, micReadLines());
+        assertTrue(UtubotPlayerLog.tail(10).stream().anyMatch(line -> line.contains("mic.read") && line.contains("read error -1 after 0 samples")));
+    }
+
+    @Test
+    public void aReadThatThrowsIsOneMicReadLineWithTheMessageFirst() {
+        UtubotPlayerLog.useForTesting(UtubotPlayerLog.createForTesting(mFolder.getRoot(), 8, 4096, 3));
+        Outcome outcome = new Outcome();
+
+        new AudioCapture(() -> new FakeSource(true, -1, true, () -> { })).record(MAX_MS, outcome);
+
+        assertNull(outcome.pcm.get());
+        assertEquals(UtubotSpeechInput.ERROR_NO_MIC, outcome.error.get());
+        assertEquals(1, micReadLines());
+        String line = UtubotPlayerLog.tail(10).stream().filter(item -> item.contains("mic.read")).findFirst().orElse("");
+        assertTrue(line, line.contains("read threw recorder died (IllegalStateException)"));
+    }
+
+    private static long micReadLines() {
+        return UtubotPlayerLog.tail(10).stream().filter(line -> line.contains("mic.read")).count();
     }
 }

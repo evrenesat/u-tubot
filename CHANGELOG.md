@@ -209,6 +209,8 @@ Backend (`ai-backend/`) changes in this release:
 - Fixed: a film whose Trailer cut was built on its own now starts uncut. The cut is still built when the film's details open
   ("Trailer for films", on by default) and is offered in the Cuts menu and with its Apply prompt; it plays only when you pick it.
   "Apply ready cuts automatically" (off by default) stays the one switch that applies a ready cut on its own.
+- Fixed: voice search tries the TV's other microphone sources before saying there is no usable microphone, and the player log names
+  the reason when no microphone works, so a TV whose audio path is stuck can be diagnosed from a report.
 
 ## 0.2.2 (2026-11-12)
 
