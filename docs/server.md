@@ -903,13 +903,20 @@ that switch or reverting the revision: the three new tables (`device_voice`, `us
 and nothing reads them while voice is off, so no database step is needed either way.
 
 - Config: `[voice] enabled`, `realtime_path` (`/rt`; `/setup.json` gets `realtime_url` = `public_base_url` + this), `retention_days`
-  (30), `max_text_chars`, `max_args_bytes`, `history_page_max`, `commands_per_min`, `prune_interval_s` (see `config.example.toml`).
+  (30), `max_text_chars`, `max_args_bytes`, `history_page_max`, `commands_per_min`, `prune_interval_s`, and for the command channel
+  `command_ttl_s` (10), `command_poll_max_ms` (25000), `command_keep_s` (600), `command_arg_chars` (200) (see `config.example.toml`).
 - A device is off until its owner switches it on in the web UI (TVs page, Voice control) after reading the consent text the server
   serves (`consent.version` must be sent back). The all-off button switches every device off and the next switch-on asks again.
 - The history is text only (what was said, the tool, its arguments, the outcome, timing marks), kept `retention_days` (the user may
   choose 0 to keep nothing) and read and deleted on the Voice page. A job started with the app (`prune_interval_s`, a day by
   default) walks every user's history and drops the expired rows. No audio is stored by this backend or, by design, by anything else.
 - The live server that carries audio is a later checkpoint; until it exists the switches and the history are all that does anything.
+- The command channel to a paired TV (step A0 of the voice remote plan; wire: `ai/CONTRACT.md` ("Device commands")) is two routes a TV
+  calls with its own token: `GET /v1/device/commands?wait_ms=` (a long poll, held at most `command_poll_max_ms`, answered `no-store`)
+   and `POST /v1/device/commands/{id}/ack`. A command is sent once, expires `command_ttl_s` after it was made and its record is kept
+   `command_keep_s` for a late ack; only the device a poll handed it to may ack it, the same state twice is fine and another state is
+   `409`. The queues live in the backend process's memory, so a restart drops what is at most ten seconds
+   old; nothing queues a command yet (the phone route is a later step).
 
 ## Playback control
 

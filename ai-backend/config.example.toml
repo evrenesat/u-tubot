@@ -654,6 +654,10 @@ max_tokens = 2000
 # history_page_max = 200
 # commands_per_min = 120         # filed records per user
 # prune_interval_s = 86400       # how often the retention job drops each user's expired command rows
+# command_ttl_s = 10             # a command for a TV expires this long after it was made (sent once, never replayed)
+# command_poll_max_ms = 25000    # a TV's long poll of GET /v1/device/commands is held at most this long
+# command_keep_s = 600           # a command's record is kept this long, so a late ack still lands
+# command_arg_chars = 200        # a text argument of a command (a search query) is at most this long
 
 # Web settings (ai/WEB_SETTINGS_PLAN.md): the Settings page, the schema route and the TV's settings sync.
 # Off: the routes answer 404 and clients see nothing new.

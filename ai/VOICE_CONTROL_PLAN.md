@@ -621,6 +621,14 @@ Order: 0; then 1 and 2 side by side; 3 and 4 after 2 (3 needs only the contract 
 for #176. 10 after 6. 11 any time after 4. 12 after 5. 13 last. #177 (voice comments) stays in the backlog and reuses
 `POST /v1/speech`, not the live path.
 
+Step A0 (landed 2026-12-28, ahead of checkpoint 2, on the owner's 7 December answer): the backend half of the channel
+of 2.3 as a Python long poll — `GET /v1/device/commands` and `POST /v1/device/commands/{id}/ack`, wire in
+`ai/CONTRACT.md` ("Device commands") — so a TV can be told to do something before the Go live server exists. It
+carries the rules of 2.3 (sent once, a 10 s expiry, one device per command) and not its frames: the action is
+`action` here and `tool` there, the refusal `unsupported` here and `refused` there, and the busy cap and the 2 s
+`received` come with checkpoint 2. Checkpoints 2 and 3 then move the channel to the live server and rename those
+fields on both sides.
+
 Estimates from the measured flow history (half under 6.7 h, four of five under 26 h, start to merge): checkpoints 1 to
 4, about 27 h of flow time at the median, about 46 h if one of the four runs long; checkpoints 1 to 13, about 90 h at
 the median and about 150 h with two or three long ones. 2, 3 and 6 are the likeliest long ones (new toolchains here).

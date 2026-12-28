@@ -3168,6 +3168,44 @@ change, and a text that is not a command reaches the intent gate and the model e
   `voice-control` row of the plan's parity matrix until a voice client checkpoint gives it a Talk
   button of its own.
 
+## Device commands (addendum, 2026-12-28, UTB-1104 A0)
+
+Step A0 of the voice remote plan (`ai/VOICE_CONTROL_PLAN.md` 2.3): the backend half of the channel that carries a
+command to a paired TV. Everything is behind `[voice] enabled` (default `false`: both routes answer `404`) and
+behind a device token — a config token or a browser session gets `403 "the command channel is for a paired
+TV"`. The device id always comes from the token, never from a parameter of the request. The rules are the ones of
+2.3 (sent once, an expiry, one device per command); the frames and the ack states are the ones written here, and
+the Go live server's frames call the action `tool` and the refusal `refused`, so a move there renames fields on
+both sides.
+
+- `GET /v1/device/commands?wait_ms=25000` -> `{"commands":[{"id","action","args","expires_ms"}]}` with
+  `Cache-Control: no-store`. `wait_ms` is at most `[voice] command_poll_max_ms` (25000); with nothing queued
+  the request is held until a command arrives or the wait is over, and it ends at once when the TV hangs up.
+- `POST /v1/device/commands/{id}/ack` `{"state":"done"|"failed"|"unsupported"}` -> `{"ok":true}`. Only the
+  device the command was made for may ack it, and only once it was handed to it: any other device, an unknown id
+  or a command no poll of that device took is `404`, a state outside the three is `400`. Acking the same state
+  again is `{"ok":true}` and leaves the record as it is; acking another state is `409`. A command past its
+  expiry still records its ack and is kept marked late.
+- Actions are the closed list of the grammar without `whats_playing` (a question): `play`, `pause`,
+  `resume`, `seek`, `restart`, `stop`, `next_episode`, `previous_episode`, `next_part`, `previous_part`,
+  `search`, `open_title`, `back`, `home`, `subtitles`. An argument is a plain, finite value (`str`, `int`,
+  `float`, `bool`), a text at most `[voice] command_arg_chars` (200) and never an address (the shapes the
+  grammar refuses in a transcript: `://`, `www.` or a digit-dot-digit, anywhere in the text); the arguments
+  together stay under `[voice] max_args_bytes` (4096). Anything else is `400` — `413` when they are too large —
+  and a command for a device the user does not own is `404`.
+- A command expires `[voice] command_ttl_s` (10) after it was made and is **sent once**: the poll that hands
+  it over removes it, so a reconnect never replays it. Its record is kept `command_keep_s` (600) and then
+  dropped. The queues live in the backend process's memory: one process holds them and a restart drops what
+  is at most ten seconds old, which is the intended behaviour.
+- Not part of this step: the phone route that queues a command (`POST /v1/me/command`, the grammar, the
+  choice between two TVs and the wait for the ack), the `mode=execute` change of
+  `POST /v1/me/playback/resolve`, the phone page and the TV's executor. Nothing puts a command in a queue yet.
+- Tests: `ai-backend/tests/test_device_commands.py` (a fake TV's long poll answered in under a second, the
+  send-once and expiry rules, the ack and its refusals — including a command no poll took and a second ack with
+  another state — and that one user's TV never gets another's command).
+- Clients: no client change here. The TV app's watcher and the phone's command page are the later steps; the
+  extension's side stays the `voice-control` row of the plan's parity matrix.
+
 ### Link measurement and the stream choice (addendum, 2026-12-08, UTB-1120)
 
 - The TV keeps its own link estimate, device-local, not synced: the throughput (bits per second) of large media loads (at least 1 MiB) for 20 minutes, persisted in the `utubot_link` preferences. Progressive film loads are not fed (their speed is the film bitrate, not the link's). The estimate is the 90th percentile of the window, unknown below 6 loads.

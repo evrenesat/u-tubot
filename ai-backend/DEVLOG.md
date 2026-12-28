@@ -45,6 +45,57 @@
 - Verified: `uv run pytest -q tests/test_voice_command_grammar.py tests/test_voice_command_grammar_languages.py`
   (281 pass), `uv run ruff check`, `uv run ruff format --check`, and `'İleri 10 saniye'` → `seek {'by_s': 10}`,
   `'10 SANİYE İLERİ'` → `seek {'by_s': 10}`, `'Altyazıyı aç'` → `subtitles`, `'ga naar home'` (nl) → `home`.
+## 2026-12-28 (UTB-2904: review r0 of the command channel — the ack needs a delivery, the args need their bounds)
+
+- Why: review r0-a1 of the A0 slice asked for changes. Its finding 1: `ack` checked only ownership, so a TV could ack a
+  command no poll ever handed it and the `sent` flag was dead state, while `ai/CONTRACT.md` promised `404` for "a device
+  that never got it" and the test acked without polling. Findings 2 and 3 rode along: the claim that the frames are the
+  Go live server's "without a change on either side" is not true (theirs are `tool` and `refused`, ours `action` and
+  `unsupported`, and the busy cap and the 2 s `received` are not carried), and `check_args` had lost the reference's
+  finiteness and total-size bounds and anchored its address filter where the grammar's searches anywhere.
+- `src/utubot/device_commands.py`: `ack` now needs `cmd.sent` (an ack of a command no poll took is `404 "unknown or
+  expired command"`), the same state twice is `{"ok": true}` and leaves the record as it is, and another state is `409`.
+  `check_args` refuses a non-finite float (400), arguments over `max_args_bytes` in total (413, the bound the filed
+  history already uses) and an address anywhere in a text — the grammar's own shapes (`://`, `www.`, digit-dot-digit),
+  not only a leading one. The module docstring says the rules are 2.3's and the names are this channel's.
+- `ai/CONTRACT.md` ("Device commands"), `docs/server.md` and `ai/VOICE_CONTROL_PLAN.md` (section 4): the same three
+  corrections — the ack's delivery and double-ack rules, the argument bounds, and a line recording step A0 and what a
+  move to the Go live server renames.
+- `app.py`: `Services.remote` is typed `DeviceCommands` instead of `Any`.
+- Tests: `tests/test_device_commands.py` — the ack test polls before it acks and covers the undelivered `404`, the
+  repeated same state and the `409`; the late-ack test polls first; the enqueue refusals gain a non-finite float, an
+  address inside a text and arguments over `max_args_bytes`; the action list is now compared with equality against the
+  grammar minus `whats_playing`.
+
+## 2026-12-28 (UTB-1104 A0: the server holds commands for a TV, long poll and ack)
+
+- Why (step A0 of the voice remote plan): the phone says a command and "the TV that is on right now does it", but the
+  backend has no way to reach a TV — `playback/routes.py` answers `no_push_channel` for `mode=execute`. Plan r2 (the owner's
+  answer of 7 Dec and the Fable review) took a Python long poll with the rules of `ai/VOICE_CONTROL_PLAN.md` 2.3, so the
+  channel can move to the Go live server later (the names of its frames differ; see the entry above). The unmerged reference
+  (`origin/conduktor/UTB-1147`, 418 lines) carried the phone route and the playback change too; this slice leaves both out.
+- `src/utubot/device_commands.py` (new): `DeviceCommands` holds one in-memory queue per device. `enqueue` refuses an action
+  outside the closed list (400), a device the user does not own (404) and arguments that are not plain values, that are
+  addresses (`scheme://`, a leading `www.`) or longer than `command_arg_chars` (400); `poll` hands over the queued,
+  unexpired commands and marks them sent, so a command is never replayed after a reconnect, and holds the request on a
+  per-device `asyncio.Event` until one arrives or `wait_ms` is over (checked against a hung-up client every `POLL_STEP_S`,
+  as the settings long poll is); `ack` records `done|failed|unsupported` for the device the command was made for only, and
+  keeps a command past its expiry marked late. `connected(device_id)` reads the last poll time (open, or ended under 30 s
+  ago) for the checkpoint that picks a TV.
+- In memory on purpose: the backend is one process and a command lives ten seconds, so a restart dropping one is the
+  correct behaviour; the records of commands older than `command_keep_s` are dropped on every `enqueue`.
+- `config.py` and `config.example.toml`: `[voice] command_ttl_s` (10), `command_poll_max_ms` (25000), `command_keep_s`
+  (600), `command_arg_chars` (200). `app.py`: `Services.remote`, built next to `voice`, and the two routes installed next
+  to the voice ones. Both answer `404` while `[voice] enabled` is false and `403` without a device token; the device id
+  always comes from the token, never from a parameter.
+- Not in this change: no route queues a command yet (`POST /v1/me/command`, the grammar, the choice between two TVs and
+  the wait for the ack are later steps), `mode=execute` still answers `no_push_channel`, and no client changes. The wire is
+  in `ai/CONTRACT.md` ("Device commands"); the rollback is a revert, no database step (nothing is stored).
+- Tests: `tests/test_device_commands.py` (new) — a fake TV polling with `wait_ms=2000` is answered in under a second when a
+  command is queued, the wait is held at most `command_poll_max_ms`, a command is delivered once and an expired one never,
+  the ack and its 404/400 refusals, a late ack kept and marked late, the enqueue refusals, `403` for a user token and a
+  browser session, `404` while voice is off, one user's TV never getting another's command, and the closed action list
+  being the grammar's without `whats_playing`.
 
 ## 2026-12-28 (UTB-2803: the voice command grammar in Turkish and Dutch, step A1b)
 
