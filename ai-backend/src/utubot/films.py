@@ -904,10 +904,13 @@ class FilmSubtitles:
             fitted[0]["best"] = True
         return fitted, problems
 
-    async def webvtt_of(
+    async def cues_of(
         self, source: FilmSource, *, file_name: str, size_bytes: int | None, subtitle: str
-    ) -> str:
-        """One listed subtitle as WebVTT; the TV names it by the id of the list, never by an address."""
+    ) -> tuple[list[tuple[float, float, str]], str, bytes]:
+        """One listed subtitle as its cues, its language and the file's bytes.
+
+        The TV names the subtitle by the id of the list, never by an address; the bytes are the
+        subtitle sync's key (its sha1) as much as the picker's download is its cache entry."""
         item = None
         async for stage in self.stages(
             source, file_name=file_name, size_bytes=size_bytes, any_language=True
@@ -917,9 +920,19 @@ class FilmSubtitles:
                 break
         if item is None:
             raise FilmRefused("That subtitle is not offered for this film.", reason="none")
-        cues = parse_srt(decode_subtitle(await self.download(item)))
+        body = await self.download(item)
+        cues = parse_srt(decode_subtitle(body))
         if not cues:
             raise FilmRefused("That subtitle file has no readable lines.", reason="service")
+        return cues, str(item.get("lang") or ""), body
+
+    async def webvtt_of(
+        self, source: FilmSource, *, file_name: str, size_bytes: int | None, subtitle: str
+    ) -> str:
+        """One listed subtitle as WebVTT; the TV names it by the id of the list, never by an address."""
+        cues, _lang, _body = await self.cues_of(
+            source, file_name=file_name, size_bytes=size_bytes, subtitle=subtitle
+        )
         return webvtt(cues)
 
     async def fetch(

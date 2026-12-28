@@ -396,6 +396,15 @@ CREATE TABLE IF NOT EXISTS taste_title_meta(
 CREATE TABLE IF NOT EXISTS taste_meta_state(
   title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, next_ms INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS film_audio_evidence(
+  file_key TEXT PRIMARY KEY, audio_lang TEXT NOT NULL DEFAULT '', evidence_json TEXT NOT NULL,
+  updated_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS film_subtitle_sync(
+  file_key TEXT NOT NULL, subtitle_sha TEXT NOT NULL, verdict TEXT NOT NULL,
+  offset_ms INTEGER NOT NULL DEFAULT 0, scale REAL NOT NULL DEFAULT 1.0,
+  confidence TEXT NOT NULL DEFAULT 'low', anchors INTEGER NOT NULL DEFAULT 0,
+  windows INTEGER NOT NULL DEFAULT 0, median_error_ms INTEGER NOT NULL DEFAULT 0,
+  updated_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(file_key, subtitle_sha));
 """
 
 TASTE_META_COLUMNS = {

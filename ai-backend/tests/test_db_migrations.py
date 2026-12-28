@@ -90,6 +90,55 @@ def test_an_old_device_reports_table_gains_the_flavor_additively(tmp_path):
     database.close()
 
 
+def test_the_subtitle_sync_tables_are_created_with_their_keys():
+    database = db.Database(":memory:")
+    evidence = {row["name"]: row for row in database.all("PRAGMA table_info(film_audio_evidence)")}
+    assert evidence["file_key"]["pk"] == 1
+    assert {"audio_lang", "evidence_json", "updated_ms"} <= set(evidence)
+    sync = {row["name"]: row for row in database.all("PRAGMA table_info(film_subtitle_sync)")}
+    assert sync["file_key"]["pk"] == 1 and sync["subtitle_sha"]["pk"] == 2
+    assert {
+        "verdict",
+        "offset_ms",
+        "scale",
+        "confidence",
+        "anchors",
+        "windows",
+        "median_error_ms",
+        "updated_ms",
+    } <= set(sync)
+    database.close()
+
+
+def test_an_old_database_gains_the_subtitle_sync_tables_additively(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE video_meta(video_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL)"
+    )
+    conn.commit()
+    conn.close()
+    database = db.Database(str(path))
+    tables = {
+        row["name"] for row in database.all("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    assert {"film_audio_evidence", "film_subtitle_sync"} <= tables
+    database.execute(
+        "INSERT INTO film_audio_evidence(file_key, audio_lang, evidence_json, updated_ms)"
+        " VALUES('rel:f1:9','','[]',0)"
+    )
+    database.execute(
+        "INSERT INTO film_subtitle_sync(file_key, subtitle_sha, verdict, offset_ms, scale,"
+        " confidence, anchors, windows, median_error_ms, updated_ms)"
+        " VALUES('rel:f1:9','abc','shift',-2400,1.0,'high',12,2,0,0)"
+    )
+    row = database.one("SELECT verdict FROM film_subtitle_sync WHERE file_key='rel:f1:9'")
+    assert row["verdict"] == "shift"
+    database.close()
+
+
 def test_an_old_cut_requests_table_gains_refetch_additively(tmp_path):
     import sqlite3
 

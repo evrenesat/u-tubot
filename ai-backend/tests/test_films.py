@@ -12,12 +12,14 @@ from utubot.films import (
     TtlCache,
     check_timing,
     choose_subtitles,
+    decode_subtitle,
     film_source,
     film_video_id,
     parse_source_key,
     parse_srt,
     release_fits,
     release_score,
+    webvtt,
 )
 
 CFG = FilmsConfig()
@@ -302,3 +304,38 @@ class TestFetch:
         )
         got = await service.fetch(self.SOURCE, file_name="Movie.mkv", duration_ms=600_000)
         assert len(got.segments) == 58
+
+
+class TestCuesOf:
+    SOURCE = film_source("imdb:tt0111161", "Movie.mkv|99", 600_000)
+
+    def service(self, items, files):
+        return FilmSubtitles(
+            FilmsConfig(subtitles_url="http://addon.test"), addon(items, files), public
+        )
+
+    async def test_cues_of_returns_the_cues_language_and_the_bytes(self):
+        body = srt(cues(5))
+        items = [{"id": "1", "url": "http://subs.test/a.srt", "lang": "eng"}]
+        got_cues, lang, got_body = await self.service(items, {"/a.srt": body}).cues_of(
+            self.SOURCE, file_name="Movie.mkv", size_bytes=99, subtitle="1"
+        )
+        assert lang == "eng"
+        assert got_body == body
+        assert len(got_cues) == 5
+
+    async def test_webvtt_of_is_the_same_file_on_top_of_cues_of(self):
+        body = srt(cues(5))
+        items = [{"id": "1", "url": "http://subs.test/a.srt", "lang": "eng"}]
+        vtt = await self.service(items, {"/a.srt": body}).webvtt_of(
+            self.SOURCE, file_name="Movie.mkv", size_bytes=99, subtitle="1"
+        )
+        assert vtt == webvtt(parse_srt(decode_subtitle(body)))
+        assert vtt.startswith("WEBVTT")
+
+    async def test_cues_of_refuses_a_subtitle_that_is_not_offered(self):
+        with pytest.raises(FilmRefused) as refused:
+            await self.service([], {}).cues_of(
+                self.SOURCE, file_name="Movie.mkv", size_bytes=99, subtitle="1"
+            )
+        assert refused.value.reason == "none"
