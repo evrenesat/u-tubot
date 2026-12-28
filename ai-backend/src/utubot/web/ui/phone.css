@@ -184,6 +184,33 @@ h1, h2, h3, h4, p { margin: 0; }
 .idle-view { text-align: center; padding-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .idle-view h1 { font-size: 22px; line-height: 1.2; }
 .idle-view p { max-width: 30ch; }
+.idle-view .linklike { align-self: center; }
+
+.taste-view { display: flex; flex-direction: column; gap: 12px; padding: 12px 0 24px; }
+.taste-view .page-title { font-size: 22px; margin: 0; }
+.taste-view .bad { color: var(--bad); }
+/* The Back bar of this page sits under the "Now on TV" strip, so it does not stick over it as the document's does. */
+.taste-view .doc-bar { position: static; padding: 0; background: none; border-bottom: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.taste-card { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); }
+.taste-card h2 { font-size: 16px; margin: 0; }
+.taste-card p { margin: 0; }
+.taste-card .stat { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.taste-card .stat strong { text-align: right; overflow-wrap: anywhere; }
+.taste-card textarea { width: 100%; box-sizing: border-box; min-height: 44px; border-radius: 12px; border: 1px solid var(--border); padding: 10px 12px; font: inherit; background: transparent; color: inherit; }
+.taste-card .stack { display: grid; gap: 8px; }
+.taste-card .btn.sec { background: transparent; color: inherit; border: 1px solid var(--border); justify-self: start; }
+.taste-card .switch-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
+.taste-card .switch-text { display: grid; gap: 2px; }
+.taste-card .switch-text small { font-size: 12px; }
+.taste-card .switch-row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.taste-card .switch-ui { flex: none; width: 44px; height: 26px; border-radius: 999px; background: var(--border); position: relative; transition: background 0.15s; }
+.taste-card .switch-ui::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.taste-card .switch-row input:checked ~ .switch-ui { background: var(--accent); }
+.taste-card .switch-row input:checked ~ .switch-ui::after { transform: translateX(18px); }
+.taste-card .switch-row input:focus-visible ~ .switch-ui { outline: 2px solid var(--accent); outline-offset: 2px; }
+.taste-flash { color: var(--accent); margin: 0; }
+.taste-flash:empty { display: none; }
+.taste-flash.bad { color: var(--bad); }
 
 .history { width: 100%; text-align: left; margin-top: 22px; }
 .history ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

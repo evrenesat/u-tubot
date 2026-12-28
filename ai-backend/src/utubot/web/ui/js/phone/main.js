@@ -15,6 +15,7 @@ import { createVoiceControls } from "./voiceui.js";
 import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDevice, deviceQuery, followText, pickerModel, quietLine, readChoice, resolveChoice, saveChoice } from "./tvlogic.js";
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
+import { renderTasteView } from "./taste.js";
 import { WATCH_HASH } from "./watchlogic.js";
 import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HEAR_HELP, HEAR_LABELS, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTHING_TO_CANCEL_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, SPOKEN_DETAILS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenDetailOf, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
@@ -849,6 +850,7 @@ function renderIdle() {
     app.features.watchalong
       ? h("button", { class: "wa-entry", type: "button", onclick: openWatch }, icon("eye"), h("span", { class: "wa-entry-text" }, h("strong", { text: along.state.session ? "Watching along with " + along.state.session.persona.name : "Watch along" }), h("span", { class: "muted", text: "A persona watches with you and speaks up when it matters" })), icon("chevron"))
       : null,
+    h("button", { class: "linklike", type: "button", onclick: () => { location.hash = "#/t"; } }, "What the server knows about your taste"),
     renderHistory(),
   );
 }
@@ -1074,6 +1076,12 @@ function renderFollowUp(cur) {
   return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
 
+const tasteRoot = h("div", { class: "taste-view" });
+
+async function renderTaste() {
+  await renderTasteView(tasteRoot, { onExpired: () => app.route.view === "taste" && renderStage(), onBack: home });
+}
+
 function renderStage() {
   drawStage();
   refreshVoice();
@@ -1087,6 +1095,11 @@ function drawStage() {
   }
   if (app.route.view === "session" && !app.signedOut) {
     mount(stage, renderSession(app.session));
+    return;
+  }
+  if (app.route.view === "taste" && !app.signedOut) {
+    mount(stage, tasteRoot);
+    renderTaste();
     return;
   }
   if (app.route.view === "doc" && app.current && !app.signedOut) {

@@ -1,3 +1,25 @@
+## 2026-12-28 (UTB-1093-9: the Taste view on the phone page)
+
+- Port of `conduktor/UTB-1101` (slice 9 of UTB-1093). The branch built the view but never linked to it: the only way in was
+  typing `#/t`. New `src/utubot/web/ui/js/phone/taste.js` draws the same cards as the web admin's Taste page with the phone's
+  `h` and `mount`; `phone/logic.js` `parseRoute` knows `#/t` (`#/tx` stays home); `phone/main.js` keeps one `tasteRoot`, draws it
+  in `drawStage` behind `!app.signedOut`, and the start screen links to it under the "Watch along" entry; `phone.css` gains the
+  `.taste-*` rules.
+- The page loads only `phone.css`, so the switch gets its own knob rules there (the web admin's live in `app.css`).
+- Four changes from the branch: titles only, as slice 8 decided; a Back button at the top (the branch's view had no way back but
+  the browser's); a save the server refuses shows the reason on the page and keeps the typed ids, and the switch goes back to
+  where it was (the branch let the error escape and its message was wiped by the redraw that followed); the Back bar does not
+  stick over the "Now on TV" strip the way the document's does.
+- Failure paths stay on the page: a load that fails shows one error line and the Back button, a 401 falls back to the sign-in
+  state through `onExpired`, and `#/t` while signed out shows the sign-in state and not an empty page. Nothing retries by itself.
+- Not in this slice: channel exclusions (the server stores them, nothing uses them yet), the TV app and the extension (slice 10
+  records both in the extension plan). Run 10 of the phone cleanup may move the start screen's entries; the link is one line.
+- Tests: `tests/js/taste.test.mjs` (the phone route) and `tests/js/phone-taste.test.mjs` (the real page with a stubbed DOM and
+  backend: the start screen link opens the view, the cards and the titles-only editor, the switch, a refused save, a load that
+  fails, Back, and a signed-out session).
+- Verified: `node --test tests/js/*.test.mjs` (356 pass) and the phone page at 412x915 from the demo server — the four pictures
+  in `docs/screenshots/webui/taste-phone-*.png`, no console error and no sideways scroll at 360 px.
+
 ## 2026-12-28 (UTB-2865: the Turkish voice remote reads a capital İ and I, and the owner's own phrases)
 
 - Why (PR 1042 put the Turkish and Dutch grammar on main, and two things its duplicate PR 1010 handled were missing):

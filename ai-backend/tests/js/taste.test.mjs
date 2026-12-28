@@ -16,6 +16,7 @@ import {
   tasteLists,
   tasteSummary,
 } from "../../src/utubot/web/ui/js/taste.js";
+import { parseRoute } from "../../src/utubot/web/ui/js/phone/logic.js";
 
 const profile = {
   enabled: true,
@@ -57,6 +58,12 @@ test("the web admin routes to the taste page", () => {
   assert.ok(main.includes('import * as taste from "./pages/taste.js"'));
   assert.ok(main.includes('{ path: "taste", label: "Taste", icon: "films", page: taste }'));
   assert.ok(page.includes('"/v1/me/taste"'));
+});
+
+test("the phone route #/t opens the taste view", () => {
+  assert.deepEqual(parseRoute("#/t"), { view: "taste", id: null });
+  assert.deepEqual(parseRoute("#/t/"), { view: "taste", id: null });
+  assert.deepEqual(parseRoute("#/tx"), { view: "home", id: null });
 });
 
 test("the brief is shown only while taste is on", () => {
