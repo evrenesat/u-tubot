@@ -654,6 +654,38 @@ def test_own_upstreams_get_one_limiter_per_user(env):
     assert a is not b
 
 
+def test_the_own_upstream_slot_pool_follows_the_config(env):
+    env.cfg.llm.upstream_max_concurrent = 3
+    env.cfg.llm.upstream_reserved_interactive = 2
+    t = bind_call("owner", UserProvider("https://h.example.com", "k"))
+    try:
+        lim = env.svc.llm.limiter(USER_PROVIDER)
+    finally:
+        unbind_call(t)
+    assert lim.limit == 3
+    assert lim.reserve == 2
+    assert lim.reserved_prime == 0
+
+
+def test_the_defaults_match_the_old_hidden_numbers(env):
+    t = bind_call("owner", UserProvider("https://h.example.com", "k"))
+    try:
+        lim = env.svc.llm.limiter(USER_PROVIDER)
+    finally:
+        unbind_call(t)
+    assert lim.limit == 2
+    assert lim.reserve == 1
+
+
+def test_a_zero_slot_pool_is_refused_at_load():
+    from pydantic import ValidationError
+
+    from utubot.config import LLMConfig
+
+    with pytest.raises(ValidationError):
+        LLMConfig(upstream_max_concurrent=0)
+
+
 # --- per-user limits on the routes ---------------------------------------------------------
 
 

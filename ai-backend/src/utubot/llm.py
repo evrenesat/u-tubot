@@ -295,8 +295,12 @@ class LLMClient:
                 )
             else:
                 # A user's own upstream is not in `[llm.providers]` (or the active identity is the
-                # synthetic USER_PROVIDER key): a modest shared slot limit, no prime reservation.
-                lim = self._limiters[provider] = PriorityLimiter(2, 1, 0)
+                # synthetic USER_PROVIDER key); slot sizes come from [llm] config, no prime reservation.
+                lim = self._limiters[provider] = PriorityLimiter(
+                    self.cfg.llm.upstream_max_concurrent,
+                    self.cfg.llm.upstream_reserved_interactive,
+                    0,
+                )
         return lim
 
     def resolve(self, task: LLMTask, model: str | None) -> tuple[str, str]:

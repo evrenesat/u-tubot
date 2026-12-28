@@ -99,6 +99,8 @@ retry_base_s = 1.0
 retry_max_s = 15.0
 deadline_interactive_s = 45.0     # summary, ask, insight requested by a user
 deadline_background_s = 120.0     # triage, tier-2 analysis, caption translation
+upstream_max_concurrent = 2       # in-flight requests per user's own upstream slot pool
+upstream_reserved_interactive = 1 # slots kept free for interactive calls (capped at max_concurrent - 1)
 
 # First provider: a local OpenAI-compatible server (Ollama, llama.cpp, vLLM, LM Studio ...).
 # Omit api_key_env for servers that need no key.

@@ -583,6 +583,7 @@ returns `429`. Either limit may be overridden for just one user in `users.toml` 
 user. Background jobs claimed by the worker run with their owner bound, so the model calls they make are charged to that user's daily budget
 and run on their own upstream, not the server default. The router sends their calls to their upstream (the model they pinned when they set one, else the
 requested one, any `provider:` prefix dropped since the endpoint is fixed) and falls back on the server default when they have none. Shared captions use the server's model, not your upstream: a caption track is shared by everyone who watches the video, so its proofreading and translation are paid and done by the server.
+The per-user slot pool size is set by `upstream_max_concurrent` and `upstream_reserved_interactive` in `[llm]` (defaults 2 and 1); a value below the minimum is refused at startup.
 
 The admin page shows each user's own upstream and their own-upstream cost/calls for the day (calls on the server default are the owner's
 spend and are not counted), and over the last `[usage] window_days` days; both `GET /v1/users`

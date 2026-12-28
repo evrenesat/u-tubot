@@ -1,3 +1,10 @@
+## 2026-12-28 (UTB-2936: upstream slot limit as a config setting)
+
+- `LLMConfig` gains `upstream_max_concurrent` (default 2, ge=1) and `upstream_reserved_interactive` (default 1, ge=0);
+  the own-upstream branch in `llm.py limiter()` now reads those fields instead of the hardcoded `(2, 1, 0)`.
+- `config.example.toml` `[llm]` section gains both keys with a comment line each.
+- Three new tests: slot pool follows config; defaults match the old hidden numbers; zero is refused at load.
+
 ## 2026-12-28 (UTB-1093-9: the Taste view on the phone page)
 
 - Port of `conduktor/UTB-1101` (slice 9 of UTB-1093). The branch built the view but never linked to it: the only way in was

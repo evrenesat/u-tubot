@@ -70,6 +70,10 @@ class LLMConfig(BaseModel):
     retry_max_s: float = 15.0
     deadline_interactive_s: float = 45.0
     deadline_background_s: float = 120.0
+    # A user's own upstream is not in [llm.providers], so each user gets one slot pool of this size,
+    # of which `reserved` slots are kept free for interactive calls.
+    upstream_max_concurrent: int = Field(2, ge=1)
+    upstream_reserved_interactive: int = Field(1, ge=0)
     triage: LLMTask = LLMTask(model="fast", reasoning_effort="none", max_tokens=2500)
     summary: LLMTask = LLMTask(model="worker", max_tokens=900)
     glance: GlanceTask | None = None
