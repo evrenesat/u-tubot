@@ -18,6 +18,31 @@
   `ai/BROWSER_EXTENSION_PLAN.md` section 3 in the same pull request.
 - Not run: no build and no test, the branch changes no file but this one. `sh scripts/check.sh --base origin/main` (docs only).
 
+## 2026-12-28 (UTB-2439: method A of the subtitle-sync plan is not built — the refreshed plan is not reachable from the worker)
+
+- Why: UTB-2439 is the plan's method A ("match by the moments speech starts, not by words") and its own gate says: do not build before the
+  button version is merged and the refreshed plan is attached to UTB-852. The button version is on main (#993 `21a099421`, #1017 `ee693a5cc`,
+  both 26 Dec). The plan is a Conduktor document of UTB-852 and this run cannot read it: the API is not reachable from this worker
+  (`conduktor task show UTB-852` ends in a connection refused on `127.0.0.1:8080`, and the worker's own `/var/lib/conduktor/conduktor.db` is
+  an empty stub), and no plan file is in the tree (`ai/`, `plans/` and every markdown file ever added show none). The task rules also say to
+  follow the checkpoint's Critical Invariants and Forbidden Implementations, and those live in that document, so building method A here would
+  be a guess at a heavy feature on both clients. The blocker is the conductor's (attach the plan to the task, or give the worker the API),
+  not the owner's, so no owner card was raised.
+- What: no code change. The gate check and the state of the feature, so the run that has the plan does not survey it again.
+  - Done: the text anchors of a window (`ai-backend/src/utubot/subsync.py`, checkpoint 1, the plan's method T: the ASR words matched to the
+    cues by their words, `TextAnchor(cue, sub_s, film_s, ratio)`), the sampled audio windows (`subsync_audio.py`: `plan_windows`,
+    `extract_window`, a 16 kHz mono WAV cut through the seek proxy under a byte cap), the fit and its verdict (`subsync_fit.py`: scale 1 and
+    both directions of the frame-rate pairs, `in_sync`/`shift`/`different_cut`/`uncertain`), the TV's "Sync this subtitle" and "Undo sync"
+    (`UtubotFilmSubtitlesController`, checkpoint a4) and the timing in the renderer (`TextRenderer`'s time map, checkpoint b3).
+  - Missing: the sync job and its two routes (`POST`/`GET /v1/films/subtitles/{id}/sync`, `ai/CONTRACT.md` "Clients"): `filmroutes.py` has
+    no such route, so the TV's button meets an older server and shows one line today. And method A itself.
+  - The owner's answer on this task (Q522, 28 Dec): "b) but you can also translate and compare, right that's even better" — the case where
+    the subtitle is in another language than the film, where method T's word matching cannot work and method A's speech starts can. Which
+    option b was is in the plan's question, not in the tree.
+- Assumption: "the button version" is #993 with the renderer half of #1017, both merged on 26 Dec, and nothing after them was meant.
+- Assumption: the refreshed plan is a document of UTB-852 and not a file of this repository; no file in the tree matches it, so this entry
+  records the survey only and leaves the build to the run that can read the plan.
+- Parity: none — a document entry, no code, no wire change and no client behaviour.
 ## 2026-12-26 (UTB-2763: the TV says when Real-Debrid refuses the account instead of playing the add-on's notice)
 
 - Why: on 25 and 26 Dec a TV opened a film and played a 150 KB clip. Torrentio answers a request Real-Debrid refused with its own video
