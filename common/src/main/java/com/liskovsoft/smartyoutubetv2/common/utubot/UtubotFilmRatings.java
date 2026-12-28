@@ -74,9 +74,19 @@ public final class UtubotFilmRatings {
             return audience > 0 ? "audience " + audience + "%" : "";
         }
 
-        /** The badge on a poster: the IMDb score and the Rotten Tomatoes one, whichever the server named */
+        /** The Rotten Tomatoes score as it fits on a poster: the percent, its name left to the details screen */
+        public String badgeText() {
+            return critics > 0 ? critics + "%" : "";
+        }
+
+        /**
+         * The badge on a poster: the IMDb score and the Rotten Tomatoes one, whichever the server named, and short
+         * enough for the width of a poster (a poster is half a video card, and its badge ends in an ellipsis when
+         * it does not fit: "IMDb 8.9 · RT 91%" lost its percent, so the badge carries the percent and no name for
+         * it). The details screen names both in full.
+         */
         public String badge() {
-            return join(" · ", imdbText(), criticsText());
+            return join(" · ", imdbText(), badgeText());
         }
     }
 

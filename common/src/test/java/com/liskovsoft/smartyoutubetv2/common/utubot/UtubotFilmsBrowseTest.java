@@ -129,7 +129,7 @@ public class UtubotFilmsBrowseTest {
 
         assertEquals("1994", card.filmCard.year);
         assertEquals(9.3, card.filmCard.imdb, 0.0001);
-        assertEquals("IMDb 9.3 · RT 91%", card.badge);
+        assertEquals("IMDb 9.3 · 91%", card.badge);
 
         Video plain = UtubotFilmsBrowse.card("movie", "tt1", "One", "http://p/1.png", "Film", 0f);
 

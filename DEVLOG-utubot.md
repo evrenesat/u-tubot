@@ -1,3 +1,27 @@
+## 2026-12-28 (UTB-2887: the poster badge keeps its Rotten Tomatoes percent - "IMDb 8.9 · 91%")
+
+- Why: owner 19 Dec (UTB-1256): "It should show IMDb, Rotten Tomatoes scores for everything." Slice 2 of 3 of
+  UTB-1293, ported from the `badgeText` hunk of branch `origin/conduktor/UTB-1293`. On the add-on rows the poster
+  badge `IMDb 7.4 · RT 91%` (17 characters) was cut to `IMDb 7.4 · RT` by the ellipsis: the percent was lost.
+  `Score.badge()` now joins the IMDb score and the critics percent only (`Score.badgeText()`); with one of the two
+  it shows that one, with none it stays empty. The details screen is untouched (`imdbText`, `criticsText`,
+  `audienceText` still name both in full).
+- What: `UtubotFilmRatings.Score` gains `badgeText()` (the percent, empty without a critics score) and `badge()`
+  uses it. No wire change: the server answer is as it was, only what the poster draws changes.
+- Tests: `UtubotFilmRatingsTest.theBadgeOfAPosterIsTheImdbAndTheRottenTomatoesScore` ("IMDb 8.9 · 91%", "91%",
+  "IMDb 8.9", "") and the new `theBadgeOfTheHighestOrdinaryScoreFitsThePoster` ("IMDb 9.9 · 99%" is not longer
+  than `POSTER_BADGE_MAX_CHARS = 14`, the branch's measurement on the x86 emulator, not re-measured); the old-text
+  asserts in `UtubotFilmRatingsTest`, `UtubotFilmsCatalogRowsTest`, `SearchPresenterFilmsTest` and
+  `UtubotFilmsBrowseTest` now read "IMDb 8.9 · 91%". `:common:testStutubotDebugUnitTest` for those classes: 52
+  tests, 0 failures.
+- Docs: `ai/CONTRACT.md` - the TV bullet of the scores addendum names the badge form and why (a poster badge is one
+  line that ends in an ellipsis; the details screen names both scores in full).
+- Assumption: 14 characters is the branch's measurement (173 px in a 528 px tile on the hybrid skin, the classic
+  skin computed), not re-measured here; a rare `IMDb 10.0 · 100%` (16 characters) may still be cut, which is
+  accepted. The look is checked on the TV, not by these tests.
+- Parity: TV only - the browser extension shows no films section (`ai/CONTRACT.md`, the scores addendum), so it has
+  no poster badge; the wire is unchanged.
+
 ## 2026-12-28 (UTB-2802: a TV opened as the home screen checks for updates too - the schedule no longer needs the splash)
 
 - Why: owner report, this task: "TV opened as the home screen never checks for updates". The automatic check (`UtubotUpdates`,

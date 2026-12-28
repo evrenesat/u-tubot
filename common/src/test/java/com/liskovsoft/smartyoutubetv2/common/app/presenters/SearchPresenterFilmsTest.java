@@ -172,7 +172,7 @@ public class SearchPresenterFilmsTest {
         mPresenter.startFilmsSearch(false);
         mPresenter.onSearch("harbour");
 
-        assertEquals("IMDb 8.9 · RT 91%", badgeOf("Night Harbour"));
+        assertEquals("IMDb 8.9 · 91%", badgeOf("Night Harbour"));
         assertEquals("IMDb 7.4", badgeOf("Harbour Lights"));
     }
 

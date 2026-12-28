@@ -38,6 +38,8 @@ import static org.junit.Assert.fail;
 @Config(sdk = 28)
 public class UtubotFilmRatingsTest {
     private static final long NOW = 1_800_000_000_000L;
+    /** The width bound of a poster badge, as the branch measured it (14 characters at 14sp inside the 108dp poster) */
+    private static final int POSTER_BADGE_MAX_CHARS = 14;
     private Context mContext;
 
     @Before
@@ -79,10 +81,17 @@ public class UtubotFilmRatingsTest {
 
     @Test
     public void theBadgeOfAPosterIsTheImdbAndTheRottenTomatoesScore() {
-        assertEquals("IMDb 8.9 · RT 91%", new Score(8.9, 91, 0, NOW).badge());
-        assertEquals("RT 91%", new Score(0, 91, 87, NOW).badge());
-        assertEquals("IMDb 8.9", new Score(8.9, 0, 87, NOW).badge());
+        assertEquals("IMDb 8.9 · 91%", new Score(8.9, 91, 0, NOW).badge());
+        assertEquals("91%", new Score(0, 91, 87, NOW).badge());
+        assertEquals("IMDb 8.9", new Score(8.9, 0, 0, NOW).badge());
         assertEquals("", new Score(0, 0, 0, NOW).badge());
+    }
+
+    @Test
+    public void theBadgeOfTheHighestOrdinaryScoreFitsThePoster() {
+        assertEquals("IMDb 9.9 · 99%", new Score(9.9, 99, 87, NOW).badge());
+        assertTrue("the badge of the highest ordinary score fits a poster",
+                new Score(9.9, 99, 87, NOW).badge().length() <= POSTER_BADGE_MAX_CHARS);
     }
 
     @Test
@@ -143,7 +152,7 @@ public class UtubotFilmRatingsTest {
 
         assertEquals(Collections.singletonList(Arrays.asList("tt1", "tt2")), source.asked);
         assertEquals(8.9, first.get("tt1").imdb, 0.0001);
-        assertEquals("IMDb 8.9 · RT 91%", UtubotFilmRatings.load(mContext).get("tt1").badge());
+        assertEquals("IMDb 8.9 · 91%", UtubotFilmRatings.load(mContext).get("tt1").badge());
         assertTrue("a title the server knows nothing about is kept as asked", first.get("tt2").isEmpty());
     }
 
@@ -346,7 +355,7 @@ public class UtubotFilmRatingsTest {
         Video nothingKnown = UtubotFilmsBrowse.card("movie", "tt3", "Three", "http://p/tt3.jpg", "Film", 0f,
                 new Score(0, 0, 0, NOW));
 
-        assertEquals("IMDb 8.9 · RT 91%", withScore.badge);
+        assertEquals("IMDb 8.9 · 91%", withScore.badge);
         assertNull(withoutScore.badge);
         assertNull(nothingKnown.badge);
         assertEquals("Film", withScore.secondTitle);
