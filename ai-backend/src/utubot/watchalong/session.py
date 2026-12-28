@@ -13,6 +13,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from .. import speed
 from ..llm import BACKGROUND, INTERACTIVE, LLMError, extract_json
 from ..playback_subject import KIND_FILM, KIND_OTHER, KIND_VIDEO, PlaybackSubject, subject_of
 from ..research import ResearchRefused
@@ -277,8 +278,19 @@ class WatchSession:
         return DEPTH_GLANCE
 
     def frame_interval_s(self) -> int:
+        """Seconds between two pictures: an explicit interval wins, else the owner's setting under
+        their `analysis_speed` (fast looks less often, accurate more often), inside the allowed range."""
         settings = self.d.settings.get(self.user)
-        return self.frame_s or self.persona["frame_s"] or int(settings["frame_s"])
+        explicit = self.frame_s or self.persona["frame_s"]
+        if explicit:
+            return explicit
+        wa = self.d.cfg.watchalong
+        return speed.frame_interval(
+            self.d.settings.analysis_speed(self.user),
+            int(settings["frame_s"]),
+            wa.glance_frame_min_s,
+            wa.glance_frame_max_s,
+        )
 
     def system_text(self) -> str:
         p = self.persona

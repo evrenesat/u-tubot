@@ -39,6 +39,7 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
     "tv": ("summary_delay_ms", "summary_panel", "auto_captions", "update_checks"),
     "cuts": ("cut_mode", "cuts_model"),
     "voice": ("speech_alias",),
+    "analysis": ("analysis_speed",),
 }
 PROMPT_KEYS = ("default", "panel_default")
 SECTIONS = ("models", "prompts", *SECTION_FIELDS)

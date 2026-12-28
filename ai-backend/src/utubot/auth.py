@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from . import speed
 from .config import Config, UserConfig, UserPolicy, resolve_users
 from .db import Database
 
@@ -236,6 +237,11 @@ class Auth:
         folded = normalize_user_name(name)
         matches = [u.name for u in self.cfg.users if normalize_user_name(u.name) == folded]
         return self.user_config(matches[0]) if len(matches) == 1 else None
+
+    def analysis_speed(self, name: str) -> str:
+        """The owner's `analysis_speed`; `balanced` when the user is gone or has no policy."""
+        user = self.user_config(name)
+        return user.policy.analysis_speed if user is not None else speed.DEFAULT
 
     def policy_override(self, name: str) -> dict:
         row = self.db.one("SELECT json FROM policy_overrides WHERE user=?", [name])
