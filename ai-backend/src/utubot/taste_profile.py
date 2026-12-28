@@ -760,8 +760,8 @@ class TasteService:
     async def close(self) -> None:
         """The server stops: a recompute that only waits for its debounce is dropped (the daily pass makes it up),
         one that already runs is finished."""
-        await asyncio.sleep(0)
         self._loop = None  # no new recompute from here on
+        await self._started()
         with self._lock:
             idle = [
                 task
@@ -772,9 +772,15 @@ class TasteService:
             task.cancel()
         await self.drain()
 
-    async def drain(self) -> None:
+    async def _started(self) -> None:
+        """Wait until every recompute that was asked for has its task (``mark`` only queues the start)."""
         await asyncio.sleep(0)
+        while None in self._pending.values():
+            await asyncio.sleep(0)
+
+    async def drain(self) -> None:
         while True:
+            await self._started()
             with self._lock:
                 pending = [
                     task for task in self._pending.values() if task is not None and not task.done()
