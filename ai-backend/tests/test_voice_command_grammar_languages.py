@@ -1,9 +1,10 @@
 """UTB-1104 A1 step A1b (card UTB-2803): the same voice command grammar in Turkish and in Dutch.
 
-One table of spoken commands per language, one table of questions that must stay `None`, and one
-cross-language table: the same command said in English, Turkish and Dutch gives the same action and
-the same arguments. The words live in `voice_phrases/<language>.toml`, the rules in
-`voice_commands.py`; these tests call no model and touch no network.
+One table of spoken commands per language, one table of questions that must stay `None`, one table of
+the owner's own phrases in three capitalisations (card UTB-2865), and one cross-language table: the
+same command said in English, Turkish and Dutch gives the same action and the same arguments. The
+words live in `voice_phrases/<language>.toml`, the rules in `voice_commands.py`; these tests call no
+model and touch no network.
 """
 
 from __future__ import annotations
@@ -166,6 +167,98 @@ COMMANDS = {
     ],
 }
 
+# The owner's own phrases of 7 Dec (card UTB-2865), each said in lower case, with a capital first
+# letter and in all capitals: speech to text writes a capital at the start of a sentence, so all three
+# must give the same action. The Turkish capitals are Turkish ones ("İ" for an i and "I" for an ı),
+# because that is what the engine writes.
+OWNER = {
+    "tr": [
+        ("duraklat", "Duraklat", "DURAKLAT", "pause", {}, False),
+        ("devam et", "Devam Et", "DEVAM ET", "resume", {}, False),
+        (
+            "sonraki bölüm",
+            "Sonraki Bölüm",
+            "SONRAKİ BÖLÜM",
+            "next_episode",
+            {},
+            False,
+        ),
+        (
+            "önceki bölüm",
+            "Önceki Bölüm",
+            "ÖNCEKİ BÖLÜM",
+            "previous_episode",
+            {},
+            False,
+        ),
+        (
+            "altyazıyı aç",
+            "Altyazıyı Aç",
+            "ALTYAZIYI AÇ",
+            "subtitles",
+            {},
+            False,
+        ),
+        ("ana sayfa", "Ana Sayfa", "ANA SAYFA", "home", {}, False),
+        ("geri git", "Geri Git", "GERİ GİT", "back", {}, False),
+        ("10 saniye ileri", "10 Saniye İleri", "10 SANİYE İLERİ", "seek", {"by_s": 10}, False),
+        (
+            "30 saniye geri sar",
+            "30 Saniye Geri Sar",
+            "30 SANİYE GERİ SAR",
+            "seek",
+            {"by_s": -30},
+            False,
+        ),
+    ],
+    "nl": [
+        ("pauzeer", "Pauzeer", "PAUZEER", "pause", {}, False),
+        ("ga verder", "Ga Verder", "GA VERDER", "resume", {}, False),
+        (
+            "volgende aflevering",
+            "Volgende Aflevering",
+            "VOLGENDE AFLEVERING",
+            "next_episode",
+            {},
+            False,
+        ),
+        (
+            "vorige aflevering",
+            "Vorige Aflevering",
+            "VORIGE AFLEVERING",
+            "previous_episode",
+            {},
+            False,
+        ),
+        (
+            "ondertitels aan",
+            "Ondertitels Aan",
+            "ONDERTITELS AAN",
+            "subtitles",
+            {},
+            False,
+        ),
+        ("ga naar home", "Ga Naar Home", "GA NAAR HOME", "home", {}, False),
+        ("ga terug", "Ga Terug", "GA TERUG", "back", {}, False),
+        (
+            "10 seconden vooruit",
+            "10 Seconden Vooruit",
+            "10 SECONDEN VOORUIT",
+            "seek",
+            {"by_s": 10},
+            False,
+        ),
+        (
+            "30 seconden terug",
+            "30 Seconden Terug",
+            "30 SECONDEN TERUG",
+            "seek",
+            {"by_s": -30},
+            False,
+        ),
+    ],
+}
+
 # A question, a chat line or a text that is not a command: all of these stay with the model.
 QUESTIONS = {
     "tr": [
@@ -224,6 +317,22 @@ def test_a_dutch_spoken_command_becomes_its_action(text, action, args, confirm):
     assert parse_command(text, "nl") == Command(action=action, args=args, confirm=confirm)
 
 
+@pytest.mark.parametrize(("lower", "capital", "caps", "action", "args", "confirm"), OWNER["tr"])
+def test_a_turkish_phrase_of_the_owner_works_in_three_capitalisations(
+    lower, capital, caps, action, args, confirm
+):
+    for text in (lower, capital, caps):
+        assert parse_command(text, "tr") == Command(action=action, args=args, confirm=confirm), text
+
+
+@pytest.mark.parametrize(("lower", "capital", "caps", "action", "args", "confirm"), OWNER["nl"])
+def test_a_dutch_phrase_of_the_owner_works_in_three_capitalisations(
+    lower, capital, caps, action, args, confirm
+):
+    for text in (lower, capital, caps):
+        assert parse_command(text, "nl") == Command(action=action, args=args, confirm=confirm), text
+
+
 @pytest.mark.parametrize("language", ("tr", "nl"))
 def test_every_action_of_the_grammar_is_used_at_least_twice(language):
     seen = [action for _, action, _, _ in COMMANDS[language]]
@@ -274,6 +383,25 @@ def test_a_turkish_question_particle_makes_a_question_wherever_it_stands():
     for text in ("bu film iyi mi", "dune iyi midir", "oynat mı", "geri mi gidiyoruz"):
         assert parse_command(text, "tr") is None
     assert parse_command("duraklat", "tr") == Command(action="pause", args={}, confirm=False)
+
+
+def test_a_turkish_capital_i_stays_one_word():
+    # "İ" casefolds to "i" plus a combining dot above and "I" to "i", so for `tr` both are put in
+    # place before the casefold; in another language the dot above stays and splits the word.
+    assert voice_commands.normalise("İLERİ", "tr") == "ileri"
+    assert voice_commands.normalise("IŞIK", "tr") == "ışık"
+    assert voice_commands.normalise("İstanbul", "tr") == "istanbul"
+    assert voice_commands.normalise("İLERİ") == "i leri"
+    # The two cases measured on main on 28 December, and the owner's "altyazıyı aç".
+    assert parse_command("İleri 10 saniye", "tr") == Command(
+        action="seek", args={"by_s": 10}, confirm=False
+    )
+    assert parse_command("10 SANİYE İLERİ", "tr") == Command(
+        action="seek", args={"by_s": 10}, confirm=False
+    )
+    assert parse_command("Altyazıyı aç", "tr") == Command(
+        action="subtitles", args={}, confirm=False
+    )
 
 
 def test_a_phrase_file_that_names_no_scope_or_no_phrase_is_refused(tmp_path, monkeypatch):

@@ -3123,8 +3123,10 @@ change, and a text that is not a command reaches the intent gate and the model e
   `series` and `movies` mean `films`; `open_title` `{"title": str}`. Every other action carries no
   arguments. `confirm` is true for `open_title` alone: the screen asks before it opens a title it
   heard. A query and a title keep the casefolded words of the transcript.
-- Reading order: normalise (casefold, every other punctuation mark a space, spaces collapsed), drop
-  a leading wake word (`hey jarvis`, `ok jarvis`, `jarvis`) and the politeness around the command
+- Reading order: normalise (casefold, every other punctuation mark a space, spaces collapsed; for
+  `tr` the two Turkish i's are put in place first, "İ"→"i" and "I"→"ı", because "İ" casefolds to
+  "i" plus a combining dot above and "I" to "i" instead of "ı", and either would split the word),
+  drop a leading wake word (`hey jarvis`, `ok jarvis`, `jarvis`) and the politeness around the command
   (`please`, `can you`, …), then a text that starts with a question word, or that holds a question
   particle of the language anywhere in it (the Turkish `mi`/`mı`/`mu`/`mü`), is a question — except
   the `whats_playing` phrases ("what's playing", "what is playing", "ne oynuyor"), which are exact
@@ -3145,7 +3147,8 @@ change, and a text that is not a command reaches the intent gate and the model e
   questions and chat lines that must stay `None`, and that the module imports nothing of the
   backend but the standard library) and
   `ai-backend/tests/test_voice_command_grammar_languages.py` (a command table and a question table
-  per language, one cross-language table where the same command in three languages gives one action
+  per language, a table of the owner's own phrases in lower case, with a capital first letter and in
+  all capitals, one cross-language table where the same command in three languages gives one action
   and one set of arguments, and that the three files hold the same shape).
 - Clients: backend-only plumbing; the phone, the TV app and the extension see nothing new in this
   checkpoint (no route reads the grammar yet): not applicable. The extension's side stays the

@@ -1,3 +1,29 @@
+## 2026-12-28 (UTB-2865: the Turkish voice remote reads a capital İ and I, and the owner's own phrases)
+
+- Why (PR 1042 put the Turkish and Dutch grammar on main, and two things its duplicate PR 1010 handled were missing):
+  measured on main on 28 December with `parse_command(text, 'tr')`, `'İleri 10 saniye'` and `'10 SANİYE İLERİ'` gave
+  `None` — speech to text writes a capital at the start of a sentence, so this is the normal case — because Python
+  casefold turns "İ" into "i" plus a combining dot above, which `PUNCT_RE` cuts and so splits one word in two, and
+  turns "I" into "i" instead of "ı"; and `'Altyazıyı aç'` gave `open_title` with the title `altyazıyı`, so the TV would
+  have looked for a film instead of switching the subtitles on.
+- `src/utubot/voice_commands.py`: `normalise(text, language)` puts the two Turkish i's in place for `tr` before the
+  casefold ("İ"→"i", "I"→"ı") and every loader reads the words of its file with that language; English and Dutch keep
+  the plain casefold. The rules, the sections and the files keep the shape main has: PR 1010's parser (`ahead`,
+  `for_words`, `on_words`, `link_words`, `the_words`) is not brought back.
+- `src/utubot/voice_phrases/tr.toml` and `nl.toml`: the words PR 1010 had and main lacked — the owner's "altyazıyı aç"
+  and "altyazıyı kapat" and "altyazıları" (tr); "ga naar home", "zet ondertitels aan/uit", "terug naar vorige
+  aflevering", "ga naar volgende aflevering", "volgende hoofdstuk", "vorige hoofdstuk", "beginnen", "onderbreek",
+  "herstarten", "wat is er te zien", "wat speelt", "huidige video" (nl) — with "bir sonraki bölüm", "bir önceki bölüm",
+  "sonraki parça", "önceki parça", "videoyu başlat", "sıfır", "saat", "hoeveel", "uur", "uren", "versnel" and
+  "terugspoelen" beside them. `atla` (tr) and `spring` (nl) stay the gap words of main's seek family, and the Turkish
+  question particles stay in `[question] anywhere`, which reaches further than PR 1010's leading question words.
+- Tests: `tests/test_voice_command_grammar_languages.py` — the owner's nine phrases of 7 December per language in lower
+  case, with a capital first letter and in all capitals (the Turkish capitals are Turkish ones), plus the two measured
+  cases and `normalise` itself; the existing tables are unchanged and still pass.
+- Verified: `uv run pytest -q tests/test_voice_command_grammar.py tests/test_voice_command_grammar_languages.py`
+  (281 pass), `uv run ruff check`, `uv run ruff format --check`, and `'İleri 10 saniye'` → `seek {'by_s': 10}`,
+  `'10 SANİYE İLERİ'` → `seek {'by_s': 10}`, `'Altyazıyı aç'` → `subtitles`, `'ga naar home'` (nl) → `home`.
+
 ## 2026-12-28 (UTB-2803: the voice command grammar in Turkish and Dutch, step A1b)
 
 - Why (step A1b of the voice remote plan, after UTB-2400 landed English only): the owner speaks Turkish and Dutch, and

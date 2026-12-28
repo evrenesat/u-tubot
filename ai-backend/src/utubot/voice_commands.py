@@ -90,16 +90,23 @@ class Phrases:
     open_kinds: frozenset[str]
 
 
-def normalise(text: str) -> str:
-    """The form a phrase is matched on: casefolded, every other punctuation mark a space, spaces collapsed."""
+def normalise(text: str, language: str = "en") -> str:
+    """The form a phrase is matched on: casefolded, every other punctuation mark a space, spaces collapsed.
+
+    Turkish has two i's: "İ" casefolds to "i" plus a combining dot above and "I" to "i", so for `tr`
+    both are put in place first ("İstanbul" and "İLERİ" keep one word each). English and Dutch keep
+    the plain casefold.
+    """
+    if language == "tr":
+        text = text.replace("İ", "i").replace("I", "ı")
     return " ".join(PUNCT_RE.sub(" ", text.casefold()).split())
 
 
-def _entries(words: object, what: str) -> tuple[tuple[str, ...], ...]:
+def _entries(words: object, what: str, language: str = "en") -> tuple[tuple[str, ...], ...]:
     """One language list as normalised word tuples, the longest first, empty entries dropped."""
     if isinstance(words, str) or not isinstance(words, (list, tuple)):
         raise ValueError(f"{what} must be a list of words")
-    entries = {tuple(normalise(str(w)).split()) for w in words}
+    entries = {tuple(normalise(str(w), language).split()) for w in words}
     return tuple(sorted((e for e in entries if e), key=lambda e: (-len(e), e)))
 
 
@@ -117,16 +124,18 @@ def _words(data: dict, section: str, key: str) -> tuple[str, ...]:
     return tuple(str(w) for w in (_section(data, section).get(key) or ()))
 
 
-def _set(data: dict, section: str, key: str) -> frozenset[str]:
-    return frozenset(w for w in (normalise(str(x)) for x in _words(data, section, key)) if w)
+def _set(data: dict, section: str, key: str, language: str = "en") -> frozenset[str]:
+    return frozenset(
+        w for w in (normalise(str(x), language) for x in _words(data, section, key)) if w
+    )
 
 
-def _rows(data: dict) -> dict[str, str]:
+def _rows(data: dict, language: str = "en") -> dict[str, str]:
     """The search rows of a language and the scope each one names."""
     values = _section(data, "search").get("rows") or {}
     if not isinstance(values, dict):
         raise ValueError("[search] rows must be a table of row = scope")
-    rows = {normalise(str(row)): str(scope) for row, scope in values.items()}
+    rows = {normalise(str(row), language): str(scope) for row, scope in values.items()}
     for row, scope in rows.items():
         if scope not in SCOPES:
             raise ValueError(f"the search row {row!r} names no scope of {SCOPES}")
@@ -149,7 +158,7 @@ def load_phrases(language: str) -> Phrases:
         raise ValueError(f"no voice phrase file for language {language!r}")
     data = tomllib.loads(path.read_text(encoding="utf-8"))
 
-    question_words = frozenset(normalise(w) for w in data.get("question_words", []))
+    question_words = frozenset(normalise(w, language) for w in data.get("question_words", []))
     exact: dict[str, str] = {}
     if not _section(data, "phrases"):
         raise ValueError("the phrase file has no [phrases]")
@@ -157,7 +166,7 @@ def load_phrases(language: str) -> Phrases:
         if action not in ACTIONS:
             raise ValueError(f"unknown action in the phrase file: {action!r}")
         for line in lines:
-            key = normalise(line)
+            key = normalise(line, language)
             if not key:
                 continue
             if key.split()[0] in question_words and action != "whats_playing":
@@ -166,32 +175,36 @@ def load_phrases(language: str) -> Phrases:
 
     seek: list[tuple[tuple[str, ...], int]] = []
     for key, sign in (("forward", 1), ("backward", -1), ("gap", 0)):
-        seek.extend((entry, sign) for entry in _entries(_words(data, "seek", key), f"[seek] {key}"))
+        seek.extend(
+            (entry, sign)
+            for entry in _entries(_words(data, "seek", key), f"[seek] {key}", language)
+        )
     seek.sort(key=lambda item: (-len(item[0]), item[0]))
 
     return Phrases(
         wake=tuple(
-            tuple(normalise(w).split()) for w in sorted(data.get("wake", []), key=len, reverse=True)
+            tuple(normalise(w, language).split())
+            for w in sorted(data.get("wake", []), key=len, reverse=True)
         ),
         fillers=tuple(
-            tuple(normalise(f).split())
+            tuple(normalise(f, language).split())
             for f in sorted(data.get("fillers", []), key=len, reverse=True)
         ),
         question_words=question_words,
-        question_anywhere=_set(data, "question", "anywhere"),
+        question_anywhere=_set(data, "question", "anywhere", language),
         exact=exact,
-        numbers={normalise(k): int(v) for k, v in (_section(data, "numbers")).items()},
-        units={normalise(k): int(v) for k, v in (_section(data, "units")).items()},
+        numbers={normalise(k, language): int(v) for k, v in (_section(data, "numbers")).items()},
+        units={normalise(k, language): int(v) for k, v in (_section(data, "units")).items()},
         verb_last=bool(data.get("verb_last", False)),
         seek=tuple(seek),
-        search_verbs=_entries(_required(data, "search", "verbs"), "[search] verbs"),
-        search_rows=_rows(data),
-        search_on=_set(data, "search", "on"),
-        search_link=_set(data, "search", "link"),
-        search_empty=_set(data, "search", "empty"),
-        open_verbs=_entries(_required(data, "open_title", "verbs"), "[open_title] verbs"),
-        open_lead=_set(data, "open_title", "lead"),
-        open_kinds=_set(data, "open_title", "kinds"),
+        search_verbs=_entries(_required(data, "search", "verbs"), "[search] verbs", language),
+        search_rows=_rows(data, language),
+        search_on=_set(data, "search", "on", language),
+        search_link=_set(data, "search", "link", language),
+        search_empty=_set(data, "search", "empty", language),
+        open_verbs=_entries(_required(data, "open_title", "verbs"), "[open_title] verbs", language),
+        open_lead=_set(data, "open_title", "lead", language),
+        open_kinds=_set(data, "open_title", "kinds", language),
     )
 
 
@@ -348,7 +361,7 @@ def parse_command(text: str, language: str = "en") -> Command | None:
     phrases = load_phrases(language)
     if not text or ADDRESS_RE.search(text):
         return None
-    body = normalise(text)
+    body = normalise(text, language)
     if len(body) > MAX_ARG_CHARS:
         return None
     words = _strip_polite(body.split(), phrases)

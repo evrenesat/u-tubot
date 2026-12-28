@@ -13,7 +13,7 @@ fillers = ["alstublieft", "alsjeblieft", "please", "um", "uh", "ok", "okay", "h�
 
 # A text that starts with one of these is a question and stays one (never a command).
 question_words = [
-  "wat", "wie", "waar", "wanneer", "waarom", "hoe", "welke", "wiens",
+  "wat", "wie", "waar", "wanneer", "waarom", "hoe", "hoeveel", "welke", "wiens",
   "is", "ben", "bent", "zijn", "was", "waren", "geweest",
   "kan", "kunnen", "kon", "moet", "moeten", "mag", "mogen",
   "heb", "heeft", "hebben", "had", "hadden", "zal", "zullen", "zou", "zouden",
@@ -25,19 +25,19 @@ question_words = [
 anywhere = []
 
 [phrases]
-play = ["speel", "afspelen", "start", "begin", "video afspelen", "speel maar"]
-pause = ["pauze", "pauzeer", "onderbreken", "pauzeer even"]
+play = ["speel", "afspelen", "start", "begin", "beginnen", "video afspelen", "speel maar"]
+pause = ["pauze", "pauzeer", "onderbreek", "onderbreken", "pauzeer even"]
 resume = ["hervatten", "verder", "ga verder", "doorgaan"]
-restart = ["herstart", "begin opnieuw", "opnieuw beginnen", "vanaf het begin", "opnieuw afspelen"]
+restart = ["herstart", "herstarten", "begin opnieuw", "opnieuw beginnen", "vanaf het begin", "opnieuw afspelen"]
 stop = ["stop", "stoppen", "beëindig", "einde", "stop de video"]
-next_episode = ["volgende aflevering", "ga naar de volgende aflevering", "speel de volgende aflevering"]
-previous_episode = ["vorige aflevering", "ga naar de vorige aflevering", "de vorige aflevering", "speel de vorige aflevering"]
-next_part = ["volgende deel", "volgende scène", "spring naar het volgende deel"]
-previous_part = ["vorige deel", "vorige scène", "ga terug naar het vorige deel"]
+next_episode = ["volgende aflevering", "ga naar de volgende aflevering", "ga naar volgende aflevering", "speel de volgende aflevering", "speel volgende aflevering"]
+previous_episode = ["vorige aflevering", "ga naar de vorige aflevering", "ga naar vorige aflevering", "terug naar vorige aflevering", "de vorige aflevering", "speel de vorige aflevering"]
+next_part = ["volgende deel", "volgende scène", "volgende hoofdstuk", "spring naar het volgende deel"]
+previous_part = ["vorige deel", "vorige scène", "vorige hoofdstuk", "ga terug naar het vorige deel"]
 back = ["terug", "ga terug", "vorige scherm", "ga naar het vorige scherm"]
-home = ["home", "hoofdscherm", "hoofdmenu", "naar home"]
-subtitles = ["ondertitels", "ondertiteling", "zet de ondertitels aan", "zet de ondertitels uit", "ondertitels aan", "ondertitels uit"]
-whats_playing = ["wat speelt er", "wat is er", "wat spelen we", "wat is dit"]
+home = ["home", "hoofdscherm", "hoofdmenu", "naar home", "ga naar home"]
+subtitles = ["ondertitels", "ondertiteling", "zet de ondertitels aan", "zet de ondertitels uit", "zet ondertitels aan", "zet ondertitels uit", "ondertitels aan", "ondertitels uit"]
+whats_playing = ["wat speelt er", "wat speelt", "wat is er", "wat is er te zien", "wat spelen we", "wat is dit", "huidige video"]
 
 [numbers]
 nul = 0
@@ -75,12 +75,14 @@ minuut = 60
 minuten = 60
 min = 60
 mins = 60
+uur = 3600
+uren = 3600
 
 # The words that lead a seek, per direction; the count and the unit may stand anywhere
 # ("30 seconden vooruit", "spring 30 seconden vooruit").
 [seek]
-forward = ["snel vooruit", "vooruit"]
-backward = ["achteruit", "terug"]
+forward = ["snel vooruit", "vooruit", "versnel"]
+backward = ["achteruit", "terug", "terugspoelen"]
 gap = ["spring", "door"]
 
 [search]
