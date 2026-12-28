@@ -552,7 +552,7 @@ def create_app(
         await svc.cuts.stop()
         await svc.jobs.stop()
         await svc.assessor.drain()
-        await svc.taste.drain()
+        await svc.taste.close()
         await svc.speech.aclose()
         await svc.llm.aclose()
         svc.db.close()

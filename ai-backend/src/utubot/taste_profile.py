@@ -475,6 +475,7 @@ class TasteService:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pending: dict[str, asyncio.Task] = {}
         self._dirty: set[str] = set()
+        self._waiting: set[str] = set()  # users whose recompute only waits for its debounce
         self._lock = threading.Lock()
         self._compute_locks: dict[str, threading.Lock] = {}
         self._classes: dict[str, dict[str, str]] = {}
@@ -739,7 +740,13 @@ class TasteService:
         while True:
             with self._lock:
                 self._dirty.discard(user)
-            await asyncio.sleep(self.tcfg.debounce_s)
+            with self._lock:
+                self._waiting.add(user)
+            try:
+                await asyncio.sleep(self.tcfg.debounce_s)
+            finally:
+                with self._lock:
+                    self._waiting.discard(user)
             try:
                 await self.fill_meta(user)
                 await asyncio.to_thread(self.recompute, user)
@@ -750,9 +757,30 @@ class TasteService:
                     self._pending.pop(user, None)
                     return
 
-    async def drain(self) -> None:
+    async def close(self) -> None:
+        """The server stops: a recompute that only waits for its debounce is dropped (the daily pass makes it up),
+        one that already runs is finished."""
+        self._loop = None  # no new recompute from here on
+        await self._started()
+        with self._lock:
+            idle = [
+                task
+                for user, task in self._pending.items()
+                if task is not None and user in self._waiting
+            ]
+        for task in idle:
+            task.cancel()
+        await self.drain()
+
+    async def _started(self) -> None:
+        """Wait until every recompute that was asked for has its task (``mark`` only queues the start)."""
         await asyncio.sleep(0)
+        while None in self._pending.values():
+            await asyncio.sleep(0)
+
+    async def drain(self) -> None:
         while True:
+            await self._started()
             with self._lock:
                 pending = [
                     task for task in self._pending.values() if task is not None and not task.done()

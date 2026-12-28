@@ -291,3 +291,37 @@ class TestLibraryLoop:
         assert await svc.daily(NOW / 1000) == 0
         svc.recompute = original
         assert await svc.daily(NOW / 1000) == 1
+
+
+class TestClose:
+    async def test_the_server_stops_at_once_while_a_recompute_waits_for_its_debounce(self, db):
+        svc = service(db)
+        svc.tcfg.debounce_s = 60.0
+        seed(db)
+        ran = []
+        svc.recompute = ran.append
+        svc.bind(asyncio.get_running_loop())
+        assert svc.mark("alice")
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(svc.close(), timeout=2)
+        assert ran == []
+        assert not svc.mark("alice")  # nothing new is planned on a server that stops
+
+    async def test_a_recompute_that_already_runs_is_finished(self, db):
+        svc = service(db)
+        svc.tcfg.debounce_s = 0.0
+        seed(db)
+        ran, started = [], asyncio.Event()
+
+        async def facts(user):
+            started.set()
+            await asyncio.sleep(0.05)
+            return 0
+
+        svc.fill_meta = facts
+        svc.recompute = ran.append
+        svc.bind(asyncio.get_running_loop())
+        svc.mark("alice")
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await asyncio.wait_for(svc.close(), timeout=2)
+        assert ran == ["alice"]

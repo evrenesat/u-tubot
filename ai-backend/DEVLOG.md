@@ -1,3 +1,10 @@
+## 2026-12-28 (the server stops at once while a taste recompute waits)
+
+- Since the taste profile is recomputed after a film event, the shutdown sat out the 60 s debounce: every server stop took up
+  to a minute (systemd killed it once) and two backend tests hung the whole gate (31 cut-off checks on 25 and 26 Dec).
+  `TasteService.close()` drops a recompute that only waits for its debounce (the daily pass makes it up) and finishes one
+  that already runs.
+
 ## 2026-12-26 (UTB-1000-1: measuring the spoken-answer stall)
 
 - New `src/utubot/web/ui/js/phone/stalls.js`: a pure stall detector. `waiting`/`stalled` open a stall (start time, answer id,
