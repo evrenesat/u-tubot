@@ -1,9 +1,9 @@
 // Which TV the phone follows: the stored choice, the labels and the freshness words. No DOM, no network.
 //
 // A choice is a device id, or null for "Auto": the screen poll sends no `device`, so the server follows the TV it ranks first
-// (active and in the app, then playing, then newest report), and the page names that TV. Every ask (research, the watch-along
+// (active and in the app, then playing, then the one whose screen changed last), and the page names that TV. Every ask (research, the watch-along
 // start, the frame) names the TV the strip shows, so an answer is about what the strip showed. `tvs` is the reply of
-// `GET /v1/me/screen/tvs`: `{device, name, age_s, active, screen, title}`, newest report first.
+// `GET /v1/me/screen/tvs`: `{device, name, age_s, changed_age_s, active, screen, title}`, newest report first.
 
 export const CHOICE_KEY = "utubot_phone_tv";
 export const AUTO_LABEL = "Auto (most recently active)";
@@ -120,11 +120,19 @@ export function tvName(tv) {
 
 // ---- what the strip and the menu show --------------------------------------------------------------------
 
-// The TV Auto follows, as the server ranks it: live first, a playing one before the others, then the newest report (list order).
-// A TV paused in the player counts as playing here: the list does not carry the pause.
+// The TV Auto follows, as the server ranks it: live first, a playing one before the others, then the one whose screen
+// changed last (the smallest `changed_age_s`, not the report age, so a heartbeat does not reorder). A TV paused in the
+// player counts as playing here: the list does not carry the pause. `changed_age_s` falls back to the report age for a
+// list that predates the field.
+function changeAge(row) {
+  const value = Number(row.tv.changed_age_s);
+  return Number.isFinite(value) ? value : row.age;
+}
+
 function autoRow(rows, skip = null) {
   const live = rows.filter((r) => r.level === "live" && r.tv.device !== skip);
-  return live.find((r) => PLAYING.includes(r.tv.screen)) || live[0] || null;
+  const byChange = [...live].sort((a, b) => changeAge(a) - changeAge(b));
+  return byChange.find((r) => PLAYING.includes(r.tv.screen)) || byChange[0] || null;
 }
 
 // Under Auto: the TV followed. Under a choice: the TV Auto would follow now.

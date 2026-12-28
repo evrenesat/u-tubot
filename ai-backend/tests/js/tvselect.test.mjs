@@ -178,6 +178,17 @@ test("Auto names the TV the server ranks first: live and playing before the othe
   assert.equal(model({ tvs: all, followed: null }).label, "Den TV");
 });
 
+test("Auto follows the TV whose screen changed last, not the one that reported last", () => {
+  // both live and playing; the server ranks by changed_age_s, so the one that changed last wins even though the
+  // other reported last (the list is newest report first)
+  const den = { ...DEN, age_s: 5, changed_age_s: 40 };
+  const bed = { ...BED, screen: "player", title: "B video", age_s: 20, changed_age_s: 8 };
+  assert.equal(model({ tvs: [den, bed], followed: null }).label, "Bedroom TV");
+  // a list that predates the field falls back to the report age: den reported last, so it is the pick
+  const plain = [{ ...DEN, age_s: 5 }, { ...BED, age_s: 20, screen: "player" }];
+  assert.equal(model({ tvs: plain, followed: null }).label, "Den TV");
+});
+
 test("a chosen TV is named, selected and followed whatever the server picks", () => {
   const m = model({ choice: "bed", followed: "den" });
   assert.equal(m.auto, false);
