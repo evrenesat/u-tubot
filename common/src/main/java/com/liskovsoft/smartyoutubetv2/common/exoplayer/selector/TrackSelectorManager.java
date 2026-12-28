@@ -1019,8 +1019,19 @@ public class TrackSelectorManager implements TrackSelectorCallback {
         }
     }
 
+    /**
+     * Defence in depth: only the adaptive video and audio duplicates of a merged source are checked. A text track of a file (SRT, ASS,
+     * WebVTT in Matroska or MP4) carries no codecs and no bitrate, so the check below would drop it. No path sets the flag for a film
+     * today — {@code ExoPlayerController.isMergedLiveSource} (UTB-1247) keeps a film's source with subtitles merged in out of it, and
+     * the one merged source left (DASH next to HLS) carries no text tracks — so this changes nothing on screen; it keeps a file's own
+     * tracks alive if a future path ever merges them into a source the selector filters.
+     */
+    public static boolean needsUniqueCheck(boolean mergedSource, MediaTrack mediaTrack) {
+        return mergedSource && !(mediaTrack instanceof SubtitleTrack);
+    }
+
     private boolean isTrackUnique(MediaTrack mediaTrack) {
-        if (!mIsMergedSource) {
+        if (!needsUniqueCheck(mIsMergedSource, mediaTrack)) {
             return true;
         }
 
