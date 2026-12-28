@@ -334,11 +334,14 @@ class EnrollRequest(BaseModel):
 
 
 class ProviderBody(BaseModel):
-    """One user's own upstream: an OpenAI-compatible base url and the key that authenticates there.
-    Sent by a user for themselves; the key is stored on the server, never returned."""
+    """One user's own upstream: an OpenAI-compatible base url, the key that authenticates there and
+    the name the upstream serves. Sent by a user for themselves; the key is stored on the server,
+    never returned. `model` (empty: the caller's calls send the server's alias, as before) must be
+    in the upstream's model list when set (checked at `PUT`)."""
 
     base_url: str = Field(min_length=1, max_length=512)
     api_key: str = Field(min_length=1, max_length=4096)
+    model: str = Field("", max_length=200)
 
 
 class UserPatch(BaseModel):

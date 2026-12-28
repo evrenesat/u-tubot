@@ -116,6 +116,17 @@
   `ai/BROWSER_EXTENSION_PLAN.md` (the a3 note under the parity notes).
 - `sh scripts/check.sh --base origin/main`: `check: pass` (6 changed files, 10 steps; `backend-tests` ran 126 of the 235
   test files, the rest cannot see this change).
+## 2026-12-28 (UTB-2842: review round 1 — a pinned model keeps its colon)
+
+- `src/utubot/llm.py`: `resolve` ran the pinned name through the `provider:` prefix split too, so a pinned id with a colon (`llama3.1:8b`,
+  the shape an Ollama tag has) was sent as `8b`; the upstream answered model-not-found and, a pinned name collapsing the chain to a single try,
+  every call of that user failed. The pinned name is now returned exactly as stored; the strip stays on the requested-name path.
+- `src/utubot/app.py`: `PUT /v1/me/provider` checks the whitespace of `model` before the list check, so a spaced name gets the documented
+  `400 {"error":"the model name must not contain spaces"}` instead of "is not listed by the upstream" (both 400, nothing stored either way).
+- Tests (`tests/test_userproviders.py`): `test_a_pinned_model_with_a_colon_is_sent_whole` (pin a colon id, the call sends it whole),
+  `test_resolve_keeps_a_colon_in_the_pinned_model` (the chain), and `test_a_model_with_spaces_is_refused` asserts the message. Both new
+  tests fail on the previous revision and pass now.
+- Docs: `ai/CONTRACT.md` and `docs/server.md` say the pinned id is sent as listed, colon and all, and that the whitespace check comes first.
 
 ## 2026-12-28 (the server stops at once while a taste recompute waits)
 
@@ -376,6 +387,48 @@
 - Secrets `films_rd_proxy_url` (http, socks5, socks5h with a port; hint is the host), `films_rd_proxy_user`, `films_rd_proxy_password` (no hint) in the schema and `secretstore`.
 - `httpx[socks]` (socksio) in `pyproject.toml` and `uv.lock`.
 - Tests: `tests/test_rd_proxy.py`.
+## 2026-12-25 (UTB-2543: A user can name the model their own upstream serves)
+
+- Why (issue 281, gap 4; slice 9 of 10 of UTB-423): with an own upstream the model names were not
+  mapped — the server's alias (minus any `provider:` prefix) was sent as the model name, so the
+  upstream had to happen to serve the server's alias names, and there was no per-user model choice.
+  A user may now pin one model name for their upstream: when set, every call of that user on the
+  upstream sends it; when empty, the server's alias without its `provider:` prefix is sent, as today.
+- `src/utubot/db.py`: `USER_PROVIDER_COLUMNS = {"model": "TEXT NOT NULL DEFAULT ''"}` and
+  `_add_missing_columns("user_providers", …)` in `_migrate` (additive only; the `CREATE TABLE` stays,
+  so an old row reads as `''` and a rollback needs no database step).
+- `src/utubot/userproviders.py`: `UserProvider.model` (third field, default `""`, so the two-argument
+  `UserProvider(base, key)` calls keep working); `set(..., model="")` trims the name and refuses one
+  with whitespace (`ValueError("the model name must not contain spaces")`); `get_live` returns the
+  3-tuple `(base_url, key, model)` (`row["model"] or ""`); `describe` returns `model` only when it is
+  set, so the existing exact-dict assertions stay true.
+- `src/utubot/models.py`: `ProviderBody.model: str = Field("", max_length=200)` — the name the
+  upstream serves.
+- `src/utubot/app.py`: `PUT /v1/me/provider` passes `body.model` to `set`; a non-empty model must be
+  one of the ids the UTB-423-8 reachability `list_upstream_models` call already returned, else
+  `400 {"error":"the model '<name>' is not listed by the upstream"}` and nothing is stored. An empty
+  model is allowed and keeps today's behaviour. `GET` shows the stored `model` through `describe`.
+- `src/utubot/llm.py`: `resolve` uses `name = up.model or (model or task.model)`; the provider-prefix
+  split stays, so every fallback name collapses to the pinned one and `chain` dedupes to a single try.
+- Failure paths: a name the upstream does not list is refused at save time (400, nothing stored); a
+  user who later loses that model at the upstream gets the upstream's own error at call time (no
+  silent fallback to the server's models, no retry on the same inputs); an old row (no model) reads
+  as `""` and behaves as before.
+- Tests (`tests/test_userproviders.py`, `tests/test_secrets.py`): the `get_live` assertions become
+  3-tuples; new `test_a_pinned_model_is_stored_shown_and_used`,
+  `test_a_model_the_upstream_does_not_list_is_refused`, `test_without_a_pinned_model_the_server_alias_is_sent`,
+  `test_a_model_with_spaces_is_refused`, `test_set_refuses_a_model_with_spaces`,
+  `test_an_old_row_without_a_model_column_reads_as_empty`, `test_resolve_uses_the_pinned_model_for_every_fallback`.
+- Docs: `ai/CONTRACT.md` (`/v1/me/provider` bullet) and `docs/server.md` ("Per-user upstream") state
+  the optional `model`, its list/whitespace checks at save time, and that the pinned name is sent on
+  every call.
+- Parity: server only; no client sets this (UTB-423-1). The `user-provider` row of
+  `ai/BROWSER_EXTENSION_PLAN.md` stays "Not applicable". Not in this slice: a web form for it, and one
+  model per task (a single name is the first version).
+- Assumption: the pinned model is checked against the same `GET <base_url>/models` list the
+  reachability guard already fetches (no second probe), so a name the upstream does not serve is
+  refused at save time with a clear message.
+
 ## 2026-12-25 (UTB-2459: the phone's own voice reads a long answer to its end, in pieces)
 
 - Why (UTB-761, slice 8 of 8 of UTB-682): with the server voice off, the phone page reads the answer with the

@@ -36,10 +36,13 @@ KEY_HASH_PREFIX = 16
 
 @dataclass
 class UserProvider:
-    """One user's own upstream: where their calls go and which key authenticates them."""
+    """One user's own upstream: where their calls go, which key authenticates them and, when they
+    pinned one, the model name their calls send. An empty `model` means the server's alias is sent,
+    as before (UTB-423-9)."""
 
     base_url: str
     api_key: str
+    model: str = ""
 
 
 class UserBudgetError(RuntimeError):
@@ -188,13 +191,17 @@ class UserProviders:
             raise ValueError("the base url must be http(s)://host/v1")
         return base
 
-    def set(self, user: str, base_url: str, api_key: str) -> dict[str, Any]:
+    def set(self, user: str, base_url: str, api_key: str, model: str = "") -> dict[str, Any]:
         """Store (or replace) a user's upstream. `base_url` is trimmed of surrounding spaces; the
         key is hashed for the fingerprint and kept in the secret store when one is configured
-        (else plain in the sqlite file), never returned."""
+        (else plain in the sqlite file), never returned; `model` (empty: the server's alias is
+        sent, as before) is the name this upstream serves, trimmed, with no spaces in it."""
         base = self.validate(base_url)
         if not api_key:
             raise ValueError("an api key is required")
+        model = (model or "").strip()
+        if model and any(ch.isspace() for ch in model):
+            raise ValueError("the model name must not contain spaces")
         now = datetime.now(UTC).timestamp()
         encrypted = self._encrypting()
         if encrypted:
@@ -202,10 +209,11 @@ class UserProviders:
                 user, PROVIDER_KEY, api_key, via="web", by=user, audit=False, quiet=True
             )
         self._db.execute(
-            "INSERT INTO user_providers(user,base_url,api_key_hash,api_key,updated_at)"
-            " VALUES(?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET base_url=excluded.base_url,"
-            " api_key_hash=excluded.api_key_hash, api_key=excluded.api_key, updated_at=excluded.updated_at",
-            [user, base, _hash_key(api_key), "" if encrypted else api_key, now],
+            "INSERT INTO user_providers(user,base_url,api_key_hash,api_key,model,updated_at)"
+            " VALUES(?,?,?,?,?,?) ON CONFLICT(user) DO UPDATE SET base_url=excluded.base_url,"
+            " api_key_hash=excluded.api_key_hash, api_key=excluded.api_key, model=excluded.model,"
+            " updated_at=excluded.updated_at",
+            [user, base, _hash_key(api_key), "" if encrypted else api_key, model, now],
         )
         return self.describe(user)
 
@@ -214,26 +222,34 @@ class UserProviders:
             self._store.delete(user, PROVIDER_KEY, via="web", audit=False, quiet=True)
         return self._db.execute_rc("DELETE FROM user_providers WHERE user=?", [user]) > 0
 
-    def get_live(self, user: str) -> tuple[str, str] | None:
-        """The live `(base url, api key)` a call uses for `user`, or None when they have none."""
-        row = self._db.one("SELECT base_url, api_key FROM user_providers WHERE user=?", [user])
+    def get_live(self, user: str) -> tuple[str, str, str] | None:
+        """The live `(base url, api key, model)` a call uses for `user`, or None when they have
+        none; an old row without the column reads as an empty model (the server's alias)."""
+        row = self._db.one(
+            "SELECT base_url, api_key, model FROM user_providers WHERE user=?", [user]
+        )
         if row is None:
             return None
         key = row["api_key"]
         if not key and self._encrypting():
             key = self._store.get(user, PROVIDER_KEY) or ""
-        return (row["base_url"], key) if key else None
+        return (row["base_url"], key, row["model"] or "") if key else None
 
     def describe(self, user: str) -> dict[str, Any] | None:
-        """What the UI can show for a user's upstream: the host and a short key fingerprint, never
-        the key itself."""
-        row = self._db.one("SELECT base_url, api_key_hash FROM user_providers WHERE user=?", [user])
+        """What the UI can show for a user's upstream: the host, a short key fingerprint and, when
+        they pinned one, the model name — never the key itself."""
+        row = self._db.one(
+            "SELECT base_url, api_key_hash, model FROM user_providers WHERE user=?", [user]
+        )
         if row is None:
             return None
-        return {
+        doc: dict[str, Any] = {
             "host": _host_of(row["base_url"]),
             "key_sha256": row["api_key_hash"][:KEY_HASH_PREFIX],
         }
+        if row["model"]:
+            doc["model"] = row["model"]
+        return doc
 
     def list(self) -> list[str]:
         rows = self._db.all("SELECT user FROM user_providers ORDER BY user")

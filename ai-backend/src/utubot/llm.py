@@ -302,9 +302,12 @@ class LLMClient:
     def resolve(self, task: LLMTask, model: str | None) -> tuple[str, str]:
         up = current_user_provider()
         if up is not None:
-            # The caller's own upstream is the endpoint (its base url and key are bound separately);
-            # the model is the requested one, with any `provider:` prefix dropped since the endpoint
-            # is fixed. Every fallback in the chain runs on the same upstream.
+            # The caller's own upstream is the endpoint (its base url and key are bound separately).
+            # A pinned name is the exact id that upstream serves, so it is sent whole (ids may carry
+            # a colon, as in `llama3.1:8b`) and collapses every fallback to a single try. Otherwise
+            # the requested name is used with any `provider:` prefix dropped, the endpoint being fixed.
+            if up.model:
+                return USER_PROVIDER, up.model
             name = model or task.model
             _, sep, rest = name.partition(":")
             return USER_PROVIDER, (rest if sep else name)
