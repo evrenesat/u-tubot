@@ -111,8 +111,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("utubot.research")
 
-QUICK, ACCURATE, AUTO = "quick", "accurate", "auto"
-MODES = (AUTO, QUICK, ACCURATE)
+QUICK, ACCURATE, AUTO, ARTICLE = "quick", "accurate", "auto", "article"
+# Only `quick` changes the pipeline; article runs as Accurate until its own lane lands (UTB-1034).
+MODES = (AUTO, QUICK, ACCURATE, ARTICLE)
 QUEUED, WORKING, DONE, FAILED = "queued", "working", "done", "failed"
 CANCELLED = "cancelled"
 STEP_CONTEXT, STEP_VISION, STEP_SEARCH, STEP_READ, STEP_WRITE = (
@@ -2292,7 +2293,7 @@ class ResearchService:
             if session_id is not None and session_id != int(parent["session_id"]):
                 raise ResearchRefused(400, "the follow-up belongs to another session")
         if mode not in MODES:
-            raise ResearchRefused(400, "mode must be auto, quick or accurate")
+            raise ResearchRefused(400, "mode must be auto, quick, accurate or article")
         if spoken_detail not in SPOKEN_DETAILS:
             raise ResearchRefused(400, "spoken_detail must be off, short, medium or full")
         if len(question) > rc.question_max_chars:

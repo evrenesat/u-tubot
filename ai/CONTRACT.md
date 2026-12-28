@@ -1983,9 +1983,10 @@ A question about what the TV shows, answered with sources and rich blocks, for t
 Built in `src/utubot/research.py` (pipeline, validation, queue) and `research_routes.py`. Settings in `[research]` (`docs/server.md`, "Phone research").
 All routes take a user token or browser session (a state-changing call from a session needs the CSRF header); a task of another user is 404.
 
-- `POST /v1/me/research` `{"question","mode":"auto|quick|accurate","device"?,"spoken_detail"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
+- `POST /v1/me/research` `{"question","mode":"auto|quick|accurate|article","device"?,"spoken_detail"?}` -> `202 {"id","mode","status":"queued"}`. `mode` defaults to `auto`:
   quick when the question asks for speed (`be quick`, `quick`, `quickly`, `fast`, `short answer`, `briefly`, `in one line`, Turkish `hızlı`, `kısaca`;
-  any case), else accurate; the cue is removed from the question. `quick` and `accurate` are kept as asked. The returned `mode` is the one used. An
+  any case), else accurate; the cue is removed from the question. `quick`, `accurate` and `article` are kept as asked (stored and echoed as given);
+  `article` runs the Accurate pipeline today — its own lane, the kept shelf and the voice cue come later (UTB-1034). The returned `mode` is the one used. An
   empty question is "What am I seeing?". The screen state of the user's latest TV (or the named `device`) is stored with the task before any work
   (a task without a reported screen is allowed). 400 for a bad mode, a `spoken_detail` that is not `off`, `short`, `medium` or `full`, or a question
   over `question_max_chars` (1000); 404 for a device that is not theirs; 429 past `max_active` (4) queued or working tasks of one user.

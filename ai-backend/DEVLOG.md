@@ -19,6 +19,24 @@
   fails, Back, and a signed-out session).
 - Verified: `node --test tests/js/*.test.mjs` (356 pass) and the phone page at 412x915 from the demo server — the four pictures
   in `docs/screenshots/webui/taste-phone-*.png`, no console error and no sideways scroll at 360 px.
+## 2026-12-28 (UTB-2917: `article` is a research mode the API accepts (UTB-1034, plan row D1, first half))
+
+- `src/utubot/research.py`: `ARTICLE = "article"` joins the mode constants and `MODES`; the refusal text of an unknown mode
+  is now "mode must be auto, quick, accurate or article". `detect_mode` and `resolve_mode` are unchanged: a named mode is
+  kept as asked and `auto` never resolves to article. Only the pipeline's quick test (`row["mode"] == QUICK`) decides
+  anything, so an article task runs the Accurate pipeline; the cache key holds the resolved mode, so an article never
+  shares an answer with an Accurate one. A one-line comment beside `MODES` records that decision.
+- No setting, no table column, no phone change: the phone pill still shows anything that is not quick as "Accurate"
+  (the "Article" choice is plan row D7), and the article lane, the kept shelf and the voice cue are later slices of
+  UTB-1034.
+- Tests: `tests/test_article_mode.py` (new) — `article` is accepted, stored and echoed on the finished view; an article
+  task makes the same model calls as an accurate one; an article does not read the cache of an accurate answer of the
+  same words; `detect_mode("make an article of this", "auto")` is accurate; an unknown mode is still refused with the new
+  text.
+- Contract: `ai/CONTRACT.md` (`POST /v1/me/research` bullet: `mode` may also be `article`, kept as given, runs the
+  Accurate pipeline today).
+- Checks: `uv run pytest -q tests/test_article_mode.py tests/test_research.py` (133 passed), `uv run pytest -q tests/ -k
+  research` (764 passed), `uv run ruff check`, `uv run ruff format --check`.
 
 ## 2026-12-28 (UTB-2865: the Turkish voice remote reads a capital İ and I, and the owner's own phrases)
 
