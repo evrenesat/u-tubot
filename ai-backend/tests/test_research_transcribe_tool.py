@@ -38,6 +38,13 @@ from utubot.research_transcribe import (
 )
 from utubot.research_transcribe import transcribe as _transcribe_once
 from utubot.screens import StreamSource
+from utubot.youtube import (
+    CLASS_MEDIA,
+    REASON_FORBIDDEN_MEDIA,
+    YoutubeGate,
+    YoutubeVideoError,
+    current_player,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="needs ffmpeg"
@@ -490,6 +497,44 @@ async def test_a_youtube_slice_is_cut_from_the_audio_stream_by_a_fake_downloader
     assert asr.calls[0]["seconds"] == pytest.approx(20.0, abs=0.1)
     assert asr.calls[0]["peak"] > 12000
     assert asr.calls[0]["priority"] == 0
+
+
+async def test_a_refused_audio_stream_lookup_is_retried_with_the_next_player_client(
+    audio, monkeypatch
+):
+    cfg = make_cfg()
+    cfg.youtube.min_interval_s = 0.0
+    cfg.youtube.jitter_s = 0.0
+    cfg.youtube.forbidden_backoff_s = 0.0
+    gate = YoutubeGate(cfg.youtube, None)
+    seen: list[str | None] = []
+    asr = FakeASR()
+
+    with ServedFile(audio) as origin:
+        url = origin.url.replace("film.mkv", "audio.wav")
+
+        def stream(cfg_, video_id, fmt):
+            seen.append(current_player())
+            if len(seen) == 1:
+                raise YoutubeVideoError(REASON_FORBIDDEN_MEDIA, CLASS_MEDIA)
+            return StreamSource(url=url, headers={})
+
+        monkeypatch.setattr(rt, "youtube_stream", stream)
+        deps = TranscribeDeps(cfg, asr, gate=gate)
+        result = await transcribe(
+            deps,
+            {
+                "screen": "player",
+                "video_id": "abcdefghijk",
+                "position_s": 400.0,
+                "duration_s": DURATION_S,
+            },
+            300.0,
+            320.0,
+        )
+    assert seen == [None, "android_vr"]
+    assert result["ok"] is True, result
+    assert result["lines"] == [{"start": 301.0, "end": 302.0, "text": SPEECH}]
 
 
 async def test_a_video_id_that_is_not_an_id_never_reaches_the_downloader():

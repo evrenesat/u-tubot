@@ -227,6 +227,10 @@ public final class UtubotFilmPlay {
             return false;
         }
 
+        if (UtubotRdRefusal.of(streamUrl) != null) {
+            return false; // the add-on's clip of a refused request: its length is not the film's and its position is never kept
+        }
+
         progress.save(progressId, type, titleId, name, poster, season, episode, Math.min(positionMs, durationMs), durationMs, now);
         return true;
     }

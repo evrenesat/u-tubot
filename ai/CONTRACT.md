@@ -696,7 +696,11 @@ Refused download (addendum, 2026-11-26, issue #205): when YouTube answers the se
 the next client after `forbidden_backoff_s` (24 Dec: yt-dlp's default clients first, then `android_vr`, then the `[youtube] player_clients` entries; a client with no usable format, "Requested format is not available", goes on the same way, and none having one is the reason `no_audio_format`, not `forbidden`).
 25 Dec: for the caption audio and the watched cut's own video download that retry is the gate's — every player client is its own paced slot
 (`YoutubeGate.run_started` with `players=`), the wait between two is on the gate's clock and never a blocking sleep, and the breakers hear
-the outcome once at the end, so an intermediate refusal opens nothing and adds no strike. The metadata and caption request still walks `[youtube] caption_clients` itself:
+the outcome once at the end, so an intermediate refusal opens nothing and adds no strike.
+26 Dec: the frame's stream lookup (`ScreenFrames._video` → `youtube_stream`) and the research slice's audio-stream lookup
+(`_youtube_source`) go through the same gate walk, so a 403 there retries the next player client the same way; when every client refuses,
+the frame answers `404` "YouTube could not be reached just now" and the research slice fails with the same message.
+The old hand-rolled `retry_forbidden`/`with_client` walk in `screens.py` is gone with its last caller. The metadata and caption request still walks `[youtube] caption_clients` itself:
 it asks the next client when one lists no caption track, not only when one refuses, which the gate's refusal-only retry cannot express.
 If that fails too, a cut waits up to `[cuts] client_captions_wait_s`
 for the TV to upload its captions (`POST /v1/videos/{id}/captions/client`) instead of failing: the request stays `needs_transcript` with
@@ -1958,10 +1962,13 @@ for the answers that use it (slice 2 of UTB-1085). The old `visible` list keeps 
   (32 KiB, above it 413 as before); the TV app trims itself under that limit.
 - Clients: the TV app sends these keys from slice 6 of UTB-1085; the phone page only reads answers (nothing to do); the
   extension sending the same keys for YouTube pages is slice 10.
+- Client scope: the TV app sends all keys. The extension sends `section`, `rows` (video, channel and playlist cards), `row` and `filter` for YouTube pages when its screen share is built; `detail` and film or series cards are TV only, because a browser has no Films section (parity row `screen-browse-context` in `ai/BROWSER_EXTENSION_PLAN.md`). The phone page sends none: it only asks and reads.
 - The answer context lists the section, the search filter, the film page, and the rows with their cards, cut at 1500 characters;
   the cache key follows the rows.
 - A recommendation or judgement question on a screen that lists titles is answered with one search on those titles, in
   quick and accurate mode.
+- A recommendation question never ends as a refusal when titles are on screen: the writer is told to pick from the
+  list, and a refusal is replaced by a short pick list that is not cached.
 
 ### Phone research (addendum, 2026-12-01, UTB-646)
 
@@ -2604,9 +2611,11 @@ off and every answer says `enabled: false`.
   and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
 - TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
   so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
-  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed; the details
-  screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it) and the Rotten
-  Tomatoes ones as chips.
+  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed. Only the ids
+  this endpoint takes (`tt` + 5 to 10 digits) go out, so one id outside it cannot fail the batch of the others; an answer with
+  `enabled: false` is kept per id as "no score" so no screen asks again on every redraw; and the store is free while a screen waits on the
+  server. The details screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it)
+  and the Rotten Tomatoes ones as chips.
 - Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
   `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
   it shows no score.
@@ -2965,7 +2974,9 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   has a browser (`browser_mcp_url` + its token, or `browser_gateway_url`); otherwise it is read with plain HTTP.
 - The snapshot is read by `page_outcome.classify`: a page it calls `ok` becomes the source text (folded, cut at `page_max_chars`)
   and the step says `Read <site> through the browser`. Every other end leaves the source without text and the step says
-  `Could not read <site>`; `_browser_page` names the three ends `BROWSER_READ`, `BROWSER_SIGN_IN` and `BROWSER_FAILED`.
+  `Could not read <site>`; `_browser_page` names the three ends `BROWSER_READ`, `BROWSER_SIGN_IN` and `BROWSER_FAILED`. A plain
+  page read that was refused with 401, 403 or 429 (`SIGN_IN_STATUSES`) says `<site> did not let me read it (it may need you
+  signed in)` instead; every other failure keeps `Could not read <site>` (UTB-1027-1).
 - Only a real sign-in wall is named in the answer: `read_page`'s `login_required` (the browser ended on another site) or a
   snapshot `classify` calls `login_required`. One `{"type":"text"}` block per site with `SIGN_IN_NOTICES[lang]` ("You need to sign
   in to `<site>` to read that page." in English, one line per answer language, English when the language has none), a site two
@@ -3130,3 +3141,39 @@ is not a command reaches the intent gate and the model exactly as today.
   is the owner's pipeline; this repo carries no backend change.
 - Clients: TV only — the browser extension has no film player and no film subtitle picker (row `film-subtitle-sync`
   in the plan's parity matrix).
+
+## Taste profile (addendum, UTB-1093)
+
+- The writer gets the user's stored taste brief only for a question about taste (the cue words; the planner returns no question class yet) and only when every `(provider, model)` in the writer's own routed chain (`llm.chain`, fallbacks included) is an engine the gateway's cached class list names `local`. A cloud, unknown, empty chain, or the user's own upstream gets no brief and the answer is written as without it.
+- The engine classes come from the daily pass (`TasteService.refresh_classes`), never from a request; a failed read keeps the last good map and a provider never inherits another's classes.
+- An answer written with a brief carries an internal `taste` flag (like `fallback`: a bare flag, never brief text, never sent to a client): the question cache never serves it, so a switched-off or cleared profile, or a writer moved to a cloud engine, always answers again.
+- The brief is personal data: never logged, never in a step text; the context step says only "Using your viewing history" when a brief was added.
+- Clients: server only — the phone, the TV app and the extension questions all pass through the writer. Not in this version: the pages to see or switch off the profile (UTB-1093-7 to 9).
+
+## Taste profile (addendum, 2026-12-24, UTB-1093-7)
+
+- `GET /v1/me/taste` returns `{enabled, profile, brief, computed_at, version, source_counts, exclude: {title: [...], channel: [...]}}` for the signed-in user only. `profile` is the structured document (genres, kinds, `series_in_progress`, `finished_recent`, `abandoned`, `liked`, `disliked`, `liked_shares`, `viewing`, `trends`, `source_counts`); `brief` is at most `[taste] brief_max_chars` characters.
+- `PUT /v1/me/taste` takes `{"enabled"?: bool, "exclude"?: {"title"?: [ids], "channel"?: [keys]}, "clear"?: bool, "refresh"?: bool}`. Exclusions replace the list they name; `clear` deletes the stored profile (the next pass rebuilds it); `refresh`, an exclusion change or a switch change schedules a debounced recompute. Returns the view. 400 on a bad body: the whole body is checked before anything is written, so a bad field changes nothing.
+- The profile is recomputed off the request path: daily (`FilmsLibrary.run`) and debounced after a progress write, a state change or a Stremio library refresh.
+- The writer gets the brief only for a question about taste (cue words, then the preset flag; never a factual or scene class) and only when the writer alias is listed by the gateway as `local`. A cloud, unknown or unreachable alias gets no brief. A user who switches it off, or who excludes a title, gets no brief that uses it.
+- Stremio import is one input (source `stremio`): a title the server has progress for is not counted from Stremio.
+- The profile is personal data: it is shown to its owner only, never with a shared link, and never logged in full.
+- Clients: the phone page (`/phone/#/t`) and the web admin page (`#/taste`) show and control this; the TV app and the browser extension do not yet (parity row `taste`, slice 10).
+- Not in this version: YouTube watch or search history (none on the server), per-title genres (`taste_title_meta` is empty until a genre pass fills it), a planner question class. Channel exclusions are stored but change nothing until a YouTube watch history exists on the server.
+
+### The add-on's clips of a refused request (addendum, 2026-12-26, UTB-2763)
+
+- When Real-Debrid refuses the request, the stream add-on answers with one of its own short videos under its `/videos/` path instead of
+  the file. The TV reads every address under that path as one of those clips, whatever its name, and names the reason: `blocked` (the
+  account is blocked), `limit` (its usage limit is reached), `downloading`, `failed` or `other`. No wire change and no new secret.
+- A clip is never played, never cached and never kept as a watch position: the film cache refuses it (the event `film.cache.refused`) and
+  the position is not saved.
+- A blocked account and a reached limit end the walk over the film's streams, because every further request is refused the same way, and
+  the film page says plainly "Real-Debrid has blocked this account. Check your Real-Debrid account or email." or "Real-Debrid usage limit
+  reached. Check your Real-Debrid account.". The other reasons pass over to the next stream as before.
+- The player log carries the event `rd.refused` with the reason and never the address (it can carry the Real-Debrid key), so the
+  diagnostics report shows it.
+- The check of a stream's address, and of where the add-on's link redirects, leaves through the Real-Debrid proxy as every film request
+  does and never direct (UTB-1228).
+- Clients: TV only — the extension has no film player and the phone has no films, as for the rows `film-link` and `film-ratings` in
+  `ai/BROWSER_EXTENSION_PLAN.md`.

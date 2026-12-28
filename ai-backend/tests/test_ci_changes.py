@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -98,6 +99,21 @@ def test_every_ffmpeg_step_skips_when_present_and_refreshes_the_index_otherwise(
     for line in installs:
         assert line.startswith("run: command -v ffmpeg ||")
         assert "sudo apt-get update -qq" in line
+
+
+# The whole suite at `-n 4` on an idle worker: DEVLOG, UTB-2526 and UTB-2735.
+SUITE_AT_FOUR_WORKERS_S = 934.8
+
+
+def test_the_backend_job_finishes_the_suite_inside_its_own_budget():
+    # A backend job cut off at its budget is not green, and the release job needs a green or skipped one: UTB-2708
+    # waited four hours on main for a release that never came.
+    workflow = (REPO / ".github" / "workflows" / "utubot-ci.yml").read_text(encoding="utf-8")
+    job = workflow.split("\n  backend:\n", 1)[1].split("\n  app:\n", 1)[0]
+    budget_s = int(re.search(r"timeout-minutes: (\d+)", job).group(1)) * 60
+    assert budget_s >= SUITE_AT_FOUR_WORKERS_S + 600
+    # The gate's parallelism: serially the suite does not fit the budget of a 4-core runner.
+    assert "-n 4" in job
 
 
 def test_docs_only_keeps_the_old_backend_answer():
@@ -290,6 +306,28 @@ def test_ci_green_refuses_the_in_progress_run_for_a_manual_release():
         {"name": "backend", "conclusion": "success"},
     ]
     assert ci_green([OPEN_RUN], jobs, auto=False) is False
+
+
+FAILED_RUN = {"id": 3, "status": "completed", "conclusion": "failure"}
+QUEUED_RUN = {"id": 4, "status": "queued", "conclusion": None}
+APP_AND_BACKEND = ("app", "backend")
+APK_JOBS = [
+    {"name": "app", "conclusion": "success"},
+    {"name": "backend", "conclusion": "skipped"},
+    {"name": "extension", "conclusion": "failure"},
+]
+
+
+def test_a_red_job_the_release_does_not_gate_on_costs_no_release():
+    # The CI release job dispatches on the app and the backend alone, so the plan job must answer the same two: a red
+    # extension, phone or live-server job used to finish the run red and the plan refused the commit (UTB-2708).
+    assert ci_green([FAILED_RUN], APK_JOBS, auto=True, needed=APP_AND_BACKEND) is True
+    assert ci_green([FAILED_RUN], APK_JOBS, auto=False, needed=APP_AND_BACKEND) is False
+
+
+def test_a_run_that_has_not_started_answers_nothing():
+    assert ci_green([QUEUED_RUN], APK_JOBS, auto=True, needed=APP_AND_BACKEND) is False
+    assert ci_green([QUEUED_RUN, FAILED_RUN], APK_JOBS, auto=True, needed=APP_AND_BACKEND) is True
 
 
 def test_ci_green_command_reads_json_files(tmp_path):

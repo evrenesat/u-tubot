@@ -52,6 +52,16 @@ class SleepPolicyTest {
     }
 
     @Test
+    fun sleepChoiceLabelsAreShort() {
+        assertEquals("Never", sleepChoiceLabel(0))
+        assertEquals("5 min", sleepChoiceLabel(5))
+        assertEquals("15 min", sleepChoiceLabel(15))
+        assertEquals("30 min", sleepChoiceLabel(30))
+        assertEquals("1 hour", sleepChoiceLabel(60))
+        assertEquals("2 hours", sleepChoiceLabel(120))
+    }
+
+    @Test
     fun clampKeepsChoicesAndNeverAndDefaultsTheRest() {
         assertEquals(DEFAULT_SLEEP_AFTER_MIN, clampSleepAfter(7))
         assertEquals(SLEEP_NEVER, clampSleepAfter(0))

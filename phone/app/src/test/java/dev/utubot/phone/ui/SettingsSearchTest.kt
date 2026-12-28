@@ -1,5 +1,6 @@
 package dev.utubot.phone.ui
 
+import dev.utubot.phone.voice.ListenScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,5 +49,15 @@ class SettingsSearchTest {
     fun accentsDoNotCount() {
         assertEquals("emission", SettingsSearch.normalize("Émission"))
         assertTrue(SettingsSearch.matches("EMISSION", "an emission test"))
+    }
+
+    @Test
+    fun theSleepRowsOfTheScreenAreInTheIndex() {
+        val screen = settingsRows(null, ListenScope.Always)
+        assertTrue(screen.any { it.title == "Sleep when unused" && it.help.contains("without use") })
+        assertTrue(screen.any { it.title == "Stay awake while charging" })
+        assertEquals(listOf("Sleep when unused"), SettingsSearch.search(screen, "sleep").map { it.title })
+        assertEquals(listOf("Stay awake while charging"), SettingsSearch.search(screen, "awake").map { it.title })
+        assertTrue(SettingsSearch.search(screen, "charging").any { it.title == "Stay awake while charging" })
     }
 }

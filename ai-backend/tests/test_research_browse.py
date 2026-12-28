@@ -1,5 +1,6 @@
 """Browse context for the answer writer: section, rows and cards become text; the cache key follows the rows.
-A pick question on a browse screen gets one search on the titles on screen (UTB-1085-8)."""
+A pick question on a browse screen gets one search on the titles on screen (UTB-1085-8). A pick question is never
+answered with a refusal while titles are on screen (UTB-1085-9)."""
 
 from __future__ import annotations
 
@@ -9,9 +10,15 @@ from urllib.parse import parse_qs, urlsplit
 from tests.test_research import ask, finished, with_tv
 from tests.test_research import world as world  # noqa: F401  (the fixture)
 from utubot import research
+from utubot.config import ResearchConfig
 from utubot.research import (
+    BEST_PICKS,
     BROWSE_TITLES_MAX,
+    NO_WEB_SOURCES,
+    PICKS_HEAD,
+    RECOMMEND_RULE,
     TITLE_MAX_CHARS,
+    best_effort_answer,
     browse_text,
     fallback_query,
     is_judgement,
@@ -329,3 +336,156 @@ async def test_the_forced_search_is_not_repeated_for_the_same_question_and_scree
     assert first["status"] == "done" and second["status"] == "done"
     assert searched(world) == ["best Dune; Arrival; Severance"]
     assert any(s["text"] == "Answered from a recent identical question" for s in second["steps"])
+
+
+REFUSAL_REPLY = {
+    "document": {"title": "No answer", "markdown": "I cannot answer this, no sources were found."},
+    "spoken": "I cannot answer this, no sources were found.",
+    "blocks": [{"type": "text", "markdown": "I cannot answer this, no sources were found."}],
+}
+
+
+async def test_the_quick_no_source_line_asks_for_a_pick_when_titles_are_listed(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    world.search_results = []
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    prompt = world.last_messages[1]["content"]
+    assert NO_WEB_SOURCES in prompt
+    assert "Titles on screen: Dune; Arrival; Severance; Interstellar" in prompt
+
+
+async def test_the_old_no_source_lines_stay_when_no_titles_are_listed(env, world):
+    world.queries = []
+    world.search_results = []
+    quick = await finished(env, (await ask(env, "Who built this bridge?", mode="quick"))["id"])
+    assert quick["status"] == "done"
+    assert (
+        "Sources: none were found; answer from the context only and say so."
+        in (world.last_messages[1]["content"])
+    )
+    world.last_messages = []
+    accurate = await finished(env, (await ask(env, "Who built this bridge?"))["id"])
+    assert accurate["status"] == "done"
+    assert "give the most likely answer from the context" in world.last_messages[1]["content"]
+
+
+async def test_the_writer_prompt_carries_the_recommend_rule_only_with_titles(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    world.search_results = []
+    with_titles = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert with_titles["status"] == "done"
+    assert RECOMMEND_RULE in world.last_messages[0]["content"]
+    world.queries = []
+    world.search_results = []
+    without = await finished(env, (await ask(env, "Who built this bridge?", mode="quick"))["id"])
+    assert without["status"] == "done"
+    assert RECOMMEND_RULE not in world.last_messages[0]["content"]
+
+
+async def test_a_refusal_with_titles_on_screen_becomes_a_pick_list(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    world.search_results = []
+    world.replies = [json.dumps(REFUSAL_REPLY)]
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    text = view["answer"]["blocks"][0]["markdown"]
+    assert text.startswith("Here are picks from what is on screen:")
+    assert "- Dune" in text and "- Arrival" in text
+    assert "cannot answer" not in text
+    assert "no sources" not in text
+
+
+def test_the_pick_list_puts_the_focused_title_first_and_has_at_most_four_lines():
+    state = {
+        "focused": {"title": "Severance"},
+        "rows": [
+            {"cards": [{"kind": "movie", "title": "Dune", "year": 2021, "rating": 88}]},
+            {
+                "cards": [
+                    {"kind": "movie", "title": "Severance"},
+                    {"kind": "series", "title": "Arrival"},
+                ]
+            },
+            {
+                "cards": [
+                    {"kind": "movie", "title": "Interstellar"},
+                    {"kind": "movie", "title": "Five"},
+                ]
+            },
+        ],
+    }
+    titles = screen_titles(state)
+    answer = best_effort_answer(PICK_QUESTION, titles, research.Found(), ResearchConfig(), state)
+    lines = [line for line in answer["blocks"][0]["markdown"].splitlines() if line.startswith("- ")]
+    assert lines[0] == "- Severance (movie)"
+    assert len(lines) == BEST_PICKS
+    assert "- Dune (movie, 2021, 88/100)" in lines
+
+
+def test_the_pick_list_head_follows_the_answer_language_and_falls_back_to_english():
+    assert set(PICKS_HEAD) == set(research.CHATTER_ANSWERS)
+    assert research.picks_head("en") == "Here are picks from what is on screen:"
+    assert research.picks_head("tr") == PICKS_HEAD["tr"]
+    assert research.picks_head("xx") == PICKS_HEAD["en"]
+
+
+async def test_a_refusal_without_titles_on_screen_is_kept(env, world):
+    world.queries = []
+    world.search_results = []
+    world.replies = [json.dumps(REFUSAL_REPLY)]
+    view = await finished(env, (await ask(env, "Who built this bridge?"))["id"])
+    assert view["status"] == "done"
+    assert "cannot answer" in view["answer"]["blocks"][0]["markdown"]
+
+
+async def test_a_good_answer_that_only_mentions_no_sources_in_passing_is_kept(env, world):
+    good = {
+        "document": {"title": "Bridge", "markdown": "The bridge opened in 1932."},
+        "spoken": "It is the harbour bridge, opened in 1932.",
+        "blocks": [
+            {
+                "type": "text",
+                "markdown": (
+                    "The bridge opened in 1932 and spans 503 m. No sources were found beyond what "
+                    "is already listed, so the facts come from the pages that were read."
+                ),
+            }
+        ],
+    }
+    world.replies = [json.dumps(good)]
+    view = await finished(env, (await ask(env, "Who built this bridge?"))["id"])
+    assert view["status"] == "done"
+    assert "spans 503 m" in view["answer"]["blocks"][0]["markdown"]
+
+
+async def test_the_replaced_pick_list_is_not_cached(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    world.search_results = []
+    world.replies = [json.dumps(REFUSAL_REPLY)]
+    first = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    second = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert first["status"] == "done" and second["status"] == "done"
+    assert not any(
+        s["text"] == "Answered from a recent identical question" for s in second["steps"]
+    )
+    assert searched(world) == ["best Dune; Arrival; Severance"] * 2
+
+
+async def test_the_replacement_adds_no_extra_writer_call(env, world):
+    await with_tv(env, BROWSE)
+    world.resolve_reply = json.dumps({"about_screen": True, "question": ""})
+    world.queries = []
+    world.search_results = []
+    world.replies = [json.dumps(REFUSAL_REPLY)]
+    view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
+    assert view["status"] == "done"
+    assert world.kinds().count("write") == 1

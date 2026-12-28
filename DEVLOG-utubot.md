@@ -1,3 +1,253 @@
+## 2026-12-28 (UTB-2441: the layout answer has landed, the plan has not - still no code)
+
+- Why: a second run of the same gated checkpoint. The 25 Dec entry below says the page waits on two things: the owner's layout answer and the refreshed plan attached to UTB-1113. One of them arrived: owner question 523 was answered `split` on 28 Dec 09:21 (all changes on the left, the selected one on the right in large text), and 524 was answered `no` on 25 Dec (no Works/Broken buttons per change). The plan has not: UTB-1113's document list is still empty (re-checked 28 Dec 09:25) and its last comment is still the coordinator's 25 Dec note that the refresh waits for the owner's go, so the Description's "Do not build before that plan is attached to UTB-1113" still holds and nothing is built.
+- Two facts new since the entry below, both verified here and recorded in the task document `findings` rev 2: the magazine host this page is meant to be the first use of is not in main at all (`git grep -i briefing origin/main` matches no Java, Kotlin or XML file and not `ai/CONTRACT.md`; the chain lives only on the unmerged `conduktor/UTB-1117`, `-1118` and `-1160`, PRs 668, 670, 693, 694, 695), and the 25 Dec notes fix is not in main either (`git merge-base --is-ancestor c530bb14c origin/main` -> no; main carries only the abandoned find-and-fix `57ad56dcd`, UTB-2526). The coordinator's TV-first ordering (25 Dec 15:09) also needs a client field the wire does not have, so it joins the same plan decision as "where to find it" and "how to try it".
+- Verified unchanged: `git diff --stat HEAD origin/main` over `UtubotWhatsNew`, `UtubotChangelog`, `UpdatesSettings*`, `webroutes.py` and `CHANGELOG.md` is empty against `origin/main` `4db37a064` (re-checked 28 Dec after the merge; it was also empty against `095e3c003`), so the wire shape and the code anchors of rev 1 still describe what a build would touch. Three of rev 1's line citations had moved on main and are re-pinned in the entry below: the `utubot_whats_new*` strings are at `common/src/main/res/values/utubot_strings.xml:464-471` (not `:444-451`), the `GET /v1/changelog` contract block at `ai/CONTRACT.md:1694-1703` (not `:1645-1654`, which on main is the settings-status block) and the parity line at `ai/CONTRACT.md:598-600` (not `:596-598`). The rest of rev 1's anchors were re-read at the same lines.
+- Delivered: `findings` rev 2 on UTB-2441, and a comment on UTB-1113 (7997) listing the four things the refreshed plan must settle for this task, so the plan can land and unblock the build. No repo code, no owner card: the gate is a rule that already answers whether to proceed, and the missing plan is the conductor's to resolve.
+- Assumption: answering 523 unblocks the layout only, not the plan gate, so the run reports instead of building; UTB-2480/PR 989 keeps ownership of the notes-pipeline fixes and this branch does not repeat them.
+- Review round (r1, PR 1037): the two entries of this task moved to the top of this file, newest first, where a later run reads first; the cross-references to the 25 Dec entry now say "below"; and the three citations that moved on main are re-pinned (above, and in the entry below at their old lines). The research is unchanged and no code, no wire and no test changed with it.
+- Review round (r2, PR 1037): the two stale mid-file copies that round r1 left behind are deleted, so each of the two headings appears once and the copies at the top are the only record of this task; no text of the kept entries changed.
+
+## 2026-12-25 (UTB-2441: the full-screen "What's new" page stays unbuilt until the plan and the layout answer land)
+
+- Why: owner 25 Dec: 'utubot changelog view on tv "What's new" still not adequate to inform me to test things. Why not use the screen space properly to show things?' UTB-2441 replaces the narrow side dialog with a full-screen page. Its own Description gates the work twice: "layout follows his answer on this task" and "Do not build before that plan is attached to UTB-1113". Neither had arrived in this run, so nothing is built.
+- Verified on this branch against `origin/main` (`97cab114a`): UTB-1113 carries no plan document (its Conduktor document list is empty, and its only comments are the owner's 8 Dec answers and the coordinator's 25 Dec note that Fable is refreshing the plan), UTB-2441 carries none either, and no refreshed plan file exists in the repo (`ai/` and `plans/` hold none for the assistant/briefing refresh). Owner question 523 ("What's new on the TV: which full-screen layout?", list left with details right recommended against one change per page) is open with a 27 Dec deadline, and 524 on UTB-2442 asks about Works/Broken buttons per change.
+- What the page would build on, recorded as the task document `findings` (rev 1): the current path is `UpdatesSettingsPresenter.loadChangelogs/showChangelogs` (`:150-206`, one dialog row per version) and `UtubotWhatsNew.offerIfUpdated` (`:50-96`, one `seen_version` string, only the installed version's entry), rendered by `UtubotChangelog.parse/title/text` (`:71-166`) from the eight `utubot_whats_new*` strings (`common/src/main/res/values/utubot_strings.xml:444-451` at `97cab114a`; re-pinned 28 Dec to `:464-471` on `4db37a064`). The binding constraint is the wire shape: `GET /v1/changelog` (`ai-backend/src/utubot/webroutes.py:281-291`, contract `ai/CONTRACT.md:1645-1654` at `97cab114a`; re-pinned 28 Dec to `:1694-1703`) serves per change only `group`, `text`, `pr` and, on sourced app rows, `task` and `pr_url` - there is no "where to find it" or "how to try it" field anywhere in the backend, the release pipeline or the root `CHANGELOG.md`, so two of the owner's three asks need a plan decision (render what exists, extend the release-note pipeline, or let the deploy polish model add a line). "Since he last looked, across versions" also needs the web UI's model (a last-look time per kind, `ai-backend/src/utubot/web/ui/js/pages/changelog.js:43-44,73-88`), not the TV's single seen version. Full-screen precedents: `ReleaseNotesActivity` (merged, presenter plus view registry) and `UtubotBriefingActivity` on the unmerged `conduktor/UTB-1160` (`git show b73918da3`; a code-built WebView, `finishReally()` on Back, a debug harness and happy-path step 8).
+- Measured here: `./gradlew :common:testStutubotDebugUnitTest --tests '*UtubotChangelogTest*'` - 7 tests, 0 failures, so the parser and renderer the page replaces are green on this branch. `scripts/happy_path/run.py` has no step that opens the Updates panel or What's new today (step 7 only checks that Settings lists "Updates"), so nothing breaks; a new daily screen gets a step by the rule in `AGENTS.md`.
+- Not verified: whether the refreshed plan is attached to UTB-1113 and how the owner answers 523. Both are outside the repo; the first is a Conduktor document, the second an owner card already open.
+- Conclusion: the checkpoint is blocked by its own gate and carries no code. It stays blocked until the plan is attached to UTB-1113 and 523 is answered; the entry and the `findings` document give the task branch a diff of its own and leave the build free to start.
+- Assumption: the Description's gate is a rule that already answers whether to proceed, and the layout choice is already with the owner as question 523, so no second owner card was raised. Parity when it is built: `ai/CONTRACT.md:598-600` (re-pinned 28 Dec; `:596-598` at `97cab114a`) makes the post-update "What's new" TV only and puts the two lists in the extension options page as row `whats-new` (`ai/BROWSER_EXTENSION_PLAN.md:441`), so the contract line and that row change in the same pull request.
+## 2026-12-28 (UTB-2453: the subtitle that fits the film best waits for the server to score the list, which is not on main)
+
+- Why: UTB-2453 is checkpoint b2 of the `subsync-autosync` plan on UTB-852 — the picker should offer the listed subtitle that fits the film
+  best, not the best release-name match. Its own Description gates it on b1 (the server scores all listed subtitles) and a4 (the TV button)
+  on main, and says the behaviour depends on the owner's answer on the task. a4 is on main (`21a099421`, #993, "Sync this subtitle", with
+  b3's renderer timing `ee693a5cc`, #1017); b1 is not, measured on `5a9142d17`, the main this branch merges during the run (#1036 and #1039
+  landed as documentation only, no code). No `ai-backend/src/utubot/subsync_service.py` (only `subsync.py`, a1's anchors,
+  `subsync_audio.py`, the windows, and `subsync_fit.py`, the fit verdicts — which no production file imports, only `config.py`'s section and
+  `tests/test_subsync_fit.py`); no sync route (`filmroutes.py` carries the list at `:46`, the prefs at `:84` and `:89`, the `.vtt` at `:97`);
+  no subtitle-sync table in `db.py`; and the listing entry (`films.py:1096`) scores with `release_score(item, file_name)` — the release name
+  against the stream's file name — beside `hash_match` and `best` (the first listed). Nothing compares a subtitle's cues with the film's
+  stored speech, which is what b1 is. No branch carries it either: over `refs/remotes/origin/conduktor` and `refs/heads/conduktor` no
+  `films.py` imports `subsync_service` and no entry carries a fit field. The unmerged a2 branch `conduktor/flow-f612887a-570` (head
+  `6f7e81aaa`) adds the job — `subsync_service.py` (549 lines), `cues_of`, the two tables and its tests — and changes no route, so it is the
+  job, not the scored list. The task's own answer has not arrived (`Latest comments: (none)`); the two answers on record belong to other
+  tasks of the same plan (Q521 on UTB-2438: syncing only from the button, no automatic run; Q522 on UTB-2439: translate and compare) and
+  neither names a scored list. The refreshed plan is not attached (`Documents: (none)`) and Conduktor is unreachable from this host (its API
+  on `127.0.0.1:8080` refuses the connection, as the UTB-2439 entry below records), so the checkpoint's invariants, forbidden implementations
+  and acceptance lines cannot be read; that is a conductor matter and not an owner question.
+- What: no code, this entry only. It records the decision and the shape the follow-up builds, so its research is not redone. b1 scores every
+  listed subtitle in `films.py`'s listing from the stored evidence — the heard words per release and the fit of `subsync_fit.py` — with no
+  new read of the film, adds the field to the entry at `films.py:1096` and to `ai/CONTRACT.md:2361`; the TV then reads it in
+  `UtubotFilmSubtitles.parse` (`:139`) and lets `UtubotSubtitlePicker.build` order by it instead of the release match (`:112` keeps the
+  server's order and marks `i == 0` best, and `External.score` is assigned and never read today).
+- Assumption: the Description's gate is a rule that already answers whether to proceed — b1 is not on main, so b2 builds nothing today; the
+  missing owner answer changes nothing, because with no scored field on the wire the TV has nothing to prefer and no behaviour to get wrong.
+- Assumption: when b1 lands, the score orders and marks the list only. Q521 keeps every re-timing behind the owner's button, so a fit score
+  may say which listed subtitle the picker takes first, and never syncs one by itself.
+- Parity: TV only, and no new row — `ai/BROWSER_EXTENSION_PLAN.md:465` already records `film-subtitle-sync` as not applicable to the
+  extension (`ai/CONTRACT.md:3138`); the follow-up keeps that row's wording.
+- Not run: no build and no test, the branch changes no file but this one (and merges `origin/main`, `837005aef`).
+  `sh scripts/check.sh --base origin/main` (docs only).
+
+## 2026-12-28 (UTB-2442: the Works/Broken mark on the What's new page waits for UTB-2441 and the owner's go-ahead)
+
+- Why: UTB-2442 asks for a mark ("Works" / "Broken") the owner sets on a change in the TV's What's new, so he stops reporting by chat. The
+  task says it is built only if the owner chooses it and never before UTB-2441 merges. Measured here, UTB-2441 is not on main: its commit
+  `c530bb14c` ("What's new lists everything since the last update in plain words") sits only on `conduktor/UTB-2480` and
+  `fix/whats-new-notes` (PR #983 and the review fixes of UTB-2480), and `git merge-base --is-ancestor c530bb14c origin/main` fails. The
+  owner card was raised for the go-ahead and nobody answers in this run, so the recommended option stands: build after UTB-2441 merges,
+  nothing today.
+- What: no code, this entry only. It records the decision and the shape the follow-up builds, so its research is not redone. On main the
+  What's new is one dialog of text over one string (`UtubotWhatsNew.show` -> `UtubotChangelog.text`, from `GET /v1/changelog?kind=app`
+  through `UtubotClient.changelogJson`) plus Settings > Updates > What's new (`UpdatesSettingsPresenter`, app and backend rows); there is
+  no row per change and no per-change field on the wire, so the mark needs a row per change on both screens, a `POST` naming the version
+  and the change, and a table on the server. Precedents to reuse: the history itself in `ai-backend/src/utubot/changelog.py`, a TV-uploaded
+  record in `POST /v1/device/reports` (`devicereports.py`), a per-title verdict route in `film_ratings_routes.py`.
+- Assumption: the mark is the owner's verdict kept on his own server, not a note on the TV, because the point of the task is to replace the
+  chat report; and "Broken" only records, it never changes playback or hides a change.
+- Parity: TV only for now — the extension has no What's new page at all (`extension/` names no changelog), so the follow-up adds its row to
+  `ai/BROWSER_EXTENSION_PLAN.md` section 3 in the same pull request.
+- Not run: no build and no test, the branch changes no file but this one. `sh scripts/check.sh --base origin/main` (docs only).
+
+## 2026-12-28 (UTB-2439: method A of the subtitle-sync plan is not built — the refreshed plan is not reachable from the worker)
+
+- Why: UTB-2439 is the plan's method A ("match by the moments speech starts, not by words") and its own gate says: do not build before the
+  button version is merged and the refreshed plan is attached to UTB-852. The button version is on main (#993 `21a099421`, #1017 `ee693a5cc`,
+  both 26 Dec). The plan is a Conduktor document of UTB-852 and this run cannot read it: the API is not reachable from this worker
+  (`conduktor task show UTB-852` ends in a connection refused on `127.0.0.1:8080`, and the worker's own `/var/lib/conduktor/conduktor.db` is
+  an empty stub), and no plan file is in the tree (`ai/`, `plans/` and every markdown file ever added show none). The task rules also say to
+  follow the checkpoint's Critical Invariants and Forbidden Implementations, and those live in that document, so building method A here would
+  be a guess at a heavy feature on both clients. The blocker is the conductor's (attach the plan to the task, or give the worker the API),
+  not the owner's, so no owner card was raised.
+- What: no code change. The gate check and the state of the feature, so the run that has the plan does not survey it again.
+  - Done: the text anchors of a window (`ai-backend/src/utubot/subsync.py`, checkpoint 1, the plan's method T: the ASR words matched to the
+    cues by their words, `TextAnchor(cue, sub_s, film_s, ratio)`), the sampled audio windows (`subsync_audio.py`: `plan_windows`,
+    `extract_window`, a 16 kHz mono WAV cut through the seek proxy under a byte cap), the fit and its verdict (`subsync_fit.py`: scale 1 and
+    both directions of the frame-rate pairs, `in_sync`/`shift`/`different_cut`/`uncertain`), the TV's "Sync this subtitle" and "Undo sync"
+    (`UtubotFilmSubtitlesController`, checkpoint a4) and the timing in the renderer (`TextRenderer`'s time map, checkpoint b3).
+  - Missing: the sync job and its two routes (`POST`/`GET /v1/films/subtitles/{id}/sync`, `ai/CONTRACT.md` "Clients"): `filmroutes.py` has
+    no such route, so the TV's button meets an older server and shows one line today. And method A itself.
+  - The owner's answer on this task (Q522, 28 Dec): "b) but you can also translate and compare, right that's even better" — the case where
+    the subtitle is in another language than the film, where method T's word matching cannot work and method A's speech starts can. Which
+    option b was is in the plan's question, not in the tree.
+- Assumption: "the button version" is #993 with the renderer half of #1017, both merged on 26 Dec, and nothing after them was meant.
+- Assumption: the refreshed plan is a document of UTB-852 and not a file of this repository; no file in the tree matches it, so this entry
+  records the survey only and leaves the build to the run that can read the plan.
+- Parity: none — a document entry, no code, no wire change and no client behaviour.
+## 2026-12-26 (UTB-2763: the TV says when Real-Debrid refuses the account instead of playing the add-on's notice)
+
+- Why: on 25 and 26 Dec a TV opened a film and played a 150 KB clip. Torrentio answers a request Real-Debrid refused with its own video
+  under `/videos/` (`blocked_access_v2.mp4`, `limits_exceeded_v2.mp4`), and `UtubotRealDebridClient.PLACEHOLDER_MARKERS` knew only the two
+  "still downloading" clips, so a refused account was played, cached under the release's key and kept as a watch position.
+- What: `UtubotRdRefusal` reads every address under the add-on's `/videos/` path as one of its clips and names the reason (`blocked`,
+  `limit`, `downloading`, `failed`, `other`; the two clip names of before stay clips wherever they sit). `UtubotRealDebridClient` asks
+  `resolvesTo(Stream)` for the reason where it asked for a yes/no, and the walk over a film's streams (`firstPlayable`,
+  `UtubotFilmStreamPick.resolve`, both now ending in a `Pick`) stops at a refusal of the account — blocked and limit — because every
+  further stream is refused the same way; the other reasons pass over as before. The film page (Play, the Cuts question, the cut rebuild,
+  the episode navigation and the player's own start) then shows the plain message and tries nothing else; the film cache refuses the clip
+  (`FilmCache.open`) and `UtubotFilmPlay.saveProgress` keeps no position for it. The player log carries `rd.refused` with the reason and
+  never the address, and the cache its `film.cache.refused`. Every check leaves through the Real-Debrid proxy as before (UTB-1228). New
+  strings `utubot_rd_blocked` and `utubot_rd_limit`; `ai/CONTRACT.md` carries the addendum, `ai/APP_INTEGRATION.md` the `VideoLoaderController` hook.
+- Tests: `UtubotRdRefusalTest` (6: each clip name and its reason, the shapes an address comes in, a file is no clip, only the account
+  refusals end the walk, the two plain messages as they read, the reason an error carries); `UtubotRealDebridClientTest` +3 (every clip
+  through a loopback redirect and a normal redirect is no clip, one refused request ends the walk so the next streams are never asked, the
+  log line holds the reason and neither the key, the host nor the clip name); `UtubotFilmStreamPickTest` +2 (blocked and limit end the
+  walk after one ask, a clip that is not ready passes over and the walk goes on); `UtubotFilmPlayTest` +1 (a clip keeps no position);
+  `FilmCachePolicyTest` +1 (a clip is never cached while the file beside it is). All on loopback: no request to Real-Debrid or Torrentio.
+- Verified: `sh scripts/check.sh --base origin/main --heavy` → `check: pass` in 168 s (app-unit-tests 159.2 s, app-preview-manifest 9.2 s);
+  `:common:testStutubotDebugUnitTest` for the six touched classes 84 tests, 0 failures; `:smarttubetv:testStutubotDebugUnitTest` green.
+- Assumption: the clips are recognised by the `/videos/` path alone, as the ticket names it; an add-on that serves its notice from another
+  path is not caught (the two names of before still are, wherever they sit).
+- Parity: no AI feature and no wire change; the films path is TV only (the extension has no film player, the phone no films), as the
+  contract addendum says.
+## 2026-12-26 (UTB-2754: the release of an app commit answers the two jobs it gates on, and the backend job keeps a budget the suite fits)
+
+- Why: UTB-2708 (`b846d0061`, on main since 03:17) never reached a device. The train answered red after four hours, "no release contains it", and no release has been cut since 0.3.249 (02:29) although every push to main after it owed one: `release_decision` is true while an app file since the newest tag is unreleased, and the seven pushes from `b846d0061` to `670b010b5` each carry it. The CI logs of those runs are not readable from this worktree, so the two places where the release path can lose a commit were checked against the repository, and both were wrong:
+  - the CI `release` job dispatches the workflow on the app and the backend jobs alone, while the workflow's own `ci_green` first asked for the *run's* conclusion. One red job the APK does not come from finished the run red and the plan then refused the commit, so the release "did not run" although it had been asked for: the extension job runs on four of the seven pushes (`ai/CONTRACT.md` is an extension file) and the phone job on a fifth.
+  - the backend job is the one job all seven ran, and it runs the whole suite serially (`uv run pytest -q`) inside a 15-minute budget, while the gate runs the same suite at `-n 4` and the entry above measures it at 934.8 s there — over the budget before the job's own sync, lint and web UI steps (17:59 measured here at `-n 4` on a busy host). A backend job cut off is not green, and the release job needs a green or skipped one.
+- What: the plan answers the same two jobs the dispatcher checks. A run that finished green answers without asking; an open run, or one that finished with a job outside the two red, answers with its app and backend jobs (a skipped backend counts); a manual release still needs a finished green run, as before. `utubot_ci_changes.ci_green` — the pure rule the tests pin — follows it. The backend job runs the gate's command (`-n 4`, one rerun, warnings and tracebacks off) and holds 45 minutes. `docs/development.md` ("Guards, every path") says the two jobs.
+- Tests: `ai-backend/tests/test_ci_changes.py` +3 — a red job outside the two costs no release and still refuses a manual one, a run that has not started answers nothing while the newest started one answers for it, and the workflow's backend job keeps a budget that covers the measured suite at `-n 4` with the job's other steps (a 15-minute budget fails it). 41 pass.
+- Verified here (no CI log was reachable): the CI app command green (`:common:testStutubotDebugUnitTest`, `:smarttubetv:compileStutubotDebugJavaWithJavac`, `:smarttubetv:testStutubotDebugUnitTest --tests '*UtubotPageScrollViewTest'`); `:smarttubetv:assembleStutubotRelease` and the phone's `testDebugUnitTest :app:assembleRelease` green with a throwaway key kept in the run's scratch directory and never committed; `ruff check`, `ruff format --check` and `node --test tests/js/*.test.mjs` (334) green; the whole backend suite green (4677 passed at `-n 4`). `UtubotFilmRatingsTest` — the concurrency test UTB-2708 added — ran twelve times over with no flake, so the miss was not a test that comes and goes.
+- Assumption: the release build itself is sound (both APKs build and sign here), so the commit was lost between the CI run's conclusion and the workflow's plan, or in the backend job's budget; the two fixes cover both, and the next app change on main releases whatever the cause was.
+- Parity: no AI feature and no wire change — a CI and release-path fix, so the extension's own release path is untouched.
+
+## 2026-12-26 (UTB-2735: a fixture or a phrase table no longer costs the accept run its whole backend suite)
+
+- Why: the flow's accept stage keeps ending `took_too_long` ("the accept run ran N minutes; its limit is 15"), and its command is `scripts/check.py --gate` on that 900 s budget — UTB-2526 met the same limit once. Measured on an idle worker: the backend step of 125 selected test files takes 291 s at `-n 4`, while the whole 233-file suite is the 934.8 s UTB-2526 recorded at `-n 4`, over the limit on its own and worse at the `-n 2` the gate splits the budget to when the pull request also touches app code. `check_select.select_backend_tests` sent any committed file under `ai-backend/` that is not Python, a document or a web asset to the whole suite, so one fixture (`tests/fixtures/page_outcome/*.yaml`) or one phrase table (`src/utubot/voice_phrases/en.toml`) cost an accept run its whole budget; 4 of the last 60 merged pull requests ran the whole suite that way.
+- What: every committed file under `ai-backend/` that is not code, a document, a web asset or the example config is data now — a module or a test that names it by file name joins the changed set and the usual import closure picks the tests, exactly as UTB-2526 did for a `.json` file under `src/`. Data nobody names still runs the whole suite, and so do the two dependency files (`pyproject.toml`, `uv.lock`: a dependency change reaches any test), the settings schema, the test setup and a deleted module. The whole-suite path drops from 4 of the last 60 pull requests to 3, and those three are the dependency files and `ai/settings/server_schema.json`, which are right to run everything.
+- Tests: `scripts/tests/test_check_select.py` gains the two rules (a fixture is followed by the test that names it; a phrase table under `src/` by the module that names it) and the dependency test now says what it checks; 23 pass. `sh scripts/check.sh --base origin/main`: `check: pass` in 39 s, the backend step 12 of 233 test files. No app or phone file changed, so there is no heavy step.
+- Assumption: the 15-minute accept limit is the conductor's and stays, as in UTB-2526, so the repo side fits the gate under it. What is left over the limit is not a code change here: a pull request that touches the backend dependencies still runs all 233 test files, and the worker runs several gates at once, so the 4-process budget is shared. Raising `[scheduler.max_minutes] accept` or `CHECK_PROCESS_BUDGET` is the conductor's call.
+## 2026-12-26 (UTB-2738 r1: the Settings search finds the two sleep rows, and the parity line says why)
+
+- Why: review r0 of PR #1030 asked for changes. The two new rows were the only rows of the screen missing from
+  `settingsRows`, the search index, so typing "sleep" (or "charging", "awake") answered `No setting matches "sleep"` while the
+  rows sat right above the field — against the rule `ai/PHONE_SETTINGS_SEARCH_PLAN.md` states ("`settingsRows` carries every
+  row of the screen"). And the parity line of the entry below said the extension "has no settings screen", which is not true:
+  it has an options page (`ai/BROWSER_EXTENSION_PLAN.md`, row `settings-sync`).
+- `settingsRows` gained the two rows beside the other Voice ones, `SettingsRow("Voice", SLEEP_TITLE, SLEEP_HELP)` and
+  `SettingsRow("Voice", SLEEP_CHARGER_ROW, "")`, reusing the constants this pull request already adds, so no new string and no
+  screen change. It is `internal` now (it was `private`) so a unit test can read the screen's own index, and the source-reading
+  backend test looks for `fun settingsRows` instead of `private fun settingsRows`.
+- Parity line corrected to the reason the earlier slice of the series used: the extension has no microphone of its own, and the
+  two fields are phone DataStore values with no server counterpart (`ai/CONTRACT.md`, "Clients": phone only). The conclusion
+  (phone only) is unchanged.
+- Kept as a follow-up (the review's minor, not a defect of these rows): the Settings picture is still cut at layoutlib's 3000 dp
+  cap, so the Theme rows and Back are in no reference. Raising `SETTINGS_HEIGHT_DP` to 3400 and re-running `screenshotUpdate`
+  renders the same 7875 px (3000 dp at 2.625), which confirms the cap; pinning those rows needs a preview of the screen's own.
+- Tests: `SettingsSearchTest.theSleepRowsOfTheScreenAreInTheIndex` over the screen's own `settingsRows` — both rows are indexed,
+  "sleep" returns the idle row with its help, "awake" returns the charger row and "charging" finds it among the two charging
+  rows; it fails with the two rows removed. `ai-backend/tests/test_settings_search_help.py` (7) green, and
+  `sh scripts/check.sh --base origin/main --gate` → `check: pass` (phone-unit-tests: `testDebugUnitTest` 531, 0 failures, and
+  `validateDebugScreenshotTest`).
+
+## 2026-12-26 (UTB-2738: the phone's Settings offers the sleep time and the stay-awake-while-charging switch)
+
+- Why: owner 6 Dec (UTB-984): "a configurable auto sleep mode, by default half an hour." Slice 4 of the sleep series: slice 1 gave the
+  rule and its two stored fields (UTB-2318), slice 2 the service that sleeps (UTB-2394) and slice 3 the wake on opening the app
+  (UTB-2694); the owner still had no way to pick the idle time or to keep the phone awake on the charger (UTB-995: that switch is off
+  by default).
+- What: `sleepChoiceLabel(min)` in `SleepPolicy.kt` ("Never" at 0, "<n> min" below an hour, "1 hour" at 60, "2 hours" at 120).
+  `SettingsScreen` keeps two `remember` states from `settings` (`sleepAfter`, `awakeCharging`) and shows, under the
+  release-the-microphone help, the title `Sleep when unused`, one radio row per `SLEEP_CHOICES_MIN` plus `SLEEP_NEVER` (label from
+  `sleepChoiceLabel`, saving `sleepAfterMin`) and `ToggleRow("Stay awake while charging", ...)` (saving
+  `sleepAwakeWhileCharging`), with the help line "The phone stops listening and background updates after this long without use.
+  Opening the app wakes it." Both save through `onSave(currentSettings.copy(...))`, so the store writes `sleep_after_min` and
+  `sleep_awake_charging` and the pick survives leaving and reopening Settings. No other row changed.
+- Assumption: the screen is now taller than layoutlib renders (its tallest preview is 3000 dp, the screen is about 3347 dp), so
+  `SETTINGS_HEIGHT_DP` went to that cap and the last rows (Theme, Back) are cut from the Settings picture; pinning them needs a
+  change to the screen, not to this row.
+- Tests: `SleepPolicyTest.sleepChoiceLabelsAreShort` (0 is Never, 5/15/30 are minutes, 60 is 1 hour, 120 is 2 hours). The Compose rows
+  have no unit test in this project, so `ScreenPreviews.kt` gained `SettingsScreenSleepNeverPreview` (the same screen with
+  `sleepAfterMin = SLEEP_NEVER`) beside the default one: the two references pin both states and differ only in the sleep radio
+  column. `:app:testDebugUnitTest --tests 'dev.utubot.phone.voice.SleepPolicyTest'` and `:app:assembleDebug` green,
+  `screenshotUpdate` then `screenshotCheck` green, `sh scripts/check.sh --base origin/main --heavy` → `check: pass`
+  (phone-unit-tests: `testDebugUnitTest` and `validateDebugScreenshotTest`).
+- Parity: phone only — the TV app has no wake word service that idles, and the extension has no microphone of its own, so neither
+  has the idle rule to show; the two fields are phone DataStore values with no server counterpart (`ai/CONTRACT.md`, "Clients").
+  What the owner sees: Settings → Voice offers 5, 15, 30, 60 and 120 minutes or Never, and a switch that keeps the phone awake
+  while it charges.
+
+## 2026-12-26 (UTB-2708: the score ask carries only the ids the server takes, keeps "no score", and frees the store while it waits)
+
+- Why: slice 1 of 3 of UTB-1293, three defects of the scores (UTB-1256, on main) found in its review. `UtubotStremioClient`
+  kept every `tt\d+` id and sent them in one call, while the server takes `^tt\d{5,10}$` and answers 400 "unknown title"
+  for the whole call when one id is outside it (`ai/CONTRACT.md`, "Scores of a title"): one add-on's or a truncated id
+  cost every title of its batch its score. An answer with `enabled: false` (the server holds no key of its ratings
+  service) came back as an empty map and was kept nowhere, so Films, Search and the details screen asked again at every
+  redraw. And `UtubotFilmRatings.refresh` ran the whole ask inside `STORE_LOCK`, so a slow server held up every other
+  screen that reads or writes the store.
+- What: the client's id pattern is built from `IMDB_DIGITS_MIN = 5` and `IMDB_DIGITS_MAX = 10` (the server's own
+  bounds), so an id outside the rule is skipped and never asked — a title with such an id shows no score, as an
+  unknown title does. `ratings` answers `enabled: false` with one empty `Score` per asked id (`unnamed`,
+  `UtubotFilmRatings.parse(null, now)`), which `refresh` stores like any answer, so the day-long `STALE_MS` decides
+  when the TV asks again. `refresh` is split: `missingOf` works out the ids with no score under no lock, the ask goes
+  out with the store free, and only the merge takes `STORE_LOCK` — re-reading the store first, because another screen
+  may have written while this one waited. A server that cannot be reached still throws `IOException` and leaves the
+  store untouched; an empty answer leaves it as it was; nothing is retried inside the call and the presenter keeps
+  showing its own `Film scores failed` log line.
+- Assumption: the badge text and the pages a scroll brings are the other two slices (UTB-1293-2, UTB-1293-3), so the
+  badge still reads "IMDb 8.9 · RT 91%" here and the rows are untouched.
+- Tests: `UtubotStremioClientTest.anIdTheServerWouldRefuseGoesNotWithTheOnesItWouldAnswer` (the fake refuses like the
+  real server: 400 for any id outside the rule; `tt0000001` and `tt12345` come back, `tt1` and an 11-digit id are left
+  out, no exception), `UtubotStremioClientTest.aServerWithoutAKeyAnswersEveryIdWithNoScore`,
+  `UtubotFilmRatingsTest.aScreenWaitingOnItsServerDoesNotHoldUpAnotherScreensStore` (one thread blocked inside its
+  source while another's `refresh` completes, both scores in the store at the end) and
+  `UtubotFilmRatingsTest.aTitleTheServerHasNoScoreOfIsNotAskedAgainBeforeADay`. `SearchPresenterFilmsTest` now uses
+  seven-digit ids (`tt0000001`, `tt0000002`), because `tt1` and `tt2` would be filtered out.
+  `:common:testStutubotDebugUnitTest` for those four classes is green (56 tests), `twoScreensRefreshingAtOnceKeepBothScores` among them.
+- Parity: TV only — the extension shows no films section, its `film-ratings` row stays Not applicable. What the owner
+  sees: Films and Search no longer lose all the scores of a row because one title has an odd id, and a server without
+  a ratings key stops being asked on every redraw (one call a day per title in its log).
+
+## 2026-12-26 (UTB-2694: opening the app wakes a sleeping phone voice service, and a sleeping page stops its timers)
+
+- Why: owner 6 Dec (UTB-984): the sleep mode "can stop listening and also stop updating in the background", and any normal use
+  brings it back. Slice 3 of the sleep series: slice 2 gave the service a sleep and a Wake up action, but `MainActivity`'s
+  ON_RESUME only runs `ListeningController.sync`, which starts nothing while the service runs — and a sleeping service still runs —
+  so opening the app left it asleep until the notification was used; and the page never paused its WebView, so its long poll kept
+  the radio busy for the whole sleep.
+- What: `VoiceControl` gains `wake()` (`ServiceVoiceControl` sends `VoiceService.wake(context)`, the action the notification's
+  button sends) and `ListeningController.sync` takes `sleeping: Boolean = false`: with `sleeping && paired && wakeEnabled &&
+  micGranted` it wakes the service once and returns, so no second start reaches a service that would ignore it. `PhoneViewModel
+  .openListening` passes `VoiceHub.sleeping.value`. `PhoneWebScreen` collects `VoiceHub.sleeping` and a `LaunchedEffect(sleeping)`
+  pauses the WebView (`onPause()` and `pauseTimers()`) while the service sleeps and resumes it (`onResume()` and `resumeTimers()`)
+  when it wakes; a WebView of an awake service is never paused, so the page still speaks hands-free answers with the app in the
+  background, as the lifecycle observer leaves it when the wake word listens in the background.
+- Assumption: the wake path reads only the four flags the card names and not the scope or `appVisible`: a sleeping service is by
+  definition running in the foreground and the open that wakes it happens with the app on screen; every other case keeps the old
+  start/keep rules.
+- Failure paths: the wake word off, no pairing or no microphone permission never wake a sleeping service; a service that is not
+  asleep keeps the old behaviour (a start when it does not run, a keep when it runs and the app is on screen); a WebView that is
+  not there yet (before the first frame, or after a recreate while asleep) is left alone by the null-safe call and pauses at the
+  next change of the flag.
+- Tests: `ListeningLauncherTest` gains `aSleepingServiceIsWokenByAnAppOpen`, `anAwakeRunningServiceIsLeftAlone` and
+  `aSleepingServiceWithTheWakeWordOffIsNotWoken` over the fake's new `wakes` counter (22 in the file, 529 in the phone suite, no
+  failure). `check.sh --base origin/main --gate` pass (phone-unit-tests, no-secrets) and `:app:assembleDebug` builds.
+- Parity: phone only — the TV app has no wake word service that idles and the extension has no microphone of its own. What the
+  owner sees: after the app slept, opening it listens again at once, and while it sleeps the page stops asking the server for the
+  screen.
+
 ## 2026-12-25 (UTB-2664: the phone's version has one source, and its release build is signed and not debuggable)
 
 - Why: the phone's version was written in its build file (0.3.6, code 9) while the phones ran 0.3.16 (code 20) from builds made
@@ -326,7 +576,15 @@
 - Review round (r1, PR 982): corrected the slice map above against the six entries already on main, reworded the stall record's `throughputKbps`/`hosts` sentence to match `FormatAttempts` (NULL only until the first completed load; `hosts` always a JSON array), and the parity row's wire cell now uses the table's parentheses. The `###` nesting of the addendum stays as it is, per the precedent on main.
 - Review round (r2, PR 982): the contract's stall-record sentence no longer ties `hosts` to the first completed load — it fills when a load starts, and a new attempt can carry the previous source's, so a hung request carries hosts with a NULL `throughputKbps` — and the "Slow network" notice is UTB-1335-2 only with the Wi-Fi band, next to the disk-cache notice and the "This stream loads slowly…" toast the stall already shows.
 - Parity: TV only — the browser extension has no film player.
+## 2026-12-25 (UTB-2438: the subtitle auto-sync by itself stays unbuilt; the owner does not want it)
 
+- Owner, 28 Dec 2026 (question Q521 on this task): "He wants syncing to happen only when he presses the button, so no automatic run is added when an internet subtitle is picked." The auto-sync is therefore not built and will not be built later without a new owner decision; the button of UTB-852 is the only way a subtitle gets re-timed. Nothing on `main` changes because of this answer.
+- Why: UTB-2438 is the last step of UTB-852 - an internet subtitle the viewer picks is re-timed by itself, high-confidence results only. Its own Description gates the work twice: "Built only if the owner chooses it (question on this task)" and "Do not build before the button version is merged and the refreshed plan is attached to UTB-852". No owner answer arrived in the run of 25 Dec, so the conservative option was taken: nothing is built.
+- Verified on this branch against `origin/main` (`095e3c003`): the button version of UTB-852 is merged (`21a099421`, #993, and `ee693a5cc`, #1017, both ancestors of HEAD) and a sync runs only from the picker's button - `UtubotFilmSubtitlesController` offers "Sync this subtitle"/"Undo sync" for an internet subtitle (`:351-362`) and calls `syncSubtitle` (`:672`) from there alone, over `UtubotClient.filmSubtitleSyncStart` (`:391`) and `filmSubtitleSync` (`:415`) with `UtubotFilmSubtitleSync` parsing the answer, while picking a subtitle (`choose`, `:529`) starts nothing. The backend holds the three internal modules of the earlier checkpoints - `ai-backend/src/utubot/subsync.py` (text anchors, UTB-856), `ai-backend/src/utubot/subsync_audio.py` (window plan, audio windows, proxy byte cap, UTB-857) and `ai-backend/src/utubot/subsync_fit.py` (the fit's verdict rules) - with `FilmSyncConfig` (`ai-backend/src/utubot/config.py:1259`, wired into `FilmsConfig` at `:1352`) and `[films.sync]` documented in `ai-backend/config.example.toml:500`. What is still missing, and stays missing, is the automatic run and any route to it: no route in `ai-backend/src/utubot/filmroutes.py` reaches the three modules - its only subtitle routes are `GET /v1/films/subtitles` (line 45), the two prefs routes (lines 83 and 88) and `GET /v1/films/subtitles/{subtitle}.vtt` (line 96) - and the server side of the sync route is the owner's pipeline (the UTB-2467 a4 entry above). No phone or extension file names a subtitle sync.
+- Measured here: `uv run pytest tests/test_subsync_anchors.py tests/test_subsync_audio.py tests/test_subsync_fit.py -q` in `ai-backend` - 89 passed (40 anchors, 28 audio, 21 fit), so the three modules an auto-run would build on are green on this branch. Not measured: bytes and seconds on a live stream (the DEVLOG of UTB-857 leaves that to an owner run).
+- Not verified: whether the refreshed plan is attached to UTB-852. That is a Conduktor document, this task carries no documents, and no subtitle-sync plan file exists in the repo (`ai/` and `plans/` hold none).
+- Conclusion: the checkpoint carries no code and is closed by the owner's answer above, not by a gate that may lift later. The button and the fit are on main; the automatic run is not built and stays unbuilt. It records the finding where this repo keeps its findings and gives the task branch a diff of its own.
+- Assumption: the run of 25 Dec read the Description's gate as a rule that already answered whether to proceed, so no owner card was raised then; the card raised afterwards (Q521) is what closed the task. An automatic run would have had to name the picker's `may_be_out_of_sync` refusal list as its trigger (`ai/CONTRACT.md`, "Subtitles for every episode", line 2406) and, being TV only like the button (`ai/BROWSER_EXTENSION_PLAN.md`, row `film-subtitle-sync`), would have carried a TV-only parity row; both are moot now that the owner wants no automatic run.
 ## 2026-12-24 (UTB-1085-5: the TV panel reads the rows on screen)
 
 - Why: owner 7 Dec 2026 (UTB-1086): "Quick should pass the titles and metadata of what I am seeing"; UTB-1085 asks for the whole browse context (section, rows, film and series cards, focused card). Slice 5 of 10: the TV panel collects the cards of every row on screen, film and series posters included, and hands them to the screen share, which slices 3 and 4 already know how to send. Slice 6 is the search filter and the film details page, slice 7 the year and the score on the film cards.

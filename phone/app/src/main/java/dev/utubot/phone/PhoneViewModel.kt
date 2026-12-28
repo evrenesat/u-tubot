@@ -238,7 +238,8 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Starts the wake word when the app opens (asking for the microphone first when it is missing); never twice. */
+    /** Starts the wake word when the app opens (asking for the microphone first when it is missing), and wakes the service when
+     *  it slept; never twice. */
     fun openListening(ask: Boolean) {
         viewModelScope.launch {
             val stored = voiceStore.settings.first()
@@ -247,7 +248,14 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             if (ask && wake && paired.value != null && !granted) {
                 micRequest.value = true
             } else {
-                listening.sync(paired.value != null, wake, granted, VoiceHub.appVisible, effectiveScope(stored.listenScope, standOn.value))
+                listening.sync(
+                    paired = paired.value != null,
+                    wakeEnabled = wake,
+                    micGranted = granted,
+                    appVisible = VoiceHub.appVisible,
+                    scope = effectiveScope(stored.listenScope, standOn.value),
+                    sleeping = VoiceHub.sleeping.value,
+                )
             }
         }
     }

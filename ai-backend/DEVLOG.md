@@ -1,3 +1,63 @@
+## 2026-12-28 (the server stops at once while a taste recompute waits)
+
+- Since the taste profile is recomputed after a film event, the shutdown sat out the 60 s debounce: every server stop took up
+  to a minute (systemd killed it once) and two backend tests hung the whole gate (31 cut-off checks on 25 and 26 Dec).
+  `TasteService.close()` drops a recompute that only waits for its debounce (the daily pass makes it up) and finishes one
+  that already runs.
+
+## 2026-12-26 (UTB-1000-1: measuring the spoken-answer stall)
+
+- New `src/utubot/web/ui/js/phone/stalls.js`: a pure stall detector. `waiting`/`stalled` open a stall (start time, answer id,
+  position); `playing`, `ended`, `pause`, `emptied` and `error` close it, and a stall of at least `STALL_MIN_MS` (200 ms) is
+  reported once as `{ id, at_ms, stalled_ms, currentTime }`. `reportStall` writes it as one `speech_stall {...}` console line, which
+  a WebView puts in logcat, so `adb logcat -d | grep speech_stall` says whether the answer really waits for data.
+- `phone/main.js` builds the detector with `reportStall` and listens to the seven events on its audio element; the player UI's own
+  listeners are unchanged. Log only: no server change, no contract change. Next slice fixes the cause once this measures it.
+- Tests: `tests/js/stalls.test.mjs` (the reported line, a `stalled` after `waiting` not opening a second stall, a short blip,
+  an end with no stall open, an error closing one, the console line).
+
+## 2026-12-26 (UTB-2728 / UTB-513-4: the stream lookup joins the gate walk)
+
+- `screens.youtube_stream` no longer walks the player clients itself: one `YoutubeDL` call per attempt, the client from the gate's
+  `CURRENT_PLAYER` (`with_player_client`). `ScreenFrames._video` and `research_transcribe._youtube_source` now run it through
+  `YoutubeGate.run(..., players=media_clients(...), forbidden_backoff_s=...)`, so a refused download (403, `REASON_FORBIDDEN_MEDIA`)
+  retries the next player client on the gate's clock, one paced slot each, breakers hear the outcome once. A lookup every client refuses
+  ends as before: `FrameUnavailable`/`SliceUnavailable` with `YOUTUBE_DOWN` (frame route answers `404`).
+- `retry_forbidden` and `with_client` are deleted from `youtube.py` — `screens.py` was their last caller (the DEVLOG's UTB-2556 entry
+  reserved this deletion for exactly this slice). `is_forbidden_error` and `each_player` stay: `transcripts.py` still uses them.
+- Tests: the two frame-stream tests in `test_media_client_order.py` now drive the lookup through a real gate (they asserted the old
+  hand-rolled walk's order); new `test_screens.py` tests for a refused-then-retried lookup and an all-refused lookup; new
+  `test_research_transcribe_tool.py` test for the slice path's retry. `test_youtube_retry.py` loses the four `retry_forbidden` tests.
+- Contract: the "Refused download" addendum in `ai/CONTRACT.md` gains the 26 Dec sentence.
+
+## 2026-12-24 (UTB-1093-7: the taste endpoint)
+
+- Port of `conduktor/UTB-1101` (slice 7 of UTB-1093). New `src/utubot/taste_routes.py`: `GET /v1/me/taste` returns the
+  stored profile document, brief, source counts, exclusions and switch for the signed-in user only; `PUT /v1/me/taste`
+  takes `{"enabled"?, "exclude"?: {"title"?, "channel"?}, "clear"?, "refresh"?}` and returns the same view. Exclusions
+  replace the list they name; `clear` deletes the stored profile (the next pass rebuilds it); a switch change, an exclusion
+  change or `refresh` schedules a debounced recompute through `taste.mark`. The whole body is checked before anything is
+  written (`check_body`: unknown kind, long key, too many excludes, non-bool flags, blank keys, a non-object body), so a
+  bad field changes nothing.
+- `app.py` installs the routes after the film continue routes. `taste.mark` is called through `getattr` because this port
+  lands before slice 4's change to it (the method exists on main already; the guard keeps the route working if it does not).
+- Tests: `tests/test_taste_routes.py` (view with no profile yet, signed-in only, switch off and on, exclusion replace,
+  clear, per-user isolation, bad body writes nothing, non-object body refused, PUT while switched off still stores, another
+  user never reads the profile, eight `check_body` cases). The route walk in `test_webui.py` (anonymous gets 401) and
+  `test_classes_p1.py` (no 5xx on spoofed bodies) cover the new routes.
+- Docs: `ai/CONTRACT.md` ("Taste profile" addendum, UTB-1093-7): the endpoint, the privacy rule, and the clients note
+  (phone page and web admin in slices 8 and 9; TV and extension not yet, parity row `taste` in slice 10).
+
+## 2026-12-26 (UTB-1027-1: a page the pipeline read refused says it may need a sign-in)
+
+- `src/utubot/research.py`: `SIGN_IN_STATUSES = frozenset({401, 403, 429})`; `_get` takes an optional `refused: list[int] | None`
+  and appends a refusal status in that set when it is given (the search and Wikipedia callers do not pass it). In `_read.one`, a
+  page read that came back `None` with a non-empty `refused` writes the step `<site> did not let me read it (it may need you signed
+  in)`; every other failure keeps `Could not read <site>`. No browser fallback here (that is UTB-1027-2).
+- Tests (`tests/test_research.py`): `World.handle` answers 403 at `members.example/a` and 500 at `broken.example/a`; a refused page
+  is reported as needing a sign-in while the other page still reads (task `done`), and a 500 keeps the old step text.
+- Docs: `ai/CONTRACT.md` ("Phone research" addendum) states the two step texts of the plain read.
+
 ## 2026-12-25 (UTB-1228: a TV with a fixed server key and the Real-Debrid proxy)
 
 - The settings routes answer a caller that is no paired device with `400` and `no_device`, or `no_device_proxy` when its user keeps a
@@ -8,6 +68,43 @@
 - This PR's own `not_a_device` code was superseded by UTB-1228's `no_device`/`no_device_proxy` (the entry above); the rebase keeps
   main's behaviour. What remains is the test coverage main lacked: `tests/test_device_settings.py` asserts the code on `GET`/`POST
   /v1/device/settings` and `GET /v1/device/secrets` for a browser session or config token.
+
+## 2026-12-24 (UTB-1085-10: extension parity row for the browse context)
+
+- `ai/BROWSER_EXTENSION_PLAN.md`: new matrix row `screen-browse-context` after `screen-share`: when the extension's screen share is
+  built it sends `section`, `row`, `rows` (video, channel and playlist cards with progress) and `filter` for YouTube pages, in page
+  order with the focused shelf and card marked `focused`; film and series cards, years and scores of films and `detail` are not
+  applicable in a browser (no Films section). No code, no endpoint.
+- `ai/CONTRACT.md` ("Screen state: what is being browsed"): one "Client scope" bullet — the TV sends all keys, the extension sends
+  `section`, `rows`, `row` and `filter` when its screen share lands, `detail` and film or series cards are TV only, the phone page
+  sends none.
+
+## 2026-12-24 (UTB-1085-9: a recommendation is never a refusal)
+
+- `research.py`: new constants `NO_WEB_SOURCES` (the no-source "Sources:" line when titles are on screen, both modes),
+  `RECOMMEND_RULE` (appended to the writer's system text when the pipeline has titles: never say you cannot answer,
+  recommend 2 to 4 titles from the list, say what the picks are based on), `NO_ANSWER_RE` (the refusal shapes the
+  English and Turkish answers use: "can't/cannot answer", "can't/cannot tell", "no sources (were) found", "no web
+  results", "cevaplayamıyorum", "kaynak bulunamadı"), `NO_ANSWER_SHARE` (0.6: the share of the answer's text the
+  matched words must make for it to count as a refusal), `BEST_PICKS` (4) and `PICKS_HEAD` with `picks_head(lang)`
+  (the pick list head per answer language, the same eight as `CHATTER_ANSWERS`, English fallback). New functions
+  `refused(answer)` (a give-up, or a refusal whose matched words are at least the share of the spoken line plus the
+  text blocks) and `best_effort_answer(question, titles, found, cfg, state, lang)` (up to `BEST_PICKS` titles, the
+  focused one first, each `- <title> (<kind>, <year>, <rating>/100)` with only the facts the card has, no prose,
+  under the head of the answer language, built with `fallback_answer` so it lists the sources read and is not cached).
+- `_write_prompt` and `_write` take `titles`: with no sources and titles, the "Sources:" line is `NO_WEB_SOURCES`
+  plus "Titles on screen: …" in both modes; the old no-source lines stay when no titles are listed. `_pipeline`
+  passes `pick_titles` to both `_write` calls and, after the accurate give-up rounds, replaces a `refused` answer
+  with `best_effort_answer` when `pick_titles` is not empty; a refusal with no titles is kept, and the replaced
+  answer is never cached. No extra writer call or round is added.
+- `ai/CONTRACT.md`: bullet under the browse addendum — a recommendation question never ends as a refusal when titles
+  are on screen.
+- Tests: `tests/test_research_browse.py` — the quick no-source line asks for a pick when titles are listed; the old
+  no-source lines stay when none are; the writer prompt carries the recommend rule only with titles; a refusal with
+  titles on screen becomes a pick list; the pick list puts the focused title first and has at most four lines; the
+  head follows the answer language and falls back to English; a refusal without titles is kept; a good answer that
+  only mentions "no sources" in passing is kept; the replaced pick list is not cached; the replacement adds no extra
+  writer call. Slice 9 of 10 for UTB-1085.
 
 ## 2026-12-24 (UTB-1085-8: a recommendation question searches the titles on screen)
 
@@ -44,6 +141,16 @@
 - Not done here, and why: `retry_forbidden` and `with_client` stay for their last caller, `screens.youtube_stream` (UTB-513-4).
 - Tests: `tests/test_cuts_watched.py` (`TestRefusedVideoDownload`, three: a refusal of the first clients is retried with the next and the cut builds, every client asked in the order the gate walks them; every client refusing ends the request as a refused watched download always did — `failed`, the refusal message, no slot held, nothing archived; a too-long video is refused before any download, so no client is walked), `tests/test_media_client_order.py` (the two watched video tests drive `download_video` through the gate now, as `ensure_video` does).
 - Contract: `ai/CONTRACT.md` ("Refused download"): the gate's paced retry names the watched cut's own video download beside the caption audio.
+## 2026-12-24 (UTB-1093-6: the taste brief reaches the writer)
+
+- The writer gets the user's stored taste brief (`TasteService.brief_for`) for a question about taste (the cue words; the planner returns no class) and only when every `(provider, model)` of the writer's own routed chain (`llm.chain`, fallbacks included) is an engine the gateway's cached class list names `local`. A cloud, unknown, empty chain or the user's own upstream gets none, and the answer is written as today.
+- `TasteService`: the `_classes` cache, `is_local`, `refresh_classes` (the daily pass runs it first; a failed read keeps the last good map, a provider never inherits another's). The request path reads the cached map only, never the gateway.
+- `research.py`: `_taste_part` and `_write(taste_question=)`; `_pipeline` passes the viewer's words in both writer calls, not the resolver's rewrite, so a rewrite cannot add a taste cue. The gate and the call use the same chain, so they cannot differ.
+- An answer written with a brief carries the internal `taste` flag (copied by `conform_language` like `fallback`); `_reuse` never serves it, so a switched-off or cleared profile, or a writer moved to a cloud engine, answers again with the current switch and engine. The flag is bare and never holds brief text, and is not in the task view (like `fallback`).
+- Privacy: the brief is never logged, never in a step text and never in the prompt log (which stores sizes only); the context step says "Using your viewing history" when a brief was added.
+- `app.py`: `svc.research.taste = svc.taste`.
+- Tests: `tests/test_taste_research.py` (the brief in the writer prompt, none for a factual question, a cloud alias or a cloud fallback, no cache reuse, the flag through the language clean-up, no brief in steps or logs, the viewer's words not the rewrite) and the engine-gate tests in `tests/test_taste_store.py` (stored brief only, cloud, unknown, cloud fallback, per-user upstream, empty chain, factual, switch off, failed read keeps the map, no inheritance).
+- Contract: the taste heading with the writer bullets (the routes and pages are UTB-1093-7 to 9).
 
 ## 2026-12-25 (UTB-2479: the settings page says what it holds of the Real-Debrid proxy)
 

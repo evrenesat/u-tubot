@@ -12,20 +12,20 @@ import java.util.Map;
 /**
  * The one rule for which stream of a film's list the viewer gets: Play and the Cuts button of the details page both ask it, so a cut is
  * built for the stream that then plays. The viewer's choice (a stream picked in the list or in the Cuts question) wins; without one it is
- * the best stream. Real-Debrid answers a file it is still downloading with a placeholder video: such a stream is passed over for the next one,
- * and an uncached one is never taken by itself.
+ * the best stream. Real-Debrid answers a file it is still downloading with a placeholder video: such a stream is passed over for the next
+ * one, and an uncached one is never taken by itself. A stream whose address is one of the add-on's clips of a refused account (blocked,
+ * limit) ends the walk: no other stream is tried, and {@link UtubotRealDebridClient.Pick#refused} says why.
  */
 public final class UtubotFilmStreamPick {
     private UtubotFilmStreamPick() {
     }
 
-    /** The stream that plays, or null when none of the cached streams is playable */
-    @Nullable
-    public static Stream resolve(List<Stream> streams, @Nullable Stream chosen, UtubotRealDebridClient.PlaceholderCheck isPlaceholder,
-                                 @Nullable Runnable skipped) {
+    /** The stream that plays, or the refusal of the account that ended the walk; never null */
+    public static UtubotRealDebridClient.Pick resolve(List<Stream> streams, @Nullable Stream chosen,
+                                                      UtubotRealDebridClient.PlaceholderCheck check, @Nullable Runnable skipped) {
         int from = chosen == null ? 0 : Math.max(0, streams.indexOf(chosen));
 
-        return UtubotRealDebridClient.firstPlayable(streams, from, isPlaceholder, skipped);
+        return UtubotRealDebridClient.firstPlayable(streams, from, check, skipped);
     }
 
     /** The first cached stream, what Play offers before the viewer chose; null when none is cached */

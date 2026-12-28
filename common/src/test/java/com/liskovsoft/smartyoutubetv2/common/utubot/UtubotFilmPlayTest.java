@@ -13,6 +13,7 @@ import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -127,6 +128,17 @@ public class UtubotFilmPlayTest {
 
         film.saveProgress(mProgress, 100 * MINUTE, 100 * MINUTE, 2);
         assertTrue(mProgress.isWatched("tt1234567"));
+    }
+
+    /** The add-on's clip of a refused request is not the film: its length is not the film's and its position is never kept */
+    @Test
+    public void aClipOfARefusedAccountKeepsNoWatchProgress() {
+        UtubotFilmPlay clip = new UtubotFilmPlay("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0,
+                "https://torrentio.strem.fun/videos/blocked_access_v2.mp4", "Heat 1080p", 0, 150_000);
+
+        assertFalse(clip.saveProgress(mProgress, 40 * MINUTE, 100 * MINUTE, 1));
+        assertNull(mProgress.get("tt1234567"));
+        assertTrue(film(0).saveProgress(mProgress, 40 * MINUTE, 100 * MINUTE, 1)); // the file itself still does
     }
 
     @Test

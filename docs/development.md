@@ -379,8 +379,9 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
   module tests); extension (`npm ci`, lint, unit tests, the five builds, `web-ext lint`); voice server (`go test`); Android without the SDK (every
   changed Java file parses, every changed resource and manifest XML is well formed); app and phone Gradle unit tests and phone screenshot checks (`--heavy` only).
 - The backend step runs only the test files a change can reach, found from the Python import graph (`scripts/check_select.py`). A change to the test
-  setup, dependencies, prompts, fixtures or the settings schema runs all of them. A committed `.json` data file under `src/` that a source module names
-  is followed through that module like its code; data no module names, and data outside `src/`, run all of them. The step prints how many files it ran. Test databases skip fsync
+  setup, the dependencies (`pyproject.toml`, `uv.lock`) or the settings schema runs all of them. Any other committed file under `ai-backend/` — a fixture,
+  a phrase table, a cassette — is data: a module or a test that names it by file name joins the changed set and the usual closure picks the tests, and data
+  nobody names runs all of them. The step prints how many files it ran. Test databases skip fsync
   (`no_database_fsync` in `ai-backend/tests/conftest.py`; the suite opens about 4000 databases and fsync was most of its run time); a test that checks the real
   setting is marked `real_sync`.
 - A step ends as `fail`, `timeout` or `missing-tool` (all fail the check), `pass`, or `skipped-heavy`. Skipped steps are named on `NOT RUN:` lines and
@@ -795,11 +796,13 @@ first step.
 ### Phone screenshots
 
 The phone screens are pinned by JVM screenshot tests (Compose Preview Screenshot Testing) without an emulator: the previews in
-`phone/app/src/screenshotTest/` render to PNGs under layoutlib at 360 x 800 dp in the light and dark schemes (SettingsScreen at its
-whole scroll height as the debug build, so the preview forces `debuggable = true`; the dialogs render their content panel because
-layoutlib does not capture Dialog windows), and the references live in `phone/app/src/screenshotTestDebug/reference/`. The previews
-cover PairScreen (empty and error), SettingsScreen, ShellChrome for every microphone status label and its error line, ShellError,
-UpdateBanner, the two UpdatePrompt dialogs, MobileDataDialog and MicButton's recording and transcribing states.
+`phone/app/src/screenshotTest/` render to PNGs under layoutlib at 360 x 800 dp in the light and dark schemes (SettingsScreen as tall
+as layoutlib renders, 3000 dp, as the debug build, so the preview forces `debuggable = true`; the screen is taller than that now, so
+its last rows are cut from the picture and raising `SETTINGS_HEIGHT_DP` further changes nothing; the dialogs render their content
+panel because layoutlib does not capture Dialog windows), and the references live in `phone/app/src/screenshotTestDebug/reference/`.
+The previews cover PairScreen (empty and error), SettingsScreen (its default state and the sleep choice set to Never), ShellChrome
+for every microphone status label and its error line, ShellError, UpdateBanner, the two UpdatePrompt dialogs, MobileDataDialog and
+MicButton's recording and transcribing states.
 
 ```sh
 cd phone && flock -w 1800 /tmp/utubot-android.lock ./gradlew --no-daemon screenshotUpdate
@@ -876,8 +879,10 @@ creates the tag `utubot-v<version>` on the commit and the GitHub Release. Only o
   Gradle build gets the name from the tag, the unit tests run first, and the numbers must agree with the APKs or the release stops.
   The tag must be the newest `utubot-v*` tag, its release must not exist yet, its commit must be on `main` and CI must have finished green
   for it, so a hand release can neither go backwards nor skip the tests.
-- **Guards, every path**: the commit is on `main` and its CI run is green (the app tests, and the backend tests when they ran: a red
-  backend blocks the automatic release too, because the app and the backend are one contract and a red commit is never deployed).
+- **Guards, every path**: the commit is on `main` and its app and backend tests passed — the two jobs the CI `release` job
+  checks before it dispatches this workflow, and the only two the workflow asks for (a red backend blocks the automatic
+  release too, because the app and the backend are one contract and a red commit is never deployed; a red extension, phone
+  or live-server job does not, the APK does not come from them).
 - **Check on the server**: `utubot app sync-github` also reads each APK's own manifest and refuses a package other than `dev.utubot.tv`
   or a version that differs from `release.json`.
 - Secrets needed: `UTUBOT_KEYSTORE_B64` (`base64 -w0` of the keystore), `UTUBOT_KEYSTORE_PASSWORD`, `UTUBOT_KEY_ALIAS`,

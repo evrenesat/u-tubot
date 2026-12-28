@@ -54,7 +54,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The suite at `-n 4` is 934.8 s on a loaded worker (DEVLOG, UTB-2526, UTB-2735) and this job also syncs, lints and
+    # runs the web UI tests, so a 15-minute budget leaves nothing for a slow runner: a backend job cut off there is not
+    # green, and the release job needs a green or skipped one (UTB-2708 waited four hours for its release).
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ai-backend
@@ -88,7 +91,8 @@ jobs:
         run: uv run ruff format --check
 
       - name: Test
-        run: uv run pytest -q
+        # The same command as the gate's backend step (scripts/check_plan.py), so a green gate means a green job here.
+        run: uv run pytest -q --disable-warnings --tb=short --reruns 1 -r R -n 4 -o tmp_path_retention_policy=failed
 
       - name: Set up Node
         # The web UI modules are plain ES modules with no build step; node --test runs their tests with the DOM stub.

@@ -37,27 +37,29 @@ async def test_listing_is_cached_for_five_minutes(env):
     prov = default_models(first)
     assert [m["id"] for m in prov["models"]] == ["fast", "llama3.1:8b", "smart", "worker"]
     assert prov["ok"] is True and first["cache_ttl_s"] == 300
-    assert len(env.llm.model_requests) == 1
+    # the taste daily pass reads the gateway list once at start-up: count deltas from here, not absolutes
+    base = len(env.llm.model_requests)
     await env.client.get("/v1/models")
     clock.t += 299
     await env.client.get("/v1/models")
-    assert len(env.llm.model_requests) == 1
+    assert len(env.llm.model_requests) == base
     clock.t += 2
     await env.client.get("/v1/models")
-    assert len(env.llm.model_requests) == 2
+    assert len(env.llm.model_requests) == base + 1
 
 
 async def test_manual_refresh_bypasses_cache_but_is_rate_limited(env):
     clock = use_clock(env)
     env.cfg.models.refresh_min_interval_s = 10
     await env.client.get("/v1/models")
+    base = len(env.llm.model_requests)
     r = await env.client.post("/v1/models/refresh")
-    assert r.json()["refreshed"] is True and len(env.llm.model_requests) == 2
+    assert r.json()["refreshed"] is True and len(env.llm.model_requests) == base + 1
     again = await env.client.post("/v1/models/refresh")
-    assert again.json()["refreshed"] is False and len(env.llm.model_requests) == 2
+    assert again.json()["refreshed"] is False and len(env.llm.model_requests) == base + 1
     clock.t += 11
     assert (await env.client.post("/v1/models/refresh")).json()["refreshed"] is True
-    assert len(env.llm.model_requests) == 3
+    assert len(env.llm.model_requests) == base + 2
 
 
 async def test_new_models_are_marked_after_a_refresh(env):

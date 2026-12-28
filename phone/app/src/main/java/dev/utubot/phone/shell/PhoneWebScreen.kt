@@ -188,6 +188,9 @@ fun PhoneWebScreen(
     LaunchedEffect(spokenDetail) { holder.port.spokenDetail(spokenDetail) }
     LaunchedEffect(sendAfterS) { holder.port.sendAfter(sendAfterS) }
     LaunchedEffect(standOn) { holder.port.stand(standOn) }
+    // The service asleep: the page stops its long poll, so the radio rests while nothing listens.
+    val sleeping by VoiceHub.sleeping.collectAsState()
+    LaunchedEffect(sleeping) { holder.webView?.runWebAction(if (sleeping) WebAction.Pause else WebAction.Resume) }
     LaunchedEffect(voice.elapsedS, voice.state) {
         if (voice.state == VoiceState.Recording) holder.port.level(VoiceHub.level.value, voice.elapsedS)
     }

@@ -61,6 +61,9 @@ import dev.utubot.phone.voice.MAX_SEND_AFTER_S
 import dev.utubot.phone.voice.MIN_SEND_AFTER_S
 import dev.utubot.phone.voice.clampSendAfter
 import dev.utubot.phone.voice.sendAfterLabel
+import dev.utubot.phone.voice.SLEEP_CHOICES_MIN
+import dev.utubot.phone.voice.SLEEP_NEVER
+import dev.utubot.phone.voice.sleepChoiceLabel
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.bundledWakePhrase
@@ -86,6 +89,10 @@ private const val WAKE_LISTENS_ON_SCREEN = "The wake word listens while the app 
 private const val MS_PER_SECOND = 1000L
 private const val STAND_TITLE = "Stand"
 private const val STAND_CHARGER_ROW = "Switch to stand when charging"
+private const val SLEEP_TITLE = "Sleep when unused"
+private const val SLEEP_CHARGER_ROW = "Stay awake while charging"
+private const val SLEEP_HELP =
+    "The phone stops listening and background updates after this long without use. Opening the app wakes it."
 
 /** The stand row's help line: the idle of [STAND_IDLE_MS] in the seconds the owner waits. */
 private fun standChargerHelp() =
@@ -116,6 +123,8 @@ fun SettingsScreen(
     var timeoutDrag by remember(settings.promptTimeoutS) { mutableStateOf<Int?>(null) }
     var sendAfterDrag by remember(settings.sendAfterS) { mutableStateOf<Int?>(null) }
     var maxRecordText by remember(settings.maxRecordS) { mutableStateOf<String?>(null) }
+    var sleepAfter by remember(settings.sleepAfterMin) { mutableStateOf(settings.sleepAfterMin) }
+    var awakeCharging by remember(settings.sleepAwakeWhileCharging) { mutableStateOf(settings.sleepAwakeWhileCharging) }
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
     var query by remember { mutableStateOf("") }
     val sensitivity = sensitivityDrag ?: settings.sensitivity
@@ -194,6 +203,24 @@ fun SettingsScreen(
                 "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text(SLEEP_TITLE, style = MaterialTheme.typography.titleMedium)
+            (SLEEP_CHOICES_MIN + SLEEP_NEVER).forEach { choice ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = sleepAfter == choice,
+                        onClick = {
+                            sleepAfter = choice
+                            onSave(currentSettings.copy(sleepAfterMin = choice))
+                        },
+                    )
+                    Text(sleepChoiceLabel(choice), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            ToggleRow(SLEEP_CHARGER_ROW, awakeCharging) { onCharging ->
+                awakeCharging = onCharging
+                onSave(currentSettings.copy(sleepAwakeWhileCharging = onCharging))
+            }
+            Text(SLEEP_HELP, style = MaterialTheme.typography.bodySmall)
             val mic by VoiceHub.mic.collectAsState()
             Text("Microphone: ${mic.label}", style = MaterialTheme.typography.bodyLarge)
             if (mic == MicStatus.Asleep) {
@@ -330,7 +357,7 @@ fun SettingsScreen(
 }
 
 /** Every row the Settings screen shows, with the help text under it: what the search field reads. */
-private fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow> = listOf(
+internal fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow> = listOf(
     SettingsRow("Server", "Server", ""),
     SettingsRow("Server", "Unpair this phone", ""),
     SettingsRow("App updates", "App updates", ""),
@@ -339,6 +366,8 @@ private fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow>
     SettingsRow("Voice", LISTEN_ON_SCREEN, LISTEN_ON_SCREEN_HELP),
     SettingsRow("Voice", "Release the microphone when another app records",
         "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself."),
+    SettingsRow("Voice", SLEEP_TITLE, SLEEP_HELP),
+    SettingsRow("Voice", SLEEP_CHARGER_ROW, ""),
     SettingsRow("Voice", "Pause listening for 10 minutes", ""),
     SettingsRow("Voice", "Sensitivity", "Higher wakes more easily, and wakes by mistake more often."),
     SettingsRow("Voice", "Input gain", "Raise it when the phone hears you quietly (1.0x is no change)."),

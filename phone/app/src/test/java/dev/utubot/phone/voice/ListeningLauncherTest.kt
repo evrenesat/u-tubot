@@ -12,6 +12,7 @@ internal class FakeVoiceControl(override var running: Boolean = false) : VoiceCo
     var starts = 0
     var stops = 0
     var keeps = 0
+    var wakes = 0
 
     /** The stored wake word setting the service opens with. */
     var wakeSetting = true
@@ -25,6 +26,11 @@ internal class FakeVoiceControl(override var running: Boolean = false) : VoiceCo
 
     override fun start() {
         starts++
+        listens = effectiveWakeOn(wakeSetting, VoiceHub.standOn)
+        running = listens
+    }
+    override fun wake() {
+        wakes++
         listens = effectiveWakeOn(wakeSetting, VoiceHub.standOn)
         running = listens
     }
@@ -149,6 +155,39 @@ class ListeningLauncherTest {
         repeat(5) { controller.sync(paired = true, wakeEnabled = true, micGranted = true, appVisible = false, scope = ListenScope.ForegroundOnly) }
         assertEquals(0, voice.starts)
     }
+
+    @Test
+    fun aSleepingServiceIsWokenByAnAppOpen() {
+        val voice = FakeVoiceControl(running = true)
+        ListeningController(voice).open(sleeping = true)
+        assertEquals(1, voice.wakes)
+        assertEquals("the open neither starts a second service", 0, voice.starts)
+        assertEquals("nor keeps the wake word of a service that listens", 0, voice.keeps)
+    }
+
+    @Test
+    fun anAwakeRunningServiceIsLeftAlone() {
+        val voice = FakeVoiceControl(running = true)
+        ListeningController(voice).open(sleeping = false)
+        assertEquals(0, voice.starts)
+        assertEquals(0, voice.wakes)
+    }
+
+    @Test
+    fun aSleepingServiceWithTheWakeWordOffIsNotWoken() {
+        val voice = FakeVoiceControl(running = true)
+        ListeningController(voice).open(wakeEnabled = false, sleeping = true)
+        assertEquals(0, voice.wakes)
+        assertEquals(0, voice.starts)
+    }
+
+    /** The app opening with the service on screen: the sync the Activity's resume runs. */
+    private fun ListeningController.open(
+        paired: Boolean = true,
+        wakeEnabled: Boolean = true,
+        micGranted: Boolean = true,
+        sleeping: Boolean = false,
+    ) = sync(paired = paired, wakeEnabled = wakeEnabled, micGranted = micGranted, appVisible = true, scope = ListenScope.Always, sleeping = sleeping)
 
     @Test
     fun hiddenStopsTheWakeWordOnlyWhenTheScopeSaysSo() {

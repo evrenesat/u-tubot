@@ -342,13 +342,6 @@ def media_clients(configured: Iterable[str]) -> list[str | None]:
     return ordered
 
 
-def with_client(opts: dict[str, Any], player: str | None) -> dict[str, Any]:
-    """`opts` for one step of `media_clients`: the default set adds nothing, any other client is named."""
-    if player is DEFAULT_CLIENTS:
-        return opts
-    return {**opts, "extractor_args": {"youtube": {"player_client": [player]}}}
-
-
 # The player client the gate is running the current operation with (None: yt-dlp chooses its own).
 # Set by `YoutubeGate.run` / `run_started` around one try, so a caller deep down needs no extra
 # argument; tasks and threads started inside that try inherit it.
@@ -373,30 +366,6 @@ def with_player_client(opts: dict[str, Any]) -> dict[str, Any]:
     youtube = dict(args.get("youtube") or {})
     youtube["player_client"] = [player]
     return {**opts, "extractor_args": {**args, "youtube": youtube}}
-
-
-def retry_forbidden(
-    func: Callable[[Any], Any],
-    players: Iterable[Any],
-    backoff_s: float,
-) -> Any:
-    """Run `func(player)` for each player client in turn, on an HTTP 403 or a client's "no such format".
-
-    `func` is the yt-dlp call for one player client. On a 403 with more players left, wait
-    `backoff_s` and try the next; on the last player or a non-403 failure, re-raise the raw yt-dlp
-    error so the caller classifies it once (opening the breaker a single time)."""
-    clients = list(players)
-    last_exc: yt_dlp.utils.YoutubeDLError | None = None
-    for index, player in enumerate(clients):
-        try:
-            return func(player)
-        except yt_dlp.utils.YoutubeDLError as exc:
-            last_exc = exc
-            if not is_forbidden_error(exc) or index == len(clients) - 1:
-                raise
-            time.sleep(backoff_s)
-    assert last_exc is not None
-    raise last_exc
 
 
 def each_player(
