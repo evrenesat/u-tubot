@@ -544,6 +544,7 @@ def test_developer_scripts_do_not_start_an_app_release():
         "scripts/utubot_release.py",
         "scripts/utubot_ci_changes.py",
         "scripts/train/train.py",
+        "scripts/check.sh",
     ):
         assert release_decision(True, [script], True) is False, script
     # an app file in the range still releases, with the scripts beside it
