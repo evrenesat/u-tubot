@@ -135,11 +135,12 @@ def unknown_commit(ref: str, now: float, first_seen: float | None) -> tuple[str,
     return WAIT, f"{ref} is not in the train's mirror yet"
 
 
-def waits_for_its_release(repo: Path, ref: str, newest_commit: str, now: float, first_seen: float | None = None, run=subprocess.run) -> str:
-    """Why the newest release says nothing about this commit yet, or '' when its verdict counts for it."""
+def own_release(repo: Path, ref: str, newest_commit: str, now: float, first_seen: float | None = None, run=subprocess.run) -> tuple[str, str]:
+    """(ok | wait | red, why): ok when the newest release's verdict counts for this commit, wait while the commit's own release is still to come."""
     sha = resolve(repo, ref, run)
-    verdict, why = release_check(repo, sha, newest_commit, commit_age_s(repo, sha, now, run), run) if sha else unknown_commit(ref, now, first_seen)
-    return why if verdict == WAIT else ""
+    if not sha:
+        return unknown_commit(ref, now, first_seen)
+    return release_check(repo, sha, newest_commit, commit_age_s(repo, sha, now, run), run)
 
 
 def check(repo: Path, ref: str, newest_commit: str, health_url: str, now: float, first_seen: float | None = None,

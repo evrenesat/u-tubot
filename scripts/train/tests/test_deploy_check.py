@@ -84,26 +84,26 @@ class ReleaseTests(RepoCase):
         self.assertEqual(dc.release_check(self.repo, self.shas["C"], "", 0)[0], dc.WAIT)
 
 
-class WaitsForItsReleaseTests(RepoCase):
-    def why(self, ref, release, now=None, first_seen=None):
-        return dc.waits_for_its_release(self.repo, self.shas.get(ref, ref), self.shas[release], now or time.time(), first_seen)
+class OwnReleaseTests(RepoCase):
+    def verdict(self, ref, release, now=None, first_seen=None):
+        return dc.own_release(self.repo, self.shas.get(ref, ref), self.shas[release], now or time.time(), first_seen)[0]
 
     def test_a_later_app_change_waits_for_its_own_release(self):
-        self.assertIn("no release contains it yet", self.why("C", "A"))
+        self.assertEqual(self.verdict("C", "A"), dc.WAIT)
 
     def test_the_release_that_contains_the_commit_judges_it(self):
-        self.assertEqual(self.why("A", "C"), "")
+        self.assertEqual(self.verdict("A", "C"), dc.OK)
 
     def test_a_commit_that_makes_no_release_is_judged_by_the_newest(self):
-        self.assertEqual(self.why("D", "A"), "")
+        self.assertEqual(self.verdict("D", "A"), dc.OK)
 
-    def test_a_release_that_never_came_is_not_waited_for_any_more(self):
-        self.assertEqual(self.why("C", "A", now=time.time() + dc.RELEASE_WAIT_MAX_S + 60), "")
+    def test_a_release_that_never_came_is_red(self):
+        self.assertEqual(self.verdict("C", "A", now=time.time() + dc.RELEASE_WAIT_MAX_S + 60), dc.RED)
 
     def test_a_commit_the_mirror_does_not_have_yet_waits_a_bounded_time(self):
         now = time.time()
-        self.assertTrue(self.why("f" * 40, "A", now, now - 60))
-        self.assertEqual(self.why("f" * 40, "A", now, now - dc.UNKNOWN_COMMIT_WAIT_MAX_S - 1), "")
+        self.assertEqual(self.verdict("f" * 40, "A", now, now - 60), dc.WAIT)
+        self.assertEqual(self.verdict("f" * 40, "A", now, now - dc.UNKNOWN_COMMIT_WAIT_MAX_S - 1), dc.RED)
 
 
 class BackendTests(RepoCase):

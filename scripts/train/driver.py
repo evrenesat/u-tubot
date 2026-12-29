@@ -705,8 +705,10 @@ def await_state(status: dict, ref: str, first_seen: float | None = None, run=sub
     if not ref:
         return state, line
     if state == train.RED:
-        why = deploy_check.waits_for_its_release(MIRROR, ref, str(status.get("newest_commit", "")), time.time(), first_seen, run)
-        return (train.WAIT, f"{why} ({line})") if why else (state, line)
+        verdict, why = deploy_check.own_release(MIRROR, ref, str(status.get("newest_commit", "")), time.time(), first_seen, run)
+        if verdict == deploy_check.WAIT:
+            return train.WAIT, f"{why} ({line})"
+        return state, line if verdict == deploy_check.OK else why
     backend = status.get("backend") if isinstance(status.get("backend"), dict) else {}
     verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), HEALTH_URL, time.time(), first_seen, run, opener,
                                       backend.get("unknown_since") or None, refresh_if_root)
