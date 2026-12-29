@@ -35,7 +35,7 @@ class InstallLockTests(unittest.TestCase):
                     if (Path(tmp) / "tv-192_168_1_195_5555.lock").exists():
                         break
                     subprocess.run(["sleep", "0.05"])
-                env = {**os.environ, "TV": "192.168.1.182:5555", "INSTALL_LOCK_DIR": tmp, "PATH": f"{tmp}:{os.environ['PATH']}"}
+                env = {**os.environ, "TV": "192.168.1.182:5555", "INSTALL_LOCK_DIR": tmp, "TV_INSTALL_DIR": tmp, "PATH": f"{tmp}:{os.environ['PATH']}"}
                 (Path(tmp) / "adb").write_text("#!/bin/sh\nexit 1\n")
                 (Path(tmp) / "adb").chmod(0o755)
                 done = subprocess.run([str(BIN / "tv-install"), "--require-pass", "0.0.1"], env=env, capture_output=True, text=True, timeout=30)
