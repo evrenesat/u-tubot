@@ -686,7 +686,10 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(driver.status_line("live", "x", []), "train: live: x")
     def test_await_returns_at_once_for_a_settled_state_and_times_out_on_a_wait(self):
         (self.root / "state" / "status.json").write_text(json.dumps({"state": train.RED, "line": "x"}))
-        self.assertEqual(driver.main(["await", "abc"]), 1)
+        with unittest.mock.patch.object(deploy_check, "waits_for_its_release", return_value=""):
+            self.assertEqual(driver.main(["await", "abc"]), 1)
+        with unittest.mock.patch.object(deploy_check, "waits_for_its_release", return_value="no release contains it yet"):
+            self.assertEqual(driver.main(["await", "abc", "--timeout", "0"]), 75)
         (self.root / "state" / "status.json").write_text(json.dumps({"state": train.WAIT, "line": "x"}))
         self.assertEqual(driver.main(["await", "--timeout", "0"]), 75)
 
@@ -699,10 +702,16 @@ class DriverTests(unittest.TestCase):
         with unittest.mock.patch.object(deploy_check, "check", return_value=(deploy_check.OK, "why")):
             self.assertEqual(driver.await_state(status, "abc")[1], "0.3.170 is installed (why)")
 
-    def test_await_state_without_a_ref_or_when_red_does_not_look_at_git(self):
+    def test_await_state_without_a_ref_does_not_look_at_git(self):
         with unittest.mock.patch.object(deploy_check, "check", side_effect=AssertionError):
             self.assertEqual(driver.await_state({"state": train.LIVE, "line": "x"}, ""), (train.LIVE, "x"))
-            self.assertEqual(driver.await_state({"state": train.RED, "line": "x"}, "abc"), (train.RED, "x"))
+            self.assertEqual(driver.await_state({"state": train.RED, "line": "x"}, ""), (train.RED, "x"))
+
+    def test_a_red_release_is_no_verdict_on_a_commit_that_waits_for_its_own(self):
+        status = {"state": train.RED, "line": "0.3.171 failed", "newest_commit": "b" * 40}
+        for why, expected in (("no release contains it yet", (train.WAIT, "no release contains it yet (0.3.171 failed)")), ("", (train.RED, "0.3.171 failed"))):
+            with unittest.mock.patch.object(deploy_check, "waits_for_its_release", return_value=why):
+                self.assertEqual(driver.await_state(status, "abc"), expected)
 
     def test_the_waker_wins_over_the_adb_check_and_a_silent_waker_falls_back(self):
         self.write_pass("0.3.171")

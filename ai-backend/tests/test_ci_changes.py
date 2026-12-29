@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from utubot_ci_changes import (  # noqa: E402
@@ -262,6 +264,20 @@ def test_release_only_from_an_app_change_on_a_push():
     assert release_decision(True, ["extension/src/content/main.js"], True) is False
     assert release_decision(True, ["smarttubetv/src/main/java/Main.java"], True) is True
     assert release_decision(True, None, False) is True
+
+
+@pytest.mark.parametrize(
+    ("changed", "releases"),
+    [
+        ("scripts/happy_path_release.sh", True),
+        ("scripts/happy_path.sh", True),
+        ("scripts/happy_path/run.py", True),
+        ("scripts/happy_path/test_emulator_up.sh", False),
+        ("scripts/train/train.py", False),
+    ],
+)
+def test_a_repaired_suite_makes_the_release_that_carries_it(changed, releases):
+    assert release_decision(True, [changed, "docs/development.md"], True) is releases
 
 
 def test_extension_release_only_for_an_untagged_version_on_a_push():

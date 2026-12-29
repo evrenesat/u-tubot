@@ -84,6 +84,28 @@ class ReleaseTests(RepoCase):
         self.assertEqual(dc.release_check(self.repo, self.shas["C"], "", 0)[0], dc.WAIT)
 
 
+class WaitsForItsReleaseTests(RepoCase):
+    def why(self, ref, release, now=None, first_seen=None):
+        return dc.waits_for_its_release(self.repo, self.shas.get(ref, ref), self.shas[release], now or time.time(), first_seen)
+
+    def test_a_later_app_change_waits_for_its_own_release(self):
+        self.assertIn("no release contains it yet", self.why("C", "A"))
+
+    def test_the_release_that_contains_the_commit_judges_it(self):
+        self.assertEqual(self.why("A", "C"), "")
+
+    def test_a_commit_that_makes_no_release_is_judged_by_the_newest(self):
+        self.assertEqual(self.why("D", "A"), "")
+
+    def test_a_release_that_never_came_is_not_waited_for_any_more(self):
+        self.assertEqual(self.why("C", "A", now=time.time() + dc.RELEASE_WAIT_MAX_S + 60), "")
+
+    def test_a_commit_the_mirror_does_not_have_yet_waits_a_bounded_time(self):
+        now = time.time()
+        self.assertTrue(self.why("f" * 40, "A", now, now - 60))
+        self.assertEqual(self.why("f" * 40, "A", now, now - dc.UNKNOWN_COMMIT_WAIT_MAX_S - 1), "")
+
+
 class BackendTests(RepoCase):
     def backend(self, ref, served, age=0):
         return dc.backend_check(self.repo, self.shas[ref], "http://h", age, opener=health(self.shas[served][:7] if served else None))

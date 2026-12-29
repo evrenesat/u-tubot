@@ -1,3 +1,16 @@
+## 2026-12-29 (a repaired release suite makes the release that carries it)
+
+- Why: 0.3.261 was red because of the suite, not the app. Its repair (UTB-3078) changed only `scripts/`, so CI made no
+  release. The train reads the suite from the release's own tag, so the old suite's red verdict stood, and every merge
+  waited for a green release that nothing would make.
+- Change: `release_decision` counts the files the gate takes from the tag (`scripts/happy_path_release.sh`,
+  `scripts/happy_path.sh`, `scripts/happy_path/` without its own `test_*`) like an app file. `deploy_check.py` uses the
+  same rule, so a suite repair is live when a release carries it.
+- Change: `utubot-train await SHA` no longer answers red for a commit whose own release is still to come. The repair was
+  asked about 26 seconds after its merge and got the red verdict of the version it repairs. It waits now, 4 hours at most.
+- Tests: `test_ci_changes.py` (suite files release; the suite's tests and the train do not), `test_deploy_check.py`,
+  `test_driver.py`.
+
 ## 2026-12-29 (UTB-3078: the 0.3.261 install failed on a host the suite did not have to itself; the suite now refuses one)
 
 - Why: the install of 0.3.261 (UTB-2933, film scores on the pages a scroll brings — `a5a997b`) failed the happy-path

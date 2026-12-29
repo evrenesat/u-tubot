@@ -86,7 +86,7 @@ def release_check(repo: Path, sha: str, newest_commit: str, age_s: float, run=su
     if files is None:
         return WAIT, "cannot compare it with the newest release"
     if not utubot_ci_changes.release_decision(True, files, True):
-        return OK, "no app file changed, so no release is made for it"
+        return OK, "no app or suite file changed, so no release is made for it"
     if age_s > RELEASE_WAIT_MAX_S:
         return RED, f"no release contains it after {RELEASE_WAIT_MAX_S // 3600} h: the release build did not run or failed"
     return WAIT, "no release contains it yet"
@@ -128,15 +128,26 @@ def backend_check(repo: Path, sha: str, health_url: str, age_s: float, run=subpr
     return WAIT, f"the backend runs {short}, which does not contain it yet"
 
 
+def unknown_commit(ref: str, now: float, first_seen: float | None) -> tuple[str, str]:
+    waited = now - first_seen if first_seen else 0.0
+    if waited > UNKNOWN_COMMIT_WAIT_MAX_S:
+        return RED, f"{ref} did not reach the train's mirror in {UNKNOWN_COMMIT_WAIT_MAX_S // 3600} h"
+    return WAIT, f"{ref} is not in the train's mirror yet"
+
+
+def waits_for_its_release(repo: Path, ref: str, newest_commit: str, now: float, first_seen: float | None = None, run=subprocess.run) -> str:
+    """Why the newest release says nothing about this commit yet, or '' when its verdict counts for it."""
+    sha = resolve(repo, ref, run)
+    verdict, why = release_check(repo, sha, newest_commit, commit_age_s(repo, sha, now, run), run) if sha else unknown_commit(ref, now, first_seen)
+    return why if verdict == WAIT else ""
+
+
 def check(repo: Path, ref: str, newest_commit: str, health_url: str, now: float, first_seen: float | None = None,
           run=subprocess.run, opener=urllib.request.urlopen, unknown_since: float | None = None, refresh=None) -> tuple[str, str]:
     """(ok | wait | red, why) for the app and the backend together; the first answer that is not ok wins."""
     sha = resolve(repo, ref, run)
     if not sha:
-        waited = now - first_seen if first_seen else 0.0
-        if waited > UNKNOWN_COMMIT_WAIT_MAX_S:
-            return RED, f"{ref} did not reach the train's mirror in {UNKNOWN_COMMIT_WAIT_MAX_S // 3600} h"
-        return WAIT, f"{ref} is not in the train's mirror yet"
+        return unknown_commit(ref, now, first_seen)
     age = commit_age_s(repo, sha, now, run)
     notes = []
     for verdict, why in (release_check(repo, sha, newest_commit, age, run), backend_check(repo, sha, health_url, age, run, opener, unknown_since, now, refresh)):
