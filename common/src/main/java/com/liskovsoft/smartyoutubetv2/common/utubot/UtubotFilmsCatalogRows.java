@@ -163,8 +163,7 @@ public final class UtubotFilmsCatalogRows {
             }
 
             UtubotFilmRatings.Score score = scores.get(card.filmCard.id);
-            String badge = score == null ? "" : score.badge();
-            card.badge = badge.isEmpty() ? null : badge;
+            UtubotFilmsBrowse.rebadge(card, score);
             card.filmCard.imdb = score == null ? 0 : score.imdb;
         }
     }

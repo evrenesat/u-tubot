@@ -61,6 +61,49 @@
   entry gives the task branch a diff of its own, so the run delivers.
 - Assumption: the card's goal is the owner's sentence (a search field that searches all settings, help text included), met on
   main; the hide-blocks mechanism was the card author's pre-UTB-1659 plan, superseded by the delivered results-list design.
+## 2026-12-28 (UTB-2933: the scores land on the posters where the rows stand, and a page a scroll brought has them)
+
+- Why: slice 3 of 3 of UTB-1293 (owner 19 Dec, UTB-1256: "It should show IMDb, Rotten Tomatoes scores for
+  everything."), ported from branch `origin/conduktor/UTB-1293` (the `BrowsePresenter`, `UtubotFilmsBrowse` and
+  `UtubotFilmsCatalogRows` hunks and their tests). Two defects on main for the add-on rows of Films: a page a
+  scroll brought was never asked for (`continueFilmsCatalog` drew it with `updateSection` and stopped), and the
+  scores that landed redrew the whole section (`loadFilmsRatings` -> `showFilmsRows`, one `ACTION_REPLACE` clear),
+  which dropped the pages the viewer had scrolled to and put the focus back at the top.
+- What: the presenter keeps the rows it drew (`mFilmsDrawn`, every page of an add-on row included) and
+  `drawFilmsRow` is the one way a Films row reaches the view, the search tile included. A score landing calls
+  `restampFilmsScores(section, scores)`: `UtubotFilmsBrowse.rebadge(card, score)` on every drawn poster and one
+  `ACTION_SYNC` per row on screen, which both skins rebind in place (`MultipleRowsFragment`, the modern
+  `ShelfListModel`) - no clear, no insert, no remove, so the focus stays. A row whose cards name no title (the
+  search tile) is left out. `filmsTitleIds` reads the drawn posters
+  too, so one ask covers every title on screen, the later pages included. `continueFilmsCatalog` keeps the page
+  beside its row (`keepFilmsCatalogPage`) and asks for its scores; a real redraw (the library changed, the view
+  reopened) still clears with `ACTION_REPLACE` and resets `mFilmsDrawn`. `UtubotFilmsBrowse.card` and
+  `UtubotFilmsCatalogRows.restamp` share `rebadge`. A page that fails to load or an ask that fails is logged
+  (`Films catalog page failed`, `Film scores failed`) and leaves the screen as it is. No wire change.
+- Tests: `BrowsePresenterFilmsEntryTest.theScoresLandingLeaveTheRowsOnScreenWhereTheyStand` (after an append no
+  group is an `ACTION_REPLACE`, one is the row's `ACTION_SYNC`, and the new page's poster carries "IMDb 8.9"),
+  `thePageAScrollBroughtAsksTheServerForTheScoresOfItsTitles` (the fake ratings server saw `tt0000022`),
+  `aRowDrawnAgainAfterTheLibraryChangedStillShowsThePageAScrollBrought` (`keepFilmsCatalogPage`: the redraw shows
+  both pages of the row) and `ShelfListModelTest.sync_updatesTheShelfInPlaceAndMovesNothing` (the events are `ins0`
+  only and the shelf keeps the presenter's own cards). `:common:testStutubotDebugUnitTest` for
+  `BrowsePresenterFilmsEntryTest`, `UtubotFilmsCatalogRowsTest` and `UtubotFilmRatingsTest`: 45 tests, 0 failures;
+  `:smarttubetv:testStutubotDebugUnitTest --tests '*ShelfListModelTest'`: 10 tests, 0 failures.
+- Docs: `ai/CONTRACT.md` (the TV bullet of the scores addendum: every title on screen is asked for, and the scores
+  that changed go on the rows already drawn and nowhere else) and `ai/APP_INTEGRATION.md` (the
+  `BrowsePresenter`/`SearchPresenter` row).
+- Assumption: the batch of ids stays under the server's `max_ids` after several scrolled pages (the client batches
+  at 100, `RATINGS_BATCH`, the server's own maximum is 120; the worker keeps the batching) - not measured here, as
+  the task says. The look on the TV (the focus staying on the poster) is the owner's check, not these tests.
+- Parity: TV only - the extension shows no films section, so row `film-ratings` in
+  `ai/BROWSER_EXTENSION_PLAN.md` stays Not applicable; the wire is unchanged.
+- Verified: `sh scripts/check.sh --base origin/main --heavy` ends `check: pass` on the final tree (app-unit-tests
+  520 s, app-preview-manifest 57 s). The two happy-path steps that walk the Films rows pass on the final build (the
+  x86 debug APK `u-tubot_0.3.0-dev_x86.apk`): `app starts to the main screen` 44 s and `film card opens details
+  with streams` 43 s, the details page of Paper Moons asked for and complete at 0.1 s with its scores on it. This
+  host has no root, so `scripts/happy_path.sh` cannot run as written (the uid-nobody emulator and its firewall rule
+  need root, and `/tmp/utubot-android.lock` is root-owned): the same stack ran as this user on the stubs' own ports
+  with `-dns-server 127.0.0.1`, so no real service was reached. A partial run is no sign-off and `run.py` records
+  `fail` by design; steps 3-7 were not run, this change touches no screen outside the Films rows.
 
 ## 2026-12-28 (UTB-2887: the poster badge keeps its Rotten Tomatoes percent - "IMDb 8.9 · 91%")
 

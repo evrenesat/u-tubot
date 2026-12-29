@@ -2658,10 +2658,12 @@ off and every answer says `enabled: false`.
   and an audience one when a source names an audience (the service names the critics' score today; the field is kept for when it does).
 - TV: `UtubotFilmRatings` reads the scores and keeps what the server answered on this TV (`utubot_films_ratings`, asked again after a day),
   so a poster shows its score at once. The Films rows and the films search build their posters with the scores this TV knows (the card's
-  badge, which both skins draw) and ask for the rest off the main thread, drawing the rows again only when a score changed. The badge on a
-  poster is the IMDb score and the Rotten Tomatoes percent, `IMDb 8.9 · 91%`, with no name for the tomato: a poster badge is one line that
-  ends in an ellipsis, and `IMDb 7.4 · RT 91%` lost its percent on the add-on rows; the details screen names both scores in full. Only the ids
-  this endpoint takes (`tt` + 5 to 10 digits) go out, so one id outside it cannot fail the batch of the others; an answer with
+  badge, which both skins draw) and ask for the rest off the main thread. Every title on screen is asked for, the pages a scroll brings into
+  an add-on row included, and the scores that changed are put on the rows already drawn and nowhere else (one `ACTION_SYNC` per row on screen,
+  which both skins rebind in place): drawing the section again would drop the page a viewer scrolled to and move the focus back to its top.
+  The badge on a poster is the IMDb score and the Rotten Tomatoes percent, `IMDb 8.9 · 91%`, with no name for the tomato: a poster badge is
+  one line that ends in an ellipsis, and `IMDb 7.4 · RT 91%` lost its percent on the add-on rows; the details screen names both scores in full.
+  Only the ids this endpoint takes (`tt` + 5 to 10 digits) go out, so one id outside it cannot fail the batch of the others; an answer with
   `enabled: false` is kept per id as "no score" so no screen asks again on every redraw; and the store is free while a screen waits on the
   server. The details screen asks for its own title, puts the IMDb score on the facts line (the catalogue's own is never shown next to it)
   and the Rotten Tomatoes ones as chips.

@@ -31,6 +31,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.TinyHttpServer;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -334,5 +336,278 @@ public class BrowsePresenterFilmsEntryTest {
         }
 
         throw new AssertionError("the rows did not load: " + title);
+    }
+
+    /**
+     * The backend of the add-on rows: an empty library, one pageable catalog row and the scores server, which
+     * answers a score for every id it is asked for. The ids of every ask are collected in {@code asks}.
+     */
+    private TinyHttpServer addonRowAndScores(List<String> asks) throws Exception {
+        TinyHttpServer server = new TinyHttpServer();
+
+        server.on("/v1/films/library", request -> new TinyHttpServer.Response(200, "{\"connected\":false,\"items\":[],\"continue\":[]}"));
+        server.on("/v1/films/catalog", request -> {
+            if (request.path.endsWith("/catalogs")) {
+                return new TinyHttpServer.Response(200, "{\"connected\":true,\"rows\":["
+                        + "{\"key\":\"0:movie:top\",\"title\":\"Popular - Movies\",\"addon\":\"Cinemeta\",\"pageable\":true}]}");
+            }
+
+            return new TinyHttpServer.Response(200, "{\"items\":[{\"id\":\"tt" + (request.query.contains("skip=0") ? "0000011" : "0000022")
+                    + "\",\"type\":\"movie\",\"name\":\"Poster\",\"poster\":\"\"}],\"has_more\":true}");
+        });
+        server.on("/v1/films/ratings", request -> {
+            asks.add(request.query);
+            StringBuilder items = new StringBuilder("{\"enabled\":true,\"items\":[");
+            boolean first = true;
+
+            for (String id : idsAsked(request.query).split(",")) {
+                if (!first) {
+                    items.append(',');
+                }
+
+                first = false;
+                items.append("{\"id\":\"").append(id).append("\",\"imdb\":8.9}");
+            }
+
+            return new TinyHttpServer.Response(200, items.append("]}").toString());
+        });
+
+        UtubotSettings.instance(mView).setUrl("http://127.0.0.1:" + server.getPort());
+        UtubotSettings.instance(mView).setToken("tok");
+
+        return server;
+    }
+
+    private static String idsAsked(String query) {
+        try {
+            return java.net.URLDecoder.decode(query.substring(query.indexOf('=') + 1), "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static boolean askedFor(List<String> asks, String id) {
+        for (String query : asks) {
+            for (String asked : idsAsked(query).split(",")) {
+                if (id.equals(asked)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** Scrolls to the end of the add-on row and waits for its next page to be drawn; the id of that row */
+    private int scrollToEndOfTheAddonRow() throws InterruptedException {
+        int rowId = mView.lastTitle("Popular - Movies", 1).getId();
+        Video last = mView.lastTitle("Popular - Movies", 1).getVideos().get(0);
+        int before = mView.updateCount();
+        mPresenter.onScrollEnd(last);
+        long deadline = System.currentTimeMillis() + 5_000;
+
+        while (mView.updateCount() == before && System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+            Thread.sleep(20);
+        }
+
+        assertTrue("the next page of the add-on row was not drawn", mView.updateCount() > before);
+
+        return rowId;
+    }
+
+    @Test
+    public void thePageAScrollBroughtAsksTheServerForTheScoresOfItsTitles() throws Exception {
+        List<String> asks = Collections.synchronizedList(new ArrayList<>());
+        TinyHttpServer server = addonRowAndScores(asks);
+
+        try {
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+            scrollToEndOfTheAddonRow();
+
+            long deadline = System.currentTimeMillis() + 5_000;
+
+            while (System.currentTimeMillis() < deadline && !askedFor(asks, "tt0000022")) {
+                ShadowLooper.idleMainLooper();
+                Thread.sleep(20);
+            }
+
+            assertTrue("the titles of the page a scroll brought are asked for, as the first page's are: " + asks,
+                    askedFor(asks, "tt0000022"));
+        } finally {
+            server.stop();
+            UtubotSettings.instance(mView).setUrl("");
+            UtubotSettings.instance(mView).setToken("");
+        }
+    }
+
+    /**
+     * Two scrolls in a row: the second draws its page and starts its own ask while the first is still collecting
+     * titles off the main thread. The first ask reads the rows drawn when it started (a snapshot), so the page the
+     * second scroll brings does not corrupt it, and every page is asked for.
+     */
+    @Test
+    public void twoScrollsEachAskForTheScoresOfThePageTheyBrought() throws Exception {
+        List<String> asks = Collections.synchronizedList(new ArrayList<>());
+        TinyHttpServer server = new TinyHttpServer();
+
+        server.on("/v1/films/library", request -> new TinyHttpServer.Response(200, "{\"connected\":false,\"items\":[],\"continue\":[]}"));
+        server.on("/v1/films/catalog", request -> {
+            if (request.path.endsWith("/catalogs")) {
+                return new TinyHttpServer.Response(200, "{\"connected\":true,\"rows\":["
+                        + "{\"key\":\"0:movie:top\",\"title\":\"Popular - Movies\",\"addon\":\"Cinemeta\",\"pageable\":true}]}");
+            }
+
+            String id = request.query.contains("skip=2") ? "tt0000003" : request.query.contains("skip=1") ? "tt0000002" : "tt0000001";
+            return new TinyHttpServer.Response(200, "{\"items\":[{\"id\":\"" + id + "\",\"type\":\"movie\",\"name\":\"Poster\",\"poster\":\"\"}],\"has_more\":true}");
+        });
+        server.on("/v1/films/ratings", request -> {
+            asks.add(request.query);
+            StringBuilder items = new StringBuilder("{\"enabled\":true,\"items\":[");
+            boolean first = true;
+
+            for (String id : idsAsked(request.query).split(",")) {
+                if (!first) {
+                    items.append(',');
+                }
+
+                first = false;
+                items.append("{\"id\":\"").append(id).append("\",\"imdb\":8.9}");
+            }
+
+            return new TinyHttpServer.Response(200, items.append("]}").toString());
+        });
+
+        UtubotSettings.instance(mView).setUrl("http://127.0.0.1:" + server.getPort());
+        UtubotSettings.instance(mView).setToken("tok");
+
+        try {
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+            scrollToEndOfTheAddonRow();
+            scrollToEndOfTheAddonRow();
+
+            long deadline = System.currentTimeMillis() + 5_000;
+
+            while (System.currentTimeMillis() < deadline && !(askedFor(asks, "tt0000002") && askedFor(asks, "tt0000003"))) {
+                ShadowLooper.idleMainLooper();
+                Thread.sleep(20);
+            }
+
+            assertTrue("the page the first scroll brought is asked for: " + asks, askedFor(asks, "tt0000002"));
+            assertTrue("the page the second scroll brought is asked for too: " + asks, askedFor(asks, "tt0000003"));
+        } finally {
+            server.stop();
+            UtubotSettings.instance(mView).setUrl("");
+            UtubotSettings.instance(mView).setToken("");
+        }
+    }
+
+    @Test
+    public void theScoresLandingLeaveTheRowsOnScreenWhereTheyStand() throws Exception {
+        List<String> asks = Collections.synchronizedList(new ArrayList<>());
+        TinyHttpServer server = addonRowAndScores(asks);
+
+        try {
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+            int rowId = scrollToEndOfTheAddonRow();
+            int afterAppend = mView.updateCount();
+            long deadline = System.currentTimeMillis() + 5_000;
+            VideoGroup synced = null;
+
+            while (System.currentTimeMillis() < deadline) {
+                ShadowLooper.idleMainLooper();
+
+                for (VideoGroup group : mView.updatesSince(afterAppend)) {
+                    // A redraw of the whole section clears it: the page a viewer scrolled to is gone and the focus
+                    // goes back to the top of the section. The scores land on the rows that are there.
+                    assertTrue("the rows are not drawn again when the scores land", group.getAction() != VideoGroup.ACTION_REPLACE);
+
+                    if (group.getAction() == VideoGroup.ACTION_SYNC && group.getId() == rowId && hasScoredPoster(group, "tt0000022")) {
+                        synced = group;
+                    }
+                }
+
+                if (synced != null) {
+                    break;
+                }
+
+                Thread.sleep(20);
+            }
+
+            assertNotNull("the score that landed is on the poster of the page a scroll brought", synced);
+        } finally {
+            server.stop();
+            UtubotSettings.instance(mView).setUrl("");
+            UtubotSettings.instance(mView).setToken("");
+        }
+    }
+
+    @Test
+    public void aRowDrawnAgainAfterTheLibraryChangedStillShowsThePageAScrollBrought() throws Exception {
+        List<String> asks = Collections.synchronizedList(new ArrayList<>());
+        TinyHttpServer server = addonRowAndScores(asks);
+
+        try {
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+            scrollToEndOfTheAddonRow();
+            int before = mView.updateCount();
+
+            // A redraw for another reason than the scores: the library changed, the view was reopened
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            long deadline = System.currentTimeMillis() + 5_000;
+            int redrawn = -1;
+
+            while (System.currentTimeMillis() < deadline && redrawn < 0) {
+                ShadowLooper.idleMainLooper();
+                List<VideoGroup> updates = mView.updatesSince(before);
+
+                for (int i = 0; i < updates.size(); i++) {
+                    if (updates.get(i).getAction() == VideoGroup.ACTION_REPLACE) {
+                        redrawn = before + i;
+                        break;
+                    }
+                }
+
+                Thread.sleep(20);
+            }
+
+            assertTrue("the section is drawn again", redrawn >= 0);
+
+            List<String> shown = new ArrayList<>();
+
+            for (VideoGroup group : mView.updatesSince(redrawn)) {
+                if ("Popular - Movies".equals(group.getTitle())) {
+                    for (Video video : group.getVideos()) {
+                        if (video.filmCard != null && !shown.contains(video.filmCard.id)) {
+                            shown.add(video.filmCard.id);
+                        }
+                    }
+                }
+            }
+
+            assertEquals("the whole row is drawn again, the page a scroll brought included",
+                    Arrays.asList("tt0000011", "tt0000022"), shown);
+        } finally {
+            server.stop();
+            UtubotSettings.instance(mView).setUrl("");
+            UtubotSettings.instance(mView).setToken("");
+        }
+    }
+
+    private static boolean hasScoredPoster(VideoGroup group, String id) {
+        for (Video video : group.getVideos()) {
+            // The badge and the IMDb number land together: the screen report reads film.imdb, so a poster that shows
+            // its score must carry it on the card too, not only on the badge
+            if (video.filmCard != null && id.equals(video.filmCard.id)
+                    && "IMDb 8.9".equals(video.badge) && video.filmCard.imdb == 8.9) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
