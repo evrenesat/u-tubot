@@ -51,6 +51,32 @@
 - Not in this slice: a foreign driver attaching to the suite's own emulator after the port check passed (run 2's exact
   mechanism) — no adb-side check can see another server join mid-run; the refusal covers the hosts it can see, and the
   train's retry on exit 8 is the remedy for the rest.
+## 2026-12-29 (UTB-3067: the stuck What's-new fix round is a stacked pull request base, not a code conflict)
+
+- Why: UTB-3067 is a find-and-fix on the stuck flow item of the review fix round of PR 983 (the "What's new" notes:
+  the feature is UTB-2441, the eight fixes of its review are UTB-2480, branch `conduktor/UTB-2480`, pull request
+  989, flow item flow-548). The card reports a merge conflict after the rebase, with the rebase task run twice.
+- Cause, verified on this host: pull request 989 does not target the default branch. Its base is `fix/whats-new-notes`
+  at `c530bb14c`, the head of PR 983 (the feature branch it stacks on); its head is `conduktor/UTB-2480` at
+  `b737f57aa`; the forge answers `mergeable=false`. The pipeline opens a pull request against the default branch
+  (`gh pr create` with no `--base`) and its rebase fix rebases onto the default branch only, so the branch was
+  rebased onto `main` (all six of its commits carry 03:44:44Z on 29 Dec) and
+  `git merge-tree --write-tree origin/main origin/conduktor/UTB-2480` is clean, while
+  `git merge-tree --write-tree c530bb14c b737f57aa` reports nine conflicts: `changelog.py`,
+  `changelog_corrections.json` (add/add), `releasenotes.py`, `tests/test_changelog.py`,
+  `tests/test_release_script.py`, `tests/test_releasenotes.py`, `UtubotWhatsNew.java`, `docs/development.md` and
+  `scripts/utubot_release.py`. `c530bb14c` is not an ancestor of `b737f57aa`: the rebase onto `main` dropped the
+  commits the stacked base carries, so the conflict lives against a base no rebase round ever touches. The forge
+  keeps answering CONFLICTING, every round ends clean, the counted rounds run out and the item goes to the owner;
+  no deterministic rebase can clear it.
+- What: a rule in `AGENTS.md` (a pull request always targets `main`, never another feature branch) and this entry.
+  No code change: the branch carries the feature and its eight fixes, merges cleanly into `main`, and UTB-3044's
+  entry records the same content gated by `check: pass`.
+- Not taken here: the fix is a public change to another task's pull request, so it is asked, not done. Either
+  retarget PR 989 to `main` (then PR 983 is superseded and can be closed, and one more fix round merges), or
+  cancel the item and land PR 1073 (UTB-3044), which carries the same content on `main`.
+- Assumption: the stacked base came from the run that opened PR 989 (its body says it merges PR 983 into the
+  branch), and the content of PR 989 is the delivery the owner wants, so only its target is in question.
 ## 2026-12-28 (UTB-2967: the phone settings search is on main from UTB-1659; the stuck UTB-2950 is a conductor matter, not a repo one)
 
 - Why: UTB-2967 is a find-and-fix on the stuck task UTB-2950 ("Phone app: settings search, step 1: the index and the
