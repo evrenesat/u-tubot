@@ -6,7 +6,8 @@ answer keeps the list that was there and records the attempt and its error. Only
 
 Each row keeps what one episode's details show (UTB-1255): its name, a short synopsis, the air date, the episode's own IMDb id
 and runtime, and a still image address. A field the catalogue leaves empty is kept empty; an address is kept only from an https
-host (a screen may load it on its own).
+host (a screen may load it on its own). The list head also keeps the series' cast (UTB-1094-2): the actors of the catalogue
+item and, when it names them, the characters they play.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from .urlguard import Resolver, UrlRejected, guarded_get, system_resolver
 
 MS_PER_S = 1000
 SERIES = "series"
+# A series' cast can name dozens of actors; the list kept for the recogniser stops here (UTB-1094-2)
+MAX_CAST = 30
 # A runtime past this is junk, not a long film: read as unknown (the same bound the TV's reader uses)
 MAX_RUNTIME_MIN = 100_000
 
@@ -88,6 +91,31 @@ def _still(value: Any) -> str:
         return address if urlsplit(address).netloc else ""
     except ValueError:
         return ""
+
+
+def _cast_names(raw: str | None) -> list[str]:
+    """The kept `cast_json` as a list of names; anything unreadable is no cast, never an error."""
+    try:
+        names = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+
+
+def _cast_json(meta: Any) -> str:
+    """The series' cast (Cinemeta `meta.cast`, text only), capped: `name (character)` when the item names the
+    character it plays, else the name; '' when there is none."""
+    names: list[str] = []
+    for item in (
+        meta.get("cast") if isinstance(meta, dict) and isinstance(meta.get("cast"), list) else []
+    ):
+        name = clean_name(item.get("name") if isinstance(item, dict) else item)
+        character = clean_name(item.get("character")) if isinstance(item, dict) else ""
+        if name and character:
+            name = f"{name} ({character})"
+        if name and name not in names:
+            names.append(name)
+    return json.dumps(names[:MAX_CAST], ensure_ascii=False) if names else ""
 
 
 def _episode_rows(
@@ -178,6 +206,7 @@ class FilmEpisodes:
                 }
                 for row in episodes
             ],
+            "cast": _cast_names(head["cast_json"]),
         }
 
     def due(self, title_id: str) -> bool:
@@ -228,14 +257,15 @@ class FilmEpisodes:
         """Fetch the series from the catalogue and store its list. A failure keeps the old list. True when stored."""
         now = self._now_ms()
         try:
-            videos = await self._fetch(title_id)
+            meta = await self._fetch(title_id)
         except FilmRefused as exc:
             self._note_failure(title_id, now, exc.message)
             return False
-        rows = _episode_rows(videos, self.cfg.episode_synopsis_chars)
+        rows = _episode_rows(meta.get("videos"), self.cfg.episode_synopsis_chars)
         if not rows:
             self._note_failure(title_id, now, "The meta service names no episode.")
             return False
+        cast = _cast_json(meta)
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM film_episodes WHERE title_id=?", [title_id])
             conn.executemany(
@@ -247,10 +277,10 @@ class FilmEpisodes:
                 ],
             )
             conn.execute(
-                "INSERT INTO film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error) VALUES(?,?,?,?,'')"
+                "INSERT INTO film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error,cast_json) VALUES(?,?,?,?,'',?)"
                 " ON CONFLICT(title_id) DO UPDATE SET fetched_ms=excluded.fetched_ms, ok_ms=excluded.ok_ms,"
-                " episode_count=excluded.episode_count, error=''",
-                [title_id, now, now, len(rows)],
+                " episode_count=excluded.episode_count, error='', cast_json=excluded.cast_json",
+                [title_id, now, now, len(rows), cast],
             )
         return True
 
@@ -261,7 +291,7 @@ class FilmEpisodes:
             [title_id, now, message],
         )
 
-    async def _fetch(self, title_id: str) -> list[Any]:
+    async def _fetch(self, title_id: str) -> dict[str, Any]:
         url = meta_series_url(self.cfg.meta_url, title_id)
         host = urlsplit(self.cfg.meta_url).hostname or ""
         raw = await self._get(url, host)
@@ -270,7 +300,7 @@ class FilmEpisodes:
         except ValueError as exc:
             raise FilmRefused("The meta service answered nonsense.", reason="service") from exc
         meta = data.get("meta") if isinstance(data, dict) else None
-        return meta.get("videos") if isinstance(meta, dict) else []
+        return meta if isinstance(meta, dict) else {}
 
     async def _get(self, url: str, host: str) -> bytes:
         body = bytearray()

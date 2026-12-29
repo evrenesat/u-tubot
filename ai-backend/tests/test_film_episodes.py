@@ -10,7 +10,13 @@ from tests.conftest import anon_client
 from tests.test_films import public
 from utubot.config import FilmsConfig
 from utubot.db import Database
-from utubot.film_episodes import FilmEpisodes, _episode_rows, _runtime_min
+from utubot.film_episodes import (
+    MAX_CAST,
+    FilmEpisodes,
+    _cast_names,
+    _episode_rows,
+    _runtime_min,
+)
 
 TITLE = "tt9000001"
 OTHER = "tt9000002"
@@ -62,10 +68,11 @@ DETAIL_VIDEOS = [
 
 
 class Meta:
-    def __init__(self, status=200, videos=VIDEOS, body=None):
+    def __init__(self, status=200, videos=VIDEOS, body=None, cast=None):
         self.status = status
         self.videos = videos
         self.body = body
+        self.cast = cast
         self.requests: list[str] = []
 
     def transport(self):
@@ -75,7 +82,10 @@ class Meta:
                 return httpx.Response(self.status)
             if self.body is not None:
                 return httpx.Response(200, content=self.body)
-            return httpx.Response(200, json={"meta": {"id": TITLE, "videos": self.videos}})
+            meta: dict = {"id": TITLE, "videos": self.videos}
+            if self.cast is not None:
+                meta["cast"] = self.cast
+            return httpx.Response(200, json={"meta": meta})
 
         return httpx.MockTransport(handler)
 
@@ -125,7 +135,44 @@ async def test_the_list_is_stored_from_the_meta_answer():
     assert got["episodes"][0]["released_ms"] == 978307200000
     assert got["episodes"][1]["released_ms"] is None
     assert got["episodes"][2]["released_ms"] is None
+    assert got["cast"] == []
     assert meta.requests == [META_PATH]
+
+
+async def test_the_cast_of_the_series_is_kept_with_the_list():
+    cast = [
+        {"name": "Invented Actor", "character": "The Detective"},
+        {"name": "Second Actor"},
+    ]
+    found, _, _ = cache(Meta(cast=cast))
+
+    assert await found.refresh(TITLE) is True
+
+    assert found.list_of(TITLE)["cast"] == ["Invented Actor (The Detective)", "Second Actor"]
+
+
+async def test_the_cast_drops_duplicates_and_empty_names_and_is_capped():
+    cast = ["Invented Actor", {"name": "Invented Actor", "character": "The Detective"}]
+    cast += [{"name": "", "character": "Nobody"}]
+    cast += [{"name": f"Actor {index}"} for index in range(MAX_CAST)]
+    cast += [{"name": "One Too Many"}]
+    found, _, _ = cache(Meta(cast=cast))
+
+    assert await found.refresh(TITLE) is True
+
+    got = found.list_of(TITLE)["cast"]
+    assert len(got) == MAX_CAST
+    assert got[0] == "Invented Actor"
+    assert "One Too Many" not in got
+
+
+async def test_a_malformed_cast_is_ignored():
+    for bad in ("Invented Actor", {"name": "Invented Actor"}, [123, None, {"no": "name"}]):
+        found, _, _ = cache(Meta(cast=bad))
+
+        assert await found.refresh(TITLE) is True
+
+        assert found.list_of(TITLE)["cast"] == []
 
 
 async def test_a_series_without_a_row_has_no_list_until_fetched():
@@ -135,7 +182,7 @@ async def test_a_series_without_a_row_has_no_list_until_fetched():
 
 
 async def test_a_failed_fetch_keeps_the_old_list_and_records_the_attempt_and_error():
-    found, _, clock = cache(Meta())
+    found, _, clock = cache(Meta(cast=[{"name": "Invented Actor"}]))
     await found.refresh(TITLE)
     before = found.list_of(TITLE)
 
@@ -145,6 +192,7 @@ async def test_a_failed_fetch_keeps_the_old_list_and_records_the_attempt_and_err
 
     got = found.list_of(TITLE)
     assert names(got) == names(before)
+    assert got["cast"] == ["Invented Actor"]
     assert got["ok_ms"] == before["ok_ms"]
     assert got["fetched_ms"] == int((T0 + 2 * HOUR_S) * 1000)
     assert got["error"] == "The meta service answered HTTP 503."
@@ -355,7 +403,7 @@ def test_the_tables_hold_the_list_per_title_and_per_season_and_episode():
     columns = {row["name"] for row in database.all("PRAGMA table_info(film_episodes)")}
     assert {"title_id", "season", "episode", "name", "released_ms"} <= columns
     lists = {row["name"] for row in database.all("PRAGMA table_info(film_episode_lists)")}
-    assert {"title_id", "fetched_ms", "ok_ms", "episode_count", "error"} <= lists
+    assert {"title_id", "fetched_ms", "ok_ms", "episode_count", "error", "cast_json"} <= lists
     database.close()
 
 
@@ -378,6 +426,33 @@ def test_the_details_columns_are_added_to_an_old_film_episodes_table(tmp_path):
     assert row["synopsis"] is None and row["imdb_id"] is None
     assert row["runtime_min"] is None and row["still"] is None
     database.close()
+
+
+def test_an_old_row_without_the_column_reads_as_no_cast(tmp_path):
+    path = tmp_path / "old.db"
+    first = Database(path)
+    first.execute("DROP TABLE film_episode_lists")
+    first.execute(
+        "CREATE TABLE film_episode_lists(title_id TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0,"
+        " ok_ms INTEGER, episode_count INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')"
+    )
+    first.execute(
+        "INSERT INTO film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)"
+        " VALUES('tt9000001',1,1,2,'')"
+    )
+    first.close()
+
+    database = Database(path)
+    found = FilmEpisodes(database, FilmsConfig(meta_url="http://meta.test"), None, public, Clock())
+    got = found.list_of(TITLE)
+    assert got["cast"] == []
+    database.close()
+
+
+def test_a_corrupt_cast_json_reads_as_no_cast():
+    assert _cast_names("not json") == []
+    assert _cast_names('{"name": "Invented Actor"}') == []
+    assert _cast_names('[123, "Invented Actor", null]') == ["Invented Actor"]
 
 
 def test_the_details_rows_carry_the_synopsis_air_date_runtime_and_still():

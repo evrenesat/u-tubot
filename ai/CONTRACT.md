@@ -2529,14 +2529,17 @@ extension opens the phone page, row `phone-research`).
 
 ### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
 
-- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still"}]}`.
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still"}],"cast"}`.
   The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still)` with one row per
-  series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error)`. Specials (season 0) are left out, as on the TV.
+  series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error,cast_json)`. Specials (season 0) are left out, as on the TV.
   A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
 - The per-episode details (`synopsis`, `imdb_id`, `runtime_min`, `still`, UTB-1255) come from the same catalogue answer: `meta.videos[]` `description` (or `overview`),
   `imdb_id`, `runtime` ("45", 45, "45 min" or "1h 5min" are whole minutes) and `thumb`. A field the catalogue leaves empty is kept empty; `still` is kept only as an
   https address with a host (a screen may load it on its own). `synopsis` is cut to `[films] episode_synopsis_chars` (500). The columns are additive (nullable); a list
   refreshed without them keeps them empty.
+- The cast (`cast`, UTB-1094-2) comes from the same catalogue answer: `meta.cast[]` is a list of names or of objects with `name` and optional `character`; each entry
+  becomes `"Name (Character)"` when the character is named, else `"Name"`; duplicates are dropped; at most 30 entries are kept. The column `cast_json` is additive
+  (`TEXT NOT NULL DEFAULT ''`); an old row without it reads as `[]`. A failed refresh keeps the old cast.
 - Refresh: on every series progress write (`PUT /v1/films/progress`) whose list is missing or a day old, in the background; and daily in
   the loop of `FilmsLibrary.run` for every series with a live progress row or a watched episode. A list is due after
   `[films] episodes_max_age_s` (a day); a failed one is asked again after `episodes_retry_s` (an hour). One progress write starts at

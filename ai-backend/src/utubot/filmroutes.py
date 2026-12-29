@@ -235,7 +235,7 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
 
     @app.get("/v1/films/episodes/{title_id}")
     async def film_episode_list(title_id: str, user=Depends(current_user)):
-        """The series' episode list the server keeps (`film_episodes.py`): `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes"}`.
+        """The series' episode list the server keeps (`film_episodes.py`): `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes","cast"}`.
         A series without a list yet is fetched once here; a failed fetch answers its error and no episodes."""
         if not IMDB_RE.match(title_id):
             return JSONResponse({"error": "unknown title"}, status_code=400)

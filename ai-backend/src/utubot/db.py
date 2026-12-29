@@ -460,6 +460,9 @@ FILM_EPISODE_COLUMNS = {
     "runtime_min": "INTEGER",
     "still": "TEXT",
 }
+# The cast of the series (UTB-1094-2): a JSON list of names, `name (character)` when the catalogue item names the
+# character; empty string when there is none.
+FILM_EPISODE_LIST_COLUMNS = {"cast_json": "TEXT NOT NULL DEFAULT ''"}
 PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 SCREEN_STATE_COLUMNS = {"changed_at": "REAL"}
@@ -571,6 +574,7 @@ class Database:
         self._add_missing_columns("film_prefs", FILM_PREFS_COLUMNS)
         self._add_missing_columns("taste_title_meta", TASTE_META_COLUMNS)
         self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
+        self._add_missing_columns("film_episode_lists", FILM_EPISODE_LIST_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)

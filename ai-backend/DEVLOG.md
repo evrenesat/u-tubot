@@ -80,6 +80,24 @@
   `git grep -n -i modelgate -- ai-backend/scripts ai-backend/tests/test_cutbench.py ai-backend/src/utubot/web
   ai-backend/config.example.toml common` is empty. The owner's bench command now needs `--engine-header
   X-Modelgate-Engine` on the command line; it is not stored in the repo.
+## 2026-12-29 (UTB-1094-2: the kept episode list of a series also keeps its cast)
+
+- Port of `conduktor/UTB-1094` (PR 655), slice 2 of UTB-1094. The catalogue item the server already fetches for the
+  episode list (`[films] meta_url`) carries the cast; today it is thrown away. Slice 4 (misheard-word repair) and slice 5
+  (priming the recogniser) need the names of the cast of the series on screen.
+- `db.py`: `FILM_EPISODE_LIST_COLUMNS = {"cast_json": "TEXT NOT NULL DEFAULT ''"}` and its `_add_missing_columns` call;
+  additive, an old row reads as no cast.
+- `film_episodes.py`: `MAX_CAST = 30`; `_cast_json(meta)` reads `meta["cast"]` (a list of names or of objects with `name`
+  and optional `character`), applies `clean_name`, writes `"Name (Character)"` when the character is named, drops duplicates,
+  caps at `MAX_CAST`, stores as a JSON list; `_cast_names(raw)` reads it back (corrupt JSON gives `[]`). `_fetch` now returns
+  the whole `meta` dict (`{}` when the answer has none); `refresh` passes `meta.get("videos")` to `_episode_rows` and stores
+  `cast_json`; `list_of` adds `"cast": [...]`. A failed refresh keeps the old list and old cast.
+- `filmroutes.py`: the route docstring names `cast` in the reply.
+- Tests: four new in `tests/test_film_episodes.py` (the cast is kept with the list; duplicates and empty names are dropped
+  and the cap holds; a malformed cast gives `[]`; an old row without the column reads as no cast; a corrupt `cast_json`
+  reads as no cast). The `Meta` test helper gained a `cast` argument.
+- `ai/CONTRACT.md`, "Episode lists on the server": the reply gains `"cast"` (list of text); the table note names `cast_json`;
+  a new paragraph describes where the cast comes from and how it is kept.
 
 ## 2026-12-29 (UTB-738: a film is heard from the subtitle lines the TV sends)
 
