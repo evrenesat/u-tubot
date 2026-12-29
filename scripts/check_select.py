@@ -6,7 +6,9 @@ when the whole suite must run. The rule is sound for plain Python changes and fa
 everything it cannot follow: the two dependency files, the settings schema, the test setup, a deleted module.
 Any other committed file under `ai-backend/` is data — a fixture, a phrase table, a cassette — and is followed by
 the modules and tests that name it by file name, like the code that loads it; data no module or test names still
-means the whole suite. Web assets and the example config keep their own rule below.
+means the whole suite. An image outside the web assets is a screenshot or frame: named it is followed like data,
+unnamed it is scratch and selects only the source readers (an emulator frame committed by a run does not cost the
+gate its whole suite). Web assets and the example config keep their own rule below.
 """
 from __future__ import annotations
 
@@ -23,6 +25,8 @@ EVERYTHING_UNDER = ("ai/settings/",)
 EVERYTHING_FILES = (f"{BACKEND_DIR}/pyproject.toml", f"{BACKEND_DIR}/uv.lock")
 BACKEND_DOCS = (".md",)
 WEB_ASSETS = f"{SRC_DIR}/{PACKAGE}/web/"
+# Screenshots and frames outside the web assets: named by a module or test they are data, unnamed they are scratch.
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 # The wire contract is read by name; a change to it reaches the tests that mention it.
 CONTRACT_FILE = "ai/CONTRACT.md"
 CONTRACT_READERS = ("CONTRACT",)
@@ -113,6 +117,7 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
     changed_modules: set[str] = set()
     named: set[str] = set()
     data_files: list[str] = []
+    image_files: list[str] = []
     touches_assets = False
     touches_contract = False
     for rel in files:
@@ -139,6 +144,8 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
                 named.add(PurePosixPath(rel).name)
             elif rel.startswith(WEB_ASSETS) or inner == "config.example.toml":
                 touches_assets = True
+            elif PurePosixPath(rel).suffix.lower() in IMAGE_SUFFIXES:
+                image_files.append(rel)  # a screenshot or frame: scratch unless a module or test names it
             else:
                 data_files.append(rel)  # a fixture, a phrase table, a cassette: followed by the name it is read by
         else:
@@ -155,6 +162,16 @@ def select_backend_tests(root: Path, files: list[str] | None) -> list[str] | Non
             return None  # data no module or test reads by name: the whole suite, as before
         changed_modules |= loaders
         named.add(base)
+    for rel in image_files:
+        base = PurePosixPath(rel).name
+        loaders = {
+            module
+            for module, mrel in paths.items()
+            if base in (root / mrel).read_text(encoding="utf-8", errors="replace")
+        }
+        if loaders:
+            changed_modules |= loaders
+            named.add(base)
     reverse: dict[str, set[str]] = {module: set() for module in graph}
     for module, edges in graph.items():
         for edge in edges:
