@@ -24,8 +24,9 @@ FAIL = "fail"
 INCONCLUSIVE = "inconclusive"
 
 # The exit codes of scripts/happy_path_release.sh and conduktor-lease that say "the host was not ready", not "the app is wrong":
-# 2 tag or helper missing, 5 emulator lock held, 7 Android lock held, 75 host lease not free.
-INFRA_EXITS = (2, 5, 7, 75)
+# 2 tag or helper missing, 5 emulator lock held, 7 Android lock held, 8 the suite refused: a stub, adb or emulator port
+# is held by another run's process (UTB-3078), 75 host lease not free.
+INFRA_EXITS = (2, 5, 7, 8, 75)
 BUILD_FAILED_EXIT = 6
 BUILD_STEP = "build"
 MAX_INCONCLUSIVE = 3

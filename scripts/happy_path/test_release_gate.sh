@@ -122,4 +122,14 @@ check "the suite does not re-exec itself under a flock over a path" 0 "$(grep -c
 check "the suite keeps the android lock the gate handed over" 1 "$(grep -c 'HP_LOCKED:-' "$SUITE")"
 check "the suite closes both lock fds on the adb server" 1 "$(grep -c 'adb start-server.*8>&- 9>&-' "$SUITE")"
 
+# --- the suite refuses a host another run holds (UTB-3078): the ports are checked before any work, the refusal is
+# exit 8 (the train reads it as no verdict), and the stubs run the venv's python directly so the cleanup's kill
+# reaches the servers and no run leaves one holding a port
+check "the suite checks its stub, adb and emulator ports before any work" 1 "$(grep -c 'hp_port_busy' "$SUITE")"
+check "the suite refuses a held port with exit 8" 1 "$(grep -c 'exit 8' "$SUITE")"
+check "the port check precedes the firewall, the film and the stubs" 1 \
+  "$(( $(grep -nF 'hp_port_busy' "$SUITE" | head -1 | cut -d: -f1) < $(grep -nF 'iptables -C OUTPUT' "$SUITE" | head -1 | cut -d: -f1) ))"
+check "both backend stubs run the venv's python directly" 2 "$(grep -c 'exec .venv/bin/python3' "$SUITE")"
+check "no stub is started through the uv wrapper" 0 "$(grep -c 'exec uv run' "$SUITE")"
+
 [ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

@@ -54,6 +54,18 @@ check "no answer within the timeout fails" 1 $?
 check "the wait stops at the timeout" 1 "$(( $(date +%s) - start <= 4 ))"
 kill $SLEEPER 2>/dev/null; wait $SLEEPER 2>/dev/null
 
+# a stale server on the port while the process this run started is dead (0.3.261, UTB-3078): its health answer
+# must not pass the wait — the run would judge the release on another run's stubs
+python3 -m http.server 18997 --bind 127.0.0.1 --directory "$T" >/dev/null 2>&1 & STALE=$!
+sleep 1
+sleep 0 & DEAD=$!; wait $DEAD 2>/dev/null
+start=$(date +%s)
+hp_wait_backend 18997 $DEAD 5 >"$T/dead.out" 2>&1
+check "a health answer from a dead start fails at once" 1 $?
+check "the wait does not run to its timeout" 1 "$(( $(date +%s) - start <= 2 ))"
+check "the failure says the started process exited" 1 "$(grep -c 'exited before the health endpoint answered' "$T/dead.out")"
+kill $STALE 2>/dev/null; wait $STALE 2>/dev/null
+
 printf 'line %s\n' $(seq 45) >"$T/backend.log"
 hp_fail_backend "$T/backend.log" "no answer" >"$T/fail.out"
 check "the failure names the backend" 1 "$(grep -c '^backend did not start: no answer' "$T/fail.out")"

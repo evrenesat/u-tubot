@@ -13,6 +13,8 @@
 # taken before the emulator and held for the run: one emulator at a time on this host). Both are taken before any work
 # and held on fds the children inherit. Exit 0 and a pass file only when every step passed; 5 when the emulator lock is
 # held by another run or cannot be opened; 7 when the Android lock is held past HP_LOCK_WAIT_S or cannot be opened;
+# 8 when a stub, adb or emulator port is held by a process of another run — the suite needs the host's ports to
+# itself, and a run on held ports would judge this release on the other run's stubs and emulator (UTB-3078);
 # 1 when the emulator did not boot or a step failed.
 #
 #   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
@@ -67,6 +69,17 @@ LOG=$RUN/suite.log
 exec > >(tee -a "$LOG") 2>&1
 echo "happy path: apk=$APK repo=$(git -C "$REPO" rev-parse --short HEAD) run=$RUN"
 
+# The host must be the suite's alone: the stub, adb and emulator ports are fixed, and a process of another run
+# holding one means this run would walk the other run's stubs and emulator and judge this release on them
+# (0.3.261, UTB-3078: a stub port held by another run made the suite test against a stale server). Refuse at once;
+# the train reads the refusal as no verdict and tries the host again later. Nothing was started yet: no cleanup.
+for port in "$FILMS_PORT" "$BACKEND_PORT" "$MODEL_PORT" "$ADB_PORT" "$EMU_PORT"; do
+  if hp_port_busy "$port"; then
+    echo "port $port is held by another run ($(fuser "$port/tcp" 2>/dev/null | tr -s ' ')); the suite needs the host's ports to itself" >&2
+    exit 8
+  fi
+done
+
 export ANDROID_ADB_SERVER_PORT=$ADB_PORT ANDROID_HOME=$SDK ANDROID_SDK_ROOT=$SDK
 export PATH=$SDK/platform-tools:$PATH
 # adb's key lives in the emulator's home: the emulator trusts it only when it exists before the first boot
@@ -118,9 +131,11 @@ export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(
 export UTUBOT_CONFIG=$W/config.toml
 . "$REPO/scripts/happy_path/backend_up.sh"
 hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
+# The stubs run the synced venv's python directly, not `uv run`: uv keeps the server it started as a child, and
+# cleanup's kill reaches only the wrapper — the child would hold the stub port for the next run (UTB-3078).
 python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
-(cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
-(cd "$REPO/ai-backend" && exec uv run --offline python ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
+(cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
+(cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
 hp_wait_backend $BACKEND_PORT $BACKEND_PID $HP_BACKEND_START_TIMEOUT_S || { hp_fail_backend "$RUN/backend.log" "no answer on $HP_BACKEND_HEALTH_PATH within ${HP_BACKEND_START_TIMEOUT_S} s"; exit 1; }
 curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: application/json' \
   -d '{"email":"viewer@example.com","password":"fixture"}' localhost:$BACKEND_PORT/v1/films/stremio/login >/dev/null \

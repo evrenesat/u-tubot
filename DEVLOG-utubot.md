@@ -1,3 +1,43 @@
+## 2026-12-29 (UTB-3078: the 0.3.261 install failed on a host the suite did not have to itself; the suite now refuses one)
+
+- Why: the install of 0.3.261 (UTB-2933, film scores on the pages a scroll brings — `a5a997b`) failed the happy-path
+  suite at step 4 twice, the train went red and nothing was reinstalled. The change itself worked in both runs: step 2
+  (the scores on the details page) passed in both, and the score badges were on screen at the second run's failure.
+- What the two run directories show:
+  - Run 1 (03:48): the suite's own backend and model stubs died on "address already in use" for ports 18852/18853 —
+    another process on the shared host held them. `hp_wait_backend` accepted the health answer of that other server
+    ("stubs up after 0 s") and the suite walked the release on someone else's stubs; their cut model answered
+    "The model service is busy; try again." and step 4 timed out on the cut.
+  - Run 2 (04:16): the stubs bound and steps 1-3 passed; in step 4 the cut was built (8.8 s), applied and the player
+    opened and drew its first frame — then a BACK keyevent the suite never sent (it was polling `dumpsys media_session`;
+    its last key was the Play OK seconds earlier) ended the player before it reached PLAYING and the session was
+    destroyed. Another flow's driver on the same host — its harness runs on the same fixed ports and the emulator
+    serial 5554 and takes none of the suite's locks — is what could inject it.
+- Fixed (suite machinery; both mechanisms reproduced on this host):
+  - the suite never checked that the host was its own: the stub (18851-18853), adb (5199) and emulator console (5554)
+    ports are fixed and unowned. It now refuses before starting anything — exit 8, which the train reads as no verdict
+    and retries (`INFRA_EXITS`) — when any of them is held by another process.
+  - `hp_wait_backend` checked the health endpoint before the process it started, so a dead stub was masked by a stale
+    or foreign responder; it now fails at once when the started process is gone (a zombie counts as gone).
+  - the stubs ran under `uv run`, which keeps the server as a child: the cleanup's kill reached only the wrapper and
+    the python child went on holding the stub port for the next run (reproduced: the child survived, the port stayed
+    bound). The stubs now run the synced venv's python directly, so the kill reaches them.
+- Tests: `test_backend_up.sh` +4 (a health answer from a dead start fails at once, the wait does not run to its
+  timeout, the failure says the started process exited), `test_emulator_up.sh` +3 (`hp_port_busy` sees a listener and
+  a free port, the emulator's check is the same one), `test_release_gate.sh` +5 wiring (the port check precedes the
+  firewall, the film and the stubs; exit 8; both stubs run the venv's python; no `uv run` wrapper). The train's
+  `INFRA_EXITS` loop covers exit 8: `classify_gate(8, ...)` is inconclusive.
+- Verified on this host (the environment the gate ran in): with a port held, the fixed suite refuses — "port 18852 is
+  held by another run (...)" and exit 8; with the ports free it starts the stubs through the new launcher ("stubs up
+  after 35 s") and the cleanup leaves none holding a port. The full suite cannot run here: this worker has no root
+  (the firewall rule and the emulator's uid need it), and the gate runs the suite on the release APK. No test failed
+  that this change does not touch: the three suite tests and the train tests were green before and after on this host.
+- Command: `sh scripts/check.sh --base origin/main` — `check: pass` (scripts, happy-path-emulator, happy-path-backend,
+  happy-path-gate, train, backend steps, no-secrets); no heavy step, no app code changed.
+- Parity: n/a; the happy-path suite walks the TV app only, and the extension has no player or cuts menu.
+- Not in this slice: a foreign driver attaching to the suite's own emulator after the port check passed (run 2's exact
+  mechanism) — no adb-side check can see another server join mid-run; the refusal covers the hosts it can see, and the
+  train's retry on exit 8 is the remedy for the rest.
 ## 2026-12-28 (UTB-2967: the phone settings search is on main from UTB-1659; the stuck UTB-2950 is a conductor matter, not a repo one)
 
 - Why: UTB-2967 is a find-and-fix on the stuck task UTB-2950 ("Phone app: settings search, step 1: the index and the

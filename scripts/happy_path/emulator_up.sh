@@ -95,9 +95,14 @@ hp_emu_gone() {
   return 0
 }
 
+# hp_port_busy PORT: 0 when something listens on this host's TCP port.
+hp_port_busy() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
 # hp_emu_port_busy PORT: 0 when something listens on the emulator's console port.
 hp_emu_port_busy() {
-  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+  hp_port_busy "$1"
 }
 
 # hp_emu_stop PID SERIAL: stop the emulator this run started, wait for it to die and for its port to be free,

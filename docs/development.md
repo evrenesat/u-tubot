@@ -477,7 +477,8 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
     which is what loaded p100 on 28 Dec. Until Conduktor takes it, the suite still runs (the wait and the rule below judge the run) and only the Gradle
     builds keep off it.
 - A gate run ends `pass`, `fail` or `inconclusive`. Exit 0 plus a pass file is a pass. A fail file written by this run names the failed step; a build that
-  failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held), or an exit without a result file (the emulator never
+  failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held, the host lease not free), 8 (the suite refused: a stub,
+  adb or emulator port is held by another run's process — the host is not the suite's alone, UTB-3078), or an exit without a result file (the emulator never
   booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A run that ended with the machine over the two limits is
   `inconclusive` at `host overloaded` whatever the suite said: an overloaded run is no verdict on the version, so it is not a failed run and the suite runs
   again when the machine is free (three in a row is stuck). Every run keeps the machine it ran under — the load and the free memory before it and when it
@@ -581,6 +582,9 @@ model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/em
 (byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
 missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
 `/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
+A run also refuses at once (exit 8, no verdict on the release) when a stub, adb or emulator port is held by a process of another run: on held ports the
+suite would walk the other run's stubs and emulator and judge this release on them (UTB-3078). The stubs run the synced venv's python directly, so the
+cleanup's kill reaches them and no run leaves one holding a port.
 `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
 the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up,
 and with it the emulator lock, until that emulator is stopped.

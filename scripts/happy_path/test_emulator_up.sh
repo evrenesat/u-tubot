@@ -211,4 +211,15 @@ check "the emulator is dead although emu kill failed" 1 "$(second_start | grep -
 hp_emu_port_busy "$HP_EMU_PORT"   # 0 when something still listens, 1 when the port is free
 check "the port is free although emu kill failed" 1 $?
 
+# --- hp_port_busy: the suite's refusal of a host another run holds (UTB-3078) sees a listener and a free port alike
+python3 -m http.server 25836 --bind 127.0.0.1 --directory "$T" >/dev/null 2>&1 & LISTENER=$!
+sleep 1
+hp_port_busy 25836
+check "a port with a listener is busy" 0 $?
+hp_emu_port_busy 25836
+check "the emulator's port check is the same one" 0 $?
+hp_port_busy 25837
+check "a free port is not busy" 1 $?
+kill $LISTENER 2>/dev/null; wait $LISTENER 2>/dev/null
+
 [ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

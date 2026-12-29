@@ -7,7 +7,7 @@
 #
 # Exit codes: 0 pass, 1 a step failed, 2 the tag or its lock helper is missing, 5 the emulator lock is held past
 # HP_LOCK_WAIT_S (or cannot be opened), 6 the build failed, 7 the Android lock is held past HP_LOCK_WAIT_S (or
-# cannot be opened).
+# cannot be opened), 8 the suite refused: a stub, adb or emulator port is held by another run's process (UTB-3078).
 # The tag is fetched before the locks and the lock helper is sourced from the tag, not from this checkout: the
 # watchdog extracts this script from the tag and runs it from /root/code/u-tubot/u-tubot, which may sit on an old
 # detached HEAD without scripts/happy_path/ (UTB-1304). LOCK, EMU_LOCK and OUT override the two lock paths and the
