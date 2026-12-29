@@ -1284,9 +1284,9 @@ once (the user's other devices are told `heard failed`, so no indicator stays on
 
 ## Playback control (addendum, 2026-12-03, UTB-765)
 
-Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries). Everything here is behind `[voice] enabled`
-(default `false`): with it off both routes answer `404 {"error":"voice is not enabled on this server"}` after authentication, and
-no other route changes. Auth is the same as the other `/v1/me` routes (the device's own token or a web session; the user's config token too).
+Plan: `ai/PLAYBACK_CONTROL_PLAN.md` (checkpoint 3: the dry run and the boundaries; checkpoint 4: `say`). Everything here is behind
+`[voice] enabled` (default `false`): with it off the routes answer `404 {"error":"voice is not enabled on this server"}` after
+authentication, and no other route changes. Auth is the same as the other `/v1/me` routes (the device's own token or a web session; the user's config token too).
 
 **No URL.** The API never accepts an address. The video is the one the device had focused or playing at the moment the owner started
 to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the caller names. A URL in any field is `400`.
@@ -1306,6 +1306,25 @@ to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the 
   - No video at speech start: `reason_code: "no_video"`, no action, the explanation says no video is playing.
   - No transcript for the video: `reason_code: "no_text"`, `needs_transcript: true`, and the transcript job is queued through the
     existing job queue with trigger `{"kind":"playback"}`, at most once per video per `[playback] no_text_job_cooldown_s` (600 s).
+- `POST /v1/me/playback/say` body (JSON, the same limits as `resolve`): `{"text": string (required, the words that were heard),
+  "video_id"?: 11-char id, "device"?: a paired device id of the caller (`404` otherwise), "position_s"?: seconds, "onset_ago_ms"?: number,
+  "onset_source"?: string}`. Any other field is `400` — the kind, the mode and the hint are not asked for, and there is no audio yet
+  (the existing `POST /v1/speech` path is the audio one). The text is read against the fixed phrase table (`playback/phrases.py`,
+  English, Turkish and Dutch, no model):
+  - a fixed number of seconds ("skip 2 minutes", "120 saniye atla", "sla 2 minuten over") answers `200` with one `seek` to
+    `position + seconds` and **no model call**; `reason_code: "ok"`, `"phrase": "seconds"`. The landing never passes the end of the
+    video: it keeps `[playback] end_margin_s` before it (the margin the resolver keeps), read from the stored length of the video when
+    the video is not the one on the TV, and the explanation says the video ends there when the end cut the skip short. **A number the
+    owner spoke is never asked back**: `needs_confirmation` stays `false` and `question` empty however long the skip is (the
+    confirmation rule below is the resolver's, for a jump it worked out itself). No video at speech start: the `no_video` answer above.
+  - a kind ("skip this scene", "bu sahneyi atla", "sla de intro over", ...) runs the same dry run as `resolve` with that kind and
+    `"phrase"` naming it (`"scene"|"intro"|"recap"|"credits"|"sponsor"`), so the model, the 409s, the limits and the history are the
+    resolve ones.
+  - anything else answers `200 {"heard","actions":[],"reason_code":"not_a_skip","explanation":"I only know skip phrases here."}` with no
+    action, no model call and a history outcome of `none`. A number of seconds over `[playback] say_skip_max_s` (3600), and `0` itself,
+    are not a skip.
+  The answer is the `resolve` body plus `"phrase"` (left out when nothing was understood). **The TV applies the action itself**: nothing
+  is pushed to it (checkpoint 5 of the plan).
 - `GET /v1/me/playback/boundaries?video_id=<id>&from_s=<s>&to_s=<s>` (`to_s` after `from_s`, span at most
   `[playback] boundaries_span_max_s`, else `400`) -> `{"video_id","from_s","to_s","reason_code":"ok"|"no_text","cached":bool,"truncated":bool,
   "candidates":[{"time_s","kind":"sentence_gap"|"chapter","strength","detail"}]}`. At most `[playback] boundaries_max` candidates, sorted by time.
@@ -1321,21 +1340,23 @@ to speak (`onset_ago_ms`, read through `screens.state_at`), or a `video_id` the 
 
 **Reason codes:** `ok` (a jump at or above `jump_conf`, or a chapter kind), `no_text`, `no_match` (the description does not match what is
 said; nothing jumps), `low_confidence` (below `ask_conf`: jump to the next chapter or `no_text_jump_s` ahead, and say so),
-`unparsed` and `model_unavailable` (nothing skipped), `not_supported_yet` (`until`, `to`), `no_video`, `timeout`, `busy`.
+`unparsed` and `model_unavailable` (nothing skipped), `not_supported_yet` (`until`, `to`), `no_video`, `timeout`, `busy`,
+`not_a_skip` (`say`: the words are not a skip the table knows).
 
 **Confidence rules** (the resolver's, in order): at or above `jump_conf` (0.7) the chosen candidate is taken; from `ask_conf` (0.4) up to
 `jump_conf` the earliest plausible candidate is taken and "Right = more" is offered; below `ask_conf` nothing is guessed. The model answers
 a candidate index, never a time.
 
 **Confirmation:** a skip longer than `ask_over_s` (300) or over `ask_over_frac` (15%) of the video sets `needs_confirmation`; the client
-asks before it applies the action.
+asks before it applies the action. This is the resolver's rule, for a jump it worked out itself from a description: a `say` fixed number
+of seconds is the number the owner spoke, so it is never asked back.
 
 **Voice history:** every call files one `voice_commands` row (see "Voice control") with `tool: "skip"`, the heard text, `args`
-(`kind`, `mode`, `reason`, `video_id`), the outcome (`ok` | `none` | `clarify` | `failed` | `refused`) and `marks.resolve_ms`. No audio is
+(`kind`, `mode`, `reason`, `video_id`, and `phrase` on a `say` that understood one), the outcome (`ok` | `none` | `clarify` | `failed` | `refused`) and `marks.resolve_ms`. No audio is
 involved. Under the user's retention; `retention_days` 0 keeps nothing.
 
 **Clients:** the phone page (dry run only, behind the Settings switch "Show playback tools") and the TV app (its own resolve through the
-live server, later). The browser extension can call these two routes later (its parity row is checkpoint 14 of the plan); until then
+live server, later). The browser extension can call these three routes later (its parity row is checkpoint 14 of the plan); until then
 they are not part of the extension.
 
 ## Live server (addendum, 2026-11-27)

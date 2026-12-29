@@ -1,6 +1,6 @@
-"""Playback control routes (`ai/CONTRACT.md`, "Playback control"): the resolver's dry run and the boundary candidates.
+"""Playback control routes (`ai/CONTRACT.md`, "Playback control"): the resolver's dry run, `say` and the boundary candidates.
 
-The logic is in `resolver.py` and `candidates.py`. This module checks the request, finds the video (the focus of the
+The logic is in `resolver.py`, `candidates.py` and `phrases.py`. This module checks the request, finds the video (the focus of the
 device at the moment of speech, or a known `video_id`), reads the transcript through the transcript store, keeps the
 boundary cache, files the voice history row and enforces the limits. The API never takes a URL.
 """
@@ -11,7 +11,7 @@ import asyncio
 import hashlib
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -22,9 +22,10 @@ from ..cuts import build_units, parse_chapters, transcript_hash
 from ..llm import BACKGROUND
 from ..screens import onset_ago_ms, onset_source
 from ..transcribe import TranscribeRefused
-from ..transcripts import CAPTION_MANUAL, SOURCE_ASR, Transcript
+from ..transcripts import CAPTION_MANUAL, SOURCE_ASR, Transcript, fmt_ts
 from ..videoref import VIDEO_ID_RE
 from ..voice import VOICE_OFF, CommandRecord, VoiceError
+from . import phrases
 from .candidates import Candidate, build_candidates
 from .resolver import KIND_SCENE, KINDS, REASON_NO_TEXT, REASON_OK, Deps, Resolution, resolve
 from .resolver import Request as ResolveRequest
@@ -48,13 +49,17 @@ FIELDS = frozenset(
         "onset_source",
     }
 )
+# `say` takes the heard words only: the kind, the mode and the hint are worked out here, not asked for
+SAY_FIELDS = frozenset({"text", "device", "video_id", "position_s", "onset_ago_ms", "onset_source"})
 MAX_IDEMPOTENCY_CHARS = 64
 MAX_POSITION_S = 1e7
 REASON_NO_VIDEO = "no_video"
 REASON_TIMEOUT = "timeout"
+REASON_NOT_A_SKIP = "not_a_skip"
 CODE_BUSY = "busy"
 CODE_NO_PUSH = "no_push_channel"
 NO_VIDEO_TEXT = "No video is playing on your TV, so I did not skip."
+NOT_A_SKIP_TEXT = "I only know skip phrases here."
 GAVE_UP_TEXT = "I ran out of time, so nothing was skipped."
 NO_PUSH_TEXT = (
     "No push channel to the TV exists yet, so only the dry run works. Nothing was skipped."
@@ -118,24 +123,64 @@ def _seconds(value: Any, name: str) -> float | None:
     return float(value)
 
 
-def parse_ask(doc: dict[str, Any], pb: PlaybackConfig, owned: set[str]) -> Ask:
-    """A resolve body, checked: the fields it names, their types and limits. A URL is refused by name."""
+def _spoken(seconds: float, pb: PlaybackConfig) -> str:
+    """The length of a fixed skip in words, from numbers only: whole minutes as minutes, the rest as seconds."""
+    minutes = seconds / pb.seconds_per_minute
+    if minutes >= 1 and abs(minutes - round(minutes)) < 0.01:
+        whole = int(round(minutes))
+        return f"{whole} minute" if whole == 1 else f"{whole} minutes"
+    return f"{seconds:g} seconds"
+
+
+def seconds_seek(
+    seconds: float, position: float, duration: float, pb: PlaybackConfig
+) -> tuple[float, bool]:
+    """Where a spoken "skip N seconds" lands, and whether the video cut it short.
+
+    Never past the end: the landing keeps `[playback] end_margin_s` before the end, as the resolver's
+    does, unless that would be behind the position (then the end itself). With no length known there
+    is nothing to cap against."""
+    wanted = position + seconds
+    if duration <= 0:
+        return wanted, False
+    end = duration - pb.end_margin_s
+    to_s = min(wanted, end if end > position else duration)
+    return to_s, to_s < wanted
+
+
+def _known_fields(doc: dict[str, Any], allowed: frozenset[str]) -> None:
+    """The fields a body may name: no URL by name, no field outside the list."""
     for key in doc:
         if key in URL_KEYS:
             raise HTTPException(400, "the API takes no URL: name the video by video_id")
-        if key not in FIELDS:
+        if key not in allowed:
             raise HTTPException(400, f"unknown field: {key}")
-    text = _bounded_text(doc.get("text"), "text", pb.text_max_chars, required=True)
-    hint = _bounded_text(doc.get("hint"), "hint", pb.text_max_chars, required=False)
+
+
+def _video_id_of(doc: dict[str, Any]) -> str | None:
     video_id = doc.get("video_id")
     if video_id is not None and (not isinstance(video_id, str) or not VIDEO_ID_RE.match(video_id)):
         raise HTTPException(400, "video_id must be a YouTube video id, not an address")
+    return video_id
+
+
+def _device_of(doc: dict[str, Any], owned: set[str]) -> str | None:
     device = doc.get("device")
     if device is not None:
         if not isinstance(device, str):
             raise HTTPException(400, "device must be a string")
         if device not in owned:
             raise HTTPException(404, "no such device")
+    return device
+
+
+def parse_ask(doc: dict[str, Any], pb: PlaybackConfig, owned: set[str]) -> Ask:
+    """A resolve body, checked: the fields it names, their types and limits. A URL is refused by name."""
+    _known_fields(doc, FIELDS)
+    text = _bounded_text(doc.get("text"), "text", pb.text_max_chars, required=True)
+    hint = _bounded_text(doc.get("hint"), "hint", pb.text_max_chars, required=False)
+    video_id = _video_id_of(doc)
+    device = _device_of(doc, owned)
     kind = doc.get("kind") or KIND_SCENE
     if not isinstance(kind, str) or kind not in KINDS:
         raise HTTPException(400, "kind must be one of " + ", ".join(KINDS))
@@ -156,6 +201,23 @@ def parse_ask(doc: dict[str, Any], pb: PlaybackConfig, owned: set[str]) -> Ask:
         position_s=_seconds(doc.get("position_s"), "position_s"),
         hint=hint,
         idempotency_key=key,
+        onset_ago_ms=onset_ago_ms(doc.get("onset_ago_ms")),
+        onset_source=onset_source(doc.get("onset_source")),
+    )
+
+
+def parse_say(doc: dict[str, Any], pb: PlaybackConfig, owned: set[str]) -> Ask:
+    """A `say` body: the heard words and where they were heard. The kind, the mode and the hint are not asked for."""
+    _known_fields(doc, SAY_FIELDS)
+    return Ask(
+        text=_bounded_text(doc.get("text"), "text", pb.text_max_chars, required=True),
+        kind="",
+        mode=MODE_DRY_RUN,
+        video_id=_video_id_of(doc),
+        device=_device_of(doc, owned),
+        position_s=_seconds(doc.get("position_s"), "position_s"),
+        hint="",
+        idempotency_key=None,
         onset_ago_ms=onset_ago_ms(doc.get("onset_ago_ms")),
         onset_source=onset_source(doc.get("onset_source")),
     )
@@ -291,12 +353,20 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
         except TranscribeRefused:
             return
 
+    def duration_of(video: str, duration: float) -> float:
+        """The length of the video: what the screen said, or the stored transcript meta when the video
+        is not the one on the TV (then the screen knows nothing about it)."""
+        if duration > 0:
+            return duration
+        meta = svc.transcripts.cached_meta(video) or {}
+        return float(meta.get("duration_s") or 0.0)
+
     async def resolve_for(
         ask: Ask, user: UserConfig, video: str, position: float, duration: float
     ) -> Resolution:
         found = svc.transcripts.cached(video)
         meta = svc.transcripts.cached_meta(video) or {}
-        duration = duration or float(meta.get("duration_s") or 0.0)
+        duration = duration_of(video, duration)
         if found is None:
             start_transcript_job(user, video)
         request = ResolveRequest(
@@ -317,15 +387,48 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
         except TimeoutError:
             return Resolution(explanation=GAVE_UP_TEXT, gave_up=True, reason_code=REASON_TIMEOUT)
 
-    @app.post("/v1/me/playback/resolve")
-    async def playback_resolve(request: Request, user: UserConfig = Depends(current_user)):
-        on()
-        started = time.monotonic()
-        svc.limiter.check(f"voice:{user.name}", cfg.voice.commands_per_min)
-        doc = await body_of(request)
-        ask = parse_ask(doc, cfg.playback, owned_devices(user))
-        device = device_of(request)
+    def finish(
+        ask: Ask,
+        user: UserConfig,
+        device: str | None,
+        started: float,
+        res: Resolution,
+        video: str | None,
+        position: float,
+        phrase: str | None,
+    ) -> JSONResponse:
+        """One answer and its history row: the Resolution, what was heard and where, and the phrase."""
+        ms = round((time.monotonic() - started) * 1000)
+        args: dict[str, Any] = {
+            "kind": ask.kind,
+            "mode": ask.mode,
+            "reason": res.reason_code,
+            "video_id": video or "",
+        }
+        if phrase is not None:
+            args["phrase"] = phrase
+        file_history(user.name, device, ask.text, args, outcome_of(res), ms)
+        payload: dict[str, Any] = {
+            "mode": ask.mode,
+            "heard": ask.text,
+            "video_id": video,
+            "position_s": round(position, 3),
+            **res.to_dict(),
+            "latency_ms": ms,
+        }
+        if phrase is not None:
+            payload["phrase"] = phrase
+        if ask.idempotency_key is not None:
+            payload["idempotency_key"] = ask.idempotency_key
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+    async def answer(
+        ask: Ask, user: UserConfig, device: str | None, started: float, phrase: str | None = None
+    ) -> JSONResponse:
+        """The resolver's dry run: the two 409s, then the Resolution of what was heard."""
         args: dict[str, Any] = {"kind": ask.kind, "mode": ask.mode}
+        if phrase is not None:
+            args["phrase"] = phrase
 
         def elapsed() -> int:
             return round((time.monotonic() - started) * 1000)
@@ -359,20 +462,51 @@ def install_playback_routes(app: FastAPI, d: Any) -> None:
                 res = await resolve_for(ask, user, video, position, duration)
         finally:
             limits.busy.discard(user.name)
-        ms = elapsed()
-        args = {**args, "reason": res.reason_code, "video_id": video or ""}
-        file_history(user.name, device, ask.text, args, outcome_of(res), ms)
-        payload: dict[str, Any] = {
-            "mode": ask.mode,
-            "heard": ask.text,
-            "video_id": video,
-            "position_s": round(position, 3),
-            **res.to_dict(),
-            "latency_ms": ms,
-        }
-        if ask.idempotency_key is not None:
-            payload["idempotency_key"] = ask.idempotency_key
-        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+        return finish(ask, user, device, started, res, video, position, phrase)
+
+    @app.post("/v1/me/playback/resolve")
+    async def playback_resolve(request: Request, user: UserConfig = Depends(current_user)):
+        on()
+        started = time.monotonic()
+        svc.limiter.check(f"voice:{user.name}", cfg.voice.commands_per_min)
+        doc = await body_of(request)
+        ask = parse_ask(doc, cfg.playback, owned_devices(user))
+        return await answer(ask, user, device_of(request), started)
+
+    @app.post("/v1/me/playback/say")
+    async def playback_say(request: Request, user: UserConfig = Depends(current_user)):
+        """The heard words in, one action out: a fixed phrase needs no model, a kind goes to the resolver."""
+        on()
+        started = time.monotonic()
+        svc.limiter.check(f"voice:{user.name}", cfg.voice.commands_per_min)
+        doc = await body_of(request)
+        ask = parse_say(doc, cfg.playback, owned_devices(user))
+        device = device_of(request)
+        phrase = phrases.parse(ask.text, cfg.playback)
+        if phrase is None:
+            res = Resolution(explanation=NOT_A_SKIP_TEXT, reason_code=REASON_NOT_A_SKIP)
+            return finish(ask, user, device, started, res, None, 0.0, None)
+        if phrase.seconds is not None:
+            video, position, duration = focus_at_speech(ask, user)
+            if video is None:
+                res = Resolution(explanation=NO_VIDEO_TEXT, reason_code=REASON_NO_VIDEO)
+                return finish(ask, user, device, started, res, None, 0.0, phrases.KIND_SECONDS)
+            to_s, cut = seconds_seek(
+                phrase.seconds, position, duration_of(video, duration), cfg.playback
+            )
+            explanation = f"Skipped {_spoken(phrase.seconds, cfg.playback)}, to {fmt_ts(to_s)}."
+            if cut:
+                explanation += f" The video ends at {fmt_ts(to_s)}."
+            res = Resolution(
+                actions=[{"tool": "seek", "args": {"to_s": round(to_s, 2)}}],
+                explanation=explanation,
+                confidence=1.0,
+                reason_code=REASON_OK,
+            )
+            return finish(ask, user, device, started, res, video, position, phrases.KIND_SECONDS)
+        return await answer(
+            replace(ask, kind=phrase.kind), user, device, started, phrase=phrase.kind
+        )
 
     def boundary_list(user: UserConfig, video: str) -> tuple[list[dict[str, Any]], str, bool]:
         """Every candidate of the video's transcript; cached by the transcript's identity. (list, reason, cached)."""

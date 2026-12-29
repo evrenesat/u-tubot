@@ -177,6 +177,14 @@ async def test_a_device_that_is_not_yours_is_refused(pb):
     assert res.status_code == 404
 
 
+async def test_the_device_is_checked_before_the_kind(pb):
+    """The order the resolve route has always had: an unknown device answers 404, not the bad kind."""
+    res = await pb.client.post(
+        "/v1/me/playback/resolve", json={"text": "skip", "device": "nope", "kind": "bogus"}
+    )
+    assert res.status_code == 404
+
+
 async def test_a_body_over_the_cap_is_refused(pb):
     big = {"text": "x" * (pb.cfg.playback.resolve_body_max_bytes + 10)}
     res = await pb.client.post("/v1/me/playback/resolve", json=big)
@@ -414,6 +422,193 @@ async def test_a_video_with_a_transcript_starts_no_job(pb, monkeypatch):
     store(pb)
     await pb.client.post("/v1/me/playback/resolve", json={"text": "skip", "video_id": VID})
     assert jobs_for(pb, VID) == []
+
+
+# ---- say ------------------------------------------------------------------------------------
+
+
+async def test_say_skip_seconds_seeks_without_a_model(pb, monkeypatch):
+    seen: list = []
+    fake_resolve(monkeypatch, seen=seen)
+    _, client = await tv_client(pb, video(100))
+    res = await client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["actions"] == [{"tool": "seek", "args": {"to_s": 220.0}}]
+    assert body["phrase"] == "seconds" and body["reason_code"] == REASON_OK
+    assert body["heard"] == "skip 2 minutes" and body["position_s"] == 100.0
+    assert body["video_id"] == VID and body["mode"] == "dry_run"
+    assert "2 minutes" in body["explanation"] and "03:40" in body["explanation"]
+    assert seen == [], "a fixed number of seconds needs no resolver and no model"
+    assert pb.llm.calls == []
+    assert res.headers["cache-control"] == "no-store"
+
+
+async def test_say_seconds_never_pass_the_end_of_the_video(pb):
+    """The landing keeps `[playback] end_margin_s` before the end, as the resolver's does, and says so."""
+    _, client = await tv_client(pb, video(550))
+    body = (await client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})).json()
+    assert body["actions"] == [{"tool": "seek", "args": {"to_s": 595.0}}]
+    assert "The video ends at 09:55." in body["explanation"]
+
+
+async def test_say_seconds_uses_the_stored_length_when_the_video_is_not_on_the_tv(pb):
+    """No player screen: the length comes from the transcript meta, so the seek is still capped."""
+    pb.svc.transcripts.store_meta(VID, {"video_id": VID, "duration_s": 90})
+    body = (
+        await pb.client.post(
+            "/v1/me/playback/say", json={"text": "skip 2 minutes", "video_id": VID}
+        )
+    ).json()
+    assert body["position_s"] == 0.0
+    assert body["actions"] == [{"tool": "seek", "args": {"to_s": 85.0}}]
+
+
+async def test_a_spoken_number_is_never_asked_back(pb, monkeypatch):
+    """The owner said the length, so `ask_over_s`/`ask_over_frac` do not apply to a fixed-seconds skip."""
+    fake_resolve(monkeypatch)
+    _, client = await tv_client(pb, video(100))
+    body = (await client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})).json()
+    assert body["needs_confirmation"] is False and body["question"] == ""
+    body = (await client.post("/v1/me/playback/say", json={"text": "skip 10 minutes"})).json()
+    assert body["needs_confirmation"] is False and body["actions"]
+
+
+async def test_say_reads_the_minute_unit_of_the_config(pb, monkeypatch):
+    """The conversion and the explanation read the same `[playback] seconds_per_minute`."""
+    fake_resolve(monkeypatch)
+    pb.cfg.playback.seconds_per_minute = 90.0
+    _, client = await tv_client(pb, video(100))
+    body = (await client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})).json()
+    assert body["actions"] == [{"tool": "seek", "args": {"to_s": 280.0}}]
+    assert "2 minutes" in body["explanation"] and "04:40" in body["explanation"]
+
+
+async def test_say_a_kind_goes_to_the_resolver(pb, monkeypatch):
+    seen: list = []
+    fake_resolve(monkeypatch, seen=seen)
+    store(pb)
+    _, client = await tv_client(pb, video(40))
+    res = await client.post("/v1/me/playback/say", json={"text": "skip this scene"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["phrase"] == "scene" and body["actions"]
+    assert seen and seen[0].kind == "scene" and seen[0].onset_s == 40.0
+
+
+async def test_say_a_turkish_and_a_dutch_kind(pb, monkeypatch):
+    seen: list = []
+    fake_resolve(monkeypatch, seen=seen)
+    store(pb)
+    _, client = await tv_client(pb, video(40))
+    for text, kind in [("bu sahneyi atla", "scene"), ("sla de intro over", "intro")]:
+        body = (await client.post("/v1/me/playback/say", json={"text": text})).json()
+        assert body["phrase"] == kind and seen[-1].kind == kind
+
+
+async def test_say_something_that_is_not_a_skip(pb, monkeypatch):
+    seen: list = []
+    fake_resolve(monkeypatch, seen=seen)
+    res = await pb.client.post(
+        "/v1/me/playback/say", json={"text": "these guys are politicians talking"}
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["actions"] == [] and body["reason_code"] == "not_a_skip"
+    assert body["explanation"] == pr.NOT_A_SKIP_TEXT and "phrase" not in body
+    assert seen == [] and pb.llm.calls == []
+    rows = history(pb)
+    assert len(rows) == 1 and rows[0]["outcome"] == "none"
+
+
+async def test_say_over_the_cap_is_not_a_skip(pb):
+    pb.cfg.playback.say_skip_max_s = 60.0
+    res = await pb.client.post("/v1/me/playback/say", json={"text": "skip 5 minutes"})
+    assert res.json()["reason_code"] == "not_a_skip"
+
+
+async def test_say_zero_seconds_is_not_a_skip(pb, monkeypatch):
+    """A skip of nothing would answer a seek back to the same position; the table refuses it."""
+    fake_resolve(monkeypatch)
+    store(pb)
+    _, client = await tv_client(pb, video(100))
+    body = (await client.post("/v1/me/playback/say", json={"text": "skip 0 seconds"})).json()
+    assert body["reason_code"] == "not_a_skip" and body["actions"] == [] and "phrase" not in body
+    assert history(pb)[0]["outcome"] == "none"
+
+
+async def test_a_say_refused_as_busy_keeps_the_phrase(pb, monkeypatch):
+    fake_resolve(monkeypatch)
+    pb.svc.playback.busy.add("owner")
+    res = await pb.client.post("/v1/me/playback/say", json={"text": "skip this scene"})
+    assert res.status_code == 409 and res.json()["code"] == "busy"
+    rows = history(pb)
+    assert len(rows) == 1 and rows[0]["outcome"] == "refused"
+    assert json.loads(rows[0]["args"])["phrase"] == "scene"
+
+
+async def test_say_without_a_video_says_no_video(pb, monkeypatch):
+    fake_resolve(monkeypatch)
+    body = (await pb.client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})).json()
+    assert body["reason_code"] == "no_video" and body["actions"] == []
+    assert body["explanation"] == pr.NO_VIDEO_TEXT and body["video_id"] is None
+    body = (await pb.client.post("/v1/me/playback/say", json={"text": "skip this scene"})).json()
+    assert body["reason_code"] == "no_video" and body["phrase"] == "scene"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"text": "skip", "url": "https://www.youtube.com/watch?v=abcdefghijk"},
+        {"text": "skip", "video_url": "https://example.com/x"},
+        {"text": "skip", "video_id": "short"},
+        {"text": "skip", "kind": "scene"},
+        {"text": "skip", "mode": "execute"},
+        {"text": "skip", "hint": "the budget"},
+        {"text": "skip", "extra": 1},
+        {"text": ""},
+        {"video_id": VID},
+    ],
+)
+async def test_say_refuses_a_url_or_a_field_it_does_not_take(pb, body):
+    res = await pb.client.post("/v1/me/playback/say", json=body)
+    assert res.status_code == 400, body
+
+
+async def test_say_needs_a_token_and_voice(pb, monkeypatch):
+    fake_resolve(monkeypatch)
+    assert (
+        await anon_client(pb).post("/v1/me/playback/say", json={"text": "skip"})
+    ).status_code == 401
+    pb.cfg.voice.enabled = False
+    res = await pb.client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})
+    assert res.status_code == 404 and history(pb) == []
+
+
+async def test_say_files_one_history_row(pb, monkeypatch):
+    fake_resolve(monkeypatch)
+    store(pb)
+    _, client = await tv_client(pb, video(100))
+    await client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})
+    await client.post("/v1/me/playback/say", json={"text": "skip this scene"})
+    rows = history(pb)
+    assert [row["outcome"] for row in rows] == ["ok", "ok"]
+    assert json.loads(rows[0]["args"])["phrase"] == "seconds"
+    assert json.loads(rows[1]["args"])["phrase"] == "scene"
+    assert json.loads(rows[1]["args"])["kind"] == "scene"
+
+
+async def test_say_is_limited_like_resolve(pb, monkeypatch):
+    fake_resolve(monkeypatch)
+    store(pb)
+    pb.cfg.voice.commands_per_min = 2
+    for _ in range(2):
+        assert (
+            await pb.client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})
+        ).status_code == 200
+    assert (
+        await pb.client.post("/v1/me/playback/say", json={"text": "skip 2 minutes"})
+    ).status_code == 429
 
 
 # ---- boundaries -----------------------------------------------------------------------------

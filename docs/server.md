@@ -937,12 +937,18 @@ and nothing reads them while voice is off, so no database step is needed either 
 ## Playback control
 
 Plan: `ai/PLAYBACK_CONTROL_PLAN.md`; wire: `ai/CONTRACT.md` ("Playback control"). Behind `[voice] enabled` (off by default, `404`
-otherwise). Two routes for the signed-in user: `POST /v1/me/playback/resolve` (a dry run of "where would a skip go?"; `mode:
-execute` answers `409 no_push_channel` until a push channel to the TV exists) and `GET /v1/me/playback/boundaries` (the candidate
-boundaries of a span, cached per transcript). The API takes no URL: the video is the focused one at speech start or a `video_id`.
+otherwise). Three routes for the signed-in user: `POST /v1/me/playback/resolve` (a dry run of "where would a skip go?"; `mode:
+execute` answers `409 no_push_channel` until a push channel to the TV exists), `POST /v1/me/playback/say` (the words that were
+heard, see below) and `GET /v1/me/playback/boundaries` (the candidate boundaries of a span, cached per transcript). The API takes no
+URL: the video is the focused one at speech start or a `video_id`.
 
-- Config: `[playback] resolve_timeout_s` (8), `resolve_body_max_bytes` (4096), `no_text_job_cooldown_s` (600), `boundaries_max` (200),
-  `boundaries_span_max_s` (3600), plus the resolver settings already in `config.example.toml`.
+- `say` reads the text against a fixed phrase table (`src/utubot/playback/phrases.py`, English, Turkish and Dutch, no model): a fixed
+  number of seconds answers one `seek` with no model call — never past the end of the video (`end_margin_s` before it, as the resolver
+  keeps) and never asked back, since the owner spoke the number — a kind ("skip this scene", "bu sahneyi atla", ...) runs the same dry run as
+  `resolve`, and anything else answers `200` with no action and `reason_code: "not_a_skip"`. The TV applies the action itself; there is
+  no audio on this route yet.
+- Config: `[playback] resolve_timeout_s` (8), `resolve_body_max_bytes` (4096), `no_text_job_cooldown_s` (600), `say_skip_max_s` (3600),
+  `boundaries_max` (200), `boundaries_span_max_s` (3600), plus the resolver settings already in `config.example.toml`.
 - A video with no transcript answers `no_text` and queues the transcript job (trigger `playback`), at most once per video per cool-down.
 - Every call files one voice history row (`tool: skip`). The model is the `playback_boundary` task (`[llm.playback_boundary]`, fast tier).
 

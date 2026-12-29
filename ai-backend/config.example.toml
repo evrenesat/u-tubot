@@ -1061,6 +1061,7 @@ sponsor_words = ["sponsor", "reklam", "tanıtım", "gesponsord", "promo"]
 resolve_timeout_s = 8        # a resolve answers within this, else "gave up" (the routes)
 resolve_body_max_bytes = 4096  # a resolve body above this is refused with 413
 no_text_job_cooldown_s = 600   # a video with no transcript queues one transcript job per this window
+say_skip_max_s = 3600    # a "say" phrase asking for more than this many seconds is not a skip
 boundaries_max = 200         # the boundaries route answers at most this many candidates
 boundaries_span_max_s = 3600 # and reads a span at most this long
 

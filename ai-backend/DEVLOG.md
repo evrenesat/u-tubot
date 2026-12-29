@@ -15,6 +15,37 @@
 - Verified: `uv run pytest -q tests/test_analysis_speed.py tests/test_research.py tests/test_research_vision_strip.py
   tests/test_wa_personas.py tests/test_wa_budget.py tests/test_config.py` (199 pass), `uv run ruff check`,
   `uv run ruff format --check`. No test contacts YouTube.
+## 2026-12-29 (UTB-762-1: the `say` route, fixed phrases without a model)
+
+- New `src/utubot/playback/phrases.py`: a pure table of fixed skip phrases in English, Turkish and Dutch. `fold()` casefolds, folds the
+  accents with NFKD (and `ı` to `i`), drops punctuation and collapses spaces, so "Giriş atla" and "giris atla" are the same phrase;
+  `parse()` answers a `Phrase(kind, seconds)` or None. Kinds are the resolver's (`scene`, `intro`, `recap`, `credits`, `sponsor`);
+  "skip N seconds/minutes", "N saniye/dakika atla" and "sla N seconden/minuten over" give seconds, in the `[playback]
+  seconds_per_minute` unit the caller passes; `0`, and a number over `[playback] say_skip_max_s` (new, 3600), is not a skip. No model
+  anywhere in this module.
+- New `POST /v1/me/playback/say`: the heard words in, one action out. The body takes `text`, `device`, `video_id`, `position_s`,
+  `onset_ago_ms` and `onset_source` only (a URL and any other field are `400`, as in `parse_ask`, which now shares its field, video and
+  device checks with the new `parse_say`, in the order `parse_ask` has always had). A number of seconds answers one `seek` with no
+  resolver and no model call: `seconds_seek` lands at `position + seconds`, keeps `[playback] end_margin_s` before the end as the
+  resolver does (the stored length of the video when the video is not the one on the TV) and says the video ends there when the end cut
+  the skip short; the owner spoke the number, so it is never asked back. A kind runs the resolver as a `dry_run` resolve of that kind;
+  anything else answers `200` with no action and `reason_code: "not_a_skip"`. The answer is the resolve body plus `"phrase"`, and the
+  phrase stays in the history row of a `say` refused as `busy` too. The code after `parse_ask` moved into one local `answer()` (plus
+  `finish()` for the body and the history row) that both routes call, so the 409s, the busy lock, the history and the payload stay one
+  piece of code; the rate limit is still checked in each route, before the body is read.
+- Not in this slice, as the plan says: audio input (the existing `POST /v1/speech`), the TV executor and undo, the mic button, films,
+  "more" and "back". The TV applies the action itself; nothing is pushed to it.
+- Docs: `ai/CONTRACT.md` ("Playback control") gains the `say` route, the `not_a_skip` reason and the `phrase` in the history args;
+  `docs/server.md` gains a `say` paragraph; `config.example.toml` `[playback]` gains `say_skip_max_s`. Review round 1 adds to
+  `ai/CONTRACT.md`: the confirmation rule is the resolver's and a number the owner spoke is never asked back, the `say` landing keeps
+  `end_margin_s` and falls back to the stored length, `0` is not a skip, and "Clients" names the three routes;
+  `ai/BROWSER_EXTENSION_PLAN.md` (section 3) gains the `playback-say` parity row.
+- Tests: `tests/test_playback_phrases.py` (new) walks every phrase of every table, the numbers, the accents and case, a phrase inside a
+  longer sentence and the cap; `tests/test_playback_routes.py` gains the `say` cases (seek to 220 from 100 of 600 with no model call,
+  the end of the video, a kind reaching the resolver, not a skip, over the cap, no video, the refused fields, the token and the voice
+  switch, the history rows, the rate limit). Round 1 adds: the landing at 595 of 600 with the end said, the stored length when the video
+  is not on the TV, no confirmation question on a long spoken skip, the config minute unit, `skip 0 seconds`, the phrase in a `busy` row
+  and the device checked before the kind on `resolve`.
 
 ## 2026-12-28 (UTB-2936: upstream slot limit as a config setting)
 
