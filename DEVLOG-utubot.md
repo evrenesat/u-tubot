@@ -4,6 +4,9 @@
 - Change: the suite's unit gets the highest CPU weight, so other jobs only get slower. It waits for free memory only. A failure is no verdict
   when the suite itself stood waiting for the processor more than a quarter of its time (read from its own unit's `cpu.pressure`), or ended with
   too little memory. The share is kept with every run in `gates.json` and in its log.
+- Change: root's suite runs in a network namespace of its own. The stub, adb and emulator ports are fixed and other jobs use them too: one held
+  them for more than half an hour, and the port check of UTB-3078 then refused every run (three refusals mark a version stuck). In its own network
+  no other job can hold a port, and none can press a key in its emulator, which ended a run the night before.
 - The quarter is a first guess, not a measurement; the recorded shares are what to tune it with.
 - Tests: `scripts/train/tests` (the unit's weight, the reading, a run that was held up, a high load alone holds nothing back).
 

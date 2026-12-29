@@ -580,7 +580,9 @@ model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/em
 (byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
 missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
 `/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
-A run also refuses at once (exit 8, no verdict on the release) when a stub, adb or emulator port is held by a process of another run: on held ports the
+Run as root (the release gate), the suite restarts itself in a network namespace of its own once the dependencies are synced: other jobs use the same fixed
+ports, and in its own network none of them can hold a port or reach its emulator. A kept emulator is reached with the `nsenter` line the suite prints.
+Without root there is no such network, and a run refuses at once (exit 8, no verdict on the release) when a stub, adb or emulator port is held: on held ports the
 suite would walk the other run's stubs and emulator and judge this release on them (UTB-3078). The stubs run the synced venv's python directly, so the
 cleanup's kill reaches them and no run leaves one holding a port.
 `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
