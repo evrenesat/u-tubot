@@ -36,6 +36,31 @@
   'dev.utubot.phone.ui.SettingsSearchTest'` green on this branch (up-to-date against the unchanged phone tree).
 - Assumption: the truncated title is UTB-1036-1, and slice 2 (wiring the screen) plus the task's id-based index
   have no remaining purpose now that UTB-1659 has wired the screen.
+## 2026-12-29 (UTB-2968: the phone Settings search box is on main from UTB-1659; the card's hide-blocks design was superseded before it was built)
+
+- Why: UTB-2968 is step 2 of UTB-1036 ("The phone app's Settings screen gets a search field; typing hides the sections that do not
+  match"), written against `7ca129121` (23 Dec), when the phone app had no settings search. PR #869 (UTB-1659, commit `b4512851e`,
+  merged 24 Dec) delivered the search box on main with a different design: `SettingsScreen.kt` carries the "Search settings" field
+  under the title - the card's Change 1, verbatim - and with a query the screen lists the matching rows (section, title, help) from
+  `settingsRows`; an empty query leaves the screen unchanged and `No setting matches "<query>"` answers an empty result (the card's
+  Change 3, minus the Save button C7c removed).
+- The card's mechanism was never built and cannot be built as written: slice 1's `SettingId`, `visibleIds(query)` and
+  `SETTING_ENTRIES` exist nowhere (Change 6 reads them out of the screen source), and slice 1 itself (UTB-2950) was resolved as
+  delivered by UTB-1659 with its own design - the sibling run recorded that on branch `conduktor/UTB-2967`. The card is stale
+  elsewhere too: its group list omits the Stand, Sleep, listening-scope and "Send after" rows added after `7ca129121` (#881, #937,
+  UTB-2394, UTB-2738), and its "Save and Back buttons stay" predates C7c (#872), where every setting saves at once.
+- The owner's ask is met: "Search over all settings, help text included" - `SettingsSearch` matches every word of the query inside
+  the title or the help text of every row of the screen, the rule the TV and the web share. The plan
+  `ai/PHONE_SETTINGS_SEARCH_PLAN.md` records this design as implemented (24 December 2026) and names its later step - tappable
+  results that scroll to the row - not hide-in-place blocks; replacing the merged, screenshot-pinned design with the card's
+  superseded one is not in scope for this checkpoint.
+- Verified on this branch: `cd phone && ./gradlew --no-daemon :app:testDebugUnitTest --tests 'dev.utubot.phone.ui.*'` green
+  (17 tests, 0 failures: SettingsSearchTest, RouteTest, SettingsEditsTest, ThemeModeTest) and `:app:assembleDebug` builds;
+  `cd ai-backend && uv run pytest -q tests/test_settings_search_help.py` 7 passed (the plan's three-path test).
+- Conclusion: no code change is warranted; the step is delivered and green, and closing the record is the conductor's call. This
+  entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the card's goal is the owner's sentence (a search field that searches all settings, help text included), met on
+  main; the hide-blocks mechanism was the card author's pre-UTB-1659 plan, superseded by the delivered results-list design.
 
 ## 2026-12-28 (UTB-2887: the poster badge keeps its Rotten Tomatoes percent - "IMDb 8.9 · 91%")
 
