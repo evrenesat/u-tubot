@@ -19,6 +19,23 @@
   so the run delivers.
 - Assumption: the truncated title is UTB-1036-1 (the run's prompt confirms it), and the owner ask behind it
   ("search over all settings, help text included") is met on the phone, the TV and the web by UTB-1659.
+## 2026-12-29 (UTB-2950: the phone settings search slice is delivered by UTB-1659; this branch records it and changes no code)
+
+- Why: UTB-2950 (slice 1 of UTB-1036, "the index and the matching" for a phone settings search) was written
+  against `7ca129121` (23 Dec), when the phone app had no search. PR #869 (UTB-1659, `b4512851e`, merged 24 Dec)
+  delivered the phone settings search on main with its own design: `SettingsSearch.kt` (`SettingsRow`,
+  `SettingsSearch`), the `settingsRows` index and the wired screen in `SettingsScreen.kt`, plus
+  `SettingsSearchTest.kt`; `ai/PHONE_SETTINGS_SEARCH_PLAN.md` records it as implemented. The task's files exist
+  on main with incompatible content, and the task forbids editing the screen that uses the existing API, so
+  neither replacing the design nor adding a parallel index is in scope; the find-and-fix UTB-2967 reached the
+  same conclusion and its DEVLOG entry carries the full analysis.
+- What: no code change. The owner's ask behind the slice ("search over all settings, help text included") is met
+  on the phone, the TV and the web by UTB-1659. This entry gives the task branch a diff of its own so the run
+  delivers; closing UTB-2950 as delivered is the conductor's call.
+- Runs: `cd phone && ./gradlew --no-daemon -PwakewordCache=/tmp/wakeword-cache :app:testDebugUnitTest --tests
+  'dev.utubot.phone.ui.SettingsSearchTest'` green on this branch (up-to-date against the unchanged phone tree).
+- Assumption: the truncated title is UTB-1036-1, and slice 2 (wiring the screen) plus the task's id-based index
+  have no remaining purpose now that UTB-1659 has wired the screen.
 
 ## 2026-12-28 (UTB-2887: the poster badge keeps its Rotten Tomatoes percent - "IMDb 8.9 · 91%")
 
