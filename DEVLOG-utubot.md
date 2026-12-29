@@ -1,3 +1,12 @@
+## 2026-12-29 (the release suite goes first on the processor instead of waiting for an idle machine)
+
+- Why: the suite waited for a load under 6 (UTB-2845). p100 stays near 20 while Conduktor works, so no version was tested at all.
+- Change: the suite's unit gets the highest CPU weight, so other jobs only get slower. It waits for free memory only. A failure is no verdict
+  when the suite itself stood waiting for the processor more than a quarter of its time (read from its own unit's `cpu.pressure`), or ended with
+  too little memory. The share is kept with every run in `gates.json` and in its log.
+- The quarter is a first guess, not a measurement; the recorded shares are what to tune it with.
+- Tests: `scripts/train/tests` (the unit's weight, the reading, a run that was held up, a high load alone holds nothing back).
+
 ## 2026-12-29 (a repaired release suite makes the release that carries it)
 
 - Why: 0.3.261 was red because of the suite, not the app. Its repair (UTB-3078) changed only `scripts/`, so CI made no

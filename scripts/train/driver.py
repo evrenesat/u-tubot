@@ -6,7 +6,7 @@
     driver.py status [--json]      print the status line; exit 0 live, 75 wait, 1 red
     driver.py await [DEPLOY_TAG] [--timeout S] [--json]   wait until the status is no longer `wait`; same exit codes (Conduktor's install step)
     driver.py gate-worker VERSION [--priority]   (started by a tick as a transient unit) hold gate.lock, wait for a machine under the limits
-                                   (train.MAX_LOAD, train.MIN_FREE_MB), then for the two host leases (the suite's own and `android-build`)
+                                   (train.MIN_FREE_MB), then for the two host leases (the suite's own and `android-build`)
     driver.py gate-exec            (inside both leases) run the suite for the newest release and record the result with the machine readings
 
 The last stdout line of tick, status and await is `train: <state>: <plain line> | <code>: <subject>, ...`; the codes after ` | ` are the
@@ -68,7 +68,10 @@ SUITE_LEASE_NAME = "suite-host"  # the machine is the suite's while it runs; Con
 LEASE_DIR = Path(os.environ.get("CONDUKTOR_HOST_LEASE_DIR") or "/run/lock/conduktor-lease")
 GATE_LEASE_WAIT_S = 120
 GATE_PRIORITY_WAIT_S = 3600
-GATE_MACHINE_WAIT_S = 1800  # at most this long the worker waits for load and free memory under the limits (train.MAX_LOAD, train.MIN_FREE_MB)
+GATE_MACHINE_WAIT_S = 1800  # at most this long the worker waits for enough free memory (train.MIN_FREE_MB)
+GATE_CPU_WEIGHT = 10000  # the most systemd gives; every Conduktor run has 100, so the suite goes first and they only get slower
+CGROUP_FILE = "/proc/self/cgroup"
+CGROUP_ROOT = Path("/sys/fs/cgroup")
 GATE_MACHINE_POLL_S = 60
 LOADAVG_FILE = "/proc/loadavg"
 MEMINFO_FILE = "/proc/meminfo"
@@ -221,6 +224,16 @@ def host_load() -> train.HostLoad:
             free_mb = int(parts[1]) // 1024
             break
     return train.HostLoad(load, free_mb)
+
+
+def cpu_stall_s() -> float:
+    """Seconds so far in which some process of this unit's control group was ready and waited for the processor; 0 when it cannot be read."""
+    try:
+        group = Path(CGROUP_FILE).read_text(encoding="utf-8").strip().splitlines()[-1].split("::", 1)[1].lstrip("/")
+        some = (CGROUP_ROOT / group / "cpu.pressure").read_text(encoding="utf-8").splitlines()[0]
+        return int(some.rsplit("total=", 1)[1]) / 1_000_000
+    except (OSError, ValueError, IndexError):
+        return 0.0
 
 
 def wait_for_machine(wait_s: int = GATE_MACHINE_WAIT_S, poll_s: int = GATE_MACHINE_POLL_S, load=host_load,
@@ -420,13 +433,13 @@ def fetch_gate_script(version: str, target: Path, run=subprocess.run) -> bool:
     return True
 
 
-def run_gate(version: str, run=subprocess.run, load=host_load) -> train.GateRun:
+def run_gate(version: str, run=subprocess.run, load=host_load, stall=cpu_stall_s) -> train.GateRun:
     """Run the suite of one release now (the caller holds both host leases) and record the result in gates.json, with the machine
     before the run and when it ended."""
     runs = read_json(STATE_DIR / GATES_FILE).get("runs", {})
     log = STATE_DIR / f"gate-{version}-{len(runs.get(version, [])) + 1}.log"
     started = time.time()
-    before = load()
+    before, stall_before = load(), stall()
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "happy_path_release.sh"
         if fetch_gate_script(version, script, run):
@@ -434,8 +447,9 @@ def run_gate(version: str, run=subprocess.run, load=host_load) -> train.GateRun:
         else:
             code, output = 2, f"no scripts/happy_path_release.sh in {TAG_PREFIX}{version}"
     after = load()
-    watch = train.HostWatch(before, after)
-    log.write_text(output + f"\nmachine before: {before.text()}; at the end: {after.text()}\n", encoding="utf-8")
+    stalled = round(max(0.0, stall() - stall_before) / max(1.0, time.time() - started), 2)
+    watch = train.HostWatch(before, after, stalled)
+    log.write_text(output + f"\nmachine before: {before.text()}; at the end: {after.text()}; waited for the processor {stalled:.0%} of the time\n", encoding="utf-8")
     outcome = train.classify_gate(code, version in pass_versions(), failed_step(version, started), watch)
     data = read_json(STATE_DIR / GATES_FILE)
     data.setdefault("runs", {}).setdefault(version, []).append(dataclasses.asdict(outcome))
@@ -457,7 +471,7 @@ def start_gate(action: train.Action, run=subprocess.run) -> str:
     version = action.version
     unit = f"utubot-train-gate-{version.replace('.', '-')}-{int(time.time())}"
     command = [
-        SYSTEMD_RUN, "--no-block", "--collect", f"--unit={unit}", f"--property=RuntimeMaxSec={GATE_UNIT_MAX_S}",
+        SYSTEMD_RUN, "--no-block", "--collect", f"--unit={unit}", f"--property=RuntimeMaxSec={GATE_UNIT_MAX_S}", f"--property=CPUWeight={GATE_CPU_WEIGHT}",
         "--setenv=HOME=/root", f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=UTUBOT_TRAIN_DIR={STATE_DIR}",
         f"--setenv=UTUBOT_CLONE={CLONE}", f"--setenv=PASS_DIR={PASS_DIR}",
     ]
@@ -484,7 +498,7 @@ def gate_worker(version: str, priority: bool, run=subprocess.run, wait_machine=w
         try:
             write_json(worker_file, {"version": version, "since": stamp(), "phase": train.MACHINE_PHASE, "priority": priority})
             if wait_machine() is None:
-                print(f"gate worker {version}: the machine stayed over the limits for {GATE_MACHINE_WAIT_S} s; nothing was run and nothing is recorded")
+                print(f"gate worker {version}: the machine had too little free memory for {GATE_MACHINE_WAIT_S} s; nothing was run and nothing is recorded")
                 return 0
             write_json(worker_file, {**read_json(worker_file), "phase": train.LEASE_PHASE})
             wait = GATE_PRIORITY_WAIT_S if priority else GATE_LEASE_WAIT_S
@@ -498,7 +512,7 @@ def gate_worker(version: str, priority: bool, run=subprocess.run, wait_machine=w
     return 0
 
 
-def gate_exec(run=subprocess.run, load=host_load) -> int:
+def gate_exec(run=subprocess.run, load=host_load, stall=cpu_stall_s) -> int:
     """Inside both host leases: run the suite for the newest release as of now, so releases published while the worker waited are skipped."""
     version = str(read_json(STATE_DIR / GATE_TARGET_FILE).get("version", ""))
     runs = {v: tuple(train.GateRun(**item) for item in items) for v, items in load_gates({}).items()}
@@ -507,7 +521,7 @@ def gate_exec(run=subprocess.run, load=host_load) -> int:
         return 0
     worker_file = STATE_DIR / GATE_WORKER_FILE
     write_json(worker_file, {**read_json(worker_file), "version": version, "phase": train.RUNNING_PHASE, "started": stamp()})
-    outcome = run_gate(version, run, load)
+    outcome = run_gate(version, run, load, stall)
     print(f"gate {version}: {outcome.outcome}" + (f" at {outcome.step}" if outcome.step else ""))
     return 0
 

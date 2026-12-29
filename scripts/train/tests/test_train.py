@@ -28,22 +28,23 @@ BUSY = t.HostLoad(27.1, 400)
 
 
 class HostTests(unittest.TestCase):
-    def test_a_reading_over_either_limit_is_busy_and_names_both_in_plain_words(self):
+    def test_a_reading_under_the_memory_limit_is_busy_and_says_so_in_plain_words(self):
         self.assertTrue(BUSY.busy())
-        self.assertEqual(BUSY.over(), ["load 27.1 of 6", "0.4 GB free of 2 GB"])
+        self.assertEqual(BUSY.over(), ["0.4 GB free of 2 GB"])
         self.assertEqual(BUSY.text(), "load 27.1, 0.4 GB free")
 
     def test_a_reading_at_either_limit_is_free_enough(self):
-        self.assertFalse(t.HostLoad(t.MAX_LOAD, t.MIN_FREE_MB).busy())
-        self.assertEqual(t.HostLoad(t.MAX_LOAD, t.MIN_FREE_MB).over(), [])
+        self.assertFalse(t.HostLoad(27.1, t.MIN_FREE_MB).busy())
+        self.assertEqual(t.HostLoad(27.1, t.MIN_FREE_MB).over(), [])
 
     def test_each_limit_on_its_own(self):
-        self.assertEqual(t.HostLoad(9.0, 8192).over(), ["load 9.0 of 6"])
         self.assertEqual(t.HostLoad(1.0, 512).over(), ["0.5 GB free of 2 GB"])
 
     def test_a_watch_is_busy_when_the_machine_was_over_the_limits_when_the_run_ended(self):
         self.assertTrue(t.HostWatch(FREE, BUSY).busy())
         self.assertFalse(t.HostWatch(BUSY, FREE).busy())
+        self.assertFalse(t.HostWatch(FREE, FREE, t.MAX_CPU_STALL).busy())
+        self.assertTrue(t.HostWatch(FREE, FREE, t.MAX_CPU_STALL + 0.01).busy())
         self.assertFalse(t.HostWatch().busy(), "no reading is no proof, so a failure stands")
 
     def test_a_run_keeps_the_machine_it_ran_under(self):
