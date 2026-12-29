@@ -19,6 +19,14 @@ sys.path.insert(0, str(HERE.parents[1] / "ai-backend"))
 def cut_answer(system, user):
     ids = [int(n) for n in re.findall(r"^#(\d+) \[", user, re.M)] or [1]
     top = max(ids)
+    if "Keep the highlights" in user:
+        first_end = max(1, top * 20 // 100)
+        second_start = max(2, first_end + 2)
+        second_end = max(second_start, top * 85 // 100)
+        # The happy-path film resumes at 1:00 (unit 9 of the 41 cues), so the Highlights cut drops that unit.
+        return {"parts": [{"from": 1, "to": first_end, "label": "The opening"},
+                          {"from": second_start, "to": second_end, "label": "The turn"}],
+                "summary": "A short cut of the film.", "kept_s": 227}
     # about 70 % of the film, so a cut that must keep a minimum length (the Trailer) is accepted too
     return {"parts": [{"from": 1, "to": max(1, top * 45 // 100), "label": "The opening"},
                       {"from": max(2, top * 55 // 100), "to": max(2, top * 85 // 100), "label": "The turn"}],

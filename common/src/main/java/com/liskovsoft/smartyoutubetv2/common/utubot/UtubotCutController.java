@@ -98,12 +98,21 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     private int mLastJumpKey;
     private long mLastJumpKeyMs;
     private long mLastJumpPositionMs;
+    /**
+     * The playback has shown its first frame (onPlay: the video renderer is ready): a seek before it flushes a decoder that has
+     * produced no output yet and can lose its codec-specific data, so a cut's jump waits for it
+     */
+    private boolean mFirstFrameShown;
+    /** A jump the cut asked for before the first frame: the destination and the skipped position, run once the first frame shows */
+    private long mPendingJumpMs = -1;
+    private long mPendingJumpFromMs = -1;
 
     @Override
     public void onNewVideo(Video item) {
         // The Apply offer of the video that just ended is stale: its one press would apply the old video's cut
         dismissReadyOffer();
         mReadyCuts = null;
+        mFirstFrameShown = false;
 
         // A pick that never got the backend's confirmation only guarded the open it was made for
         boolean newVideo = mVideo != null && !Helpers.equals(mVideo.videoId, item != null ? item.videoId : null);
@@ -177,6 +186,8 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
     @Override
     public void onEngineInitialized() {
+        mFirstFrameShown = false;
+
         // The seek bar was reset with the engine: a cut that stayed applied comes back on, and a cut that was still waiting for
         // the length before the release is tried again
         if (mCut != null || mPendingCut != null) {
@@ -208,6 +219,12 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
     @Override
     public void onControlsShown(boolean shown) {
         updateCutChip(shown);
+    }
+
+    @Override
+    public void onPlay() {
+        mFirstFrameShown = true;
+        runPendingJump();
     }
 
     /**
@@ -333,12 +350,14 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         Cut rearm = mPendingCut;
         stopSkipping();
         mPendingCut = rearm;
+        mFirstFrameShown = false;
     }
 
     @Override
     public void onFinish() {
         stopSkipping();
         mReadyCuts = null;
+        mFirstFrameShown = false;
         destroyBadge();
         mCut = null; // the playback is gone: a picker of this video from a list starts it again, with its cut carried to the player
         updateCutSkipButton();
@@ -514,6 +533,8 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             if (decision.isJump()) {
                 skipTo(decision.jumpToMs, positionMs);
             }
+        } else {
+            clearPendingJump();
         }
 
         updateCutSkipButton();
@@ -821,6 +842,7 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         // plays in, or a cut picked up mid-drop), it jumps once to the end of it, with the usual Skipped toast as the undo
         long positionMs = getPlayer().getPositionMs();
         mSeekFromPos = positionMs;
+        clearPendingJump();
         UtubotCutSkipper.Decision decision = mSkipper.onAppliedAt(positionMs);
 
         if (decision.isJump()) {
@@ -899,6 +921,10 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
 
         if (mPendingCut != null) {
             tryApplyPending();
+        }
+
+        if (mPendingJumpMs >= 0 && getPlayer().isPlaying()) {
+            runPendingJump();
         }
 
         mSeekFromPos = getPlayer().getPositionMs();
@@ -1130,9 +1156,35 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
             return;
         }
 
+        if (!isFirstFrameShown()) {
+            // A flush before the first frame can lose the decoder's codec-specific data: wait until the frame shows
+            mPendingJumpMs = toMs;
+            mPendingJumpFromMs = fromMs;
+            return;
+        }
+
         getPlayer().setPositionMs(toMs);
         showSkippedToast(fromMs, toMs - fromMs);
         updateEndingTime();
+    }
+
+    /**
+     * Whether the decoder has shown a frame: onPlay (the video renderer is ready) or the playback running, which needs the same ready
+     * state
+     */
+    private boolean isFirstFrameShown() {
+        return mFirstFrameShown || (getPlayer() != null && getPlayer().isPlaying());
+    }
+
+    private void runPendingJump() {
+        if (mPendingJumpMs < 0 || getPlayer() == null) {
+            return;
+        }
+
+        long toMs = mPendingJumpMs;
+        long fromMs = mPendingJumpFromMs;
+        clearPendingJump();
+        skipTo(toMs, fromMs);
     }
 
     /**
@@ -1448,8 +1500,14 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         stopPolling();
         mSkipper = null;
         mPendingCut = null;
+        clearPendingJump();
         resetJumpPress();
         hideBadge();
+    }
+
+    private void clearPendingJump() {
+        mPendingJumpMs = -1;
+        mPendingJumpFromMs = -1;
     }
 
     /**

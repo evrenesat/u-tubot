@@ -87,6 +87,18 @@
   files). No test contacts YouTube.
 - Assumption: taking main's block satisfies both findings 1 and 2 without touching the reviewed content, since main's copy
   is byte-identical and the superset.
+## 2026-12-29 (UTB-3237: a film resumed inside a cut-dropped range hung at BUFFERING on a black screen)
+
+- Cause (emulator runs 20261229-124932 and 20261229-135213): the film opened at its resume point (1:00) inside a part the Highlights cut
+  drops; the cut applied about 90 ms after the decoder was created and before its first output, so its jump flushed a decoder that had
+  shown nothing and lost the codec-specific data ("no linear codec config data found"). The playback stayed BUFFERING with no picture.
+- Now: `UtubotCutController` holds a cut jump until the first frame shows (`onPlay`) and then seeks once; `ExoPlayerController` keeps a
+  seek before the first frame as a pending position and applies it once after the first frame and the first play's listeners, so the
+  film's resume and the cut's jump become one seek after output instead of a flush before it. The Skipped notice and its Back are unchanged.
+- Tests: `UtubotCutControllerTest` pins that a cut applied before the first frame does not seek until the first frame and then seeks once,
+  and that a cut applied during playback jumps at once. Happy-path step 4 seeds the film's progress at 1:00 (unit 9 of the 41 cues) and
+  the stubbed Highlights cut drops that unit; the full suite passed, with the emulator as the worker uid and a blackhole DNS server on a
+  host without root. `sh scripts/check.sh --base origin/main` and `--heavy` pass.
 
 ## 2026-12-29 (UTB-3186: the What's-new rebase stall was main moving under the branch; the rebase fix round resolved it, nothing left here)
 

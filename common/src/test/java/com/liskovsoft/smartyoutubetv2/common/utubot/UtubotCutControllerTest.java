@@ -1313,6 +1313,7 @@ public class UtubotCutControllerTest {
     @Test
     public void aToggleTurningSkippingOn_jumpsOutOfADrop() {
         mController.open(video(VIDEO), 240_000);
+        mController.onPlay(); // the playback is running: the first frame has shown
         Cut cut = cut(VIDEO);
         cut.label = "No filler";
         cut.durationMs = 240_000;
@@ -1329,6 +1330,56 @@ public class UtubotCutControllerTest {
 
         assertEquals(150_000, mController.position()); // jumped out of the drop
         assertEquals(PlayerUI.BUTTON_ON, mController.getButtonState());
+    }
+
+    /**
+     * A cut applied before the first frame (a film opened at a resume point inside a dropped range) does not seek yet: the decoder
+     * has shown nothing and a flush would lose its codec data. It seeks once when the first frame shows, and a later play does not
+     * seek again.
+     */
+    @Test
+    public void aCutAppliedBeforeTheFirstFrame_waitsForTheFirstFrameThenSeeksOnce() {
+        mController.open(video(VIDEO), 240_000);
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{60_000, 100_000});
+
+        mController.setPosition(80_000); // opened at a resume point inside the drop
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.isApplied(cut));
+        assertFalse(mController.seekCalled()); // the first frame has not shown yet: no seek
+
+        mController.onPlay(); // the first frame shows
+        assertTrue(mController.seekCalled());
+        assertEquals(100_000, mController.lastSeekMs());
+        assertEquals(1, mController.seekCount());
+
+        mController.onPlay(); // another play (a resume after a pause) does not seek again
+        assertEquals(1, mController.seekCount());
+    }
+
+    /**
+     * A cut applied during playback (the first frame already shown) jumps at once out of the drop.
+     */
+    @Test
+    public void aCutAppliedDuringPlayback_jumpsAtOnce() {
+        mController.open(video(VIDEO), 240_000);
+        mController.onPlay(); // the playback is running: the first frame has shown
+        Cut cut = cut(VIDEO);
+        cut.label = "No filler";
+        cut.durationMs = 240_000;
+        cut.keptMs = 210_000;
+        cut.skipRangesMs = Arrays.asList(new long[]{60_000, 100_000});
+
+        mController.setPosition(80_000); // inside the drop while playing
+
+        assertTrue(mController.toggle(cut));
+        assertTrue(mController.seekCalled());
+        assertEquals(100_000, mController.lastSeekMs());
+        assertEquals(1, mController.seekCount());
     }
 
     /**
@@ -1662,6 +1713,7 @@ public class UtubotCutControllerTest {
         private int mButtonLabelWrites;
         private long mPositionMs;
         private boolean mSeekCalled;
+        private int mSeekCount;
         private long mLastSeekMs;
         private int mButtonState;
         private boolean mCutSkipActive;
@@ -1723,6 +1775,10 @@ public class UtubotCutControllerTest {
 
         boolean seekCalled() {
             return mSeekCalled;
+        }
+
+        int seekCount() {
+            return mSeekCount;
         }
 
         long lastSeekMs() {
@@ -1823,6 +1879,7 @@ public class UtubotCutControllerTest {
                         if ("setPositionMs".equals(method.getName())) {
                             mPositionMs = (long) args[0];
                             mSeekCalled = true;
+                            mSeekCount++;
                             mLastSeekMs = mPositionMs;
                             return null;
                         }

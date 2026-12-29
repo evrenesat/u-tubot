@@ -174,6 +174,15 @@ public class ExoPlayerController implements Player.EventListener {
      */
     private boolean mHasSurface;
     /**
+     * The source has rendered a frame, and the first play of that source was delivered. A seek before the first frame is kept
+     * as a pending position and applied after the frame (and after the first play's listeners, so a resume and a cut's jump
+     * become one seek instead of flushing a decoder that has not produced output yet).
+     */
+    private boolean mHasRenderedFirstFrame;
+    private boolean mOnPlayDelivered;
+    private boolean mHasPendingSeek;
+    private long mPendingSeekMs;
+    /**
      * Of the player set (see setVideoRenderer): the frames it decoded to reach a position
      */
     @Nullable
@@ -187,10 +196,15 @@ public class ExoPlayerController implements Player.EventListener {
         public void onRenderedFirstFrame(EventTime eventTime, @Nullable Surface surface) {
             FormatAttempts.onVideoRendered();
             VideoStarts.onFirstFrame(getFirstFrame());
+            mHasRenderedFirstFrame = true;
             Video video = getVideo();
 
             if (video != null && video.isFilm()) {
                 UtubotFilmStart.phase(UtubotFilmStart.PHASE_FIRST_FRAME);
+            }
+
+            if (mOnPlayDelivered) {
+                applyPendingSeek();
             }
         }
 
@@ -896,6 +910,9 @@ public class ExoPlayerController implements Player.EventListener {
         VideoStarts.onPrepare();
         FormatAttempts.onPrepare();
         mHasPlayedSource = false;
+        mHasRenderedFirstFrame = false;
+        mOnPlayDelivered = false;
+        mHasPendingSeek = false;
         if (video != null && video.isFilm()) {
             UtubotFilmStart.phase(UtubotFilmStart.PHASE_PREPARE, mediaSource.getClass().getSimpleName()
                     + (textMerge ? " with a subtitle" : "") + (mFilmAttached.isEmpty() ? "" : " " + mFilmAttached.size() + " subtitles"));
@@ -1007,6 +1024,10 @@ public class ExoPlayerController implements Player.EventListener {
             return -1;
         }
 
+        if (mHasPendingSeek) {
+            return mPendingSeekMs;
+        }
+
         long framePositionMs = mFrameStepper.getPositionMs();
 
         return framePositionMs != -1 ? framePositionMs : mPlayer.getCurrentPosition();
@@ -1021,8 +1042,26 @@ public class ExoPlayerController implements Player.EventListener {
         if (mPlayer != null && positionMs >= 0 && positionMs <= getDurationMs()) {
             PlayerCommands.onSeek(PlayerCommands.SOURCE_APP, positionMs);
             VideoStarts.onSeek(positionMs);
+
+            if (!mHasRenderedFirstFrame) {
+                mHasPendingSeek = true;
+                mPendingSeekMs = positionMs;
+                return;
+            }
+
+            mHasPendingSeek = false;
             mPlayer.seekTo(positionMs);
         }
+    }
+
+    private void applyPendingSeek() {
+        if (!mHasPendingSeek || mPlayer == null) {
+            return;
+        }
+
+        long positionMs = mPendingSeekMs;
+        mHasPendingSeek = false;
+        mPlayer.seekTo(positionMs);
     }
 
     public long getBufferedPositionMs() {
@@ -1106,6 +1145,9 @@ public class ExoPlayerController implements Player.EventListener {
         player.addListener(this);
         // Set by the view after this (see onSurfaceSizeChanged)
         mHasSurface = false;
+        mHasRenderedFirstFrame = false;
+        mOnPlayDelivered = false;
+        mHasPendingSeek = false;
         player.addAnalyticsListener(mDiagnosticsListener);
         Utils.postDelayed(mHealthCheck, mHealth.getTickMs());
         mRangeMuter.setPlayer(player);
@@ -1456,10 +1498,15 @@ public class ExoPlayerController implements Player.EventListener {
         if (isPlayPressed) {
             VideoStarts.onPlaying(mHasSurface);
             onHealthPlaying();
+            mOnPlayDelivered = true;
             mEventListener.onPlay();
 
             if (isFilm) {
                 UtubotFilmStart.phase(UtubotFilmStart.PHASE_PLAYING, "at " + getPositionMs() + " ms");
+            }
+
+            if (mHasRenderedFirstFrame) {
+                applyPendingSeek();
             }
         } else if (isPausePressed) {
             mHealth.onInterrupted(PlaybackHealth.RESUMED_BY_PAUSE);
@@ -1645,6 +1692,7 @@ public class ExoPlayerController implements Player.EventListener {
         mVideoRenderer = null;
         mTextRenderer = null;
         mRangeMuter.setPlayer(null);
+        mHasPendingSeek = false;
 
         if (mPlayer == null) {
             return;

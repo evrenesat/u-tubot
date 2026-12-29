@@ -36,6 +36,7 @@ DETAILS_BUDGET_S = 2.0
 PLAYER_START_S = 30
 CUT_BUILD_S = 90
 FILM_TITLE = "Paper Moons"
+FILM_ID = "tt0000003"
 PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
@@ -82,6 +83,24 @@ def install_and_start():
         raise StepFailed("could not write the app's settings: %s" % p.stderr.decode()[:200])
     shell("am force-stop " + PKG)
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+
+
+def seed_film_progress(title_id, position_ms, duration_ms):
+    """Put a film's watch position in the app's progress store: the next open resumes there (the suite's cut drops that second)."""
+    shell("am force-stop " + PKG)
+    now = int(time.time() * 1000)
+    entry = json.dumps({"type": "movie", "titleId": title_id, "name": FILM_TITLE, "poster": "", "season": 0, "episode": 0,
+                        "position": position_ms, "duration": duration_ms, "updated": now, "device": "", "removed": False},
+                       separators=(",", ":"))
+    prefs = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"%s\">%s</string>\n</map>\n" % (
+        title_id, entry)
+    p = subprocess.run(["adb", "-s", droid.SERIAL, "shell",
+                        "run-as %s sh -c 'mkdir -p shared_prefs; cat > shared_prefs/utubot_films_progress.xml'" % PKG],
+                       input=prefs.encode(), capture_output=True, env=dict(os.environ, HOME=os.environ["HP_ADB_HOME"]))
+    if p.returncode:
+        raise StepFailed("could not write the film's progress: %s" % p.stderr.decode()[:200])
+    shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+    wait_for("the main screen after the progress seed", lambda n: text_of(n, "modern_top_bar_search"), timeout=60)
 
 
 def sidebar_open():
@@ -229,7 +248,10 @@ def step_3_play():
 
 
 def step_4_cut():
-    """Cuts: the menu opens, a built-in preset builds with the stubbed model, the cut is ready and plays."""
+    """Cuts: the film resumes at 1:00 inside a drop of the Highlights cut; the menu builds it, applies it and plays out of the drop."""
+    seed_film_progress(FILM_ID, 60_000, 300_000)
+    log("film progress seeded at 1:00")
+    go_to_films()
     focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
     key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
