@@ -45,6 +45,35 @@
 - Checks: `uv run pytest -q tests/test_article_mode.py tests/test_research.py` (133 passed), `uv run pytest -q tests/ -k
   research` (764 passed), `uv run ruff check`, `uv run ruff format --check`.
 
+## 2026-12-28 (UTB-2905: the phone starts speaking the answer after the first sentence)
+
+- Why (slice 2 of UTB-671, and UTB-2703 already put every sentence of the voice in a file of its own on main): the owner
+  waited about 13 seconds before a 30 second spoken answer began, because the page waited for `speech` to be `ready` — the
+  whole answer — and then played the one joined MP3. The server lists the sentences it has made on
+  `GET /v1/me/research/{id}/speech/segments` since UTB-2703; nothing on the page read them.
+- `src/utubot/web/ui/js/phone/segments.js` (new): the queue. `load(view)` takes the answer of the segments route, the next
+  sentence starts when the one playing ends, and the sentence after it is fetched (`prefetch`, a plain `fetch` that fills
+  the HTTP cache, since the route sends `max-age`) while it plays. `onStart` runs once at the first sentence and `onEnd`
+  once after the last, after `stop()`, or after a failure the listener already heard; `onFail` runs instead of both when
+  the first sentence cannot play. The shape is the one `origin/conduktor/UTB-671` had; here the first sentence counts as
+  heard only once its `play()` resolves, so a `play()` that the first sentence refuses is a failure before the start and
+  leaves the answer to the caller, and one after it has been heard ends the answer quietly.
+- `src/utubot/web/ui/js/phone/main.js`: `speakAnswer` asks the segments route while `speech` is `pending` or `ready` and
+  feeds the queue; a 404 (a server without the route) falls back to the joined file as before, and `SPEECH_POLLS` polls
+  without a new sentence end the wait — the phone's own voice then, but only when nothing of the answer was heard. The
+  shell's `playback.start`/`playback.end` come from the queue and `playback.track(audio, "answer")` is gone: the element's
+  own `ended` between two sentences would otherwise tell the shell the answer is over and reopen the microphone. `spoke`
+  and `recordSpoken` run at that first start, as with the joined file; the player says "Preparing the voice" until the
+  first sentence plays and can be paused while the answer runs.
+- Not in this slice: concurrent requests on the server, and the watch-along page player (it plays whole remarks).
+- Tests: `tests/js/segments.test.mjs` (the queue: order, one start and one end, a sentence that is not there yet, `stop`,
+  both failures, the prefetch once per sentence and never for one that is not ready) and
+  `tests/js/phone-segments-flow.test.mjs` (the real page with a stubbed DOM, `fetch` and audio element: one shell start and
+  one shell end for a segmented answer, the joined file on a 404, the phone's voice when the first sentence cannot play,
+  and no second voice when one fails after the first was heard).
+- Verified: `node --test tests/js/*.mjs` (363 pass), `uv run pytest -q tests/test_webui.py` (22 pass), `uv run ruff check`,
+  `uv run ruff format --check`. The sound itself is checked on the phone with the next phone build.
+
 ## 2026-12-28 (UTB-2865: the Turkish voice remote reads a capital İ and I, and the owner's own phrases)
 
 - Why (PR 1042 put the Turkish and Dutch grammar on main, and two things its duplicate PR 1010 handled were missing):

@@ -2161,6 +2161,10 @@ All routes take a user token or browser session (a state-changing call from a se
   spoken-answer level is the shell's, default `medium`, and a page with no app around it picks it itself, UTB-682-6); routes `#/r/<id>` (document view, opened
   automatically when a research the page started finishes) and `#/s/<id>` (session thread). The page plays the server speech with an `<audio>` element
   (CSP `media-src 'self'`) and falls back to `UtubotNative.speak(spoken)` only when the server speech fails; a new question calls `stopSpeaking()`.
+  While the voice is made the page plays the sentences as they come (`speech/segments`, one element for all of them, the sentence after the one
+  playing fetched while it lasts), so an answer starts after its first sentence; the shell hears one `playbackStarted` and one `playbackEnded` per
+  answer and never one per sentence, or the microphone would reopen between them (`phone/segments.js`). A server with no segments route (404) gets
+  the joined file as before, and `UtubotNative.speak` reads the answer only when nothing of it was heard.
   The document view has a follow-up input that posts with `parent_id`. A follow-up belongs to the conversation of the answer it was asked on,
   also when the intent gate held it first ("Ask anyway" keeps the parent) and when its transcript is made after a long recording (the page
   renews the follow-up mark when transcription starts). Clients: phone page only; the TV app has no UI for it; extension row

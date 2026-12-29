@@ -16,6 +16,7 @@ import { TVS_MIN_GAP_MS, TVS_REFRESH_MS, askDevice as askDeviceOf, createTurnDev
 import { createTvPicker } from "./tvpicker.js";
 import { createWatchAlong } from "./watchalong.js";
 import { renderTasteView } from "./taste.js";
+import { createSegmentPlayer, segmentsUrl } from "./segments.js";
 import { WATCH_HASH } from "./watchlogic.js";
 import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HEAR_HELP, HEAR_LABELS, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTHING_TO_CANCEL_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, SPOKEN_DETAILS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenDetailOf, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
@@ -81,7 +82,8 @@ const SPEECH_POLLS = 45;
 const SPEECH_OFF = "off";
 const SESSION_REFRESH_MS = 3_000;
 const audio = new Audio();
-playback.track(audio, "answer");
+// No `playback.track` for the answer: it runs sentence by sentence (segments.js), and the shell hears one start and one end
+// per answer, never one per sentence, or the microphone would reopen between them. The queue and the player below say so.
 const onsets = createOnsetTracker();
 // The TV an ask is about: the choice, else the TV the strip shows. The screen poll stays unpinned under Auto.
 const askDevice = () => askDeviceOf(app.choice, app.tv);
@@ -646,9 +648,13 @@ async function loadHistory(more = false) {
 // ---- the spoken answer -----------------------------------------------------------------------------
 
 const speechUrl = (id) => "/v1/me/research/" + encodeURIComponent(id) + "/speech";
+// The sentences of the answer being played, or null: one answer at a time, and the shell hears its start and its end from here.
+let segmentRun = null;
 
 function stopAudio() {
   app.speechToken += 1;
+  if (segmentRun) segmentRun.stop();
+  segmentRun = null;
   audio.pause();
   playback.end("answer");
   app.audioId = null;
@@ -672,7 +678,6 @@ function playSpeech(id, spoken) {
   );
 }
 
-// The server makes the voice a moment after the answer; play it when it is ready, the phone's own voice only if not.
 // Nothing of ours plays while the user has the turn (recording, or waiting for the transcript). True when the voice is still wanted.
 async function untilUserDone(mine) {
   const since = Date.now();
@@ -688,6 +693,102 @@ function recordSpoken(text) {
   app.spoken = { text, at: Date.now() };
 }
 
+// The answer's audio is over, whatever ended it: the shell hears one end, and the player is no longer "this answer".
+function endSegments(id) {
+  segmentRun = null;
+  playback.end("answer");
+  if (app.audioId === id) app.audioId = null;
+  updatePlayers();
+}
+
+// The answer, sentence by sentence. The shell is told at the first sentence and at the last, and the spoken text is recorded
+// at that first start, so its echo is caught as the page's own voice. A sentence that cannot play at all leaves the whole
+// answer to the phone's voice; one that fails after the first was heard ends the answer quietly, no second voice on top.
+function startSegments(id, spoken) {
+  segmentRun = createSegmentPlayer({
+    audio,
+    id,
+    prefetch: (url) => {
+      fetch(url).catch(() => {});
+    },
+    onStart: () => {
+      app.audioId = id;
+      playback.start("answer");
+      spoke(spoken);
+      recordSpoken(spoken);
+    },
+    onEnd: () => endSegments(id),
+    onFail: () => {
+      app.speech[id] = "failed";
+      endSegments(id);
+      speak(spoken);
+      recordSpoken(spoken);
+    },
+  });
+  return segmentRun;
+}
+
+// The server keeps each sentence of the voice as its own file while it makes it (UTB-671-1), so the answer starts after its
+// first sentence and not after the whole of it. `false` when the joined file has to be played instead: a server with no
+// segments route, or a voice that is not there at all. `SPEECH_POLLS` polls without a new sentence end the wait.
+async function speakSegments(id, spoken, mine) {
+  let run = null;
+  let seen = -1;
+  let idle = 0;
+  while (mine === app.speechToken && idle < SPEECH_POLLS) {
+    let view = null;
+    try {
+      view = await api(segmentsUrl(id));
+    } catch {
+      if (!run) return false;
+    }
+    if (view) {
+      const ready = Array.isArray(view.ready) ? view.ready : [];
+      idle = ready.length > seen ? 0 : idle + 1;
+      seen = Math.max(seen, ready.length);
+      if (view.state === "failed") {
+        if (run) run.stop();
+        else {
+          app.speech[id] = "failed";
+          return false;
+        }
+        return true;
+      }
+      if (!run && ready.length) {
+        updatePlayers();
+        if (!(await untilUserDone(mine))) return true;
+        run = startSegments(id, spoken);
+      } else if (!run && view.done) {
+        return false;
+      }
+      if (run) {
+        run.load(view);
+        app.speech[id] = view.done ? "ready" : "pending";
+        updatePlayers();
+        if (run.finished() || view.done) return true;
+      }
+    } else {
+      idle += 1;
+    }
+    if (run && run.finished()) return true;
+    await sleep(SPEECH_POLL_MS);
+  }
+  if (mine !== app.speechToken) return true;
+  if (run) {
+    run.stop();
+    return true;
+  }
+  updatePlayers();
+  if (await untilUserDone(mine)) {
+    speak(spoken);
+    recordSpoken(spoken);
+  }
+  return true;
+}
+
+// The server makes the voice a moment after the answer; play it sentence by sentence as it is made, the joined file when
+// this server has no segments, the phone's own voice when there is no voice at all.
+// Nothing of ours plays while the user has the turn (recording, or waiting for the transcript).
 async function speakAnswer(id, spoken, state, reason) {
   if (!speaksAnswers(app.spokenDetail)) {
     app.speech[id] = "none";
@@ -703,6 +804,9 @@ async function speakAnswer(id, spoken, state, reason) {
   }
   const mine = ++app.speechToken;
   app.speech[id] = state || "none";
+  if (app.speech[id] === "pending" || app.speech[id] === "ready") {
+    if (await speakSegments(id, spoken, mine)) return;
+  }
   for (let i = 0; i < SPEECH_POLLS && mine === app.speechToken; i += 1) {
     if (app.speech[id] === "ready") {
       updatePlayers();
@@ -738,7 +842,15 @@ async function speakAnswer(id, spoken, state, reason) {
 
 audio.addEventListener("play", () => updatePlayers());
 audio.addEventListener("pause", () => updatePlayers());
-audio.addEventListener("ended", () => updatePlayers());
+// The end of a sentence is the queue's to carry on with; only the end of the answer is the shell's to hear. The player is
+// left alone while the answer runs: the element is neither playing nor paused yet between two sentences.
+audio.addEventListener("ended", () => {
+  if (segmentRun) segmentRun.ended();
+  else {
+    playback.end("answer");
+    updatePlayers();
+  }
+});
 // A stall of the audio element (waiting for data mid-answer) is a log line, not a change on screen.
 const stalls = createStallDetector(reportStall);
 for (const type of ["waiting", "stalled", "playing", "pause", "ended", "emptied", "error"]) {
@@ -746,6 +858,12 @@ for (const type of ["waiting", "stalled", "playing", "pause", "ended", "emptied"
 }
 audio.addEventListener("timeupdate", () => updatePlayers());
 audio.addEventListener("error", () => {
+  if (segmentRun) {
+    segmentRun.fail();
+    updatePlayers();
+    return;
+  }
+  playback.end("answer");
   const id = app.audioId;
   if (id) {
     app.speech[id] = "failed";
@@ -760,15 +878,16 @@ function updatePlayers() {
     const state = app.speech[id] || "none";
     const active = app.audioId === id;
     const playing = active && !audio.paused && !audio.ended;
-    node.classList.toggle("pending", state === "pending");
+    node.classList.toggle("pending", state === "pending" && !active);
     const manual = app.speechReason[id] === SPEECH_OFF;
     node.hidden = !(state === "pending" || state === "ready" || app.speechReason[id]);
     const button = node.querySelector("button");
-    button.disabled = !manual && state !== "ready";
+    button.disabled = !manual && state !== "ready" && !active;
     button.setAttribute("aria-label", playing ? "Pause" : "Play the answer");
     button.replaceChildren(icon(playing ? "pause" : "play"));
     const reason = app.speechReason[id];
-    node.querySelector(".player-text").textContent = manual ? "Listen to the answer" : reason ? reason : state === "pending" ? "Preparing the voice" : playing ? "Playing" : "Listen to the answer";
+    const text = manual ? "Listen to the answer" : reason ? reason : active ? (playing ? "Playing" : "Listen to the answer") : state === "pending" ? "Preparing the voice" : "Listen to the answer";
+    node.querySelector(".player-text").textContent = text;
     node.querySelector(".fill").style.setProperty("--p", String(playerFraction(audio, active)));
   }
 }
@@ -781,8 +900,10 @@ function listen(cur) {
     recordSpoken(cur.answer && cur.answer.spoken);
     return;
   }
-  if (app.audioId === cur.id && !audio.paused) audio.pause();
-  else playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {});
+  if (app.audioId === cur.id && !audio.paused) {
+    audio.pause();
+    playback.end("answer");
+  } else playSpeech(cur.id, cur.answer && cur.answer.spoken).catch(() => {});
 }
 
 function renderPlayer(cur) {
