@@ -1,3 +1,25 @@
+## 2026-12-28 (UTB-2967: the phone settings search is on main from UTB-1659; the stuck UTB-2950 is a conductor matter, not a repo one)
+
+- Why: UTB-2967 is a find-and-fix on the stuck task UTB-2950 ("Phone app: settings search, step 1: the index and the
+  matching (pure Kotlin)", slice 1 of UTB-1036). Its runs kept failing: 5564 infra (ssh timeout), 5569 model_loop, and
+  5572 and 5581 ended clean with no commit ("no delivery: branch conduktor/UTB-2950 has no commit against
+  refs/remotes/origin/main"), which the conductor records as no_output and retries until the task sticks.
+- Cause, verified fresh on this branch against origin/main: the task's premise is outdated. It was written against
+  `7ca129121` (23 Dec), when the phone app had no settings search; PR #869 (UTB-1659, commit `b4512851e`, merged
+  24 Dec) delivered the phone settings search on main with its own design - `SettingsSearch.kt` (`SettingsRow`,
+  `SettingsSearch`), the index `settingsRows` and the wired screen (`SettingsScreen.kt`), plus
+  `SettingsSearchTest.kt` - and `ai/PHONE_SETTINGS_SEARCH_PLAN.md` records it as implemented. The task asks for new
+  files that already exist with incompatible content and forbids editing `SettingsScreen.kt`, which now depends on
+  the existing API, so neither replacing the design nor adding a parallel index is in scope: the runs correctly find
+  nothing to build and exit without a commit.
+- Runs: `:app:testDebugUnitTest --tests 'dev.utubot.phone.ui.SettingsSearchTest'` green on this branch;
+  `ai-backend/tests/test_settings_search_help.py` 7 passed (the plan's three-path test).
+- Conclusion: no code change is warranted; the slice is delivered and green, and the stuck record is for the
+  conductor to resolve (close UTB-2950 as delivered by UTB-1659). This entry gives the task branch a diff of its own,
+  so the run delivers.
+- Assumption: the truncated title is UTB-1036-1 (the run's prompt confirms it), and the owner ask behind it
+  ("search over all settings, help text included") is met on the phone, the TV and the web by UTB-1659.
+
 ## 2026-12-28 (UTB-2887: the poster badge keeps its Rotten Tomatoes percent - "IMDb 8.9 · 91%")
 
 - Why: owner 19 Dec (UTB-1256): "It should show IMDb, Rotten Tomatoes scores for everything." Slice 2 of 3 of
