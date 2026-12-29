@@ -633,6 +633,33 @@ class CutsConfig(BaseModel):
         return self
 
 
+class CutEvalConfig(BaseModel):
+    """Scoring a stored cut against labelled scenes (`cuteval/score.py`): arithmetic on time ranges,
+    never a model's opinion.
+
+    A scene is *caught* when at least `caught_frac` of its length is removed, and `worst_leak` then
+    reports the highest intensity that was not. A removal counts as on target when it lies inside a
+    scene widened by `pad_s` on both sides; everything else is collateral, reported per hour of video.
+    A cut edge is *ok* when it differs from the labelled one by no more than `boundary_ok_s`.
+    """
+
+    # One weight per intensity level (1 mild, 2 clear, 3 severe): a severe scene counts more in the
+    # weighted recall than a mild one.
+    intensity_weights: list[float] = Field(default_factory=lambda: [1.0, 2.0, 4.0])
+    caught_frac: float = Field(0.8, gt=0, le=1)
+    boundary_ok_s: float = Field(2.0, gt=0)
+    pad_s: float = Field(2.0, ge=0)
+
+    @field_validator("intensity_weights")
+    @classmethod
+    def _intensity_weights(cls, v: list[float]) -> list[float]:
+        if len(v) != 3:
+            raise ValueError(
+                "intensity_weights must hold one weight per intensity level: 1, 2 and 3"
+            )
+        return v
+
+
 class ReportsConfig(BaseModel):
     """Crash reports and player logs a TV uploads (`POST /v1/device/reports`), kept per user and device."""
 
@@ -2305,6 +2332,7 @@ class Config(BaseModel):
     transcripts: TranscriptConfig = Field(default_factory=TranscriptConfig)
     summary: SummaryConfig = Field(default_factory=SummaryConfig)
     cuts: CutsConfig = Field(default_factory=CutsConfig)
+    cut_eval: CutEvalConfig = Field(default_factory=CutEvalConfig)
     films: FilmsConfig = Field(default_factory=FilmsConfig)
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)

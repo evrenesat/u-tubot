@@ -752,6 +752,14 @@ description_max_chars = 300
 channel_description_max_chars = 400
 reassess_max_per_run = 200          # recent clickbait verdicts on subscribed channels re-triaged by `utubot assess-fixup`
 
+# Scoring a stored cut against labelled scenes (`cuteval/score.py`): arithmetic on time ranges, never
+# a model's opinion. All defaults shown.
+[cut_eval]
+intensity_weights = [1.0, 2.0, 4.0] # the weight of intensity 1, 2 and 3 in the weighted recall
+caught_frac = 0.8                   # a scene is "caught" when at least this share of it is removed
+boundary_ok_s = 2.0                 # a cut edge this close to the labelled one counts as ok
+pad_s = 2.0                         # a removal counts as on target inside a scene widened by this much
+
 # Everything that reaches YouTube (metadata, caption text, audio) goes through one gate: at most
 # `max_concurrent` requests, spaced `min_interval_s` + random(0, jitter_s) apart, interactive before
 # background. The pacing is shared by every kind of request. A 429, 403 or "confirm you're not a bot"

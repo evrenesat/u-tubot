@@ -14,6 +14,21 @@
 - `docs/server.md`: the `[services]` paragraph names the page.
 - Assumption: a group the page does not name (today `app`, the forge) keeps its own capitalised name as the card title, so a
   dependency is never dropped for want of a title.
+## 2026-12-29 (UTB-3206: cut evaluation step 1, the score arithmetic)
+
+- Slice 1 of the cut evaluation epic (UTB-500, `ai/CUT_EVAL_PLAN.md` E1): the pure score functions in
+  new `src/utubot/cuteval/score.py` (`Scene`, `merge_spans`, `overlap_ms`, `removed_share`,
+  `recall_weighted`, `worst_leak`, `precision`, `collateral_s_per_hour`, `boundary_errors`,
+  `boundary_summary`, `score_cut`), all times in milliseconds, no model, no I/O, no imports from
+  `cuts.py` or `cutbench.py`. Zero-length scenes are skipped; scenes of one category are scored
+  together and the caller filters by category and minimum intensity before the call.
+- `config.py` gains `CutEvalConfig` (`intensity_weights` [1, 2, 4] with a length validator,
+  `caught_frac` 0.8, `boundary_ok_s` 2.0, `pad_s` 2.0) and `Config.cut_eval`; `config.example.toml`
+  carries the same defaults under `[cut_eval]`.
+- Tests: fourteen new in `tests/test_cuteval_score.py` with hand-built cases and the expected numbers
+  written out; the example block matches the defaults. Not in this slice: 500-2 tables and rubric
+  (`eval_items`, `content_labels`, `label_sessions`), 500-3 label page and routes (`edges_in_speech`,
+  `style`), 500-4 variants and runner, 500-5 report, 500-6 silver labels and judge.
 
 ## 2026-12-29 (UTB-654-2: an admin MCP endpoint over the server settings registry)
 
