@@ -168,6 +168,21 @@ def test_the_web_ui_has_the_later_shelf_page():
     assert 'href: "#/later"' in home
 
 
+def test_the_web_ui_has_the_services_page():
+    main = (WEB / "ui" / "js" / "main.js").read_text()
+    services = (WEB / "ui" / "js" / "pages" / "services.js").read_text()
+    more = (WEB / "ui" / "js" / "pages" / "more.js").read_text()
+
+    assert 'import * as services from "./pages/services.js"' in main
+    assert (
+        '{ path: "services", label: "Services", icon: "admin", page: services, adminOnly: true }'
+        in main
+    )
+    assert "/v1/admin/services" in services and 'refresh: "true"' in services
+    assert "Language models" in services and "Speech to text" in services
+    assert "services:" in more
+
+
 def test_ui_code_never_builds_markup_from_strings():
     forbidden = re.compile(
         r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(\s*[\"']on|srcdoc"

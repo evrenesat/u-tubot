@@ -15,6 +15,7 @@ import * as login from "./pages/login.js";
 import * as models from "./pages/models.js";
 import * as more from "./pages/more.js";
 import * as prompts from "./pages/prompts.js";
+import * as services from "./pages/services.js";
 import * as settings from "./pages/settings.js";
 import * as studio from "./pages/studio.js";
 import * as taste from "./pages/taste.js";
@@ -44,6 +45,7 @@ const ROUTES = [
   { path: "changelog", label: "Changelog", icon: "changelog", page: changelog },
   { path: "account", label: "Account", icon: "account", page: account },
   { path: "admin", label: "Admin", icon: "admin", page: admin, adminOnly: true },
+  { path: "services", label: "Services", icon: "admin", page: services, adminOnly: true },
 ];
 
 const view = document.getElementById("view");

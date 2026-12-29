@@ -98,6 +98,8 @@ long; `?refresh=true` probes again at once, `0` never reuses one) and `max_bytes
 answer body, then drops it — only the status counts). Each row carries `id`, `group`, `label`, `host`
 (`hostname[:port]` only, an IPv6 host in brackets), `state` (`up` when the host answers below 500), `detail` (`HTTP <code>`, `timed out`, `refused` or
 `error`), `latency_ms` and `checked_at`. The probes send no credentials and follow no redirect, and no key or url is ever shown.
+An admin reads the list on the web UI's *Services* page (`#/services`): one card per group, when the snapshot was checked, and a
+Refresh button that probes again at once.
 
 **`[usage]`**: per-feature cost/time telemetry behind the admin *Features* page: `price_usd_per_million` (a map from alias to
 dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no

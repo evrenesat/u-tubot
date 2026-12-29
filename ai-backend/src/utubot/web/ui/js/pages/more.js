@@ -8,6 +8,7 @@ const DESCRIPTIONS = {
   updates: "App version on this server and on GitHub",
   account: "Password, theme, sign out",
   admin: "Users, settings and the media archive",
+  services: "Which outside services the server uses, and whether they answer",
 };
 
 export async function render(view, { routes }) {

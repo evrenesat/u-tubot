@@ -1,3 +1,20 @@
+## 2026-12-29 (UTB-499-2: the Services page, one admin page over the health list)
+
+- Slice 2 of UTB-499: the owner asked to see every service the server depends on with its health. Slice 1 (UTB-3054) built
+  `GET /v1/admin/services`; this one draws it for the admin.
+- `src/utubot/web/ui/js/pages/services.js` (new): `render(view)` reads the snapshot once and draws a "Checked <fmtAgo>" line,
+  a Refresh button (`?refresh=true`, then a redraw) and one `card` per group in the order models, speech, research, films,
+  youtube. A row is the label, the `host` in a muted `mono` small, an `up`/`down` pill (`ok`/`bad`) and the `detail` with the
+  latency ("42 ms") muted. Built with `h()` only; an empty group is not drawn and an empty list shows the empty text.
+- `main.js`: `import * as services` and the `services` route (`adminOnly`, icon `admin`) after `admin`; `more.js`: the
+  description of the page under More.
+- Tests: `tests/js/services.test.mjs` (one card per group and their titles, the row's label/host/detail/latency, the ok and
+  bad pills, the checked line, Refresh asking `refresh=true` and redrawing, the empty list, an unnamed group keeping its own
+  title) and `tests/test_webui.py::test_the_web_ui_has_the_services_page`.
+- `docs/server.md`: the `[services]` paragraph names the page.
+- Assumption: a group the page does not name (today `app`, the forge) keeps its own capitalised name as the card title, so a
+  dependency is never dropped for want of a title.
+
 ## 2026-12-29 (UTB-654-2: an admin MCP endpoint over the server settings registry)
 
 - The owner asked (UTB-654) for the suite to expose an MCP server so agents can change all configuration out of band,
