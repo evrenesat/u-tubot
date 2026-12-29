@@ -994,6 +994,8 @@ class ResearchConfig(BaseModel):
     # model, in characters; captions over `tool_captions_max_chars` are condensed to notes with [mm:ss] first
     tool_result_max_chars: int = Field(4000, ge=200)
     tool_captions_max_chars: int = Field(24000, ge=200)
+    # "challenge this video" (`challenge.py`): the most claims one challenge checks
+    challenge_max_claims: int = Field(6, ge=1)
     # a page the model asks for with a query string longer than this is refused (no text leaves in a URL)
     tool_url_query_max_chars: int = Field(200, ge=0)
     # a film's subtitle line runs to the next line or this many seconds, whichever is first (the TV sends start times only)

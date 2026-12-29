@@ -526,6 +526,12 @@ as the two routes above are. The extension has no film player and no film subtit
 `film-subtitle-sync` in the matrix above, unchanged here; no `extension/` file changed. This note is the extension's side of the parity box for
 that pull request.
 
+The claim step of "challenge this video" (row E1 of `research-agent-tools-plan.part4.review.md`: `challenge.py`, the
+checkable claims of one video from its transcript, the title, the channel and the viewer's optional statement) is
+backend-only and reaches no client yet: no route, no wire field, no stored result. The extension has nothing to show and
+no matrix row to change; the challenge entry, the statement field and the claim table are row E10 of that plan, which
+adds the row with the button. This note is the extension's side of the parity box for that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it

@@ -28,6 +28,30 @@
 - Verified: `uv run pytest -q tests/test_speech.py tests/test_settings.py tests/test_config.py tests/test_feature.py
   tests/test_userproviders.py` (136 pass), `tests/test_webui.py` (22 pass), `uv run ruff check`,
   `uv run ruff format --check`.
+## 2026-12-29 (UTB-3075: "challenge this video" picks the checkable claims of a video)
+
+- First slice of UTB-1033 (row E1 of `research-agent-tools-plan.part4.review.md`): `src/utubot/challenge.py` (new) holds
+  `Claim`, `ClaimSet` and `extract_claims(llm, cfg, *, transcript, title, channel, statement=None, priority)`. One
+  `chat_json` call on `[llm.analysis]` with `CLAIMS_SYSTEM` and the title, channel, statement (or `none`) and the
+  transcript; no search, no verdict, no route yet.
+- Code keeps only what it can check, never the model's word: a claim survives only as `kind: "fact"` with text and two
+  non-empty queries; `ts` is read from `mm:ss`/`h:mm:ss` (anything else is `None`); the quote survives only when its
+  lower-cased, whitespace-collapsed text is in the transcript, and an invented quote takes its `ts` with it, so no claim
+  without a line of the video reaches a verdict. At most `[research] challenge_max_claims` claims are kept in model
+  order, ids are 1..n after filtering, and `left_out` counts what the cap cut. A reply that is not an object with a
+  `claims` list raises `ValueError("claims output is not valid")`. `video_silent` is true only with a statement the
+  model says the video never mentions.
+- `[research] challenge_max_claims` (6) in `src/utubot/config.py`, `config.example.toml` and
+  `ai/settings/server_schema.json` (the schema owes one entry per `[research]` field, `tests/test_server_settings.py`).
+- Tests: `tests/test_challenge_claims.py` with a scripted `FakeLLM` — opinions and predictions dropped, an invented
+  quote cleared with its time, the cap held and `left_out` counted, a statement that differs from the title driving the
+  prompt, a statement the video never mentions giving `video_silent` (and `False` without a statement), a bad reply
+  raising. No model and no YouTube.
+- Extension side: a parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — no route and no client surface in this slice;
+  the challenge row lands with E10.
+- Assumption: the plan review names the module `challenge_claims.py` and a `[challenge]` section; the checkpoint asks for
+  `challenge.py` and one tunable in `[research]`, so the checkpoint wins and the later rows (E2 to E6) keep their own
+  names.
 
 ## 2026-12-29 (UTB-3027: the MCP configuration plan reaches main)
 
