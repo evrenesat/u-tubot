@@ -1095,6 +1095,19 @@ say_skip_max_s = 3600    # a "say" phrase asking for more than this many seconds
 boundaries_max = 200         # the boundaries route answers at most this many candidates
 boundaries_span_max_s = 3600 # and reads a span at most this long
 
+# The engine claim service for prime picture work (ai/ENGINE_CLAIM_CONTRACT.md). Without this
+# block the route `claimed` is off.
+# [engine_claim]
+# url = "https://claims.example.com"     # example; base URL of the claim service, no trailing slash
+# token_env = "UTUBOT_ENGINE_CLAIM_TOKEN"  # env var holding the bearer token, never the token itself
+# engine = "big-local"                   # example; engine name sent with a claim
+# ttl_s = 1800                           # requested lifetime of a claim in seconds
+# renew_every_s = 300                    # renewal timer interval
+# renew_retry_s = 20                     # retry interval when a renewal fails in transport
+# claim_wait_max_s = 900                 # this backend's outer wait guard
+# release_idle_s = 60                    # idle seconds before releasing a claim with no prime job
+# claim_retry_max = 1                    # retries of a lost claim in the same build
+
 # The health probes behind GET /v1/admin/services (one GET per dependency, no credentials).
 [services]
 timeout_s = 3.0      # one probe waits this long for an answer, else the service is "down"

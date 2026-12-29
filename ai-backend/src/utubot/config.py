@@ -1562,6 +1562,20 @@ class ClassesConfig(BaseModel):
         return self.prime if klass == "prime" else self.normal
 
 
+class EngineClaimConfig(BaseModel):
+    """The engine claim service (`ai/ENGINE_CLAIM_CONTRACT.md`); without it `claimed` is unavailable."""
+
+    url: str
+    token_env: str
+    engine: str
+    ttl_s: int = Field(default=1800, ge=1)
+    renew_every_s: int = Field(default=300, ge=1)
+    renew_retry_s: int = Field(default=20, ge=1)
+    claim_wait_max_s: int = Field(default=900, ge=1)
+    release_idle_s: int = Field(default=60, ge=1)
+    claim_retry_max: int = Field(default=1, ge=1)
+
+
 class SpeechConfig(BaseModel):
     """Voice prompts for director's cuts: the phone's recording goes to the gateway only.
 
@@ -2348,6 +2362,7 @@ class Config(BaseModel):
     intent: IntentConfig = Field(default_factory=IntentConfig)
     watchalong: WatchAlongConfig = Field(default_factory=WatchAlongConfig)
     classes: ClassesConfig = Field(default_factory=ClassesConfig)
+    engine_claim: EngineClaimConfig | None = None
     speech: SpeechConfig = Field(default_factory=SpeechConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     settings_sync: SettingsSyncConfig = Field(default_factory=SettingsSyncConfig)

@@ -101,6 +101,12 @@ answer body, then drops it — only the status counts). Each row carries `id`, `
 An admin reads the list on the web UI's *Services* page (`#/services`): one card per group, when the snapshot was checked, and a
 Refresh button that probes again at once.
 
+**`[engine_claim]`**: the claim service for the big local engine (contract: [../ai/ENGINE_CLAIM_CONTRACT.md](../ai/ENGINE_CLAIM_CONTRACT.md)):
+`url` (base URL, no trailing slash), `token_env` (name of the environment variable holding the bearer token), `engine` (name
+sent with a claim, the token must be scoped to it), `ttl_s` (1800), `renew_every_s` (300), `renew_retry_s` (20),
+`claim_wait_max_s` (900), `release_idle_s` (60) and `claim_retry_max` (1). The route `claimed` is off without it; no normal
+user's request calls the service, and its address and token are never logged or shown.
+
 **`[usage]`**: per-feature cost/time telemetry behind the admin *Features* page: `price_usd_per_million` (a map from alias to
 dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no
 price), `window_days` (7: the look-back for calls, tokens, cost and median/p90 time), `keep_days` (30: how long per-call rows are

@@ -51,6 +51,26 @@
   (`eval_items`, `content_labels`, `label_sessions`), 500-3 label page and routes (`edges_in_speech`,
   `style`), 500-4 variants and runner, 500-5 report, 500-6 silver labels and judge.
 
+## 2026-12-29 (UTB-3218: prime engine claim, step 1: the claim client, wire contract only)
+
+- `config.py` and `config.example.toml`: `EngineClaimConfig` with the contract's nine keys (`url`, `token_env`, `engine`
+  required; `ttl_s` 1800, `renew_every_s` 300, `renew_retry_s` 20, `claim_wait_max_s` 900, `release_idle_s` 60,
+  `claim_retry_max` 1, all positive integers) and `Config.engine_claim: EngineClaimConfig | None = None`; the commented
+  `[engine_claim]` example block.
+- `engine_claim.py` (new): `Claim.parse` (aware UTC datetimes, optional `waiting_for`/`link`/`reason`, `ClaimError("bad
+  answer")` on a missing field), `ClaimRefused` (`reason`, `holder_kind`), `ClaimLost` (`reason`), the nine contract
+  sentences with `sentence(reason, holder_kind)` and the owner-specific `held` text, and `EngineClaimClient` (`ask`,
+  `lookup`, `get`, `renew`, `release`; token from `os.environ[cfg.token_env]` per call, one `httpx.AsyncClient` per call,
+  bearer and JSON headers, transport errors as `ClaimRefused("engine_down")`, release errors swallowed and logged without
+  the url).
+- `tests/mock_claims.py` (new): `MockClaimService` with one open claim, the five contract endpoints, `refuse_with` for a
+  forced 409 and `expire()` for the service's clock.
+- Tests: nine new in `tests/test_engine_claim.py` (request body and bearer header; forced held owner 409; every reason's
+  sentence; renewal and expiry loss; double release and lookup of another ref; transport error without the url; required
+  `url`; default `Config().engine_claim is None`; missing field in `Claim.parse`).
+- `docs/server.md`: the `[engine_claim]` paragraph (keys; the route `claimed` is off without it). `tests/test_rd_proxy_audit.py`
+  classifies the five client calls as not Real-Debrid. No module imports the client yet. Not in this slice: 509-2 the `ClaimHolder` with the renewal timer, shared claims and idle release, restart
+  lookup; 509-3 use in the watched build for prime users, the job report `claim` stage, the Quick offer and contract docs.
 ## 2026-12-29 (UTB-654-2: an admin MCP endpoint over the server settings registry)
 
 - The owner asked (UTB-654) for the suite to expose an MCP server so agents can change all configuration out of band,
