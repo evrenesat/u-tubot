@@ -1,3 +1,32 @@
+## 2026-12-29 (UTB-3295 / UTB-1094-4: a misheard name is repaired with the cast and its confidence is read)
+
+- Slice 4 of UTB-1094 on main's thread-based resolver: `RESOLVE_SYSTEM` gains the cast and misheard-name rule (a
+  word not in the context that sounds like a cast name is repaired to it; a real name in the context is kept), the
+  `changed` field (`[[heard, meant]]`, empty when nothing changed) and keeps `confidence` (0 to 1, how sure of the
+  meaning) and "Never ask the viewer to clarify". `Resolved` gains `changed` and `confidence` (default 1.0).
+- `parse_resolution` (pure, from the branch's `parse_interpretation`): confidence outside 0 to 1 is clamped, a
+  boolean or non-number is 0.0, NaN or infinity is 0.0, missing is 1.0; a `changed` entry that is not a pair of
+  strings is dropped and words are cut to `SHORT_MAX_CHARS`; unusable JSON keeps `resolve_fallback(state)` and the
+  repair never replaces the question with an empty string. `_resolve` adds "Cast and characters of this title:
+  <names>" (`cast_line`, `scene_cast_max`) from the cached list when `_cast_of(state)` is non-empty.
+- `_pipeline`: when `changed` is non-empty two context steps show "Heard: <raw>" and "Understood as: <question>";
+  a repaired question naming a cast member (`names_cast_of`: whole word, at least `MIN_CAST_NAME_CHARS = 4`
+  letters, case-insensitive) puts the question about the screen; when `changed` is non-empty and confidence is
+  below `interpret_min_confidence`, `LOW_CONFIDENCE_NOTE` joins the writer context, telling it to say what it
+  understood and answer from the best reading with the scene brief, never asking the viewer back. A failed or
+  timed-out resolver keeps the question as heard and adds `INTERPRET_FAILED_STEP`.
+- Config: `ResearchConfig.interpret_min_confidence = 0.6` (name kept from the branch; it governs the resolver, not
+  a separate interpret call), commented in `config.example.toml`, with a live entry in
+  `ai/settings/server_schema.json`. Not added: the branch's separate `interpret_model`, `interpret_max_tokens`,
+  `interpret_timeout_s` (the resolver already has `resolve_model`, `resolve_max_tokens` and quick's time budget).
+- Tests: `tests/test_research_resolve.py` adds the eleven tests (Kit-for-Kid repair with changed word and confidence,
+  unusable reply keeping the question as heard, confidence clamp/NaN/bool/missing, dropped malformed changed pair,
+  resolver prompt with the cast, real unknown name left alone not announced, failed resolver keeping the question
+  and saying so, low-confidence note telling the writer what it understood and never to ask, confident repair with
+  no note, repaired cast-naming question about the screen, cast word whole-word match) and keeps the prompt test
+  green. Contract: `ai/CONTRACT.md` resolver paragraph. Parity: server only (phone, TV and extension get the repaired
+  question through the same research route). Not in this slice: word confidences from the recogniser.
+
 ## 2026-12-29 (UTB-1094-3: the scene brief knows the cast and the episode synopsis)
 
 - Slice 3 of UTB-1094 (the misheard-word question repair): the scene brief now names the cast and the episode on screen.

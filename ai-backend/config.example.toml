@@ -409,6 +409,7 @@ max_tokens = 2000
 # vision_accurate_model = ""      # ...the alias of the `accurate` analysis speed; empty = `vision_model`
 # plan_max_tokens = 400
 # resolve_max_tokens = 400
+# interpret_min_confidence = 0.6  # the resolver's confidence floor: below it the writer says what it understood; governs the resolver, not a separate interpret call
 # vision_max_tokens = 500
 # write_max_tokens = 6000
 # transcript_window_s = 90        # transcript lines this far either side of the position go into the context

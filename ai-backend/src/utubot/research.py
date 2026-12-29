@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import re
 import shutil
 import time
@@ -155,6 +156,7 @@ SIGN_IN_STATUSES = frozenset({401, 403, 429})
 READ_CHUNK_BYTES = 64 * 1024
 SNIPPET_MAX_CHARS = 300
 TITLE_MAX_CHARS = 200
+MIN_CAST_NAME_CHARS = 4
 SHORT_MAX_CHARS = 120
 CAPTION_MAX_CHARS = 240
 FACT_MAX_CHARS = 200
@@ -524,12 +526,23 @@ RESOLVE_SYSTEM = (
     ' subject ("I mean this episode", "it continues the 2010 episode") is the earlier unanswered question restated'
     " with that context, and a follow-up after an answer that gave up is that earlier question asked again. The"
     " repaired question is then the whole thread in one self-contained question naming the title and the episode, never"
-    " the follow-up alone. Never ask the viewer to clarify. Reply with JSON only:"
+    " the follow-up alone. A word that is not in the context but sounds like a name in the cast (Kit for Kid or Kitt,"
+    " Daniel for Danielle) is a misheard name: repair it to that name. A real name that is in the context is kept."
+    " Never ask the viewer to clarify. Reply with JSON only:"
     ' {"about_screen":true or false,"confidence":0 to 1,"question":"the repaired question","subject":"the title,'
     ' season, episode and episode name the question is about","related":["related episodes"],"asks_future":true or'
-    " false}"
+    ' false,"changed":[["heard word","meant word"]]} confidence is how sure you are of the meaning, and changed is an'
+    " empty list when nothing changed."
 )
 RESOLVED_STEP = "Resolved the question: {question}"
+INTERPRET_HEARD_STEP = "Heard: {raw}"
+INTERPRET_STEP = "Understood as: {question}"
+INTERPRET_FAILED_STEP = "The question could not be checked; using it as heard"
+LOW_CONFIDENCE_NOTE = (
+    'The question was heard as "{heard}" and is understood as "{meant}", which is a guess. Say in one short line'
+    " what you understood (for example \"I took 'Kit' to mean 'Kid'\"), then answer from the best reading with"
+    " the scene brief; never ask the viewer a question back."
+)
 ASKS_FUTURE_NOTE = (
     "The question asks about what comes after the position; the future is what was asked for."
 )
@@ -790,6 +803,8 @@ class Resolved:
     subject: str = ""
     related: list[str] = field(default_factory=list)
     asks_future: bool = False
+    changed: list[list[str]] = field(default_factory=list)
+    confidence: float = 1.0
 
 
 def _film_or_video(state: dict[str, Any]) -> bool:
@@ -809,6 +824,67 @@ def resolve_fallback(state: dict[str, Any]) -> Resolved:
     """The resolver's answer when its JSON is unusable: the question is about the screen when a film is paused on it
     (a YouTube video keeps the old word gate, as when the resolver is down)."""
     return Resolved(about_screen=is_film_screen(state))
+
+
+def parse_resolution(raw: Any, state: dict[str, Any]) -> Resolved:
+    """The resolver's JSON as `Resolved`: a missing confidence is 1.0, one outside 0 to 1 is clamped, a non-number
+    or a boolean is 0.0 and NaN or infinity is 0.0; a changed entry that is not a pair of strings is dropped and its
+    words are cut to `SHORT_MAX_CHARS`. An unusable reply keeps `resolve_fallback(state)` (UTB-1094-4)."""
+    doc = raw if isinstance(raw, dict) else None
+    if doc is None:
+        try:
+            doc = extract_json(raw) if isinstance(raw, str) else None
+        except ValueError:
+            doc = None
+    if not isinstance(doc, dict):
+        return resolve_fallback(state)
+    question_text = doc.get("question")
+    question = (
+        " ".join(question_text.split())[:TITLE_MAX_CHARS] if isinstance(question_text, str) else ""
+    )
+    subject_text = doc.get("subject")
+    changed: list[list[str]] = []
+    entries = doc.get("changed") if isinstance(doc.get("changed"), list) else []
+    for pair in entries:
+        if (
+            isinstance(pair, (list, tuple))
+            and len(pair) == 2
+            and all(isinstance(word, str) for word in pair)
+        ):
+            changed.append([word[:SHORT_MAX_CHARS] for word in pair])
+    confidence = doc.get("confidence", 1.0)
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        confidence = 0.0
+    elif not math.isfinite(float(confidence)):
+        confidence = 0.0
+    else:
+        confidence = min(max(float(confidence), 0.0), 1.0)
+    return Resolved(
+        about_screen=doc.get("about_screen") is True,
+        question=question,
+        subject=" ".join(str(subject_text).split()) if isinstance(subject_text, str) else "",
+        related=[
+            entry.strip()
+            for entry in doc.get("related") or []
+            if isinstance(entry, str) and entry.strip()
+        ],
+        asks_future=doc.get("asks_future") is True,
+        changed=changed,
+        confidence=confidence,
+    )
+
+
+def names_cast_of(question: str, cast: list[str]) -> bool:
+    """True when the question names a person of the cast on screen (a character's or an actor's name, whole word,
+    at least `MIN_CAST_NAME_CHARS` letters, case-insensitive)."""
+    lowered = question.casefold()
+    for name in cast:
+        for part in re.findall(r"\w+", name):
+            if len(part) >= MIN_CAST_NAME_CHARS and re.search(
+                rf"(?<!\w){re.escape(part.casefold())}(?!\w)", lowered
+            ):
+                return True
+    return False
 
 
 def is_giveup(answer: dict[str, Any]) -> bool:
@@ -3014,6 +3090,9 @@ class ResearchService:
         fast = refers_to_screen(question) or is_visual(question)
         about_screen = fast or (bool(state) and self.thread_about_screen(row))
         resolved_question, subject, related, asks_future = question, "", [], False
+        changed: list[list[str]] = []
+        confidence = 1.0
+        raw = row["raw_question"] or question
         # watch-along remarks run in the background and stay on the old gate; a quick question the word gate already
         # puts on the screen with no thread to merge skips the extra serial call (UTB-1238 final review)
         skip_resolve = bool(row["background"]) or (quick and fast and not earlier)
@@ -3031,17 +3110,29 @@ class ResearchService:
                 about_screen = about_screen or resolved.about_screen
                 if resolved.question:
                     resolved_question = resolved.question
+                if names_cast_of(resolved_question, self._cast_of(state)):
+                    about_screen = True
                 subject, related, asks_future = (
                     resolved.subject,
                     resolved.related,
                     resolved.asks_future,
                 )
+                changed, confidence = resolved.changed, resolved.confidence
+                if changed:
+                    self.step(task_id, STEP_CONTEXT, INTERPRET_HEARD_STEP.format(raw=raw))
+                    self.step(
+                        task_id,
+                        STEP_CONTEXT,
+                        INTERPRET_STEP.format(question=resolved_question[:SHORT_MAX_CHARS]),
+                    )
                 if resolved_question != question or subject or about_screen != before:
                     self.step(
                         task_id,
                         STEP_CONTEXT,
                         RESOLVED_STEP.format(question=resolved_question[:SHORT_MAX_CHARS]),
                     )
+            else:
+                self.step(task_id, STEP_CONTEXT, INTERPRET_FAILED_STEP)
         # a pick question on a screen that lists titles is about that screen even when the resolver did not answer;
         # a resolver answer of False stands, and a watch-along remark keeps the old gate (UTB-1085-8)
         titles = screen_titles(state)
@@ -3137,6 +3228,15 @@ class ResearchService:
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         if asks_future:
             context = "\n\n".join(part for part in (context, ASKS_FUTURE_NOTE) if part)
+        if changed and confidence < rc.interpret_min_confidence:
+            context = "\n\n".join(
+                part
+                for part in (
+                    context,
+                    LOW_CONFIDENCE_NOTE.format(heard=raw, meant=resolved_question),
+                )
+                if part
+            )
         stable = (
             await self._stable_captions(
                 state, quick, self._write_alias(quick), no_future=bool(row["no_future"])
@@ -3234,6 +3334,11 @@ class ResearchService:
             parts.append(f"Spoken: {raw}")
         if screen:
             parts.append(f"Screen:\n{screen}")
+        cast = self._cast_of(state)
+        if cast:
+            line = cast_line(cast, rc.scene_cast_max)
+            if line:
+                parts.append("Cast and characters of this title: " + line)
         if earlier:
             parts.append(earlier)
         messages = [
@@ -3251,24 +3356,7 @@ class ResearchService:
             )
         except LLMError:
             return None
-        try:
-            doc = extract_json(str(reply or ""))
-        except ValueError:
-            doc = None
-        if not isinstance(doc, dict):
-            return resolve_fallback(state)
-        question_text, subject = doc.get("question"), doc.get("subject")
-        return Resolved(
-            about_screen=doc.get("about_screen") is True,
-            question=" ".join(str(question_text).split()) if isinstance(question_text, str) else "",
-            subject=" ".join(str(subject).split()) if isinstance(subject, str) else "",
-            related=[
-                entry.strip()
-                for entry in doc.get("related") or []
-                if isinstance(entry, str) and entry.strip()
-            ],
-            asks_future=doc.get("asks_future") is True,
-        )
+        return parse_resolution(reply, state)
 
     async def _scene_plan_search(
         self,

@@ -1012,6 +1012,7 @@ class ResearchConfig(BaseModel):
     vision_accurate_model: str = ""
     plan_max_tokens: int = Field(400, ge=50)
     resolve_max_tokens: int = Field(400, ge=50)
+    interpret_min_confidence: float = Field(0.6, ge=0, le=1)
     vision_max_tokens: int = Field(500, ge=50)
     write_max_tokens: int = Field(6000, ge=200)
     # transcript lines this far either side of the position go into the context

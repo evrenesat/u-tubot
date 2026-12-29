@@ -66,6 +66,22 @@ RESOLVED = {
     "related": ["Stargate SG-1: Continuity (2010)"],
     "asks_future": True,
 }
+CAST = [
+    "Christopher Judge (Teal'c)",
+    "Richard Dean Anderson (Jack O'Neill)",
+    "Amanda Tapping (Samantha Carter)",
+    "Kid (Kid)",
+]
+KID_QUESTION = "In Stargate SG-1 S05E10 (2001), is Kid a spy?"
+KIT_RESOLVED = {
+    "about_screen": True,
+    "confidence": 0.7,
+    "question": KID_QUESTION,
+    "subject": "Stargate SG-1 S05E10 2001",
+    "related": [],
+    "asks_future": False,
+    "changed": [["Kit", "Kid"]],
+}
 SG_ANSWER = {
     "spoken": (
         "Yes. In 2001 the message from the future is enough to stop the Replicators from repeating themselves."
@@ -173,6 +189,15 @@ class ResolveWorld(World):
 @pytest.fixture
 def resolve_world(env, monkeypatch):
     return ResolveWorld(env, monkeypatch)
+
+
+def seed_catalogue(env, cast=None):
+    cast = CAST if cast is None else cast
+    env.svc.db.execute(
+        "INSERT OR REPLACE INTO film_episode_lists"
+        "(title_id,fetched_ms,ok_ms,episode_count,error,cast_json) VALUES(?,?,?,?,'',?)",
+        ["tt0204993", 1000, 1000, 0, json.dumps(cast)],
+    )
 
 
 def searched(world) -> list[str]:
@@ -515,3 +540,206 @@ async def test_a_resolver_that_is_down_keeps_the_old_gate(env, resolve_world, mo
     assert view["status"] == "done"
     assert "Film: Stargate SG-1" not in resolve_world.messages_of["plan"][1]["content"]
     assert searched(resolve_world) == ["bridge history"]
+
+
+async def test_a_kit_for_kid_repair_is_kept_with_its_changed_word_and_confidence(
+    env, resolve_world
+):
+    seed_catalogue(env)
+    resolve_world.resolve_reply = json.dumps(KIT_RESOLVED)
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 Kid spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    steps = [s["text"] for s in view["steps"]]
+    assert "Heard: Is Kit a spy?" in steps
+    assert f"Understood as: {KID_QUESTION[: research.SHORT_MAX_CHARS]}" in steps
+    assert f"Question: {KID_QUESTION}" in resolve_world.messages_of["write"][1]["content"]
+    parsed = research.parse_resolution(json.dumps(KIT_RESOLVED), SG1)
+    assert parsed.changed == [["Kit", "Kid"]]
+    assert parsed.confidence == 0.7
+
+
+async def test_an_unusable_reply_keeps_the_question_as_heard(env, resolve_world):
+    resolve_world.resolve_reply = "sorry, that is not JSON"
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    assert "Question: Is Kit a spy?" in resolve_world.messages_of["plan"][1]["content"]
+    steps = [s["text"] for s in view["steps"]]
+    assert not any(s.startswith("Heard:") or s.startswith("Understood as:") for s in steps)
+    empty = research.parse_resolution(
+        json.dumps({"about_screen": True, "question": "", "confidence": 0.2}), SG1
+    )
+    assert empty.question == "" and empty.changed == [] and empty.confidence == 0.2
+
+
+def test_confidence_is_clamped_and_nan_is_zero():
+    def parsed(confidence):
+        return research.parse_resolution(
+            {"question": "Is Kid a spy?", "confidence": confidence}, SG1
+        )
+
+    assert parsed(2.0).confidence == 1.0
+    assert parsed(-0.5).confidence == 0.0
+    assert parsed(float("nan")).confidence == 0.0
+    assert parsed(float("inf")).confidence == 0.0
+    assert parsed(float("-inf")).confidence == 0.0
+    assert parsed(True).confidence == 0.0
+    assert parsed("high").confidence == 0.0
+    assert parsed(None).confidence == 0.0
+    assert research.parse_resolution({"question": "Is Kid a spy?"}, SG1).confidence == 1.0
+
+
+def test_a_dropped_malformed_changed_pair():
+    doc = {
+        "question": "Is Kid a spy?",
+        "confidence": 0.7,
+        "changed": [
+            ["Kit", "Kid"],
+            ["only"],
+            ["Kit", 3],
+            "bad",
+            ["Kit", "Kid", "extra"],
+            ["K" * 200, "Kid"],
+        ],
+    }
+    got = research.parse_resolution(json.dumps(doc), SG1)
+    assert got.changed == [["Kit", "Kid"], ["K" * research.SHORT_MAX_CHARS, "Kid"]]
+
+
+async def test_the_resolver_prompt_has_the_cast(env, resolve_world):
+    seed_catalogue(env)
+    resolve_world.resolve_reply = json.dumps(KIT_RESOLVED)
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 Kid spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    prompt = resolve_world.messages_of["resolve"][1]["content"]
+    assert (
+        "Cast and characters of this title: "
+        + research.cast_line(CAST, env.cfg.research.scene_cast_max)
+        in prompt
+    )
+    assert "misheard name" in research.RESOLVE_SYSTEM
+    assert '"changed"' in research.RESOLVE_SYSTEM
+    assert "Never ask the viewer to clarify" in research.RESOLVE_SYSTEM
+
+
+async def test_a_real_name_the_repair_leaves_alone_is_not_announced(env, resolve_world):
+    seed_catalogue(env)
+    kept = "In Stargate SG-1 S05E10, is Zara a spy?"
+    resolve_world.resolve_reply = json.dumps(
+        {
+            "about_screen": True,
+            "confidence": 0.9,
+            "question": kept,
+            "subject": "Stargate SG-1 S05E10",
+            "related": [],
+            "asks_future": False,
+            "changed": [],
+        }
+    )
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 Zara spy"]
+    view = await finished(env, (await ask(env, "Is Zara a spy?"))["id"])
+    assert view["status"] == "done"
+    assert "Zara" in resolve_world.messages_of["plan"][1]["content"]
+    assert f"Question: {kept}" in resolve_world.messages_of["plan"][1]["content"]
+    steps = [s["text"] for s in view["steps"]]
+    assert not any(s.startswith("Heard:") or s.startswith("Understood as:") for s in steps)
+
+
+async def test_a_failed_resolver_keeps_the_question_and_says_so(env, resolve_world, monkeypatch):
+    from utubot.llm import LLMError
+
+    real = resolve_world.chat
+
+    async def resolve_down(task, messages, **kwargs):
+        if messages[0]["content"].startswith("The viewer is watching"):
+            raise LLMError("down")
+        return await real(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", resolve_down)
+    seed_catalogue(env)
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    steps = [s["text"] for s in view["steps"]]
+    assert research.INTERPRET_FAILED_STEP in steps
+    assert "Question: Is Kit a spy?" in resolve_world.messages_of["plan"][1]["content"]
+
+
+async def test_a_low_confidence_repair_tells_the_writer_to_say_what_it_understood_and_never_to_ask(
+    env, resolve_world
+):
+    seed_catalogue(env)
+    resolve_world.resolve_reply = json.dumps({**KIT_RESOLVED, "confidence": 0.4})
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 Kid spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    note = research.LOW_CONFIDENCE_NOTE.format(heard="Is Kit a spy?", meant=KID_QUESTION)
+    write_prompt = resolve_world.messages_of["write"][1]["content"]
+    assert note in write_prompt
+    assert "never ask the viewer a question back" in research.LOW_CONFIDENCE_NOTE
+    assert "what you need to be sure" not in research.LOW_CONFIDENCE_NOTE
+    assert note not in resolve_world.messages_of["plan"][1]["content"]
+
+
+async def test_a_confident_repair_adds_no_note(env, resolve_world):
+    seed_catalogue(env)
+    resolve_world.resolve_reply = json.dumps(KIT_RESOLVED)
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 Kid spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    note = research.LOW_CONFIDENCE_NOTE.format(heard="Is Kit a spy?", meant=KID_QUESTION)
+    write_prompt = resolve_world.messages_of["write"][1]["content"]
+    assert note not in write_prompt
+    assert "which is a guess" not in write_prompt
+    steps = [s["text"] for s in view["steps"]]
+    assert "Heard: Is Kit a spy?" in steps
+
+
+async def test_a_repaired_question_naming_a_cast_member_is_about_the_screen(env, resolve_world):
+    seed_catalogue(env, cast=["Amanda Tapping (Samantha Carter)"])
+    resolve_world.resolve_reply = json.dumps(
+        {
+            "about_screen": False,
+            "confidence": 0.9,
+            "question": "Is Carter a spy?",
+            "subject": "",
+            "related": [],
+            "asks_future": False,
+            "changed": [["Kit", "Carter"]],
+        }
+    )
+    await with_tv(env, SG1)
+    resolve_world.replies = [json.dumps(SG_ANSWER)]
+    resolve_world.queries = ["Stargate SG-1 Carter spy"]
+    view = await finished(env, (await ask(env, "Is Kit a spy?"))["id"])
+    assert view["status"] == "done"
+    plan_prompt = resolve_world.messages_of["plan"][1]["content"]
+    assert "Film: Stargate SG-1" in plan_prompt
+    assert "Question: Is Carter a spy?" in plan_prompt
+    assert research.names_cast_of("Is Carter a spy?", ["Amanda Tapping (Samantha Carter)"])
+
+
+def test_a_title_word_in_a_cast_name_matches_only_as_a_whole_word():
+    cast = ["Amanda Tapping (Samantha Carter)", "Kid (Kid)"]
+    assert research.names_cast_of("Is Carter a spy?", cast)
+    assert research.names_cast_of("is carter a spy?", cast)
+    assert not research.names_cast_of("Is Carterman a spy?", cast)
+    assert not research.names_cast_of("Is cart a spy?", cast)
+    assert not research.names_cast_of("Is Kid a spy?", cast)
+    assert research.MIN_CAST_NAME_CHARS == 4
