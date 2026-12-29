@@ -104,9 +104,6 @@ PIDS=(); FW_ADDED=0
 
 cleanup() {
   set +e
-  if [ "$KEEP" = 1 ] && [ -n "${HP_NETNS:-}" ]; then
-    echo "kept: reach the emulator with nsenter -t $HP_EMU_PID -n adb -P $ADB_PORT -s emulator-$EMU_PORT"
-  fi
   if [ "$KEEP" = 0 ]; then
     adb -s emulator-$EMU_PORT emu kill >/dev/null 2>&1
     sleep 2
@@ -147,7 +144,7 @@ sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256s
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml
 . "$REPO/scripts/happy_path/backend_up.sh"
-hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
+[ -n "${HP_NETNS:-}" ] || hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
 # The stubs run the synced venv's python directly, not `uv run`: uv keeps the server it started as a child, and
 # cleanup's kill reaches only the wrapper — the child would hold the stub port for the next run (UTB-3078).
 python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
