@@ -26,6 +26,8 @@ MSG_BUSY = "Speech service is busy, try again or type it."
 MSG_FAILED = "Speech could not be transcribed, try again or type it."
 MSG_EMPTY = "The recording was empty; try again or type it."
 MSG_TOO_LARGE = "The recording is too long or too large; try again or type it."
+# the recogniser's prompt (OpenAI-style `prompt`) is the context it should expect: a short list of names and words
+PROMPT_MAX_CHARS = 600
 
 # OpenAI-compatible STT servers often pick the decoder from the filename extension. The phone
 # sends `recording.webm`/`recording.m4a`, but a client that sends a bare name gets one here.
@@ -228,8 +230,12 @@ class SpeechService:
         content_type: str = "application/octet-stream",
         language: str | None = None,
         alias: str | None = None,
+        prompt: str | None = None,
     ) -> tuple[str, str | None]:
-        """The text of one recording and the language the recogniser heard it in (None when it did not say)."""
+        """The text of one recording and the language the recogniser heard it in (None when it did not say).
+
+        `prompt` is the context the recogniser is biased toward (names, the title on screen); it is sent as the
+        OpenAI-style `prompt` form field, stripped and cut to `PROMPT_MAX_CHARS`, and empty means no field."""
         speech = self.cfg.speech
         alias = (alias or "").strip() or speech.alias.strip()
 
@@ -239,9 +245,10 @@ class SpeechService:
             raise SpeechError(MSG_EMPTY, status=400)
         if len(audio) > speech.max_upload_bytes:
             raise SpeechError(MSG_TOO_LARGE, status=413)
+        context = (prompt or "").strip()[:PROMPT_MAX_CHARS] or None
         pieces = split_wav(audio, speech.chunk_s)
         heard = [
-            await self._transcribe_piece(piece, filename, content_type, language, alias)
+            await self._transcribe_piece(piece, filename, content_type, language, alias, context)
             for piece in pieces
         ]
         text = " ".join(t for t, _lang in heard if t)
@@ -249,7 +256,13 @@ class SpeechService:
         return text, (max(set(langs), key=langs.count) if langs else None)
 
     async def _transcribe_piece(
-        self, audio: bytes, filename: str, content_type: str, language: str | None, alias: str
+        self,
+        audio: bytes,
+        filename: str,
+        content_type: str,
+        language: str | None,
+        alias: str,
+        prompt: str | None = None,
     ) -> tuple[str, str | None]:
         speech = self.cfg.speech
         hint = (language or "").strip() or speech.language
@@ -266,6 +279,8 @@ class SpeechService:
         data = {"model": alias, "response_format": "verbose_json"}
         if hint:
             data["language"] = hint
+        if prompt:
+            data["prompt"] = prompt
 
         started = time.monotonic()
         try:
@@ -299,6 +314,32 @@ class SpeechService:
             raise SpeechError(MSG_BUSY, status=503)
         if resp.status_code == 413:
             raise SpeechError(MSG_TOO_LARGE, status=413)
+        if prompt and resp.status_code in (400, 422):
+            # The recogniser refused the prompt field itself; ask once more without it so a changed
+            # input never turns into a failed question. Never log the prompt: it holds what is on screen.
+            log.warning(
+                "speech refused the prompt field (status=%s); retrying without it", resp.status_code
+            )
+            data.pop("prompt")
+            try:
+                resp = await self._http.post(
+                    url,
+                    headers=headers,
+                    data=data,
+                    files={"file": (filename_for(filename, content_type), audio, content_type)},
+                )
+            except httpx.HTTPError as exc:
+                log.warning(
+                    "speech transport error: alias=%s bytes=%s error=%s",
+                    alias,
+                    len(audio),
+                    type(exc).__name__,
+                )
+                raise SpeechError(MSG_BUSY, status=503) from exc
+            if resp.status_code in (429, 503, 504):
+                raise SpeechError(MSG_BUSY, status=503)
+            if resp.status_code == 413:
+                raise SpeechError(MSG_TOO_LARGE, status=413)
         if resp.status_code >= 400:
             raise SpeechError(MSG_FAILED, status=502)
 

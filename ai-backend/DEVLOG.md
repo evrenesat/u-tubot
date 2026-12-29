@@ -1,3 +1,24 @@
+## 2026-12-29 (UTB-3052: a voice recording can carry a context the recogniser is biased toward)
+
+- Port of `conduktor/UTB-1094` (PR 655), slice 1 of UTB-1094. The owner asked "Is KID a spy?" in Stargate SG-1; the
+  recogniser heard "Kit" and the whole answer failed. The first defence is to tell the recogniser what to expect: names
+  from the title on screen. This slice only lets a caller pass such a context; which context it is (the screen, the cast)
+  comes in slice 5, and the question repair that fixes what still goes wrong is slice 4.
+- `speech.py`: `PROMPT_MAX_CHARS = 600`; `transcribe_detected` gains `prompt: str | None = None`, stripped and cut to
+  the limit, sent as the OpenAI-style `prompt` form field on every chunk of a long recording; empty or missing means no
+  field (the old request exactly). `_transcribe_piece` gained the same argument. When the recogniser refuses a request
+  that carried a prompt (`400` or `422`) the piece is asked once more without it, logged once; a refusal of the prompt
+  itself never turns into a failed question. The prompt text is never logged (it holds what the viewer is watching).
+- `app.py`: the speech route reads an optional `context` form field (`max_fields` 4 to 5); a non-blank string is passed
+  as `prompt`, anything else (a file part, blank) is ignored. The prompt never changes the language hint, the model alias
+  or the cut into chunks.
+- Parity: server only. The phone page and the native phone voice path send no `context` yet; the Firefox extension does
+  not record voice. Slice 5 makes the server fill it from the TV's screen when the client sends none.
+- Tests: seven new in `tests/test_speech.py` (the context rides as the prompt; no context means no prompt; the prompt is
+  cut to 600; blank sends nothing; every chunk of a long recording carries it; a recogniser that refuses the prompt is
+  asked once more without it and the text comes back with two requests only; the prompt text is not logged). Existing
+  speech tests unchanged. `ai/CONTRACT.md` gains the `context` field of `POST /v1/speech`.
+
 ## 2026-12-29 (UTB-3027: the MCP configuration plan reaches main)
 
 - `ai/MCP_CONFIG_PLAN.md` is on main now, copied from the unmerged `conduktor/UTB-680` branch (only this file).

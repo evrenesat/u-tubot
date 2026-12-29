@@ -331,3 +331,113 @@ async def test_a_long_description_is_transcribed_in_pieces_and_joined(env):
     assert r.status_code == 200, r.text
     assert len(env.llm.audio_calls) == 3
     assert r.json()["text"] == " ".join([env.llm.audio_text] * 3)
+
+
+async def test_the_recogniser_gets_the_context_as_its_prompt(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.webm", b"bytes", "audio/webm")},
+        data={"context": "Stargate SG-1. Kid, Teal'c"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert env.llm.audio_calls[-1]["prompt"] == "Stargate SG-1. Kid, Teal'c"
+
+
+async def test_without_context_the_recogniser_gets_no_prompt(env):
+    speech_cfg(env)
+
+    r = await env.client.post("/v1/speech", files={"audio": ("clip.webm", b"bytes", "audio/webm")})
+
+    assert r.status_code == 200, r.text
+    assert "prompt" not in env.llm.audio_calls[-1]
+
+
+async def test_the_recogniser_prompt_is_cut_to_its_limit(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.webm", b"bytes", "audio/webm")},
+        data={"context": "x" * 601},
+    )
+
+    assert r.status_code == 200, r.text
+    assert env.llm.audio_calls[-1]["prompt"] == "x" * 600
+
+
+async def test_a_blank_context_sends_no_prompt(env):
+    speech_cfg(env)
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.webm", b"bytes", "audio/webm")},
+        data={"context": "   "},
+    )
+
+    assert r.status_code == 200, r.text
+    assert "prompt" not in env.llm.audio_calls[-1]
+
+
+async def test_the_prompt_is_sent_with_every_chunk_of_a_long_recording(env):
+    speech = speech_cfg(env)
+    speech.chunk_s = 45
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.wav", _wav(100), "audio/wav")},
+        data={"context": "Stargate SG-1"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert len(env.llm.audio_calls) == 3
+    for call in env.llm.audio_calls:
+        assert call["prompt"] == "Stargate SG-1"
+
+
+async def test_a_recogniser_that_refuses_the_prompt_is_asked_once_more_without_it(env):
+    speech_cfg(env)
+
+    class RefusingPrompt(httpx.MockTransport):
+        """Answers 400 when the form carries a prompt, 200 without it."""
+
+        def __init__(self):
+            super().__init__(self._handle)
+            self.requests = []
+
+        async def _handle(self, request):
+            body = (await request.aread()).decode()
+            has_prompt = 'name="prompt"' in body
+            self.requests.append(has_prompt)
+            if has_prompt:
+                return httpx.Response(400, json={"error": "unknown field"})
+            return httpx.Response(200, json={"text": env.llm.audio_text, "language": "english"})
+
+    refusing = RefusingPrompt()
+    env.svc.speech._http = httpx.AsyncClient(transport=refusing, timeout=1.0)
+
+    r = await env.client.post(
+        "/v1/speech",
+        files={"audio": ("clip.webm", b"bytes", "audio/webm")},
+        data={"context": "Stargate SG-1"},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["text"] == env.llm.audio_text
+    assert refusing.requests == [True, False]
+
+
+async def test_the_prompt_text_is_not_logged(env, caplog):
+    speech_cfg(env)
+
+    with caplog.at_level("INFO", logger="utubot.speech"):
+        r = await env.client.post(
+            "/v1/speech",
+            files={"audio": ("clip.webm", b"bytes", "audio/webm")},
+            data={"context": "secret names on screen"},
+        )
+
+    assert r.status_code == 200, r.text
+    assert "secret names on screen" not in caplog.text

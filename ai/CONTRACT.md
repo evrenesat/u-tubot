@@ -1049,12 +1049,12 @@ and `GET /v1/me` features carries `"speech": false`.
 - `GET /v1/speech/backends`: `{"listed", "default", "current", "backends":[{"id","class","balanced","targets":[{"engine","role"}]}]}`, the speech aliases the user may choose (`voice.speech_alias`); `POST /v1/speech` uses the user's choice, else `[speech] alias`.
 - `POST /v1/speech` answers `{"text","language"}` (`language` is the recogniser's code, from the `verbose_json` response, or null). The native phone voice path passes it on: the shell keeps the language with the words, hands both to the page, and a spoken question goes to `POST /v1/me/research` with `source: "voice"` and `question_language` (the plain code, `tr-TR` is `tr`; omitted when the recogniser said none), so the answer comes in the language the question was spoken in ("Phone research", one language end to end). The page's own voice (the cut description box) does not: it puts the text in the box and the owner edits and sends it as typed text.
 - `POST /v1/speech`: `multipart/form-data` with one recording in the field `audio` (the field
-  name `file` is accepted too) and an optional `language` hint (the caller's language; it overrides
-  `[speech] language` for that request). Authenticated like every `/v1` route. It has its own body cap,
+  name `file` is accepted too), an optional `language` hint (the caller's language; it overrides
+  `[speech] language` for that request) and an optional `context` (a short list of names and words the recogniser should expect, e.g. "Stargate SG-1. Kid, Teal'c"; sent as the OpenAI-style `prompt` form field, stripped and cut to 600 characters; blank or missing means no prompt). Authenticated like every `/v1` route. It has its own body cap,
   `[speech] max_upload_bytes` (default 8 MiB) — `413 {"error":"request too large"}` before the
   form is read; `security.max_body_bytes` (256 KiB) stays for every other route. A per-user
   rate limit, `[speech] per_user_per_min` (default 10), answers `429 {"error":"rate limited"}`
-  with `Retry-After`.
+  with `Retry-After`. When the recogniser refuses a request that carried a prompt (`400` or `422`) the server asks once more without it; a refusal of the prompt itself never turns into a failed question. The prompt text is never logged (it holds what the viewer is watching).
 - `200 -> {"text":"<transcribed text>"}`. The text is returned as it came; the phone puts it in
   the description box and keeps it editable, never sending it itself.
 - Plain errors: `"Speech service is busy, try again or type it."` (`429`/`503`/`504` upstream,
