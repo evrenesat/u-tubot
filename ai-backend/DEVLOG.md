@@ -1,3 +1,13 @@
+## 2026-12-29 (UTB-3027: the MCP configuration plan reaches main)
+
+- `ai/MCP_CONFIG_PLAN.md` is on main now, copied from the unmerged `conduktor/UTB-680` branch (only this file).
+  `server_settings.py`'s docstring and `ai/CONTRACT.md` already cite it, so the name resolves. No contract change.
+- A "Status (23 Dec 2026)" block sits under the title: slice 1 is built only for `[research]` (UTB-1081,
+  `server_settings.py`, admin routes `/v1/admin/server-settings`); the MCP endpoint is UTB-654 slice 2 (`POST /mcp`,
+  admin tools over that registry); the per-user and device tools (phase 1) and the app appliers (phase 3) are not
+  built; the in-app assistant (phase 4) is not built; the rows of section 1 marked "No MCP code" are out of date
+  (`mcp` 2.3 is now a dependency).
+
 ## 2026-12-29 (UTB-3000: picture analysis follows the speed setting, port of UTB-714-3)
 
 - Port of `conduktor/UTB-714` (PR 501), slice 3 of UTB-714. The slice had already landed on `main` with UTB-2504 (PR #995):
