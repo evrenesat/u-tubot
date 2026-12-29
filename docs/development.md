@@ -479,7 +479,7 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
   waited for the processor more than `train.MAX_CPU_STALL` of its time (`cpu.pressure` of its own unit), or that ended with too little memory, is
   `inconclusive` at `host overloaded` whatever the suite said: an overloaded run is no verdict on the version, so it is not a failed run and the suite runs
   again when the machine is free (three in a row is stuck). Every run keeps the machine it ran under — the load and the free memory before it and when it
-  ended, in `gates.json` and in the last line of its log. A release is red when the same step failed twice, or
+  ended, and the share of its time it waited for the processor, in `gates.json` and in the last line of its log. A release is red when the same step failed twice, or
   three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
 - Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
   tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the phone build

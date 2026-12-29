@@ -238,7 +238,7 @@ def cpu_stall_s() -> float:
 
 def wait_for_machine(wait_s: int = GATE_MACHINE_WAIT_S, poll_s: int = GATE_MACHINE_POLL_S, load=host_load,
                      sleep=time.sleep, clock=time.monotonic) -> train.HostLoad | None:
-    """The machine once load and free memory are under the limits, or None when it stayed busy past `wait_s`: a suite that never
+    """The machine once enough memory is free (train.MIN_FREE_MB), or None when it stayed busy past `wait_s`: a suite that never
     started records nothing, as one that never got the lease records nothing."""
     until = clock() + wait_s
     while True:
@@ -447,7 +447,7 @@ def run_gate(version: str, run=subprocess.run, load=host_load, stall=cpu_stall_s
         else:
             code, output = 2, f"no scripts/happy_path_release.sh in {TAG_PREFIX}{version}"
     after = load()
-    stalled = round(max(0.0, stall() - stall_before) / max(1.0, time.time() - started), 2)
+    stalled = round(max(0.0, stall() - stall_before) / max(1.0, time.time() - started), 4)
     watch = train.HostWatch(before, after, stalled)
     log.write_text(output + f"\nmachine before: {before.text()}; at the end: {after.text()}; waited for the processor {stalled:.0%} of the time\n", encoding="utf-8")
     outcome = train.classify_gate(code, version in pass_versions(), failed_step(version, started), watch)
@@ -484,7 +484,7 @@ def start_gate(action: train.Action, run=subprocess.run) -> str:
 
 
 def gate_worker(version: str, priority: bool, run=subprocess.run, wait_machine=wait_for_machine) -> int:
-    """Hold gate.lock, wait for a machine under the limits (nothing is held while it waits, so a busy host keeps its other work),
+    """Hold gate.lock, wait for enough free memory (nothing is held while it waits, so a busy host keeps its other work),
     then for the two host leases (the suite's own machine and `android-build`, with priority when asked so the holders in line give way)
     and run gate-exec inside both. Nothing is recorded when the machine or a lease never came: waiting is not a result."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
