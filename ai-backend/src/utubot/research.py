@@ -541,6 +541,16 @@ SCENE_SYSTEM = (
     " he plays in THIS title (never a role from another show or film); who the question most likely means; what is"
     " happening. Say unknown for what the context does not show."
 )
+SCENE_CAST_RULE = (
+    " The cast list names the actors and the characters they play in this title: use those names for who is who, and"
+    " never name a character from another title. The episode synopsis may reveal what happens after the position: use"
+    " it to know who is who and what the episode is about, and write nothing from it that happens after the position"
+    " unless the question asks about the future."
+)
+SPOILER_BLOCK_NOTE = (
+    "The episode synopsis below may describe events after the viewer's position. Anything after the position goes only"
+    " into a spoiler block with a neutral warning, never in text."
+)
 SCENE_HEAD = "Scene brief (from the screen title, the captions and the picture):\n"
 SCENE_FAILED_STEP = "The scene could not be described"
 SCENE_STEP = "Scene: {brief}"
@@ -2238,10 +2248,12 @@ class ResearchService:
         transport: httpx.AsyncBaseTransport | None = None,
         resolver=system_resolver,
         browser: BrowserDriver | None = None,
+        episodes=None,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.llm = user_providers, llm
         self.screens, self.frames, self.transcripts = screens, frames, transcripts
+        self.episodes = episodes
         self.clock, self.transport, self.resolver = clock, transport, resolver
         self.browser = browser if browser is not None else _reader_of(cfg)
         self.speech_transport: httpx.AsyncBaseTransport | None = None
@@ -3081,6 +3093,7 @@ class ResearchService:
                         related,
                         state,
                         pick_titles,
+                        no_future=bool(row["no_future"]),
                     ),
                     (None, Found()),
                 ),
@@ -3108,6 +3121,7 @@ class ResearchService:
                 related,
                 state,
                 pick_titles,
+                no_future=bool(row["no_future"]),
             )
             if rc.read_pages:
                 sign_in.extend(await self._read(task_id, found, user))
@@ -3270,10 +3284,14 @@ class ResearchService:
         related: list[str] | None = None,
         state: dict[str, Any] | None = None,
         pick_titles: list[str] | None = None,
+        *,
+        no_future: bool = False,
     ) -> tuple[str | None, Found]:
         scene = None
         if names is not None and (screen_text or description):
-            scene = await self._scene(task_id, question, screen_text, description)
+            scene = await self._scene(
+                task_id, question, screen_text, description, state or {}, no_future=no_future
+            )
         scene_part = SCENE_HEAD + scene if scene else ""
         context = "\n\n".join(part for part in (screen_text, scene_part, earlier) if part)
         found = await self._plan_and_search(
@@ -3348,16 +3366,40 @@ class ResearchService:
         question: str,
         screen_text: str,
         description: str | None,
+        state: dict[str, Any] | None = None,
+        *,
+        no_future: bool = False,
     ) -> str | None:
         rc = self.cfg.research
         task = self.cfg.llm.summary
+        state = state or {}
         parts = [f"Question: {question}"]
         if screen_text:
             parts.append(f"Screen:\n{screen_text}")
         if description:
             parts.append(f"What the picture shows:\n{description}")
+        cast = self._cast_of(state)
+        if cast:
+            line = cast_line(cast, rc.scene_cast_max)
+            if line:
+                parts.append("Cast and characters of this title: " + line)
+        listed = self._catalogue_of(state)
+        if listed and not no_future:
+            synopsis = synopsis_of(
+                listed.get("episodes") or [],
+                (state.get("film") or {}).get("season"),
+                (state.get("film") or {}).get("episode"),
+                rc.scene_synopsis_max_chars,
+            )
+            if synopsis:
+                parts.append(
+                    "Episode synopsis (may reveal later events; "
+                    + SPOILER_BLOCK_NOTE
+                    + "):\n"
+                    + synopsis
+                )
         messages = [
-            {"role": "system", "content": SCENE_SYSTEM},
+            {"role": "system", "content": SCENE_SYSTEM + SCENE_CAST_RULE},
             {"role": "user", "content": "\n\n".join(parts)},
         ]
         try:
@@ -3379,6 +3421,18 @@ class ResearchService:
         self.db.execute("UPDATE research_tasks SET scene=? WHERE id=?", [brief, task_id])
         self.step(task_id, STEP_CONTEXT, SCENE_STEP.format(brief=brief[:SHORT_MAX_CHARS]))
         return brief
+
+    def _catalogue_of(self, state: dict[str, Any]) -> dict[str, Any] | None:
+        """The cached episode list (cast, synopsis) of the series on screen; None when it is not cached."""
+        film = state.get("film") or {}
+        title_id = _title_id(film.get(FILM_SOURCE_KEY) or film.get("id"))
+        if state.get("screen") != "film" or title_id is None or self.episodes is None:
+            return None
+        return self.episodes.list_of(title_id)
+
+    def _cast_of(self, state: dict[str, Any]) -> list[str]:
+        listed = self._catalogue_of(state)
+        return list(listed.get("cast") or []) if listed else []
 
     def _context(
         self,
@@ -4440,6 +4494,18 @@ def _title_id(film_id: Any) -> str | None:
         return parse_source_key(str(film_id or ""))[0]
     except ValueError:
         return None
+
+
+def cast_line(cast: list[str], limit: int) -> str:
+    return ", ".join(cast[:limit])
+
+
+def synopsis_of(episodes: list[dict[str, Any]], season: Any, episode: Any, limit: int) -> str:
+    """The synopsis of the episode on screen (`S<season>E<episode>`), cut to `limit` characters."""
+    for item in episodes:
+        if item.get("season") == season and item.get("episode") == episode:
+            return str(item.get("synopsis") or "")[:limit]
+    return ""
 
 
 def with_screen_names(query: str, name: str, tag: str, related: list[str] | None = None) -> str:

@@ -1104,6 +1104,9 @@ class ResearchConfig(BaseModel):
     scene_model: str = ""
     scene_max_tokens: int = Field(300, ge=50)
     scene_max_chars: int = Field(800, ge=100)
+    # the cast and the episode synopsis put in the scene brief: the cast names and the synopsis length
+    scene_cast_max: int = Field(20, ge=0)
+    scene_synopsis_max_chars: int = Field(600, ge=100)
     # the language of an answer: the languages the server writes in and detects (`research_lang.py`), the default when
     # the question is too short to tell, and the voice of each language (a language without one gets no spoken answer)
     answer_languages: list[str] = Field(

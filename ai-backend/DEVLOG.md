@@ -1,3 +1,24 @@
+## 2026-12-29 (UTB-1094-3: the scene brief knows the cast and the episode synopsis)
+
+- Slice 3 of UTB-1094 (the misheard-word question repair): the scene brief now names the cast and the episode on screen.
+  `ResearchService` takes `episodes` (app.py passes `svc.film_episodes`); `_catalogue_of(state)` reads only the cached
+  episode list (`FilmEpisodes.list_of`) when the screen is `film` and the film id/source key is a series IMDb id
+  (`imdb:tt\d{5,10}` via `_title_id`), never a network call, and `_cast_of(state)` returns its cast or `[]`.
+- `_scene` adds "Cast and characters of this title: <names>" (`cast_line`, `scene_cast_max` 20; 0 leaves it out) and,
+  outside watch-along (`no_future`), "Episode synopsis (may reveal later events; `SPOILER_BLOCK_NOTE`):" with
+  `synopsis_of` (`scene_synopsis_max_chars` 600) for the season and episode in `state["film"]`. `SCENE_SYSTEM` gets
+  `SCENE_CAST_RULE`: use the cast names for who is who, never a character from another title, and write nothing from the
+  synopsis that happens after the position unless the question asks about the future. Watch-along keeps the cast and
+  leaves the synopsis out; no cached list or a non-series screen leaves the brief as before; a failed scene call keeps
+  `SCENE_FAILED_STEP` and the synopsis never enters a step line.
+- Config: `ResearchConfig.scene_cast_max` and `scene_synopsis_max_chars`, with their commented keys in
+  `config.example.toml` and entries in `ai/settings/server_schema.json`. `ai/CONTRACT.md` ("Scene brief") records the
+  cast, synopsis, spoiler guard and watch-along.
+- Tests: `tests/test_research_scene.py` adds the eight tests (cast and synopsis in the scene prompt, cast max zero,
+  cast cut to the limit, pure `synopsis_of`, watch-along, series with no cached list, non-series title, and a synopsis
+  event after the position kept out of the answer's text blocks through the existing spoiler leak check).
+- Parity: server only (the brief is part of the research answer shown by the phone page, TV and web page); Firefox
+  extension not applicable. Not in this slice: cast-aware question repair (slice 4) and recogniser context (slice 5).
 ## 2026-12-29 (UTB-499-2: the Services page, one admin page over the health list)
 
 - Slice 2 of UTB-499: the owner asked to see every service the server depends on with its health. Slice 1 (UTB-3054) built
