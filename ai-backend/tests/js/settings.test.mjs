@@ -75,6 +75,17 @@ test("search finds a setting by its help text alone, case and partial words incl
   assert.ok(!matches(s, "focused captions"));
 });
 
+test("search finds a setting by a word of the group it sits in", () => {
+  const s = S("ai.voice", "Speech", "Talk to the TV");
+  assert.ok(matches(s, "summary", "Summary panel"));
+  assert.ok(!matches(s, "summary"));
+  assert.ok(!matches(s, "summary", "Voice"));
+  const rows = [S("v.a", "A", "d", { group: "voice" }), S("v.b", "B", "d", { group: "voice" })];
+  const schema = { groups: [{ id: "voice", title: "Voice", order: 10 }], settings: rows };
+  const byId = Object.fromEntries(pagesFor(schema, rows, "Voice").map((r) => [r.page.id, r.count]));
+  assert.equal(byId.advanced, 2);
+});
+
 test("groups with no match fold away and later-phase keys are not shown", () => {
   const values = { "ai.summary_panel": 1, "ai.auto_cuts": 1, "cuts.cut_mode": 1, "secrets.token": 1 };
   const all = pageSettings(SCHEMA, values);

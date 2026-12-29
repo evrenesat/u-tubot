@@ -29,10 +29,11 @@ export function clearStaged(scope) {
 
 // ---- pure helpers (tested without a browser) -----------------------------------------------
 
-export function matches(setting, query) {
+export function matches(setting, query, groupTitle = "") {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return true;
-  return q.split(/\s+/).every((word) => SEARCHABLE.some((field) => String(setting[field] || "").toLowerCase().includes(word)));
+  const group = String(groupTitle || "").toLowerCase();
+  return q.split(/\s+/).every((word) => group.includes(word) || SEARCHABLE.some((field) => String(setting[field] || "").toLowerCase().includes(word)));
 }
 
 export function fmtValue(setting, value) {
@@ -88,7 +89,7 @@ export function pagesFor(schema, settings, query) {
   for (const page of PAGES) {
     const groups = [];
     for (const g of [...schema.groups].sort((a, b) => a.order - b.order)) {
-      const rows = settings.filter((s) => s.group === g.id && pageOf(s) === page.id && matches(s, query));
+      const rows = settings.filter((s) => s.group === g.id && pageOf(s) === page.id && matches(s, query, g.title));
       if (rows.length) groups.push({ group: g, rows });
     }
     out.push({ page, groups, count: groups.reduce((n, g) => n + g.rows.length, 0) });
@@ -118,7 +119,7 @@ export function splitMatches(text, query) {
 export function groupSettings(schema, settings, query) {
   const groups = [];
   for (const g of [...schema.groups].sort((a, b) => a.order - b.order)) {
-    const rows = settings.filter((s) => s.group === g.id && matches(s, query));
+    const rows = settings.filter((s) => s.group === g.id && matches(s, query, g.title));
     if (rows.length) groups.push({ group: g, rows });
   }
   return groups;
