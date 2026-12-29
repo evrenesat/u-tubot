@@ -13,6 +13,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from tests.conftest import OTHER_TOKEN, anon_client
 from utubot.config import Config, LLMConfig, LLMRoute, LLMTask, ProviderConfig
 from utubot.db import Database
 from utubot.feature import SWEEP_INTERVAL_S
@@ -658,3 +659,77 @@ async def test_failure_row_keeps_its_slot_wait(cfg, mock_llm, db):
     assert len(rows) == 2
     assert all(r["ok"] == 0 for r in rows)
     assert max(r["queue_ms"] for r in rows) >= 200
+
+
+async def test_route_table_admin_endpoint_lists_routes(env):
+    env.cfg.llm.tasks["question"] = LLMRoute(alias="heavy", priority="interactive", timeout_s=30.0)
+    res = await env.client.get("/v1/admin/llm-routes")
+    assert res.status_code == 200
+    row = next(r for r in res.json()["routes"] if r["route"] == "question")
+    assert row["alias"] == "heavy"
+    assert row["priority"] == "interactive"
+    assert row["calls"] == 0
+    assert "api_key" not in res.text and "Bearer" not in res.text
+
+
+async def test_admin_llm_routes_requires_admin(env):
+    anon = anon_client(env)
+    assert (await anon.get("/v1/admin/llm-routes")).status_code == 401
+    partner = httpx.AsyncClient(
+        transport=env.client._transport,
+        base_url="http://utubot",
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    assert (await partner.get("/v1/admin/llm-routes")).status_code == 403
+
+
+async def test_route_table_admin_endpoint_lists_every_route_sorted_and_measured(env):
+    env.cfg.llm.tasks["zeta"] = LLMRoute(
+        alias="heavy",
+        fallback=["backup"],
+        priority="background",
+        cloud_ok=True,
+        personal=False,
+        timeout_s=20.0,
+        max_prompt_tokens=1000,
+    )
+    env.cfg.llm.tasks["alpha"] = LLMRoute(alias="fast", personal=True)
+    env.svc.llm.routes.record(
+        "alpha",
+        "fast",
+        fallback_used=False,
+        ok=True,
+        priority="interactive",
+        prompt_tokens=10,
+        completion_tokens=5,
+        ttft_ms=12,
+        total_ms=100,
+        queue_ms=0,
+    )
+    res = await env.client.get("/v1/admin/llm-routes")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["window_hours"] == 24
+    assert [r["route"] for r in body["routes"]] == ["alpha", "zeta"]
+    alpha, zeta = body["routes"]
+    assert alpha["personal"] is True
+    assert alpha["calls"] == 1
+    assert alpha["errors"] == 0
+    assert alpha["aliases"] == {"fast": 1}
+    assert alpha["p50_ms"] == 100.0
+    assert alpha["ttft_p50_ms"] == 12.0
+    assert alpha["prompt_tokens"] + alpha["completion_tokens"] == 15
+    assert zeta["alias"] == "heavy"
+    assert zeta["fallback"] == ["backup"]
+    assert zeta["priority"] == "background"
+    assert zeta["cloud_ok"] is True
+    assert zeta["personal"] is False
+    assert zeta["timeout_s"] == 20.0
+    assert zeta["max_prompt_tokens"] == 1000
+    assert zeta["calls"] == 0
+    assert zeta["p50_ms"] is None and zeta["p90_ms"] is None and zeta["ttft_p50_ms"] is None
+    for row in body["routes"]:
+        assert "api_key" not in row and "base_url" not in row
+        assert "prompt" not in row and "answer" not in row
+    assert "http://mock/v1" not in res.text
+    assert "api_key" not in res.text and "Bearer" not in res.text

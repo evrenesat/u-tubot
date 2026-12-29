@@ -50,6 +50,13 @@
   written out; the example block matches the defaults. Not in this slice: 500-2 tables and rubric
   (`eval_items`, `content_labels`, `label_sessions`), 500-3 label page and routes (`edges_in_speech`,
   `style`), 500-4 variants and runner, 500-5 report, 500-6 silver labels and judge.
+## 2026-12-29 (UTB-3214: the admin LLM routing page, UTB-1099 slice 5)
+
+- Port of slice 5 of `conduktor/UTB-1099` (re-applied on current main). `app.py`: `GET /v1/admin/llm-routes` (`Depends(admin_user)`) before the ledger route returns `{"window_hours": 24, "routes": [...]}` — every configured `[llm.tasks.<name>]` sorted by name with `alias`, `fallback`, `priority`, `cloud_ok`, `personal`, `timeout_s`, `max_prompt_tokens` and the `RouteUsage.table` row (calls, errors, fallbacks, p50_ms, p90_ms, ttft_p50_ms, prompt_tokens, completion_tokens, aliases); zeros/nulls for a route with no calls; no key, base URL, prompt or answer.
+- `web/ui/js/pages/llmroutes.js` (new): the table and flags, dashes for null times, `failure(err, load)` with a retry on a failed request, and the empty line "No [llm.tasks.<name>] route is configured." with a docs link. The table sits in `.table-wrap` (new rule in `app.css`, `overflow-x: auto`) so it scrolls on phone width instead of widening the page. `admin.js`: the "LLM routing" card after "Feature models" and the `llm-routes` branch in `render` (re-applied by name; the card text had moved since the branch).
+- Tests: `tests/test_llm_routes.py` gains the endpoint tests (the branch's 200/alias/priority/calls=0/no-secret test, 401 anonymous + 403 ordinary user, and sorted fields with a recorded call and no base URL); `tests/js/llmroutes.test.mjs` (new) renders a row with calls, dashes for null times, the empty line with docs link, and the failure box with a retry. `tests/test_webui.py` route enumeration stays green.
+- `ai/CONTRACT.md` ("LLM routes") records the endpoint and page (web admin only; the phone, TV and extension do not call it).
+- Screenshots: `docs/screenshots/webui/llm-routes-desktop.png`, `llm-routes-phone.png`, `llm-routes-admin-card.png` from the demo server with six routes and recorded calls; phone width verified no page sideways scroll and the table wrapper scrolls.
 
 ## 2026-12-29 (UTB-3218: prime engine claim, step 1: the claim client, wire contract only)
 

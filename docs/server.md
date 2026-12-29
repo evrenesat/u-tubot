@@ -430,14 +430,16 @@ no external requests). Everything it shows comes from authenticated JSON endpoin
 | Captions | the automatic-transcription policy, "transcribe this video" from a link, the job list with cancel and retry; every job links to its [detail report](#job-details) |
 | TVs | *Link a TV* (one-time link and QR, the steps), linked devices with revoke, the TV settings kept on the server |
 | Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
-| Admin | users (add, set a password, admin flag, pairing code), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call) |
+| Admin | users (add, set a password, admin flag, pairing code), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call), and the LLM routing page (`#/admin/llm-routes`, `GET /v1/admin/llm-routes`): each `[llm.tasks.<name>]` route, the alias and fallback that serve it, its flags, and the last 24 hours' calls, p50/p90/first-token time, tokens, answering aliases and fallbacks/errors |
 
 Screenshots (390 x 844 at 2x): [home](screenshots/webui/02-home.png), [models](screenshots/webui/04-models.png),
 [prompts](screenshots/webui/06-prompts.png), [try a prompt](screenshots/webui/09-prompts-try.png),
 [filters](screenshots/webui/11-filters-thresholds.png), [captions](screenshots/webui/13-captions-jobs.png),
 [link a TV](screenshots/webui/14-tv-link.png), [updates](screenshots/webui/16-updates.png), [admin](screenshots/webui/17-admin.png),
 [light theme](screenshots/webui/20-home-light.png), [job report](screenshots/webui/22-job-detail.png),
-[its stage timeline](screenshots/webui/23-job-timeline.png), [a failed job](screenshots/webui/24-job-failed.png). `ai-backend/tests/webui_demo.py` serves the same canned data locally (mock LLM,
+[its stage timeline](screenshots/webui/23-job-timeline.png), [a failed job](screenshots/webui/24-job-failed.png).
+LLM routing: [admin card](screenshots/webui/llm-routes-admin-card.png), [desktop](screenshots/webui/llm-routes-desktop.png),
+[phone](screenshots/webui/llm-routes-phone.png). `ai-backend/tests/webui_demo.py` serves the same canned data locally (mock LLM,
 no network) and `docs/screenshots/webui/capture.cjs` takes them with Playwright.
 
 ### Job details
