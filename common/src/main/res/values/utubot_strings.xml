@@ -118,6 +118,7 @@
     <string name="utubot_film_cache_where_usb">USB or SD card %1$s</string>
     <string name="utubot_film_cache_where_internal">Internal storage buffer</string>
     <string name="utubot_film_cache_used">%1$s used of %2$s</string>
+    <string name="utubot_film_cache_hits">Answered by the cache: %1$d %%</string>
     <string name="utubot_film_cache_unavailable">The cache storage is not available. Films play from the stream.</string>
     <string name="utubot_film_cache_size">Cache size</string>
     <string name="utubot_film_cache_size_auto">Auto: %1$d %% of the volume</string>

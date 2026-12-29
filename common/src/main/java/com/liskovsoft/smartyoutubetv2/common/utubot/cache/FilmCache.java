@@ -188,6 +188,11 @@ public final class FilmCache {
         return new Usage(state.location.removable, state.location.dir.getParentFile().getPath(), state.evictor.usedBytes(), state.capBytes, !state.broken);
     }
 
+    /** The share of reads answered by the cache since the app started: -1 when there were no reads yet */
+    public int hitPercent() {
+        return FilmCacheText.hitPercent(mHitBytes.get(), mPlayerUpstreamBytes.get());
+    }
+
     /** Deletes every cached film that does not play now */
     public void clear() {
         closeSession();

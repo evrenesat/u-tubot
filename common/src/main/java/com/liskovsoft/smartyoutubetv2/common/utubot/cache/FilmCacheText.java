@@ -46,4 +46,21 @@ public final class FilmCacheText {
 
         return String.format(Locale.ROOT, "%.1f GB", bytes / (MIB * 1024.0));
     }
+
+    /** The share of reads answered by the cache: -1 when there were no reads yet */
+    public static int hitPercent(long hitBytes, long upstreamBytes) {
+        if (hitBytes <= 0 && upstreamBytes <= 0) {
+            return -1;
+        }
+
+        long hit = Math.max(0, hitBytes);
+        long upstream = Math.max(0, upstreamBytes);
+        long total = hit + upstream;
+
+        if (total <= 0) {
+            return -1;
+        }
+
+        return (int) Math.min(100, hit * 100 / total);
+    }
 }

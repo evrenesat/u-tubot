@@ -190,7 +190,17 @@ public class UtubotSettingsPresenter extends BasePresenter<Void> {
                 FilmCacheText.volumeName(usage.path));
         String used = context.getString(R.string.utubot_film_cache_used, FilmCacheText.formatBytes(usage.usedBytes), FilmCacheText.formatBytes(usage.capBytes));
 
-        return usage.available ? where + "\n" + used : where + "\n" + context.getString(R.string.utubot_film_cache_unavailable);
+        if (!usage.available) {
+            return where + "\n" + context.getString(R.string.utubot_film_cache_unavailable);
+        }
+
+        int percent = FilmCache.instance(context).hitPercent();
+        
+        if (percent >= 0) {
+            return where + "\n" + used + "\n" + context.getString(R.string.utubot_film_cache_hits, percent);
+        }
+        
+        return where + "\n" + used;
     }
 
     /** Settings → AI features → Film disk cache: on or off, where it is and how full, the size cap, delete */
