@@ -223,24 +223,30 @@ class OtherAppRecording(
     private val onBusy: () -> Unit,
     private val onFree: () -> Unit,
     private val log: (String) -> Unit = { Log.w(LOG_TAG, it) },
+    private val playing: () -> Boolean = { false },
 ) : AudioManager.AudioRecordingCallback() {
     private var lastSessions: List<Int> = emptyList()
+    private val filter = RecordingFilter()
     private var recheck: Job? = null
 
     override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !enabled()) return
-        look(configs.map { it.clientAudioSessionId })
+        val infos = configs.map { RecordingInfo(it.clientAudioSessionId, it.clientAudioSource) }
+        look(filter.counting(infos, playing()))
     }
 
     @Synchronized
     private fun look(sessions: List<Int>) {
         if (!enabled()) return
         lastSessions = sessions
-        val decision = policy.evaluate(sessions, ownSessionIds(), now())
+        val own = ownSessionIds()
+        val decision = policy.evaluate(sessions, own, now())
         if (decision.suppressed) log("mic release: transition held, at most one pause or resume per ${MIC_TRANSITION_GAP_MS / 1000} s")
         when (decision.action) {
             MicPauseAction.Pause -> {
-                log("mic release: another app records, pausing our capture")
+                val foreign = sessions.firstOrNull { it !in own }
+                val source = foreign?.let { filter.sourceOf(it) }?.toString() ?: "?"
+                log("mic release: another app records (source=$source), pausing our capture")
                 onBusy()
             }
             MicPauseAction.Resume -> {

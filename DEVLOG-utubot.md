@@ -24,6 +24,22 @@
   is followed by that test); 23 pass. `sh scripts/check.sh --base origin/main`: pass.
 - Assumption: "the emulator walks the button: the happy path and every failure line" is checkpoint b4 of the subtitle-sync plan (flow-630, the
   `sync_walk.py`/step `3b` work), and the accept route's 15-minute limit is the conductor's and stays, as in UTB-2526 and UTB-2735.
+## 2026-12-29 (UTB-999: Samsung's barge-in recording after a spoken answer no longer releases the phone's microphone)
+
+- Why: on the owner's Galaxy S24 (build 0.3.15), after every spoken answer Samsung's `com.samsung.android.ese` records for 15 to 40 s
+  with source `SEC_BARGEIN_DRIVING`; `MicPausePolicy` took that recording for another app and released our capture, leaving the wake
+  word deaf until it stopped.
+- Change: new `RecordingFilter` (pure JVM) remembers each session id seen for the first time: a recording that first appears while
+  our playback is playing is ignored for its whole life, and so is a recording with source `AUDIO_SOURCE_HOTWORD` (1999, written as
+  a literal because the public SDK hides the constant); ids absent from a call are forgotten. `OtherAppRecording` feeds it the public
+  `clientAudioSessionId` and `clientAudioSource`, passes the filtered ids to the policy and its 250 ms recheck, and logs the source
+  of the first foreign id in `mic release: another app records (source=<n>), pausing our capture` (`?` when unknown).
+  `VoiceService.releaseWatch` supplies `playing = { VoiceHub.playback.playing() }`. `MicPausePolicy` is unchanged.
+- Tests: `RecordingFilterTest` (first sight during playback never counts even after audio ends, first sight in quiet counts and keeps
+  counting during playback, hotword never counts, vanished id forgotten, the real Samsung sequence with `MicPausePolicy` never pausing)
+  and `MicPausePolicyTest` unchanged. `cd phone && ./gradlew :app:testDebugUnitTest --tests 'dev.utubot.phone.voice.RecordingFilterTest'
+  --tests 'dev.utubot.phone.voice.MicPausePolicyTest'` green.
+- Parity: phone voice only; the TV and extension have their own microphone paths and no Samsung barge-in recording.
 
 ## 2026-12-29 (UTB-3234: The TV's device report counts caption uploads, failures and videos with no caption track)
 

@@ -441,6 +441,7 @@ class VoiceService : Service() {
             { System.currentTimeMillis() },
             { VoiceHub.pause(PAUSE_REASON_OTHER_APP) },
             { VoiceHub.resume(PAUSE_REASON_OTHER_APP) },
+            playing = { VoiceHub.playback.playing() },
         )
         recordingWatch = recording
         recordingRegistration = GuardedRegistration(
