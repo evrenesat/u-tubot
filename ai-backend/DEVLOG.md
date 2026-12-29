@@ -5,6 +5,16 @@
 - `config.example.toml` `[llm]` section gains both keys with a comment line each.
 - Three new tests: slot pool follows config; defaults match the old hidden numbers; zero is refused at load.
 
+## 2026-12-24 (UTB-1093-10: extension parity row for taste)
+
+- Slice 10 of UTB-1093, the parity step. Added one row to `ai/BROWSER_EXTENSION_PLAN.md` (the feature-parity matrix, section 3):
+  id `taste`, TV feature "Taste profile (UTB-1093)", contract `GET /v1/me/taste` and `PUT /v1/me/taste`, extension side planned
+  (an options-page section "Taste" with the same four controls, built from the shared helpers in
+  `ai-backend/src/utubot/web/ui/js/taste.js`; the extension reads the server only), Firefox for Android same.
+- The row records that the taste page lives on the phone page and the web admin; the TV app has no taste page (typing-heavy and
+  personal), so it only benefits through better answers. Flagged as a decision for the owner in the PR text, not in the plan.
+- No code change: slice 7 already wrote the contract block (`ai/CONTRACT.md`, "Taste profile (addendum, 2026-12-24, UTB-1093-7)").
+
 ## 2026-12-28 (UTB-1093-9: the Taste view on the phone page)
 
 - Port of `conduktor/UTB-1101` (slice 9 of UTB-1093). The branch built the view but never linked to it: the only way in was
