@@ -12,6 +12,38 @@
 - Parity: TV only; phone n/a; the Firefox extension has no player to log (parity matrix as the existing line says).
 - Acceptance: after a play on the TV and the next report upload, `utubot reports show <id>` on the server shows a `captions` object with the
   three counts.
+## 2026-12-29 (UTB-3233: PR #1084 rebased onto main after #1092 and #1085; the content is upstream, the delta is the devlog records)
+
+- Why: rebase round 1 of PR #1084 (`conduktor/UTB-3103`) after main moved to `e0bafa014` (#1085 credited cast; #1092 kept episode cast landed before it).
+  The branch carried the merged What's-new content of UTB-2441/UTB-2480 plus the devlog records of the stuck rounds.
+- Rebase: all 14 branch commits replayed onto `origin/HEAD`; every conflict in the feature files (`changelog.py`, `changelog_corrections.json`,
+  `releasenotes.py`, their tests, `UtubotWhatsNew.java`, `docs/development.md`, `scripts/utubot_release.py`, `test_ci_changes.py`) resolved to
+  main's side, which already carries the reviewed content (and the `scripts/check.sh` superset in the test); git dropped the commits whose patch
+  was already upstream. Six devlog commits survived, so the delta against main is `DEVLOG-utubot.md` and `ai-backend/DEVLOG.md` only.
+- Tests: `sh scripts/check.sh --all --gate` on the rebased tree: `check: pass` in 723 s, every light and heavy step green (backend-tests 712.6 s,
+  app-unit-tests 402.2 s, phone-unit-tests 70.5 s, extension, realtime, scripts, happy-path, train, watchdog included). No test contacts YouTube.
+
+## 2026-12-29 (UTB-3211: PR #1084's add/add test conflict resolved by merging main and keeping main's block)
+
+- Why: flow-665 fix round 1 of PR #1084 (branch `conduktor/UTB-3103`, the reviewed What's-new content of UTB-2441/UTB-2480):
+  review r0 asked for changes — the branch could not merge into main, an add/add content conflict in
+  `ai-backend/tests/test_ci_changes.py` (`git merge-tree --write-tree HEAD origin/main` named that one file), while main had
+  already delivered the same content (#1073, #989) and the PR was redundant.
+- Fix: merged `origin/main` into the branch and resolved the one conflict by keeping main's block — the superset, with
+  `"scripts/check.sh"` in the not-starting list (#989) that the branch's version lacked, and one comment word different.
+  Main moved further while the branch waited (#1078 services, #1090 MCP, #1087 model-call rows, #1089 captions, #1091
+  bench rename, #1093 devlog, #1094 services web); the merge brings them in, and the 18 reviewed files stay byte-identical to main's.
+- Delta after the merge: the DEVLOG records of the stuck rounds and this entry — the PR merges as the devlog record, as
+  finding 2 offered; closing PR #1084 as superseded is the conductor's act, not this branch's. Finding 3 (three low notes
+  on the shared content: `ai/CONTRACT.md`, `changelog.rebuild` order, `scripts/utubot_release.py` stale wrapper) stays
+  untouched, as the review calls them main's to fix, not this PR's.
+- Also: dropped the stray empty heading left by the previous round's devlog rewrite (`bc856df91`'s header sat above
+  `fa5abff20`'s complete entry), so the record reads cleanly.
+- Tests: the final merged tree's backend suite `uv run pytest -n 4` 5271 passed (283 s); the seven touched test files 237 passed
+  on the earlier merged content; `sh scripts/check.sh --base origin/main`: `check: pass` in 59 s (backend-tests ran 16 of 247
+  files). No test contacts YouTube.
+- Assumption: taking main's block satisfies both findings 1 and 2 without touching the reviewed content, since main's copy
+  is byte-identical and the superset.
 
 ## 2026-12-29 (UTB-3186: the What's-new rebase stall was main moving under the branch; the rebase fix round resolved it, nothing left here)
 
@@ -136,6 +168,42 @@
   app-preview-manifest); `uv run pytest -q` in `ai-backend` — 5204 passed. No test failed that this change does not
   touch: the one failure was this branch's own test, and it is the clash above.
 - Not pushed: the pipeline pushes the rebased branch with `--force-with-lease`.
+## 2026-12-29 (UTB-3103: the "What's new" fix round was stuck on one test that main's suite rule had already turned)
+## 2026-12-29 (UTB-3103: the stuck "What's new" round had two locks — a stacked pull request base, and one test main's suite rule had turned)
+
+- Why: flow-548/flow-653 is the review fix round of PR 983 (the "What's new" notes: the feature is UTB-2441, the eight
+  fixes of its review are UTB-2480). The content sits on two branches with the same tree: PR 989 (`conduktor/UTB-2480`)
+  and PR #1073 (`conduktor/UTB-3044`, the UTB-3044 delivery). The round was accepted (run 5706, `check: pass`) and
+  reviewed approve (run 5722, five low findings, no blocker), then could not reach main: the forge answered the merge
+  with HTTP 500 and the card reports a merge conflict after the deterministic rebase, the rebase task run twice.
+- Cause 1, the lock no rebase round can clear (found by UTB-3067, on main since 07:59 UTC, recorded here so this
+  branch's record is complete): PR 989 does not target the default branch — its base is `fix/whats-new-notes` at
+  `c530bb14c`, the head of PR 983 — so the forge answers `mergeable=false` while every rebase onto `main` ends clean.
+  Retargeting a pull request is a public act on another task's PR, so UTB-3067 asked the owner (retarget PR 989 to
+  `main`, or cancel the item and land PR #1073) instead of doing it; that choice is the conductor's and the owner's,
+  not this branch's.
+- Cause 2, verified on this host and fixed here: there is no merge conflict between the content and `main`. The rebase
+  is clean (`git rebase --onto` applies all the branch's commits, the cherry-pick of the same onto this branch ends in
+  the same tree, `git merge-tree --write-tree origin/main` reports none). What breaks is a test: main's #1080
+  (`0fc3ace93`, 07:08 UTC) added the SUITE rule — `scripts/happy_path/run.py` starts the release that carries it —
+  while the branch's pre-#1080 `test_developer_scripts_do_not_start_an_app_release` still asserted the opposite, so
+  the rebased tree failed that one test (reproduced: `1 failed, 5 passed` before the fix) and even a retargeted PR
+  would have met a red gate. Of the four files both sides touched since the base `90ef6f4f3`
+  (`DEVLOG-utubot.md`, `ai-backend/DEVLOG.md`, `docs/development.md`, `ai-backend/tests/test_ci_changes.py`) only the
+  test contradicts; the three docs merge as they stand.
+- What: this branch carries the reviewed content — the 18 files of the review — rebased onto `0714e91f7` (current
+  main, after UTB-3067 and UTB-3049), and the one test follows main's rule: `scripts/happy_path/run.py` leaves the
+  not-starting list, main's own `test_a_repaired_suite_makes_the_release_that_carries_it` keeps the new behaviour. It
+  merges into `main` as it stands, whichever way the owner's choice goes. No file under `temp/` is tracked here
+  (`git ls-files temp/` is empty), so no rebase meets a modify/delete conflict.
+- Tests: `sh scripts/check.sh --base origin/main --gate` on this branch after the rebase onto `0714e91f7`:
+  `check: pass` in 498 s (app-unit-tests 328.3 s, backend-tests 489.7 s over 129 of the 243 test files,
+  app-preview-manifest 23.5 s, backend-js-tests, lint, format, scripts and no-secrets green). On the rebased tree
+  before the fix, `uv run pytest tests/test_ci_changes.py` showed the one failure (`1 failed, 5 passed`). No test
+  contacts YouTube.
+- Assumption: the HTTP 500 of the forge merge is a machine failure the conductor retries, not an owner question; the
+  repo side hands it a branch whose rebase, merge and gate are green on current main, and the stacked-base choice
+  stays the owner's as UTB-3067 left it.
 
 ## 2026-12-29 (a repaired release suite makes the release that carries it)
 

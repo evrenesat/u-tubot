@@ -145,6 +145,12 @@
   stays quiet with `no_transcript` and no remark; a stored transcript wins over the TV's lines).
 - `ai/CONTRACT.md`, "Film context": the TV's lines are what a film is heard from when nothing is stored; a stretch the TV did not
   send is not heard, and with no subtitle track selected on the TV the old quiet note stays.
+## 2026-12-29 (UTB-3103: the rebased "What's new" branch follows main's suite rule in one test)
+
+- `tests/test_ci_changes.py`: `test_developer_scripts_do_not_start_an_app_release` no longer lists
+  `scripts/happy_path/run.py` — main's #1080 SUITE rule makes it start the release that carries it, and the branch's
+  older assertion failed on the rebased tree (the stuck PR #1073 rebase cycle). Main's own
+  `test_a_repaired_suite_makes_the_release_that_carries_it` keeps the new behaviour; 47 pass.
 
 ## 2026-12-29 (UTB-731-1: the credited cast of a film or an episode, from TMDB)
 
