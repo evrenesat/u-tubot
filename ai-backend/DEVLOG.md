@@ -973,6 +973,18 @@
   log of UTB-1097-2 and the stored answers show it after a week of use; if answers are cut too often, raise
   `HIDDEN_NGRAM` in a follow-up.
 - Parity: server only. `ai/CONTRACT.md`, the "whole captions in the context" addendum, carries the rule.
+## 2026-12-25 (UTB-2480: the review findings of PR 983, the "What's new" notes)
+
+- `changelog.apply_corrections`: a `was` match counts only for the release the correction names (`entry["version"] == version`), so the old line seven corrections share ("Fixed: Find and fix") no longer writes one release's correction into another's. A stored line made from a release body ends with the page's source suffix ("... (PR 886, UTB-2000)", the markdown-link form too): `_change_source` reads the number inside as the line's pull request, and `was` stays for lines that never learned one. In the committed file 894's `was` is now empty (893 holds the same text within 0.3.203 and both drop the line, so the result is unchanged); a test keeps the `was` texts unique within a version.
+- `changelog.load_corrections` skips a malformed entry (a key that is not a number, a `line` that is neither null nor `{group, text}`, a `was` that is not a list of strings) with a warning instead of losing the whole file or stopping the history; `record_app_release` takes `corrections`, and `appsync.record_history` loads the file once per sync instead of once per release.
+- `releasenotes.explain` reads the body before the file list: a written `Changelog:` line wins over internal paths (ai/settings/, assets/ and the rest), while a commit without one and only developer files still gives no line. `DANGLING_END_RE` keeps only the words a sentence cannot end with (and, or, but, the, a, an, of, than, as), so "Subtitles can be turned on" is a line; `pure` left `DENY_TEXT_RE`.
+- `scripts/utubot_release.py`: `commit_files_batch` stops asking for file lists after the first failed fetch (the remaining commits are judged by their message alone); one refused API call is no longer one call per remaining commit.
+- Tests: `test_changelog.py` (the version-tied `was`, the committed uniqueness, the source suffix, the malformed entry, the once-per-sync load), `test_releasenotes.py` (the written line over internal paths, the kept titles), `test_release_script.py` (the stopped fetch), `UtubotChangelogTest` (`isRecordable`).
+
+## 2026-12-25 (UTB-2441: release lines in plain words, corrections of the stored history)
+
+- `releasenotes.resolve`/`explain` take the files a commit changed (all internal: no line, even with a `Changelog:` line) and the title fallback keeps a whole readable sentence or gives none (`to_line(whole=True)`); `scripts/utubot_release.py` reads each commit's files and logs the pull requests without a line.
+- `changelog_corrections.json` (by pull request number: version, line or null, and `was`, the line the old title rule gave) is applied by `changelog.rebuild` to every stored app row and by `record_app_release` to new ones; idempotent, corrected rows carry the source keys so a later rebuild leaves them alone. Tests: `test_changelog.py`, `test_releasenotes.py`, `test_release_script.py`, `test_ci_changes.py`.
 
 ## 2026-12-25 (UTB-2377: a failed voice recording is in the error ledger, and a client report cannot fill it)
 

@@ -69,6 +69,23 @@
 - Not done here (the review's observation, not a request): a rollback to `previous` when a tick that follows an install
   cannot finish needs a watcher outside the train (`scripts/watchdog` reads no `status.json`); `docs/development.md` now
   says how to stop the update and how to copy `previous` back. The first install on p100 is the coordinator's.
+## 2026-12-29 (UTB-3102 r0: the branch rebased onto main; one test met main's suite rule and yielded to it)
+
+- Why: PR #1073 could not be merged (Forgejo HTTP 500); the branch was five commits behind main.
+- Rebase: `git rebase origin/HEAD` onto `0f6b895d2` (UTB-3052, #1074 — main moved once during the run, so the rebase
+  was run twice); no conflict, and the branch's own diff is unchanged by it.
+- The one clash, semantic: main's UTB-3078 (#1080) made `release_decision` count the happy-path suite files
+  (`scripts/happy_path_release.sh`, `scripts/happy_path.sh`, `scripts/happy_path/` without its own `test_*`) like an app
+  file, so a repaired suite is carried by a release. This branch's `test_developer_scripts_do_not_start_an_app_release`
+  still listed `scripts/happy_path/run.py` among the scripts that never release, and it failed after the rebase.
+  Main's behaviour wins (the rule for a clash); the entry is dropped and the test keeps its intent for the rest —
+  the developer scripts, docs and devlog of PR 972 start no app release. Main's own
+  `test_a_repaired_suite_makes_the_release_that_carries_it` covers the suite side, so nothing is lost.
+- Verified: `sh scripts/check.sh --base origin/main` — `check: pass` (backend, scripts, js, android-static, no-secrets;
+  2 heavy steps skipped); `sh scripts/check.sh --base origin/main --heavy` — `check: pass` (app-unit-tests,
+  app-preview-manifest); `uv run pytest -q` in `ai-backend` — 5204 passed. No test failed that this change does not
+  touch: the one failure was this branch's own test, and it is the clash above.
+- Not pushed: the pipeline pushes the rebased branch with `--force-with-lease`.
 
 ## 2026-12-29 (a repaired release suite makes the release that carries it)
 
@@ -149,6 +166,35 @@
   cancel the item and land PR 1073 (UTB-3044), which carries the same content on `main`.
 - Assumption: the stacked base came from the run that opened PR 989 (its body says it merges PR 983 into the
   branch), and the content of PR 989 is the delivery the owner wants, so only its target is in question.
+
+## 2026-12-29 (UTB-3044: the stuck "What's new" fix round was one tracked scratch file, not a code conflict)
+
+- Why: UTB-3044 is a find-and-fix on the stuck flow item of the review fix round of PR 983 (the "What's new" notes:
+  the feature is UTB-2441, the eight fixes of its review are UTB-2480, branch `conduktor/UTB-2480`, flow item
+  flow-548). The card reports a merge conflict after the deterministic rebase, with the rebase task run twice.
+- Cause, verified on this host: the branch tracked `temp/pr-body-r1.md`, the pull request body a run keeps in
+  `temp/`, which `.gitignore` (line 88, `temp/`) keeps out of the repository; a run had force-added it. Main deleted
+  that path in `fef174d16` (PR #1033, UTB-2753) at 02:09 UTC on 29 Dec, after the branch's base `6d85ec315` still
+  held it, so every rebase of the branch onto main meets `CONFLICT (modify/delete): temp/pr-body-r1.md deleted in
+  main and modified in the branch`, which a deterministic rebase will not resolve. `git merge-tree --write-tree
+  e2e470c daa346bec` reports that one conflict and nothing else: `DEVLOG-utubot.md` and `ai-backend/DEVLOG.md`
+  auto-merge, so no code file is in the way. The loop came from the two rebase tasks the card counts: run 5621
+  (00:48 UTC) rebased the branch and resolved that one file in its own worktree, ending "Not pushed - the pipeline
+  force-pushes", and the second (02:00 UTC) left `e2e470c` in the task worktree; neither chain reached origin, so
+  the deterministic rebase kept meeting the stale branch and the card was raised at 02:44:59Z. The fix round itself
+  (run 5437) ended at the four hour limit (exit 143) after committing its leftovers.
+- What: 32 s after the card, at 02:45:31Z, origin carried `9912d099c`: the branch rebased onto `daa346bec` without
+  the scratch file, and `git merge-tree --write-tree origin/main origin/conduktor/UTB-2480` is clean, so the conflict
+  is gone at the git level. This branch carries that same content - the eight fixes of the PR 983 review, reviewed
+  approve in run 5677 and gated by the accept runs - so the fix round reaches main from a branch that rebases and
+  merges cleanly. No file under `temp/` is tracked here (`git ls-files temp/` is empty).
+- Runs: `sh scripts/check.sh --base origin/main --gate` on this branch after the rebase onto `333ec311d`:
+  `check: pass` in 708 s (backend-tests 698.7 s over 129 of the 242 test files, app-unit-tests 522.5 s,
+  app-preview-manifest 36.3 s, backend-js-tests, backend lint and format, scripts, android-static and no-secrets
+  green). No test contacts YouTube. The branch was rebased onto `origin/main` with no conflict and
+  `git merge-tree --write-tree origin/main HEAD` reports none either, so the next rebase at merge time is clean.
+- Assumption: the pull request body stays a file of the run and not a commit (`temp/` is gitignored), and landing the
+  reviewed content on this task branch is the delivery the stuck card waits for.
 ## 2026-12-28 (UTB-2967: the phone settings search is on main from UTB-1659; the stuck UTB-2950 is a conductor matter, not a repo one)
 
 - Why: UTB-2967 is a find-and-fix on the stuck task UTB-2950 ("Phone app: settings search, step 1: the index and the
@@ -873,6 +919,17 @@
 - Parity: server side only, a web Settings page choice (`clients: ["web"]`, `analysis.analysis_speed`, `since` 3). The TV app, the phone and the extension have no row of their own and take the effect through the analysis they trigger; the extension's side is the `analysis-speed` row of `ai/BROWSER_EXTENSION_PLAN.md` (section 3), added here.
 - Tests: `ai-backend/tests/test_analysis_speed.py` (rules, engine order, chunk sizes, re-listen, watch settings, picture interval), `test_audio_fallback.py` (the job binding), `test_research.py` (the vision alias), `test_settings.py` (the section round trip and the 400). `sh scripts/check.sh --base origin/main`: `check: pass` (backend-tests 1040 s, 4549 passed; the lint, format, JS and extension steps green). No test contacts YouTube.
 - Assumption: the stuck card is the flow item of PR #978 whose run passed its time limit; the setting itself was already reviewed, so this branch carries those two commits and adds the effects rather than redoing them.
+## 2026-12-25 (UTB-2480: the review findings of PR 983, the "What's new" notes)
+
+- Why: the review of PR 983 (the "What's new" notes, UTB-2441) found eight defects: a correction of one release could be written into another release's notes for good; a stored line made from a release body ("... (PR 886, UTB-2000)") was never matched by its correction; good titles ("Subtitles can be turned on") were dropped; a written `Changelog:` line lost to the internal-file rule; one failed file fetch was retried per remaining commit; one malformed correction entry could stop the whole history; the corrections file was read once per release instead of once per sync; and the TV recorded the installed version as seen while the server had no entry for it yet, losing its notes.
+- What: each fixed with a test — the `was` match is tied to the release it names (and the committed `was` texts are unique within a version), the source suffix's pull request number is read before matching, the dangling-end word list keeps only words a sentence cannot end with and `pure` left the denied words, a written `Changelog:` line wins over the file list (a commit without one and only developer files still gives no line), the file-list fetch stops after the first failure, a malformed correction is skipped with a warning, the sync loads the corrections once, and the TV offers the notes again until the server knows the version.
+- Assumption: the review's "for ai/settings/ and assets/" is read as examples of the internal paths, and the written-line-wins rule is general: an author who wrote a `Changelog:` line meant it shown, whatever files the commit touched.
+
+## 2026-12-25 (UTB-2441: "What's new" lists everything since the last update, in plain words)
+
+- Why: after 0.3.239 the TV showed "What's new in 0.3.239 / Other / - Changed: One command builds a branch, runs the happy path on it, and puts it on the TV..." (a developer-tool change, cut off with "..."). Nothing in the release notes was written for the owner: no recent merge carried a `Changelog:` line, so the notes fell back to a title clipped at 90 characters.
+- What: a title is a release line only when it is a whole readable sentence (internal prefixes stripped, never cut, 200 characters at most); a commit whose files are all internal gives no line (the release script reads each commit's files); the run log names every pull request without a line. The TV pop-up shows every version since the last seen one under New, Fixed and Changed (each line once, without its label prefix), is not shown when nothing is visible, and still records the installed version; empty versions say "No visible changes" in Settings > Updates > What's new. `changelog_corrections.json` backfills plain lines for the pull requests merged since 22 Dec (and drops the developer notes) in the stored history.
+- Assumption: `scripts/` already counted as non-app in `utubot_ci_changes.py`, so PR 972 did not start its release by classification: the push saw app files of the earlier, not yet tagged release in the range since the newest tag. Not changed here. Release-affecting scripts: `scripts/utubot_release.py` and `scripts/utubot_ci_changes.py` only.
 
 ## 2026-12-25 (UTB-2415: the grace period and the cancel are complete on main; the stuck flow item is a conductor matter, not a repo one)
 

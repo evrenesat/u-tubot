@@ -1,5 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import androidx.annotation.Nullable;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -12,8 +14,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
+import java.util.regex.Pattern;
 
 import io.reactivex.Observable;
 
@@ -27,6 +32,12 @@ public final class UtubotChangelog {
     private static final String GROUP_FEATURES = "features";
     private static final String GROUP_FIXES = "fixes";
     private static final String DATE_FORMAT = "yyyy-MM-dd HH:mm";
+    private static final String HEADING_NEW = "New";
+    private static final String HEADING_FIXED = "Fixed";
+    private static final String HEADING_CHANGED = "Changed";
+    /** The label the backend writes in front of a line; the heading says it already */
+    private static final Pattern LABEL = Pattern.compile("^(New|Fixed|Changed):\\s*");
+    private static final Pattern NOT_A_CHANGE = Pattern.compile("^(Maintenance only|\\+ \\d+ smaller fixes?)$");
 
     public static final class Entry {
         public final String version;
@@ -121,7 +132,7 @@ public final class UtubotChangelog {
     }
 
     /**
-     * What the text view shows: the time, then the changes under New, Fixed and Other
+     * What the text view shows: the time, then the changes under New, Fixed and Changed
      */
     public static String text(Entry entry, TimeZone zone, String none) {
         StringBuilder text = new StringBuilder();
@@ -131,24 +142,76 @@ public final class UtubotChangelog {
             text.append(time).append("\n\n");
         }
 
-        if (entry.changes.isEmpty()) {
-            return text.append(none).toString();
-        }
+        StringBuilder body = new StringBuilder();
+        appendGroup(body, entry.changes, GROUP_FEATURES, HEADING_NEW);
+        appendGroup(body, entry.changes, GROUP_FIXES, HEADING_FIXED);
+        appendGroup(body, entry.changes, null, HEADING_CHANGED);
 
-        appendGroup(text, entry, GROUP_FEATURES, "New");
-        appendGroup(text, entry, GROUP_FIXES, "Fixed");
-        appendGroup(text, entry, null, "Other");
-
-        return text.toString().trim();
+        return text.append(body.length() == 0 ? none : body.toString()).toString().trim();
     }
 
-    private static void appendGroup(StringBuilder text, Entry entry, String group, String heading) {
-        boolean isHeadingWritten = false;
+    /**
+     * Everything that is new since the version last seen, in one text: the versions after {@code seen} up to and including
+     * {@code installed}, under New, Fixed and Changed, a line that several versions share once. Null when the owner has nothing
+     * to read (no version in between, or only empty ones): the caller shows no dialog then.
+     *
+     * @param header the first line, e.g. "Changes since 0.3.200"
+     */
+    @Nullable
+    public static String textSince(List<Entry> entries, String seen, String installed, String header) {
+        List<String[]> changes = new ArrayList<>();
 
-        for (String[] change : entry.changes) {
+        for (Entry entry : entries) {
+            if (compareVersions(entry.version, seen) > 0 && compareVersions(entry.version, installed) <= 0) {
+                changes.addAll(entry.changes);
+            }
+        }
+
+        StringBuilder body = new StringBuilder();
+        appendGroup(body, changes, GROUP_FEATURES, HEADING_NEW);
+        appendGroup(body, changes, GROUP_FIXES, HEADING_FIXED);
+        appendGroup(body, changes, null, HEADING_CHANGED);
+
+        return body.length() == 0 ? null : header + "\n\n" + body.toString().trim();
+    }
+
+    /**
+     * Compares version names like 0.3.9 and 0.3.10 number by number; a part that is not a number counts as 0
+     */
+    public static int compareVersions(String a, String b) {
+        String[] left = a.split("[.+-]");
+        String[] right = b.split("[.+-]");
+
+        for (int i = 0; i < Math.max(left.length, right.length); i++) {
+            int x = i < left.length ? number(left[i]) : 0;
+            int y = i < right.length ? number(right[i]) : 0;
+
+            if (x != y) {
+                return x < y ? -1 : 1;
+            }
+        }
+
+        return 0;
+    }
+
+    private static int number(String part) {
+        try {
+            return Integer.parseInt(part);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static void appendGroup(StringBuilder text, List<String[]> changes, String group, String heading) {
+        boolean isHeadingWritten = false;
+        Set<String> written = new LinkedHashSet<>();
+
+        for (String[] change : changes) {
             boolean isMine = group != null ? group.equals(change[0]) : !GROUP_FEATURES.equals(change[0]) && !GROUP_FIXES.equals(change[0]);
 
-            if (!isMine) {
+            String line = LABEL.matcher(change[1]).replaceFirst("");
+
+            if (!isMine || NOT_A_CHANGE.matcher(line).matches() || !written.add(line)) {
                 continue;
             }
 
@@ -157,7 +220,7 @@ public final class UtubotChangelog {
                 isHeadingWritten = true;
             }
 
-            text.append("- ").append(change[1]).append("\n");
+            text.append("- ").append(line).append("\n");
         }
 
         if (isHeadingWritten) {

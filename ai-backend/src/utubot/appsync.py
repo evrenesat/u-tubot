@@ -455,6 +455,7 @@ def record_history(
     except Exception:
         return
     try:
+        corrections = changelog.load_corrections()
         for release in releases:
             if not isinstance(release, dict) or release.get("draft"):
                 continue
@@ -475,6 +476,7 @@ def record_history(
                 _published_epoch(release),
                 overwrite=exact,
                 sources=picked.changelog_sources if exact and picked else None,
+                corrections=corrections,
             )
     except Exception:
         return
