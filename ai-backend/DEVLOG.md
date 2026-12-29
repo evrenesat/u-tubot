@@ -294,6 +294,17 @@
   tests fail on the previous revision and pass now.
 - Docs: `ai/CONTRACT.md` and `docs/server.md` say the pinned id is sent as listed, colon and all, and that the whitespace check comes first.
 
+## 2026-12-28 (UTB-2810: a speed that cannot be read never fails a job)
+
+- The speech rules of the speed setting (the engine order, the chunk sizes, the re-listen) are on main with UTB-2504; this branch
+  keeps the one piece main does not have: `JobQueue._bind_speed` guards the owner's lookup. A lookup that raises logs one warning
+  with the traceback and binds nothing (`balanced`); the job goes on and nothing is retried because of the speed. A speed is a
+  preference, never a requirement.
+- Tests: `tests/test_audio_fallback.py` (`test_a_failed_speed_lookup_runs_balanced`: the job runs ready at the default and warns
+  once; the owner-speed test shares one helper with it), `tests/test_analysis_speed.py` (a zero chunk limit stays "no cutting" at
+  every speed, the `chunking` event names the limit that was used, a penalized engine stays behind an unpenalized one at fast).
+- Contract: the "Analysis speed" addendum in `ai/CONTRACT.md` names the `chunking` event's limit and the failed-lookup behaviour.
+
 ## 2026-12-28 (the server stops at once while a taste recompute waits)
 
 - Since the taste profile is recomputed after a film event, the shutdown sat out the 60 s debounce: every server stop took up

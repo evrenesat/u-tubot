@@ -14,9 +14,11 @@ from tests.test_asr_engines import (
     engine_cfg,
     make_wav,
     run,
+    run_traced,
     transcript_words,
 )
 from utubot import speed
+from utubot.captions import events
 from utubot.captions.engines import AsrRouter
 from utubot.config import AsrEngineConfig, CaptionsConfig, UserPolicy
 from utubot.db import Database
@@ -101,6 +103,9 @@ def test_fast_picks_the_quickest_healthy_engine_first():
         assert [e.name for e in r.candidates(None)] == ["quick", "slow"]
     with at_speed("accurate"):
         assert [e.name for e in r.candidates(None)] == ["slow", "quick"]
+    r._penalize(quick)
+    with at_speed("fast"):
+        assert [e.name for e in r.candidates(None)] == ["slow", "quick"]
 
 
 async def test_balanced_transcribes_in_the_configured_chunks(tmp_path):
@@ -152,6 +157,27 @@ async def test_fast_never_relistens_and_the_other_speeds_keep_the_review(tmp_pat
     assert calls == ["review"]
     await run(r, wav)
     assert calls == ["review", "review"]
+
+
+@pytest.mark.parametrize("value", speed.SPEEDS)
+async def test_zero_chunk_limit_still_means_no_cutting(tmp_path, value):
+    wav = make_wav(tmp_path / "a.wav", 300)
+    fake = FakeEngine("box")
+    r = chain_router([engine_cfg("box", max_chunk_s=0)], {"box": fake})
+    with at_speed(value):
+        result, _ = await run(r, wav)
+    assert [c[0] for c in fake.chunks] == [0.0]
+    assert transcript_words(result) == [f"w{k}" for k in range(300 * WORDS_PER_S)]
+
+
+async def test_the_chunking_event_names_the_limit_that_was_used(tmp_path):
+    wav = make_wav(tmp_path / "a.wav", 1300)
+    r = chain_router([engine_cfg("box", max_chunk_s=600)], {"box": FakeEngine("box")})
+    _, rows = await run_traced(r, wav)
+    assert [d for stage, d in rows if stage == events.CHUNKING][0]["chunk_limit_s"] == 600
+    with at_speed("accurate"):
+        _, rows = await run_traced(r, wav)
+    assert [d for stage, d in rows if stage == events.CHUNKING][0]["chunk_limit_s"] == 300
 
 
 def test_the_watch_settings_report_the_owner_speed_and_the_default_without_a_lookup(tmp_path, cfg):

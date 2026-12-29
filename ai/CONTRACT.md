@@ -3380,8 +3380,9 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 - Speech to text (`captions/engines.py`), on the speed the job runner bound for the claimed job (`JobQueue._bind_speed`):
   `fast` puts the quickest healthy engine of the chain first (`speed_factor`), cuts the audio into chunks 1.5x longer
   (`FAST_CHUNK_FACTOR`) and never re-listens (`asr_recheck` off); `accurate` cuts them 2x shorter with a 60 s floor
-  (`ACCURATE_CHUNK_FACTOR`, `MIN_CHUNK_S`) and keeps the re-listen. A job with no owner, and work outside the job runner,
-  runs at `balanced`.
+  (`ACCURATE_CHUNK_FACTOR`, `MIN_CHUNK_S`) and keeps the re-listen. The `chunking` event names the limit that was used.
+  A job with no owner, and work outside the job runner, runs at `balanced`. A speed that cannot be read logs one warning
+  and binds nothing: it never fails a job and is never retried for it.
 - Picture analysis: the research vision call runs on the alias of the speed (`[research] vision_fast_model`,
   `vision_accurate_model`; empty falls back to `vision_model`), and the watch-along picture interval is 2x longer at `fast`
   and 2x shorter at `accurate` (`FAST_FRAME_FACTOR`, `ACCURATE_FRAME_FACTOR`), kept inside `glance_frame_min_s` and

@@ -1182,10 +1182,23 @@ class JobQueue:
         return True
 
     def _bind_speed(self, job: dict[str, Any]):
-        """Bind the owner's `analysis_speed` for the speech-to-text work of this job."""
+        """Bind the owner's `analysis_speed` for the speech-to-text work of this job.
+
+        A speed is a preference, never a requirement: a job with no owner, no lookup, or a lookup
+        that fails runs at the default (`balanced`) and the job goes on.
+        """
         if self.speed_of is None or not job.get("user"):
             return None
-        return speed.CURRENT.set(speed.clean(self.speed_of(job["user"])))
+        try:
+            value = self.speed_of(job["user"])
+        except Exception:
+            log.warning(
+                "the analysis speed of %s could not be read; the job runs at the default",
+                job["user"],
+                exc_info=True,
+            )
+            return None
+        return speed.CURRENT.set(speed.clean(value))
 
     def _bind_user(self, job: dict[str, Any]):
         """Bind the claimed job's owner (and their own upstream, if any) so its model calls are

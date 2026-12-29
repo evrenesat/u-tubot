@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import shutil
 import time
 
@@ -753,8 +754,8 @@ async def test_an_audio_download_every_player_client_refuses_fails_the_job_as_be
     await env.svc.jobs.stop()
 
 
-async def test_a_transcription_job_runs_with_the_owners_analysis_speed(env):
-    seen: list[str] = []
+async def job_at_its_owners_speed(env, seen: list[str]) -> None:
+    """Run one transcript job of the owner; `seen` collects the speed bound while it runs."""
 
     async def get(video_id, priority=INTERACTIVE, recheck=False):
         raise NoCaptions(video_id)
@@ -765,8 +766,31 @@ async def test_a_transcription_job_runs_with_the_owners_analysis_speed(env):
 
     env.svc.transcripts.get = get
     env.svc.jobs.pipeline.transcribe = transcribe
-    await policy(env, analysis_speed="fast")
     env.svc.jobs.enqueue_transcript("owner", VID, "t", INTERACTIVE)
+
+
+async def test_a_transcription_job_runs_with_the_owners_analysis_speed(env):
+    seen: list[str] = []
+    await policy(env, analysis_speed="fast")
+    await job_at_its_owners_speed(env, seen)
     assert await env.svc.jobs.run_one() is True
     assert seen == ["fast"]
+    assert jobs(env)[0]["status"] == "ready"
     assert speed.CURRENT.get() == speed.DEFAULT
+
+
+async def test_a_failed_speed_lookup_runs_balanced(env, caplog):
+    """A speed is a preference: a lookup that fails warns once and the job runs at the default."""
+
+    def broken(name: str) -> str:
+        raise RuntimeError("the policy row cannot be read")
+
+    seen: list[str] = []
+    await job_at_its_owners_speed(env, seen)
+    env.svc.jobs.speed_of = broken
+    with caplog.at_level(logging.WARNING, logger="utubot.captions.jobs"):
+        assert await env.svc.jobs.run_one() is True
+    assert seen == [speed.DEFAULT]
+    assert jobs(env)[0]["status"] == "ready"
+    warned = [r for r in caplog.records if r.exc_info and "analysis speed" in r.getMessage()]
+    assert len(warned) == 1
