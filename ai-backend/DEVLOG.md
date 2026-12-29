@@ -7,6 +7,23 @@
   admin tools over that registry); the per-user and device tools (phase 1) and the app appliers (phase 3) are not
   built; the in-app assistant (phase 4) is not built; the rows of section 1 marked "No MCP code" are out of date
   (`mcp` 2.3 is now a dependency).
+## 2026-12-29 (UTB-3026: the server takes "this video has no caption track" from the TV, port of UTB-705-1)
+
+- Server half of watch-along task 9 (`ai/WATCH_ALONG_REVIEW.md`, option A): `POST /v1/videos/{id}/captions/client` takes
+  `{"tracks":[],"none":true}`, the player's word that the video lists no caption track. `ClientCaptions.none` and the `none` branch
+  of `store_upload`; `TranscriptService.client_no_captions` writes the `no_captions` memory a fetch that found nothing leaves
+  (expires after `[transcripts] no_captions_ttl_s`), keeps a stored copy (`kept_existing`) and returns `NO_CAPTIONS_REPORTED`.
+- The addition the ported branch could not have (`wait_for_client_captions` landed on main later): after the write the arrival
+  event of the video is set, so every waiter (watch-along's resolver, the cut build) goes on at once to its next source instead
+  of sitting out `client_captions_wait_s` (120 s) — speech to text starts within seconds.
+- Not proof, and it stays that way: the mark is the household's own client speaking, it expires like a fetch's answer, a later real
+  upload clears it, and a wrong word only holds the server's own caption fetch off for at most the TTL (an `asr` transcript is
+  made meanwhile). `ai/CONTRACT.md`: the "No track" paragraph of `captions/client` and the parity line.
+- Tests: `tests/test_client_captions.py` — the report marks the video, no YouTube call follows, an empty list without `none` is
+  still `400`, a stored copy is kept, a later upload clears the mark, the report wakes a waiter at once, `none` next to tracks is
+  an ordinary upload. TV side is UTB-705-2; the extension stays "TV only for now".
+- Verified: `uv run pytest -q` over the caption and transcript test files (224 pass), `uv run ruff check`,
+  `uv run ruff format --check`. No test contacts YouTube.
 
 ## 2026-12-29 (UTB-3000: picture analysis follows the speed setting, port of UTB-714-3)
 

@@ -448,6 +448,15 @@ kind is dropped; real captions clear the video's "no captions" and failure memor
 was waiting for the transcript. Every later request finds the copy in the 30-day cache, so no yt-dlp call follows.
 → `{"stored":true|false,"reason":"stored|kept_manual|kept_asr|kept_existing","lang":"en","kind":"auto|manual","tracks":1}`
 
+No track: the player lists no caption track for the video. Send `{"tracks":[],"none":true}`. The server marks the video `no_captions`
+at once (the same memory a fetch that found nothing leaves, expiring after `[transcripts] no_captions_ttl_s`, 3 days) and ends the wait
+of everyone waiting for this video's upload, so it goes on to speech to text without asking YouTube. A stored copy is kept
+(`kept_existing`); an empty list without `none` is still `400`, and `none` next to tracks is an ordinary upload (the tracks win).
+→ `{"stored":false,"reason":"no_captions|kept_existing","lang":null,"kind":null,"tracks":0}`
+The word is the household's own client speaking, as an upload is; it is not proof. It expires like a fetch's answer and a later real
+upload clears it. When the player was wrong (the video does have captions) the server's own caption fetch is held off for at most
+`no_captions_ttl_s`, and a speech to text transcript is made in the meantime.
+
 ### `GET /v1/videos/{id}/captions`
 ```json
 {"status":"none|queued|running|ready|failed","progress":0.0-1.0,
@@ -566,9 +575,9 @@ contract is built for both. Exceptions, each with its reason:
   when the title is not empty; a cached row is taken by one new row only, so rows sharing a title keep their own cards.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
-- Caption upload (`POST /v1/videos/{id}/captions/client`): TV only for now. The TV player is handed YouTube's caption tracks with
-  the stream; the extension only draws HQ captions and reads no caption track of YouTube's page yet. Its row is in the plan's parity
-  matrix; the extension sends the same body when it reads the page's own tracks.
+- Caption upload (`POST /v1/videos/{id}/captions/client`, and its `none` form for a video with no track): TV only for now. The TV
+  player is handed YouTube's caption tracks with the stream; the extension only draws HQ captions and reads no caption track of
+  YouTube's page yet. Its row is in the plan's parity matrix; the extension sends the same body when it reads the page's own tracks.
 - The film subtitle sync (`POST`/`GET /v1/films/subtitles/{id}/sync`): TV only. The extension has no film player and no film subtitle
   picker; its row `film-subtitle-sync` is in the plan's parity matrix.
 - The feed snapshot (`POST /v1/batch`, `GET /v1/batch`): the visible rows' video ids with the summary/answer/assess tasks to preload,
