@@ -406,6 +406,19 @@ async def test_the_owner_analysis_speed_picks_the_vision_model(env, world):
         assert vision == [alias], speed_name
 
 
+async def test_a_speed_without_its_own_alias_uses_the_configured_vision_model(env, world):
+    await with_tv(env)
+    env.cfg.research.vision_model = "eyes"
+    env.cfg.research.vision_fast_model = ""
+    env.cfg.research.vision_accurate_model = ""
+    for number, speed_name in enumerate(("fast", "accurate", "balanced")):
+        env.svc.auth.write_override("owner", {"analysis_speed": speed_name})
+        world.calls.clear()
+        await finished(env, (await ask(env, f"what is shown here, plain {number}"))["id"])
+        vision = [json.loads(m) for k, m in world.calls if k == "vision"]
+        assert vision == ["eyes"], speed_name
+
+
 async def test_no_tv_report_still_answers_from_the_question(env, world):
     view = await finished(env, (await ask(env, "be quick, capital of France?"))["id"])
     assert view["status"] == "done" and view["screen"] == {}

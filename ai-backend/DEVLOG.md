@@ -1,3 +1,21 @@
+## 2026-12-29 (UTB-3000: picture analysis follows the speed setting, port of UTB-714-3)
+
+- Port of `conduktor/UTB-714` (PR 501), slice 3 of UTB-714. The slice had already landed on `main` with UTB-2504 (PR #995):
+  `speed.frame_interval` in `WatchSession.frame_interval_s` (wired to `Auth.analysis_speed` through `WatchSettings.speed_of`),
+  `speed.vision_model` in `ResearchService._vision` with both callers passing `speed.clean(user.policy.analysis_speed)`, and
+  `[research] vision_fast_model` / `vision_accurate_model` (empty: `vision_model`). Checked hunk by hunk against the card; no
+  code change was needed, the research hunk is already re-applied on the moved `_vision` (frame strip, `local_only`).
+- What this adds, the parts of the card the landed change did not cover: `tests/test_analysis_speed.py`
+  `test_the_scaled_interval_stays_inside_the_configured_range` (the clamp at `glance_frame_max_s` and `glance_frame_min_s`
+  through the session, and a persona `frame_s` still winning), and `tests/test_research.py`
+  `test_a_speed_without_its_own_alias_uses_the_configured_vision_model` (a server with no fast or accurate alias behaves as
+  today at every speed, the `model=` the fake LLM saw). `ai/CONTRACT.md` gains the "Research" bullet of the addendum: the
+  per-question cue still picks the mode, the speed only changes the alias, and a refused alias ends the step as any vision
+  failure does with no second try.
+- Verified: `uv run pytest -q tests/test_analysis_speed.py tests/test_research.py tests/test_research_vision_strip.py
+  tests/test_wa_personas.py tests/test_wa_budget.py tests/test_config.py` (199 pass), `uv run ruff check`,
+  `uv run ruff format --check`. No test contacts YouTube.
+
 ## 2026-12-28 (UTB-2936: upstream slot limit as a config setting)
 
 - `LLMConfig` gains `upstream_max_concurrent` (default 2, ge=1) and `upstream_reserved_interactive` (default 1, ge=0);

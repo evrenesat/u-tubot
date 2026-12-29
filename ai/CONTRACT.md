@@ -3388,6 +3388,9 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
   and 2x shorter at `accurate` (`FAST_FRAME_FACTOR`, `ACCURATE_FRAME_FACTOR`), kept inside `glance_frame_min_s` and
   `glance_frame_max_s`, unless the session or the persona set one. The director's-cut grid analysis is not shaped by this
   setting: its speed/quality trade is the cut mode (`ai/CUT_MODES_PLAN.md`).
+- Research: the per-question cue (`be quick`, `briefly`, ...) still picks the mode of the answer; the speed only changes the
+  alias the picture step is sent to. A speed whose alias is not configured runs on `vision_model`, and an alias the model
+  service refuses ends the step as any vision failure does ("The picture could not be described"): no second try on another alias.
 - Clients: a server-side choice of the web Settings page; the TV app, the phone and the extension have no row of their own
   and take its effect through the analysis they trigger (row `analysis-speed` of the plan's parity matrix).
 

@@ -205,3 +205,20 @@ def test_a_picture_interval_follows_the_speed_unless_the_viewer_set_one(tmp_path
     )
     session.frame_s = 45
     assert session.frame_interval_s() == 45
+
+
+def test_the_scaled_interval_stays_inside_the_configured_range(tmp_path, cfg):
+    settings = WatchSettings(cfg, Database(tmp_path / "t.db"))
+    settings.speed_of = lambda name: "fast"
+    session = WatchSession.__new__(WatchSession)
+    session.d = SimpleNamespace(cfg=cfg, settings=settings)
+    session.user, session.frame_s = "owner", 0
+    session.persona = {"frame_s": 0}
+    wa = cfg.watchalong
+    wa.glance_frame_s = 400
+    assert session.frame_interval_s() == wa.glance_frame_max_s
+    wa.glance_frame_s = 12
+    settings.speed_of = lambda name: "accurate"
+    assert session.frame_interval_s() == wa.glance_frame_min_s
+    session.persona = {"frame_s": 25}
+    assert session.frame_interval_s() == 25
