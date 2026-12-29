@@ -467,22 +467,19 @@ writes the status. Install it from a main checkout on p100 with `scripts/train/i
     with priority: the worker runs `conduktor-lease --priority` (waiters without `--priority` do not start while its `.want` file is fresh; the holder is
     never stopped) at nice -5 and waits up to an hour. The waiting is in the status: reason `gate_waiting_host` with the minutes and what holds the lease.
     No run is recorded while it only waits.
-  - The machine is the suite's before it starts (UTB-2845: 0.3.252 failed the suite twice on 28 Dec with ten Conduktor jobs beside it, load 27 on 12 cores
-    and under 0.5 GB free, and 0.3.251 passed on 26 Dec on an idle one). The worker waits, holding nothing, until the 1-minute load is under
-    `train.MAX_LOAD` (6) and the memory free (`MemAvailable`) is over `train.MIN_FREE_MB` (2048 MiB, what the emulator alone asks for), at most
-    `driver.GATE_MACHINE_WAIT_S` (30 minutes, read every `GATE_MACHINE_POLL_S`); a machine that never came free records no run, and the status says
-    `waiting for a free machine: load 27.1, 0.4 GB free` (reason `gate_waiting_machine`). It then takes two leases, `suite-host` outside `android-build`
-    (`driver.SUITE_LEASE_NAME`), and runs inside both. What Conduktor needs for that: its worker starts a new job under
-    `conduktor-lease --wait <seconds> suite-host --`, the lease the suite holds while it runs; `android-build` alone does not stop a backend test run,
-    which is what loaded p100 on 28 Dec. Until Conduktor takes it, the suite still runs (the wait and the rule below judge the run) and only the Gradle
-    builds keep off it.
+  - The suite goes first on the processor: its unit has `CPUWeight=10000` (`driver.GATE_CPU_WEIGHT`), every Conduktor run beside it has 100, so the
+    others get slower and nothing has to stop. A high load does not hold it back (a limit of 6 was never met while Conduktor worked, so no version was
+    tested on 29 Dec). It waits, holding nothing, only until `train.MIN_FREE_MB` of memory (2048 MiB, what the emulator alone asks for) is free, at most
+    `driver.GATE_MACHINE_WAIT_S` (30 minutes, read every `GATE_MACHINE_POLL_S`); a machine that never had it records no run, and the status says
+    `waiting for a free machine: load 27.1, 0.4 GB free` (reason `gate_waiting_machine`). It then takes two leases, `suite-host` outside `android-build`.
 - A gate run ends `pass`, `fail` or `inconclusive`. Exit 0 plus a pass file is a pass. A fail file written by this run names the failed step; a build that
   failed (exit 6) is a fail at `build`. Exits 2, 5, 7 and 75 (tag or helper missing, a lock held, the host lease not free), 8 (the suite refused: a stub,
   adb or emulator port is held by another run's process — the host is not the suite's alone, UTB-3078), or an exit without a result file (the emulator never
-  booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A run that ended with the machine over the two limits is
+  booted), judge nothing: they are `inconclusive`, and the run is repeated when the host is free. A failure of a run that
+  waited for the processor more than `train.MAX_CPU_STALL` of its time (`cpu.pressure` of its own unit), or that ended with too little memory, is
   `inconclusive` at `host overloaded` whatever the suite said: an overloaded run is no verdict on the version, so it is not a failed run and the suite runs
   again when the machine is free (three in a row is stuck). Every run keeps the machine it ran under — the load and the free memory before it and when it
-  ended, in `gates.json` and in the last line of its log. A release is red when the same step failed twice, or
+  ended, and the share of its time it waited for the processor, in `gates.json` and in the last line of its log. A release is red when the same step failed twice, or
   three runs failed; it is stuck, and also red, after three inconclusive runs in a row. A red release is not run again.
 - Devices (`driver.DEVICES`): both TVs through `tv-install --require-pass VERSION` (`WAIT_MAX_S=0`: a TV that is playing in u-tubot is left alone and
   tried at the next tick; the app is never launched on the TCL, which `tv-install` enforces), and both phones through `phone-install` with the phone build
@@ -583,7 +580,9 @@ model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/em
 (byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
 missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
 `/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
-A run also refuses at once (exit 8, no verdict on the release) when a stub, adb or emulator port is held by a process of another run: on held ports the
+Run as root (the release gate), the suite restarts itself in a network namespace of its own once the dependencies are synced: other jobs use the same fixed
+ports, and in its own network none of them can hold a port or reach its emulator.
+Without root there is no such network, and a run refuses at once (exit 8, no verdict on the release) when a stub, adb or emulator port is held: on held ports the
 suite would walk the other run's stubs and emulator and judge this release on them (UTB-3078). The stubs run the synced venv's python directly, so the
 cleanup's kill reaches them and no run leaves one holding a port.
 `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change

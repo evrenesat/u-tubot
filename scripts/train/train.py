@@ -12,8 +12,9 @@ The rules in force (owner):
 - two independent tracks: (a) the newest signed-off release goes to every device that is on and behind, whatever the suite is doing now; (b) the suite
   runs for the newest release only (the ones in between are skipped) and is never held back by a busy host for more than `PRIORITY_AFTER_MIN` minutes;
 - a device that is off or in use is never a fault: it is a `reason`, a machine-readable code and a subject, and Conduktor reads those;
-- the suite runs on a machine that is its own: it starts only while the load and the free memory are under `MAX_LOAD` and `MIN_FREE_MB`, and a run
-  that ended with the machine over them could not run (`OVERLOAD_STEP`), it is no verdict on the version (UTB-2845).
+- the suite goes first on the processor (its unit has the highest CPU weight, driver.py), so other work only gets slower and a high load holds it
+  back no more; it starts once `MIN_FREE_MB` of memory is free. A failure of a run that still stood waiting for the processor more than
+  `MAX_CPU_STALL` of its time, or ended with too little memory, could not run (`OVERLOAD_STEP`): it is no verdict on the version (UTB-2845).
 """
 from __future__ import annotations
 
@@ -35,10 +36,10 @@ SAME_STEP_FAILS = 2
 MAX_INSTALL_FAILURES = 3
 PRIORITY_AFTER_MIN = 30
 
-# The machine has to be the suite's own before it starts (UTB-2845: 0.3.252 failed twice on 28 Dec with ten Conduktor jobs beside it, load 27 on
-# 12 cores and under 0.5 GB free, and passed on 26 Dec on an idle one). The two named limits: the 1-minute load average and the memory free
-# (MemAvailable, in MiB; the emulator alone asks for 2048). A run that ended over them is `OVERLOAD_STEP`, which is no verdict on the version.
-MAX_LOAD = 6.0
+# UTB-2845: 0.3.252 failed twice on 28 Dec with ten Conduktor jobs beside it, load 27 on 12 cores and under 0.5 GB free. The memory free
+# (MemAvailable, in MiB; the emulator alone asks for 2048) is waited for. The processor is not: a load limit of 6 was never met while Conduktor
+# worked, so no version was tested (29 Dec). The suite's own share of time spent waiting for the processor says whether it was held up.
+MAX_CPU_STALL = 0.25
 MIN_FREE_MB = 2048
 OVERLOAD_STEP = "host overloaded"
 
@@ -96,8 +97,6 @@ class HostLoad:
     def over(self) -> list[str]:
         """Plain words for every limit this reading is over, empty when the machine is free enough for a suite."""
         words = []
-        if self.load > MAX_LOAD:
-            words.append(f"load {self.load:.1f} of {MAX_LOAD:g}")
         if self.free_mb < MIN_FREE_MB:
             words.append(f"{self.free_mb / 1024:.1f} GB free of {MIN_FREE_MB // 1024} GB")
         return words
@@ -112,15 +111,17 @@ class HostLoad:
 
 @dataclass(frozen=True)
 class HostWatch:
-    """The machine before one suite run and when it ended (driver.py reads it around the run); None when nothing was read."""
+    """The machine before one suite run and when it ended (driver.py reads it around the run); None when nothing was read.
+    `stalled`: the share of the run in which some process of the suite was ready and waited for the processor."""
 
     start: HostLoad | None = None
     end: HostLoad | None = None
+    stalled: float = 0.0
 
     def busy(self) -> bool:
-        """True when the machine was over the limits when the run ended: a failure then says nothing about the version. With no
-        reading there is no proof, so the failure stands."""
-        return bool(self.end.busy()) if self.end else False
+        """True when the suite was held up by the machine: a failure then says nothing about the version. With no reading there is
+        no proof, so the failure stands."""
+        return self.stalled > MAX_CPU_STALL or (self.end is not None and self.end.busy())
 
 
 @dataclass(frozen=True)
@@ -131,13 +132,14 @@ class GateRun:
     free_mb: int = 0  # the memory free when the run ended, in MiB
     load_start: float = 0.0  # the 1-minute load before the run started
     free_mb_start: int = 0  # the memory free before the run started, in MiB
+    stalled: float = 0.0  # the share of the run in which the suite waited for the processor
 
     @classmethod
     def judged(cls, outcome: str, step: str = "", watch: HostWatch | None = None) -> GateRun:
         """One run with the machine readings it ran under; zeros when nothing was read."""
         start = watch.start if watch and watch.start else HostLoad()
         end = watch.end if watch and watch.end else HostLoad()
-        return cls(outcome, step, end.load, end.free_mb, start.load, start.free_mb)
+        return cls(outcome, step, end.load, end.free_mb, start.load, start.free_mb, watch.stalled if watch else 0.0)
 
 
 @dataclass(frozen=True)
@@ -213,7 +215,7 @@ def published(releases: tuple[Release, ...]) -> list[Release]:
 def classify_gate(exit_code: int, passed: bool, failed_step: str, watch: HostWatch | None = None) -> GateRun:
     """What one run of the gate says. `passed`: the pass file for this version says pass. `failed_step`: the first failed step
     of a fail file this run wrote, empty when there is none (the emulator never booted, nothing was judged). `watch`: the machine
-    before the run and when it ended; a run that ended with the machine over the limits could not run, whatever the suite said."""
+    before the run and when it ended; a failure of a run the machine held up could not run, whatever the suite said."""
     def judged(outcome: str, step: str = "") -> GateRun:
         return GateRun.judged(outcome, step, watch)
 

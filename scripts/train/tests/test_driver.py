@@ -82,6 +82,7 @@ class FakeHost:
         self.machine = machine or (lambda: FREE_MACHINE)
         self.suite_lease_code = suite_lease_code
         self.clock = FakeClock()
+        self.stall = lambda: 0.0
         self.machine_wait_s = driver.GATE_MACHINE_WAIT_S
         self.calls = []
         self.cwds = []
@@ -115,7 +116,7 @@ class FakeHost:
                 done = self(argv[argv.index("--", argv.index("--wait")) + 1:], **kwargs)
                 code, out = done.returncode, done.stdout
         elif program == os.path.basename(sys.executable) and argv[-1] == "gate-exec":
-            driver.gate_exec(self, load=self.machine)
+            driver.gate_exec(self, load=self.machine, stall=self.stall)
         elif program == "bash":
             self.on_gate()
             code = self.gate_code
@@ -262,7 +263,7 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(suite[-1], "0.3.171")
         self.assertEqual(host.cwds[host.calls.index(suite)], str(driver.CLONE))
         gates = json.loads((self.root / "state" / "gates.json").read_text())
-        self.assertEqual(gates["runs"]["0.3.171"], [dict(outcome=train.PASS, step="", load=1.0, free_mb=8192, load_start=1.0, free_mb_start=8192)])
+        self.assertEqual(gates["runs"]["0.3.171"], [dict(outcome=train.PASS, step="", load=1.0, free_mb=8192, load_start=1.0, free_mb_start=8192, stalled=0.0)])
         self.assertFalse((self.root / "state" / "gate-worker.json").exists())
         record = driver.tick(run=host)
         self.assertIn("promote 0.3.171: done", record["did"])
@@ -367,19 +368,43 @@ class DriverTests(unittest.TestCase):
         self.overload_during_the_suite(host)
         self.run_worker(host)
         runs = json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"]
-        self.assertEqual(runs, [dict(outcome=train.INCONCLUSIVE, step=train.OVERLOAD_STEP, load=27.1, free_mb=400, load_start=1.0, free_mb_start=8192)])
+        self.assertEqual(runs, [dict(outcome=train.INCONCLUSIVE, step=train.OVERLOAD_STEP, load=27.1, free_mb=400, load_start=1.0, free_mb_start=8192, stalled=0.0)])
         self.assertIn("machine before: load 1.0, 8.0 GB free; at the end: load 27.1, 0.4 GB free",
                       (self.root / "state" / "gate-0.3.171-1.log").read_text())
         record = driver.tick(run=host)
         self.assertEqual(record["state"], train.WAIT, "a machine that was too busy is no verdict on the version")
         self.assertIn("the last run could not run: the machine was too busy", record["line"])
 
+    def test_a_run_that_was_held_up_on_the_processor_is_no_verdict_and_keeps_the_share(self):
+        host = FakeHost(gate_code=1)
+        waited = iter((10.0, 11.0))
+        host.stall = lambda: next(waited)
+        host.on_gate = lambda: self.fail_file("0.3.171")
+        self.run_worker(host)
+        run = json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"][0]
+        self.assertEqual((run["outcome"], run["step"], run["stalled"]), (train.INCONCLUSIVE, train.OVERLOAD_STEP, 1.0))
+
+    def test_the_suite_unit_goes_first_on_the_processor(self):
+        host = FakeHost()
+        driver.start_gate(train.Action(train.GATE, "0.3.171"), host)
+        self.assertIn(f"--property=CPUWeight={driver.GATE_CPU_WEIGHT}", host.calls[-1])
+
+    def test_the_wait_for_the_processor_comes_from_the_units_own_group(self):
+        (self.root / "cgroup").write_text("0::/system.slice/gate.service\n")
+        group = self.root / "system.slice" / "gate.service"
+        group.mkdir(parents=True)
+        (group / "cpu.pressure").write_text("some avg10=0.00 avg60=0.00 avg300=0.00 total=2500000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
+        with unittest.mock.patch.object(driver, "CGROUP_FILE", str(self.root / "cgroup")), unittest.mock.patch.object(driver, "CGROUP_ROOT", self.root):
+            self.assertEqual(driver.cpu_stall_s(), 2.5)
+        with unittest.mock.patch.object(driver, "CGROUP_FILE", str(self.root / "gone")):
+            self.assertEqual(driver.cpu_stall_s(), 0.0)
+
     def test_a_failure_on_a_free_machine_is_still_a_failure_of_the_version(self):
         host = FakeHost(gate_code=1)
         host.on_gate = lambda: self.fail_file()
         self.run_worker(host)
         runs = json.loads((self.root / "state" / "gates.json").read_text())["runs"]["0.3.171"]
-        self.assertEqual(runs, [dict(outcome=train.FAIL, step="4", load=1.0, free_mb=8192, load_start=1.0, free_mb_start=8192)])
+        self.assertEqual(runs, [dict(outcome=train.FAIL, step="4", load=1.0, free_mb=8192, load_start=1.0, free_mb_start=8192, stalled=0.0)])
 
     def test_three_runs_that_could_not_run_are_stuck_and_the_line_names_the_machine(self):
         host = FakeHost(gate_code=1)

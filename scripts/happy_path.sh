@@ -13,8 +13,8 @@
 # taken before the emulator and held for the run: one emulator at a time on this host). Both are taken before any work
 # and held on fds the children inherit. Exit 0 and a pass file only when every step passed; 5 when the emulator lock is
 # held by another run or cannot be opened; 7 when the Android lock is held past HP_LOCK_WAIT_S or cannot be opened;
-# 8 when a stub, adb or emulator port is held by a process of another run — the suite needs the host's ports to
-# itself, and a run on held ports would judge this release on the other run's stubs and emulator (UTB-3078);
+# 8 when a stub, adb or emulator port is held by a process of another run (only without a network of its own, which
+# root always makes) — the suite needs the ports to itself, and a run on held ports would judge this release on the other run's stubs and emulator (UTB-3078);
 # 1 when the emulator did not boot or a step failed.
 #
 #   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
@@ -28,6 +28,7 @@
 #   HP_LOCK_WAIT_S how long the Android lock may be waited for (default 3600)
 set -uo pipefail
 
+ARGS=("$@")
 APK=${1:-}
 [ -f "$APK" ] || { echo "usage: scripts/happy_path.sh <x86 debug apk> [--only STEP,...] [--keep]" >&2; exit 2; }
 APK=$(readlink -f "$APK")
@@ -56,6 +57,19 @@ fi
 hp_emu_lock || { echo "this suite needs the emulator lock $HP_EMU_LOCK (the reason is above)"; exit 5; }
 
 W=${HP_WORK:-/tmp/utubot-happy-path}
+# Root runs the suite in a network namespace of its own: the stub, adb and emulator ports are fixed, and other jobs of
+# this host use the same ones (they held them for half an hour on 29 Dec, and one of their drivers pressed BACK in this
+# suite's emulator the night before, UTB-3078). In its own namespace nobody else can hold a port or reach the emulator,
+# and there is no route out. The dependency sync is the one step that may need the network, so it runs first. The two
+# lock fds pass through the exec. Another uid cannot make a namespace: it keeps the port check below.
+if [ "$(id -u)" = 0 ] && [ -z "${HP_NETNS:-}" ]; then
+  mkdir -p "$W"
+  . "$REPO/scripts/happy_path/backend_up.sh"
+  hp_sync_backend "$REPO/ai-backend" "$W/uv-sync.log" || { hp_fail_backend "$W/uv-sync.log" "the dependency sync failed"; exit 1; }
+  export HP_NETNS=1 HP_LOCKED=1 HP_EMU_LOCKED=1
+  exec unshare --net -- bash "$REPO/scripts/happy_path.sh" "${ARGS[@]}"
+fi
+[ -z "${HP_NETNS:-}" ] || ip link set lo up || { echo "the suite's own network has no loopback" >&2; exit 1; }
 RESULTS=${HP_RESULTS:-/root/code/temp/happy-path}
 EMU_PORT=${HP_AVD_PORT:-5554}
 ADB_PORT=5199
@@ -130,7 +144,7 @@ sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256s
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml
 . "$REPO/scripts/happy_path/backend_up.sh"
-hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
+[ -n "${HP_NETNS:-}" ] || hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
 # The stubs run the synced venv's python directly, not `uv run`: uv keeps the server it started as a child, and
 # cleanup's kill reaches only the wrapper — the child would hold the stub port for the next run (UTB-3078).
 python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)

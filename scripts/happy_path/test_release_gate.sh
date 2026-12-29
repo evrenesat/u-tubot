@@ -132,4 +132,16 @@ check "the port check precedes the firewall, the film and the stubs" 1 \
 check "both backend stubs run the venv's python directly" 2 "$(grep -c 'exec .venv/bin/python3' "$SUITE")"
 check "no stub is started through the uv wrapper" 0 "$(grep -c 'exec uv run' "$SUITE")"
 
+# --- root's suite runs in a network of its own: after the locks and the one step that may need the network, before
+# the port check and every server; both lock handovers and every argument pass through the restart
+at() { grep -nF "$1" "$SUITE" | head -1 | cut -d: -f1; }
+own=$(at 'exec unshare --net')
+check "the suite restarts in its own network after the locks and the dependency sync" 1 \
+  "$(( $(at 'hp_emu_lock ||') < ${own:-0} && $(at 'hp_sync_backend') < ${own:-0} ))"
+check "the restart precedes the port check and the servers" 1 \
+  "$(( ${own:-99999} < $(at 'hp_port_busy') && ${own:-99999} < $(at 'emulator_mock_films.py" --port') ))"
+check "the restart hands over both locks" 1 "$(grep -c 'export HP_NETNS=1 HP_LOCKED=1 HP_EMU_LOCKED=1' "$SUITE")"
+check "the restart passes every argument on" 1 "$(grep -c 'exec unshare --net.*"${ARGS\[@\]}"' "$SUITE")"
+check "only root makes a network, once" 1 "$(grep -c 'id -u.*= 0.*HP_NETNS:-' "$SUITE")"
+
 [ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }
