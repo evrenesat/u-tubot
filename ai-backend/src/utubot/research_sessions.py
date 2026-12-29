@@ -133,6 +133,21 @@ class SessionStore:
         )
         return [_session_view(r, with_count=True) for r in rows]
 
+    def task_rows(self, user: str, session_id: int) -> tuple[Any, list[Any]] | None:
+        """The session row and its task rows (oldest first) for the Markdown export; None when it is not the user's."""
+        row = self.db.one(
+            "SELECT id,subject_kind,subject_id,title,updated_at FROM research_sessions WHERE id=? AND user=?",
+            [session_id, user],
+        )
+        if row is None:
+            return None
+        tasks = self.db.all(
+            "SELECT id,parent_id,question,mode,status,error,answer,created_at,screen FROM research_tasks"
+            " WHERE session_id=? ORDER BY id",
+            [session_id],
+        )
+        return row, tasks
+
     def detail(self, user: str, session_id: int) -> dict[str, Any] | None:
         row = self.db.one(
             "SELECT id,subject_kind,subject_id,title,thumbnail,created_at,updated_at FROM research_sessions"
