@@ -252,6 +252,130 @@ class TestTheTrailerIsGeneratedButNotApplied:
         assert state["selection"] is None
         assert next(p for p in state["presets"] if p["id"] == TRAILER)["state"] == "ready"
 
+    async def test_another_viewer_generated_cut_is_not_applied_on_last(self, film_env):
+        """A ready cut is shared: the last preset alone never applies a cut another viewer had built."""
+        from tests.conftest import OTHER_TOKEN
+        from tests.test_cuts_api import httpx_client
+
+        film_env.svc.cuts._remember_preset("owner", TRAILER)
+        assert film_env.svc.cuts._choice("owner", FID) is None
+
+        partner = httpx_client(film_env, OTHER_TOKEN)
+        r = await partner.post(f"/v1/videos/{FID}/auto-cuts", params=film_params())
+        assert r.status_code == 200, r.text
+        rid = r.json()["requested"][0]["request_id"]
+        row = film_env.svc.cuts._row(rid)
+        assert row["user"] == "partner" and row["background"] == 1
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            row = film_env.svc.cuts._row(rid)
+            if row["state"] in ("ready", "failed"):
+                break
+            await asyncio.sleep(0.02)
+        assert row["state"] == "ready", row["error"]
+        await partner.aclose()
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"] is None
+        assert film_env.svc.cuts._last_preset("owner") == TRAILER
+        trailer = next(p for p in state["presets"] if p["id"] == TRAILER)
+        assert trailer["state"] == "ready" and trailer["cut"]
+
+    async def test_the_viewers_own_ready_interactive_request_still_applies_on_last(self, film_env):
+        """The viewer's own ready request is theirs: with no stored choice, "last" still applies it."""
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        r = await post_film(film_env, preset=TRAILER)
+        doc = await wait_ready(film_env, r.json()["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+        film_env.svc.cuts.db.execute(
+            "DELETE FROM cut_choices WHERE user='owner' AND video_id=?", [FID]
+        )
+        film_env.svc.cuts._remember_preset("owner", TRAILER)
+        assert film_env.svc.cuts._choice("owner", FID) is None
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"]["source"] == "last"
+        assert state["selection"]["preset_id"] == TRAILER
+        assert state["selection"]["state"] == "ready"
+        assert state["selection"]["cut"]
+
+    async def test_a_viewer_who_takes_over_an_automatic_cut_still_gets_it(self, film_env):
+        """Asking for the cut an automatic request is building promotes it: it becomes theirs."""
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        film_env.llm.slots = asyncio.Semaphore(0)
+        auto = await details_opened(film_env)
+        rid = auto.json()["requested"][0]["request_id"]
+        assert film_env.svc.cuts._row(rid)["background"] == 1
+
+        r = await post_film(film_env, preset=TRAILER)
+        assert r.status_code == 200, r.text
+        assert r.json()["request_id"] == rid
+        assert film_env.svc.cuts._row(rid)["background"] == 0
+        film_env.llm.slots.release()
+        doc = await wait_ready(film_env, rid, wait_ms=10000)
+        assert doc["state"] == "ready", doc.get("error")
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"] is not None
+        assert state["selection"]["preset_id"] == TRAILER
+        assert state["selection"]["cut"]
+
+    async def test_a_choice_still_wins_over_last(self, film_env):
+        """A stored choice opens the video whatever the last-used preset (and a shared ready cut) says."""
+        from tests.conftest import OTHER_TOKEN
+        from tests.test_cuts_api import httpx_client
+
+        first = await post_film(film_env, preset="cut-highlights-5")
+        doc = await wait_ready(film_env, first.json()["request_id"])
+        assert doc["state"] == "ready", doc.get("error")
+        r = await film_env.client.put(f"/v1/videos/{FID}/cut-choice", json={"request": doc["id"]})
+        assert r.status_code == 200, r.text
+
+        partner = httpx_client(film_env, OTHER_TOKEN)
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        r = await partner.post(f"/v1/videos/{FID}/auto-cuts", params=film_params())
+        assert r.status_code == 200, r.text
+        rid = r.json()["requested"][0]["request_id"]
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            row = film_env.svc.cuts._row(rid)
+            if row["state"] in ("ready", "failed"):
+                break
+            await asyncio.sleep(0.02)
+        assert row["state"] == "ready", row["error"]
+        await partner.aclose()
+        film_env.svc.cuts._remember_preset("owner", TRAILER)
+
+        state = await self.cuts_of(film_env)
+
+        assert state["selection"]["source"] == "chosen"
+        assert state["selection"]["preset_id"] == "cut-highlights-5"
+        assert state["selection"]["cut"]
+
+    async def test_a_queued_or_failed_own_request_does_not_open_a_cut(self, film_env):
+        """Only a `ready` request of the viewer's own opens the cut on "last"; queued and failed never do."""
+        film_env.llm.cut_answer = TRAILER_ANSWER
+        film_env.llm.slots = asyncio.Semaphore(0)
+        r = await post_film(film_env, preset=TRAILER)
+        assert r.status_code == 200, r.text
+        rid = r.json()["request_id"]
+        film_env.svc.cuts.db.execute(
+            "DELETE FROM cut_choices WHERE user='owner' AND video_id=?", [FID]
+        )
+        film_env.svc.cuts._remember_preset("owner", TRAILER)
+        assert film_env.svc.cuts._row(rid)["state"] in ("queued", "building")
+
+        state = await self.cuts_of(film_env)
+        assert state["selection"] is None
+
+        film_env.svc.cuts._set_state(rid, "failed", error="boom", finished=True)
+        state = await self.cuts_of(film_env)
+        assert state["selection"] is None
+        film_env.llm.slots.release()
+
     async def test_a_channel_rule_cut_is_not_applied_on_its_own(self, cut_env):
         set_transcript(cut_env.fetcher)
         cut_env.llm.cut_answer = ANSWER
