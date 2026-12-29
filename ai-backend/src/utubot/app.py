@@ -156,6 +156,7 @@ from .security import (
     origin_allowed,
 )
 from .server_settings import ServerSettings, ServerSettingsError
+from .services import ServicesStatus
 from .settings import SettingsError, SettingsService
 from .settingsschema import default_schema
 from .shelf import ShelfService
@@ -302,6 +303,7 @@ class Services:
     settings: SettingsService
     status: StatusService
     updates: UpdatesStatus
+    services: ServicesStatus
     artifacts: ArtifactCache
     ledger: LedgerService
     user_providers: UserProviders
@@ -432,6 +434,7 @@ def build_services(
         settings=SettingsService(cfg, auth, prompts, catalog),
         status=StatusService(cfg, db, gate, llm.usage, transcription.engines),
         updates=UpdatesStatus(cfg, github_transport),
+        services=ServicesStatus(cfg, gate),
         artifacts=ArtifactCache(db, transcripts, content, assessor, archive),
         ledger=ledger,
         user_providers=user_providers,
@@ -1360,6 +1363,11 @@ def create_app(
                 "devices": rd_proxy_devices(),
             },
         }
+
+    @app.get("/v1/admin/services")
+    async def admin_services(refresh: bool = False, admin: UserConfig = Depends(admin_user)):
+        """Every external dependency this server names, with its health (admin only)."""
+        return await svc.services.snapshot(refresh)
 
     @app.get("/v1/admin/archive")
     async def admin_archive(

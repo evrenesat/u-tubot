@@ -1726,6 +1726,17 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   (never `UTUBOT_FORGE_TOKEN`); a Forgejo token goes only to the Forgejo scheme, host and port. GitHub check runs are read 100 per page across every page, so a failed run past the first 30 is seen. Forge code: `src/utubot/forge.py`.
   CLI: `utubot app ci-state --sha <sha> [--repo OWNER/NAME] [--forge github|forgejo]` prints `success|pending|failure` and exits
   `0|2|1` (unreachable forge `75`, configuration error `1`) for the deploy script.
+- `GET /v1/admin/services[?refresh=true]` (admin only) -> `{"checked_at":<epoch s>,"services":[{"id","group","label","host","state",
+  "detail","latency_ms","checked_at"}]}`: one entry per external dependency the config names — `llm:<name>` (group `models`, its
+  `/models`), `asr:<name>` (`speech`, an openai-kind engine's origin), `research:search|browser|gateway|tts` (`research`),
+  `films:subtitles:<n>`, `films:meta`, `films:ratings` (`[films.ratings] url`), `films:stremio` (`[films.stremio] datastore_url`,
+  one row for the Stremio endpoints) and `app:forge` (only when `[app] forgejo_url` is set) — plus `youtube` (`group "youtube"`, no probe: `state` follows the circuit
+  breaker, `detail` is "no probe, circuit breaker state", `latency_ms` null). `host` is `hostname[:port]` only (no scheme, userinfo,
+  path or query; an IPv6 host is bracketed), `state` is `up|down` (an answer below 500 is `up`; a 5xx, a timeout or a refusal is `down`) and `detail` is
+  `HTTP <code>`, `timed out`, `refused` or `error` — never an exception text or a url. A snapshot is cached `[services] cache_ttl_s`
+  (30 s; `0` disables it) and `?refresh=true` probes again at once; each probe waits `[services] timeout_s` (3 s) and reads at most
+  `[services] max_bytes` (8 KiB) of the answer, which it drops — only the status counts. The probes send no
+  credentials and follow no redirect, and no key or url is ever returned. Code: `src/utubot/services.py`.
 
 - `GET /v1/changelog?kind=app|backend&limit=50` (any signed-in user; `kind` defaults to `backend`) -> `{"kind","current":"<backend version>"|null,
   "entries":[{"kind","version","at":<epoch s>,"commit":"<sha>"|"","changes":[{"group":"features|fixes|other","text","pr":<number>|null,"task":"<KEY>"|null,"pr_url":"<url>"|null}]}]}`,

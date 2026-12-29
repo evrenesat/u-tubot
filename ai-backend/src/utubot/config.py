@@ -2140,6 +2140,17 @@ class AppConfig(BaseModel):
     release_check_min_interval_s: int = 30
 
 
+class ServicesConfig(BaseModel):
+    """The health probes behind `GET /v1/admin/services` (`services.py`): one GET per dependency."""
+
+    # one probe waits this long for an answer, then the service is "down" ("timed out")
+    timeout_s: float = Field(3.0, gt=0)
+    # a snapshot is reused this long; `?refresh=true` probes again at once (0: never reuse one)
+    cache_ttl_s: float = Field(30.0, ge=0)
+    # a probe reads at most this much of the answer body before dropping it: only the status counts
+    max_bytes: int = Field(8192, ge=64)
+
+
 class UsageConfig(BaseModel):
     """Per-feature cost/time telemetry.
 
@@ -2280,6 +2291,7 @@ class Config(BaseModel):
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     app: AppConfig = Field(default_factory=AppConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
+    services: ServicesConfig = Field(default_factory=ServicesConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
     playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)

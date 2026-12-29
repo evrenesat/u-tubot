@@ -1068,6 +1068,12 @@ say_skip_max_s = 3600    # a "say" phrase asking for more than this many seconds
 boundaries_max = 200         # the boundaries route answers at most this many candidates
 boundaries_span_max_s = 3600 # and reads a span at most this long
 
+# The health probes behind GET /v1/admin/services (one GET per dependency, no credentials).
+[services]
+timeout_s = 3.0      # one probe waits this long for an answer, else the service is "down"
+cache_ttl_s = 30.0   # a snapshot is reused this long; ?refresh=true probes again at once
+max_bytes = 8192     # a probe reads at most this much of the answer body, then drops it
+
 # Per-user limits (multi-user, issue 212). The cost ceiling counts calls on the user's own upstream
 # only: those calls cost their tokens at own_upstream_price_usd_per_million (0 = unpriced, so the
 # ceiling is never reached; set it to make the ceiling work), while calls on the server default are

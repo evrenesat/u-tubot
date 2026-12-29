@@ -236,6 +236,7 @@ async def test_admin_only_routes_forbid_ordinary_users(env):
         ("DELETE", "/v1/admin/devices/x", None),
         ("PUT", "/v1/admin/users/owner/policy", {}),
         ("GET", "/v1/admin/archive", None),
+        ("GET", "/v1/admin/services", None),
         ("DELETE", "/v1/admin/archive/abcdefghijk", None),
         ("GET", "/v1/admin/features", None),
         ("PUT", "/v1/admin/features/analysis", {"alias": "worker"}),

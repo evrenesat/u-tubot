@@ -90,6 +90,15 @@ case).
 **`[models]`**: the live model list behind the web UI: `cache_ttl_s` (300), `error_ttl_s` (30), `refresh_min_interval_s` (10),
 `timeout_s`, `new_for_s` (3 days), `max_models_per_provider`.
 
+**`[services]`**: the health probes behind `GET /v1/admin/services` (admin only), which lists every external dependency the config
+names — the model providers, the speech-to-text engines, the research services, the film add-ons, the film ratings service, the
+Stremio account and (when `[app] forgejo_url` is set) the forge — plus YouTube from its circuit
+breaker. `timeout_s` (3: one probe waits this long, then the service is "down"), `cache_ttl_s` (30: a snapshot is reused this
+long; `?refresh=true` probes again at once, `0` never reuses one) and `max_bytes` (8192: a probe reads at most this much of the
+answer body, then drops it — only the status counts). Each row carries `id`, `group`, `label`, `host`
+(`hostname[:port]` only, an IPv6 host in brackets), `state` (`up` when the host answers below 500), `detail` (`HTTP <code>`, `timed out`, `refused` or
+`error`), `latency_ms` and `checked_at`. The probes send no credentials and follow no redirect, and no key or url is ever shown.
+
 **`[usage]`**: per-feature cost/time telemetry behind the admin *Features* page: `price_usd_per_million` (a map from alias to
 dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no
 price), `window_days` (7: the look-back for calls, tokens, cost and median/p90 time), `keep_days` (30: how long per-call rows are

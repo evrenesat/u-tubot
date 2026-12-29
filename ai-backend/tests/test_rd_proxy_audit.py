@@ -51,6 +51,7 @@ NOT_REAL_DEBRID = {
     ("researchmode/fetch.py", "PageFetcher._fetch_robots"): "research page robots.txt",
     ("researchmode/search.py", "SearchService._request"): "search engine",
     ("screens.py", "ScreenFrames._thumbnail.fetch"): "YouTube thumbnail",
+    ("services.py", "ServicesStatus.snapshot"): "the health probe of a dependency the config names",
     ("speech.py", "SpeechService.__init__"): "speech engine",
     ("status.py", "UpdatesStatus._fetch"): "the update feed of this project",
     ("taste_meta.py", "TasteMeta._get"): "title facts from the meta service",

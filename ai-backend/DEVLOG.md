@@ -68,6 +68,27 @@
 - Assumption: the plan review names the module `challenge_claims.py` and a `[challenge]` section; the checkpoint asks for
   `challenge.py` and one tunable in `[research]`, so the checkpoint wins and the later rows (E2 to E6) keep their own
   names.
+## 2026-12-29 (UTB-3054: every external dependency with its health, one admin route)
+
+- `src/utubot/services.py` (new): `targets(cfg)` lists every dependency the config names as `{id, group, label, url}` —
+  `llm:<name>` (its `/models`), `asr:<name>` (an openai-kind engine's origin), `research:search|browser|gateway|tts`,
+  `films:subtitles:<n>` and `films:meta` — skipping an empty url. `ServicesStatus(cfg, gate, transport, clock)` probes them
+  all at once (`asyncio.gather`, one `httpx.AsyncClient`, no auth header, no redirect) and caches the snapshot for
+  `[services] cache_ttl_s`: an answer below 500 is `up`, a 5xx, a timeout or a refusal is `down`, `detail` is `HTTP <code>`,
+  `timed out`, `refused` or `error`. `host` is `hostname[:port]` only, so a key, a path or a query never leaves; the
+  `youtube` entry reads the circuit breaker and is never probed.
+- `[services] timeout_s` (3) and `cache_ttl_s` (30) in `src/utubot/config.py` and `config.example.toml`; `Config.services`
+  next to `usage`.
+- `src/utubot/app.py`: `Services.services`, built next to `updates`, and `GET /v1/admin/services[?refresh=true]` after
+  `admin_status` (admin only).
+- Tests: `tests/test_services.py` — the target list of a default `Config()`, the up/down/timeout marks, the no-key-no-url
+  rule, the cache and `refresh`, the example block against the defaults, and the route (200 for an admin with a `youtube`
+  entry, 403 for an ordinary user). `tests/test_webui.py` lists the route among the admin-only ones;
+  `tests/test_rd_proxy_audit.py` classes the probe as never carrying a Real-Debrid address.
+- Docs: `ai/CONTRACT.md` ("Status and updates") and `docs/server.md` (the `[services]` keys) state the route, the entry
+  fields and that the probes send no credentials.
+- Assumption: a 5xx keeps its measured `latency_ms` (the plan nulls it only for `youtube` and for a probe that got no
+  answer); slice 2 (`UTB-499-2`) is the web page, this is the route alone.
 
 ## 2026-12-29 (UTB-3027: the MCP configuration plan reaches main)
 
@@ -3694,3 +3715,14 @@
 - Tests: `tests/test_intent.py` — `test_a_short_question_is_not_held_over_a_tv_sized_reference` (a 30-line, 192-word `BIG_FILM_STATE`: the review's five questions each score at least `tv_audio_overlap` against it and each is cleared by `rules()`, and `who is that?` goes through with no judge call) and `test_a_line_of_the_show_is_still_held_over_a_tv_sized_reference` (`BIG_SHOW_LINE`, undecided by `rules()`, is held with `tv_audio_subtitles`); the held route test now expects `tv_audio_subtitles`. `tests/js/ignored.test.mjs` maps the new code.
 - Docs: `ai/CONTRACT.md` ("Intent gate") and `docs/server.md` ("Intent gate") state the rule's place after the rules and the new code.
 - Checks: `uv run pytest -q` (4735 passed), `uv run ruff check`, `uv run ruff format --check`, `node --test tests/js/*.test.mjs` (334 passed), `sh scripts/check.sh --base origin/main` (`check: pass`). One earlier full-suite run failed `tests/test_status_version.py::test_status_version_matches_health` once; it passed on re-run and in isolation, and origin/main's full suite in the same environment passed (4922) — a load flake in the build version (`/v1/health` reads a per-app `buildinfo.detect()`, `/v1/status` the process-cached `running_version()`), files this change does not touch.
+
+## 2026-12-29 (UTB-3093: review r1 of the Services page — a malformed url, IPv6, two missing dependencies, a body cap, two pins)
+
+- Review r0 of PR #1078 asked for changes; all five findings are in.
+- MAJOR (finding 1) — `host_of` (`src/utubot/services.py`) now guards `urlsplit`, `hostname` and `port` together: a malformed address (an unmatched `[`) names no host (`""`), so `targets()` skips it and `snapshot()` never raises before the first probe. One typo in one `base_url` no longer answers 500 for the whole route and stops the cache refreshing.
+- (finding 2) — `host_of` brackets an IPv6 host (`[::1]:8000`, display and probe alike) and `origin_of` builds the origin from the bracketed form, so `httpx` accepts the probe url and the row's host can be copied into curl.
+- (finding 3) — `targets()` gained `films:ratings` (`[films.ratings] url`), `films:stremio` (`[films.stremio] datastore_url`, one row for the endpoints) and `app:forge` (`[app] forgejo_url`, only when set), so the route lists the dependencies the docs name. `[setup] prompt_set_urls` stays out: the server never fetches it (clients read it from `/setup.json`).
+- (finding 4) — a probe streams (`client.stream`) and reads at most `[services] max_bytes` (8192, new in `ServicesConfig`/`config.example.toml`) of the answer body, then drops it: only the status counts, like the capped fetches elsewhere (`film_ratings`, `prompts`).
+- (finding 5) — two tests pin the documented outcomes: a handler that raises gives one `error` row with no exception text in the snapshot, and a url naming a host but no scheme (`//host/v1`) is one `error` row, never an exception.
+- Tests: `tests/test_services.py` — the default-targets set now includes `films:ratings`/`films:stremio` and excludes `app:forge` (empty default); new `test_a_malformed_url_never_breaks_the_snapshot`, `test_an_ipv6_dependency_keeps_its_brackets_and_is_probed`, `test_a_probe_body_is_read_only_up_to_the_cap` (a 1 MiB body, read ≤ `max_bytes`), `test_an_error_detail_never_shows_the_exception_text`, `test_a_url_that_names_a_host_but_no_scheme_is_one_error_row`.
+- Docs: `ai/CONTRACT.md` (the `/v1/admin/services` bullet: the new rows, the bracketed IPv6 host, the body cap) and `docs/server.md` (the `[services]` paragraph: the new rows and `max_bytes`).
