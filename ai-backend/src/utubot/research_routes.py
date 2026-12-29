@@ -15,6 +15,7 @@ from .screens import onset_ago_ms, onset_source
 
 NO_IMAGE = "that picture is not available"
 MARKDOWN = "text/markdown; charset=utf-8"
+SEARCH_MAX_CHARS = 200
 
 
 def _md_id(raw: str) -> int:
@@ -133,10 +134,11 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
     async def research_sessions(
         limit: int = Query(20, ge=1, le=cfg.research.history_max),
         before: str | None = Query(None, max_length=64),
+        q: str | None = Query(None, max_length=SEARCH_MAX_CHARS),
         user: UserConfig = Depends(current_user),
     ):
         try:
-            return svc.research.sessions.page(user.name, limit, before)
+            return svc.research.sessions.page(user.name, limit, before, q)
         except ValueError:
             raise HTTPException(400, "before must be the next value of an earlier page") from None
 

@@ -113,6 +113,22 @@
   reads as no cast). The `Meta` test helper gained a `cast` argument.
 - `ai/CONTRACT.md`, "Episode lists on the server": the reply gains `"cast"` (list of text); the table note names `cast_json`;
   a new paragraph describes where the cast comes from and how it is kept.
+## 2026-12-29 (UTB-3149: the list of research sessions can be searched by the words of a question)
+
+- Port of `conduktor/UTB-683` (PR 496), slice 2 of UTB-683. The owner asked for research entries to be reachable from the web
+  interface; a list that grows with every question needs a search box, so the page can find an old question by a word of it.
+- `research_sessions.py`: `page` and `listing` gain `query: str | None = None`; when present, the SQL adds an `EXISTS` clause
+  over `research_tasks.question` with a case-insensitive `LIKE`, escaping `\`, `%` and `_` so a search for `50%` matches only a
+  question containing `50%`. A blank or whitespace-only query means no filter. Ordering and the `before` cursor are unchanged.
+- `research_routes.py`: `SEARCH_MAX_CHARS = 200`; `GET /v1/me/research/sessions` gains `q: str | None = Query(None, max_length=SEARCH_MAX_CHARS)`,
+  passed to `page`. A `q` over the limit is a 400 from the app's validation handler.
+- Tests: nine new in `tests/test_research_sessions_search.py` (a search returns only matching sessions; wildcards are literal;
+  search is case-insensitive; blank means no filter; pagination works with search; anonymous requests are rejected; too-long query
+  is 400; ordering is preserved; underscore is literal).
+- `ai/CONTRACT.md`, "Phone research": the sessions endpoint documents the `q` parameter.
+- Review r1 fixes: the search term is stripped before the pattern is built (`" bridge "` now matches like `"bridge"`, as the
+  ported original did); a padded-query test added, and the user-scoping test now inserts a partner session the owner must not see;
+  the contract line says letters fold case for ASCII only and whitespace is ignored.
 
 ## 2026-12-29 (UTB-738: a film is heard from the subtitle lines the TV sends)
 

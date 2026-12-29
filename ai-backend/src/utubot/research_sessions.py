@@ -108,28 +108,43 @@ class SessionStore:
                 )
                 done += 1
 
-    def page(self, user: str, limit: int, before: str | None) -> dict[str, Any]:
+    def page(
+        self, user: str, limit: int, before: str | None, query: str | None = None
+    ) -> dict[str, Any]:
         """Newest-updated sessions first; `next` is the `before` value of the following page (None at the end)."""
-        items = self.listing(user, limit, before)
+        items = self.listing(user, limit, before, query)
         last = items[-1] if len(items) >= limit else None
         return {
             "items": items,
             "next": f"{last['updated_at']!r}_{last['id']}" if last else None,
         }
 
-    def listing(self, user: str, limit: int, before: str | None = None) -> list[dict[str, Any]]:
+    def listing(
+        self, user: str, limit: int, before: str | None = None, query: str | None = None
+    ) -> list[dict[str, Any]]:
         stamp: float | None = None
         last_id = 0
         if before:
             raw_stamp, _, raw_id = before.rpartition("_")
             stamp, last_id = float(raw_stamp), int(raw_id)
+
+        search_clause = ""
+        params = [user, stamp, stamp, stamp, last_id]
+        if query and query.strip():
+            escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            search_clause = " AND EXISTS (SELECT 1 FROM research_tasks t WHERE t.session_id=s.id AND t.question LIKE ? ESCAPE '\\')"
+            params.append(f"%{escaped}%")
+
+        params.append(min(limit, SESSIONS_LIMIT_MAX))
+
         rows = self.db.all(
             "SELECT s.id,s.subject_kind,s.subject_id,s.title,s.thumbnail,s.created_at,s.updated_at,"
             " (SELECT COUNT(*) FROM research_tasks t WHERE t.session_id=s.id) AS n,"
             " (SELECT question FROM research_tasks t WHERE t.session_id=s.id ORDER BY t.id DESC LIMIT 1) AS last_q"
             " FROM research_sessions s WHERE s.user=? AND (? IS NULL OR s.updated_at<? OR (s.updated_at=? AND s.id<?))"
-            " ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
-            [user, stamp, stamp, stamp, last_id, min(limit, SESSIONS_LIMIT_MAX)],
+            + search_clause
+            + " ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+            params,
         )
         return [_session_view(r, with_count=True) for r in rows]
 
