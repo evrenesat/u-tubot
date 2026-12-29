@@ -1013,7 +1013,7 @@ public class UtubotClient {
                 body.put("stream_url", meta.film.streamUrl);
             }
 
-            // One id per video: every model call of this cut's build shares it (modelgate session affinity, prompt cache)
+            // One id per video: every model call of this cut's build shares it (session affinity at the gateway, prompt cache)
             Request.Builder request = authorized(cutUrl(videoId, meta));
             if (sessionId != null) {
                 request.header("x-session-id", sessionId);

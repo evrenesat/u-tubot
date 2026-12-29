@@ -48,6 +48,21 @@
   timeout in `_call` carries the deadline-bound wait; the stream slot-wait row carries its wait in `queue_ms` too).
   A comment notes the failure row's `total_ms` is "time until failure" (earlier fallback attempts included). Three
   new tests: stream 500 leaves a row, malformed 200 leaves a row, a queued-then-failed call keeps its wait.
+## 2026-12-29 (UTB-3169: no gateway product name in the bench script, web UI, config example and a Java comment, step 2 of 6)
+
+- `scripts/cut_bench.py`: `ENGINE_HEADER` defaults to `x-gateway-engine`; new `--engine-header NAME` passes the
+  gateway's header name down to the model call (same shape as `--local-engine`); the docstring and help text say
+  "the gateway's engine header" and note a gateway may use another name.
+- `tests/test_cutbench.py`: the fake response sends `X-Gateway-Engine`; `_bench_client` takes the header name;
+  one new test passes a custom name through `engine_header`.
+- `config.example.toml`: "the gateway" in the `context_windows` comment and the two `[speech]` comments. The web UI
+  and the Java comment were reached in earlier steps (admin.js/settings.js already say "gateway alias"/"the gateway";
+  `UtubotClient.java` line ~1001: "session affinity at the gateway").
+- Verified: `uv run pytest -q tests/test_cutbench.py tests/test_webui.py` (48 pass),
+  `node --test tests/js/settings.test.mjs` (35 pass), `uv run ruff check`, `uv run ruff format --check`;
+  `git grep -n -i modelgate -- ai-backend/scripts ai-backend/tests/test_cutbench.py ai-backend/src/utubot/web
+  ai-backend/config.example.toml common` is empty. The owner's bench command now needs `--engine-header
+  X-Modelgate-Engine` on the command line; it is not stored in the repo.
 
 ## 2026-12-29 (UTB-738: a film is heard from the subtitle lines the TV sends)
 

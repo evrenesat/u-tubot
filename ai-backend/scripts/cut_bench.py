@@ -17,10 +17,11 @@ chat-completions call per request (the same shape the backend sends):
 The key is read from the named environment variable and never logged. Results print per
 request; pass --json to also write the full result document.
 
-Local engines only: every answer must carry an `X-Modelgate-Engine` header naming a local engine
-(`LOCAL_ENGINES`, extended with --local-engine), or the run stops. A cloud alias, or a local alias
-that fell back to a cloud engine, therefore never produces a score by accident; pass
---allow-cloud to score a cloud model on purpose.
+Local engines only: every answer must carry the gateway's engine header (default `x-gateway-engine`,
+`LOCAL_ENGINES`, extended with --local-engine) naming a local engine, or the run stops. A cloud alias,
+or a local alias that fell back to a cloud engine, therefore never produces a score by accident; pass
+--allow-cloud to score a cloud model on purpose. Your gateway may name that header differently; pass
+it with --engine-header NAME.
 
 Real transcripts (no hand marks, so only length, parts, failures and time are meaningful) come
 from a read-only copy of the server database:
@@ -54,11 +55,11 @@ from utubot.cutbench import (  # noqa: E402
     summarize,
 )
 
-# modelgate engine names that run on the owner's own machines (X-Modelgate-Engine header).
+# engine names that run on the owner's own machines (the gateway's engine header).
 LOCAL_ENGINES = frozenset({"xtx-strata", "mac-omlx", "mac-ds4"})
 DEFAULT_MAX_TOKENS = 2500  # `[llm.cuts] max_tokens`
 DEFAULT_EFFORT = "none"  # `[llm.cuts] reasoning_effort`
-ENGINE_HEADER = "x-modelgate-engine"
+ENGINE_HEADER = "x-gateway-engine"
 
 
 class CloudEngineError(RuntimeError):
@@ -74,6 +75,7 @@ def _client_model_fn(
     effort: str | None = DEFAULT_EFFORT,
     local_engines: frozenset[str] | None = LOCAL_ENGINES,
     engines: Counter | None = None,
+    engine_header: str = ENGINE_HEADER,
 ):
     """The model call the scorer uses: messages in, `(text, usage)` out.
 
@@ -88,7 +90,7 @@ def _client_model_fn(
             body["reasoning_effort"] = effort
         response = client.post("/chat/completions", json=body, timeout=timeout_s)
         response.raise_for_status()
-        engine = response.headers.get(ENGINE_HEADER, "")
+        engine = response.headers.get(engine_header, "")
         if engines is not None:
             engines[engine or "unknown"] += 1
         if local_engines is not None and engine not in local_engines:
@@ -140,7 +142,13 @@ def main() -> int:
         "--local-engine",
         action="append",
         default=[],
-        help="one more engine name that counts as local (X-Modelgate-Engine)",
+        help="one more engine name that counts as local (the gateway's engine header)",
+    )
+    parser.add_argument(
+        "--engine-header",
+        default=ENGINE_HEADER,
+        metavar="NAME",
+        help="the gateway's header naming the answering engine (default: %(default)s)",
     )
     parser.add_argument("--real-db", default=None, help="read-only copy of the server database")
     parser.add_argument(
@@ -189,6 +197,7 @@ def main() -> int:
                 effort=args.reasoning_effort or None,
                 local_engines=local,
                 engines=engines,
+                engine_header=args.engine_header,
             )
             marked = [*TRANSCRIPTS, *([LONG_TRANSCRIPT] if args.long else [])]
             for transcript in [*marked, *real]:

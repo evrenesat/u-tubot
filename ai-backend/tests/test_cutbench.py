@@ -374,12 +374,12 @@ def _load_cut_bench():
     return module
 
 
-def _bench_client(engine: str | None, seen: list[dict]):
+def _bench_client(engine: str | None, seen: list[dict], header: str = "X-Gateway-Engine"):
     import httpx
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
-        headers = {"X-Modelgate-Engine": engine} if engine else {}
+        headers = {header: engine} if engine else {}
         body = {"choices": [{"message": {"content": "{}"}}], "usage": {}}
         return httpx.Response(200, json=body, headers=headers)
 
@@ -411,3 +411,14 @@ class TestBenchLocalOnly:
         with _bench_client("lithos", []) as client:
             fn = bench._client_model_fn(client, "alias", 5.0, local_engines=None)
             assert fn([{"role": "user", "content": "x"}])[0] == "{}"
+
+    def test_custom_engine_header_name(self):
+        from collections import Counter
+
+        bench, engines = _load_cut_bench(), Counter()
+        with _bench_client("mac-omlx", [], header="X-Custom-Engine") as client:
+            fn = bench._client_model_fn(
+                client, "alias", 5.0, engines=engines, engine_header="x-custom-engine"
+            )
+            fn([{"role": "user", "content": "x"}])
+        assert engines == {"mac-omlx": 1}

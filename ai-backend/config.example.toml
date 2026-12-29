@@ -431,7 +431,7 @@ max_tokens = 2000
 # quick_context_share = 0.3       # the same share for a quick answer, so quick stays fast
 # answer_reserve_tokens = 8000    # tokens kept for the answer out of the budget
 # context_window_default = 100000 # the window of an alias that has no entry in context_windows
-# context_windows = { "utubot" = 1048576, "heavy" = 1048576 }  # alias -> context window in tokens; modelgate declared 1,048,576 for these aliases (UTB-1097). The real deployed values live in the owner's own config, not here.
+# context_windows = { "utubot" = 1048576, "heavy" = 1048576 }  # alias -> context window in tokens; the gateway declared 1,048,576 for these aliases (UTB-1097). The real deployed values live in the owner's own config, not here.
 # max_other_episodes = 8          # other episodes of the same series whose captions the server holds, added after the title; 0 turns them off
 # cache_ttl_s = 3600              # same question + screen position bucket + mode is answered from the cache for this long
 # position_bucket_s = 30
@@ -670,13 +670,13 @@ max_tokens = 2000
 # progress_weight_describing = 0.75
 # progress_weight_model = 0.10
 
-# Voice prompts: the phone's recording goes to modelgate only. The alias is modelgate's
+# Voice prompts: the phone's recording goes to the gateway only. The alias is the gateway's
 # transcription alias (the route from EVR-464); there is no default, and without it the sheet
 # says speech is not configured. The upload cap here is separate from security.max_body_bytes
 # (audio is far larger than a JSON body).
 # [speech]
 # alias = "stt"
-# provider = "default"           # the modelgate provider whose base_url and key are used
+# provider = "default"           # the gateway provider whose base_url and key are used
 # max_upload_bytes = 8388608     # 8 MiB: 120 s of 16 kHz mono WAV is 3.8 MB
 # max_record_s = 50              # one recording stops here: the engine refuses over ~55 s;
                                  # tap Speak again to add more text
