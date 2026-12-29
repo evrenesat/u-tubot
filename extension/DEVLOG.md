@@ -51,10 +51,14 @@
   are available to a worker environment. The task description states: "Run by the coordinator, not by a worker: it needs
   the vault and the owner's browser."
 - Main now carries the 0.1.1 release commit `4e5b43e68` (PR #999), and the tag `utubot-ext-v0.1.1` is placed on that
-  released commit; no version bump belongs to this branch.
-- For the coordinator: the 0.1.1 release runs through vault-run signing and the deploy route, then send
-  `<server>/ext/u-tubot-0.1.1.xpi`; repeat for 0.1.2 after the owner's `Check for updates` shows it, tag
-  `utubot-ext-v0.1.2`, and record hashes/times in this DEVLOG.
+  released commit.
+- `version`: raised to 0.1.2 on this branch for the update proof, and the tag `utubot-ext-v0.1.2` is placed on that
+  commit. The package itself is unchanged; the timer `utubot-ext-release` builds, signs unlisted, live-checks and
+  publishes a higher version from main once the commit's `conduktor/gate` is green (`docs/development.md`, "Extension
+  release").
+- For the coordinator: sign and publish 0.1.2 through vault-run and the deploy route, confirm on the owner's Firefox
+  that about:addons shows 0.1.2 after `Check for updates`, send `<server>/ext/u-tubot-0.1.2.xpi`, and record the
+  hashes and times in this DEVLOG. No test contacted YouTube.
 
 ## 2026-12-25 (checkpoint s06: the docs and the visual pack)
 
