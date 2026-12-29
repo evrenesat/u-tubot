@@ -3489,3 +3489,21 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 - Admin only: no token `401`, non-admin `403` (the same check as `/v1/admin/server-settings`). `GET /mcp` and `DELETE /mcp` answer `405` (no server-initiated stream, no session). Invalid JSON body: `400` with JSON-RPC error `-32700`; a batch: `-32600`; unknown method: `-32601`. Methods: `initialize` (reports `protocolVersion`, `capabilities: {tools: {}}` and `serverInfo` from the config and the build version), `notifications/initialized` (no id: `202`, empty body), `ping` (`{}`), `tools/list`, `tools/call`.
 - Tools: `server_settings_list` (no arguments; the same document as `GET /v1/admin/server-settings`) and `server_settings_set` (`changes`: an object of key to value or null; the same validation, one transaction and audit as `PUT /v1/admin/server-settings`; the audit `token_id` is the caller's, taken as that route takes it). A tool result is `{content: [{type: "text", text: <JSON string>}], isError}`; a refused change is `isError: true` with the `ServerSettingsError` text, never a JSON-RPC error. Secrets are never returned (the document omits them).
 - Tests: `tests/test_mcp_server.py`. Clients: backend only — no client uses the endpoint yet (parity: not applicable). The per-user and device tools, dry run, undo, pairing and the in-app assistant are later slices of `ai/MCP_CONFIG_PLAN.md`.
+
+## Cast list of a title (addendum, 2026-12-29, UTB-731-1)
+
+- The credited cast of a film or an episode — each person's name, the character, whether they are main cast or a guest,
+  and a profile photo with its credit line — is read from TMDB (`ai-backend/src/utubot/castlist.py`) for the research
+  "who is that actor" question. This slice is the source only: no route, no answer block and no client shows it yet
+  (the side-by-side card is UTB-731-3), so there is no wire change.
+- `[cast]` configures it: `tmdb_key_env` (the environment variable that *names* the TMDB API key, `UTUBOT_TMDB_KEY` by
+  default — the key is never in the config file, never logged and never in an error message), `timeout_s` (10),
+  `people_max` (30 credited people kept per title, main cast first and guests after) and `response_max_bytes` (1 MiB,
+  the cap one answer is read under).
+- Without that variable the source is off: the lookup makes no request at all and answers nothing. So does a title that
+  does not parse, a service failure, an answer that is not JSON and an empty cast — the question is then answered as
+  before, from the screen and the web.
+- Every request goes through the guarded client (one host, no redirects, a timeout and the byte cap), and only the
+  title's name and the key leave the server. Nothing is cached and no face is compared here: a model never names a
+  person from a face, and the photo is shown beside the frame for the owner to recognise.
+- Clients: backend only — no wire change and no client shows a cast list yet (parity: not applicable until UTB-731-3).

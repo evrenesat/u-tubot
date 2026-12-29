@@ -16,3 +16,13 @@ def test_playback_example_matches_defaults():
     assert set(section) == set(defaults)
     for key, value in section.items():
         assert defaults[key] == value, key
+
+
+def test_cast_example_documents_every_key():
+    from pathlib import Path
+
+    from utubot.config import CastConfig
+
+    text = (Path(__file__).resolve().parents[1] / "config.example.toml").read_text()
+    for name in CastConfig.model_fields:
+        assert f"# {name} =" in text, name

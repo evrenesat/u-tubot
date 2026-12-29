@@ -115,6 +115,39 @@
 - `ai/CONTRACT.md`, "Film context": the TV's lines are what a film is heard from when nothing is stored; a stretch the TV did not
   send is not heard, and with no subtitle track selected on the TV the old quiet note stays.
 
+## 2026-12-29 (UTB-731-1: the credited cast of a film or an episode, from TMDB)
+
+- First slice of the "who is that actor on screen" plan (`/root/code/temp/plans/who-is-on-screen-plan.md`, v2): the
+  frame beside the credited cast photos is the first useful result, and this is the cast half of it. Source only — no
+  route, no answer block, no client shows it yet (the side-by-side card is UTB-731-3), so no wire change. The exact
+  onset film frames are already on main (PR 484). Started from main; `origin/conduktor/UTB-737` (PR 524) and PR 719
+  were read for the response parsing and not merged (737 is stale and deletes frame-cache code main still has).
+- `castlist.py` (new): `TitleInfo`, `parse_title` (`Stargate SG-1 S01E19`, with or without a dash, is an episode;
+  `Dune (2021)` and a plain title are films; a zero number, a mark with no show name, an empty text and one over 200
+  characters are not parsed), `CastPerson`, `CastList` and `TmdbCast.resolve`. Episode: `/3/search/tv` then
+  `/3/tv/{id}/season/{s}/episode/{e}/credits`, `cast` as main and `guest_stars` as guest, scope `episode`; film:
+  `/3/search/movie` (with the year when the title carries one) then `/3/movie/{id}/credits`, scope `film`. Photos come
+  from `/3/configuration` (read once per object) as `secure_base_url` + `w185` + `profile_path`, credited "Images:
+  TMDB". Names and characters are plain text (no markup, no `<`). A non-200, an answer that is not JSON, an oversized
+  body, a title the service does not know and an empty cast all answer None.
+- The key: `[cast] tmdb_key_env` names the environment variable (`UTUBOT_TMDB_KEY` by default) and the key is read
+  there when a cast is asked for. It rides in the query as `api_key` and is in no log line, no exception message and no
+  value handed back (`CastRefused` carries one of four fixed lines); an empty variable costs no request at all. Every
+  request goes through `urlguard.guarded_get` (one host, no redirects, `timeout_s`, the body read in chunks under
+  `response_max_bytes`), and `tests/test_rd_proxy_audit.py` lists the new call as never Real-Debrid.
+- `config.py`: `CastConfig` (`tmdb_key_env`, `timeout_s` 10, `people_max` 30, `response_max_bytes` 1 MiB) and
+  `Config.cast`. A new section, so `ai/settings/server_schema.json` (which covers `[research]` only) is untouched.
+- Nothing is cached and no face is compared: the Wikidata and Commons fallback and the cache are UTB-731-2, and a model
+  never names a person from a face.
+- Parity: server only, and no wire change — the parity row comes with the card (UTB-731-3).
+- Tests: `tests/test_castlist.py` (new, 27) against `httpx.MockTransport` with invented JSON — a fake show, fake
+  actors and a fake image host, no real data and no network: the title table; an episode gives main then guest people
+  with photos and the credit; the episode path is built from the numbers and the key rides in the query; a film with
+  its year; the image base is read once; no key (missing or blank) means zero requests; a 404, an empty cast, a
+  non-JSON answer and an unknown title give None; the key is in no error text and no log line; people are cut at
+  `people_max`; markup in a name is stripped. `tests/test_config.py` gains the example-documents-every-key check.
+- Docs: `ai/CONTRACT.md` ("Cast list of a title"), `docs/server.md` (`[cast]`), `config.example.toml` (`[cast]`).
+
 ## 2026-12-29 (UTB-3052: a voice recording can carry a context the recogniser is biased toward)
 
 - Port of `conduktor/UTB-1094` (PR 655), slice 1 of UTB-1094. The owner asked "Is KID a spy?" in Stargate SG-1; the

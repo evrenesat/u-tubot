@@ -1129,6 +1129,24 @@ class ResearchConfig(BaseModel):
     )
 
 
+class CastConfig(BaseModel):
+    """The credited cast of a film or an episode (`castlist.py`), read from TMDB for the research
+    "who is that actor" question.
+
+    The service needs an API key. Its *name* is a config field (`tmdb_key_env`) and the key itself is read from
+    the environment when a cast is asked for: it is never in this file, never logged and never in an error
+    message. Without that variable the source is off and the lookup answers None (the Wikidata fallback is
+    UTB-731-2). Nothing here compares a face.
+    """
+
+    tmdb_key_env: str = "UTUBOT_TMDB_KEY"
+    timeout_s: float = Field(10.0, gt=0)
+    # the credited people kept per title, main cast first and guests after
+    people_max: int = Field(30, ge=1)
+    # one answer of the service is held to this many bytes while it is read
+    response_max_bytes: int = Field(1024 * 1024, ge=1024)
+
+
 class ResearchModeSearchConfig(BaseModel):
     """The SearXNG endpoint of research mode (`ai/RESEARCH_MODE_PLAN.md`, 2.4). A configured service, reached
     directly: `url` has no default because a personal address never enters the tree; empty means not configured."""
@@ -2291,6 +2309,7 @@ class Config(BaseModel):
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    cast: CastConfig = Field(default_factory=CastConfig)
     taste: TasteConfig = Field(default_factory=TasteConfig)
     researchmode: ResearchModeConfig = Field(default_factory=ResearchModeConfig)
     intent: IntentConfig = Field(default_factory=IntentConfig)
