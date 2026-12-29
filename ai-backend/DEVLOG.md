@@ -26,6 +26,16 @@
   no note, repaired cast-naming question about the screen, cast word whole-word match) and keeps the prompt test
   green. Contract: `ai/CONTRACT.md` resolver paragraph. Parity: server only (phone, TV and extension get the repaired
   question through the same research route). Not in this slice: word confidences from the recogniser.
+## 2026-12-29 (UTB-3291: no gateway product name in docs, READMEs, DEVLOG and fixtures, step 4 of 6)
+
+- Wording only: `docs/server.md`, `docs/policy.md`, `ai-backend/README.md`, `DEVLOG-utubot.md`,
+  `ai-backend/DEVLOG.md` and the two cut fixtures say "the gateway"; the engine header in `docs/server.md`
+  is "the gateway's engine header (`--engine-header`, default `x-gateway-engine`)". The private tracker ids
+  (in `docs/server.md`, `DEVLOG-utubot.md` and this log), the backup path and machine name in
+  `CHOICE-2026-11-29.md` went with it; the alias, engines, dates and facts stayed.
+  `cuts-scores-2026-11-20.json` changes only the `measured` text; every number stays.
+- Verified: the product-name grep over docs, READMEs, DEVLOGs and fixtures is empty; the JSON loads;
+  `uv run pytest -q tests/test_cutbench.py tests/test_config.py` (29 pass).
 
 ## 2026-12-29 (UTB-1094-3: the scene brief knows the cast and the episode synopsis)
 
@@ -169,9 +179,10 @@
   `UtubotClient.java` line ~1001: "session affinity at the gateway").
 - Verified: `uv run pytest -q tests/test_cutbench.py tests/test_webui.py` (48 pass),
   `node --test tests/js/settings.test.mjs` (35 pass), `uv run ruff check`, `uv run ruff format --check`;
-  `git grep -n -i modelgate -- ai-backend/scripts ai-backend/tests/test_cutbench.py ai-backend/src/utubot/web
-  ai-backend/config.example.toml common` is empty. The owner's bench command now needs `--engine-header
-  X-Modelgate-Engine` on the command line; it is not stored in the repo.
+  the product-name grep over `ai-backend/scripts`, `ai-backend/tests/test_cutbench.py`,
+  `ai-backend/src/utubot/web`, `ai-backend/config.example.toml` and `common` is empty. The owner's bench
+  command now needs the gateway's engine header name (`--engine-header`) on the command line; it is not
+  stored in the repo.
 ## 2026-12-29 (UTB-1094-2: the kept episode list of a series also keeps its cast)
 
 - Port of `conduktor/UTB-1094` (PR 655), slice 2 of UTB-1094. The catalogue item the server already fetches for the
@@ -286,9 +297,9 @@
 
 - Wording only, no behaviour change: the product name is gone from `speech.py`, `config.py`, `app.py`, `feature.py`,
   `settings.py`, `userproviders.py`, `tests/test_speech.py` and the two admin/settings JS pages ("the gateway",
-  "gateway alias"); the private tracker ids (EVR-464, EVR-524, EVR-560, modelgate#18/#20) went with it, the facts stayed.
-  Three test function names in `test_speech.py` follow the wording; the `X-Modelgate-Engine` header in `test_cutbench.py`
-  is a wire value and belongs to step 2. `git grep -n -i modelgate -- src tests/test_speech.py` is empty.
+  "gateway alias"); the private tracker ids and the gateway's issue references went with it, the facts stayed.
+  Three test function names in `test_speech.py` follow the wording; the engine header in `test_cutbench.py`
+  is a wire value and belongs to step 2. The product-name grep over `src` and `tests/test_speech.py` is empty.
 - Verified: `uv run pytest -q tests/test_speech.py tests/test_settings.py tests/test_config.py tests/test_feature.py
   tests/test_userproviders.py` (136 pass), `tests/test_webui.py` (22 pass), `uv run ruff check`,
   `uv run ruff format --check`.
@@ -1766,7 +1777,7 @@
   `Question:`. A watch-along (`no_future`) never gets a line after the pause.
 - `config.py` / `config.example.toml`: five `ResearchConfig` fields after `context_max_chars`
   (`context_share` 0.6, `quick_context_share` 0.3, `answer_reserve_tokens` 8000, `context_window_default` 100000,
-  `context_windows`); the example shows `context_windows = { "utubot" = 1048576, "heavy" = 1048576 }` (modelgate
+  `context_windows`); the example shows `context_windows = { "utubot" = 1048576, "heavy" = 1048576 }` (the gateway
   declared 1,048,576 for these aliases, UTB-1097) and notes the real values live in the owner's own config.
 - `ai/CONTRACT.md`: new subsection "Phone research: whole captions in the context (addendum, UTB-1097)".
 - Tests: `tests/test_research_context.py` gains thirteen async tests (whole captions before the question; identical
@@ -1800,7 +1811,7 @@
   `Question:`. A watch-along (`no_future`) never gets a line after the pause.
 - `config.py` / `config.example.toml`: five `ResearchConfig` fields after `context_max_chars`
   (`context_share` 0.6, `quick_context_share` 0.3, `answer_reserve_tokens` 8000, `context_window_default` 100000,
-  `context_windows`); the example shows `context_windows = { "utubot" = 1048576, "heavy" = 1048576 }` (modelgate
+  `context_windows`); the example shows `context_windows = { "utubot" = 1048576, "heavy" = 1048576 }` (the gateway
   declared 1,048,576 for these aliases, UTB-1097) and notes the real values live in the owner's own config.
 - `ai/CONTRACT.md`: new subsection "Phone research: whole captions in the context (addendum, UTB-1097)".
 - Tests: `tests/test_research_context.py` gains thirteen async tests (whole captions before the question; identical

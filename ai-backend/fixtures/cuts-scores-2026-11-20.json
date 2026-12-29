@@ -1,6 +1,6 @@
 {
   "set": "cutbench v1 (5 transcripts x 3 requests, excess-keeping budget 1.5x marked keep)",
-  "measured": "2026-11-20, modelgate chat completions, one call per request (repair round included)",
+  "measured": "2026-11-20, gateway chat completions, one call per request (repair round included)",
   "runs": [
     {
       "model": "fast",

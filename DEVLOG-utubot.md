@@ -2174,7 +2174,7 @@
 - New test `net/NoLegacyScreenClientTest`, in the style of `voice/NoPicovoiceTest`: it walks `phone/app/src/main` and fails on `v1/me/screen`, `PhoneModel` or `AskStore`.
 - Tests: `cd phone && ./gradlew --no-daemon testDebugUnitTest assembleDebug` — 378 tests, 0 failed; the app builds. The `UtubotApiTest` error and prefix cases that used the deleted calls now drive `pair` and `uploadReport`.
 - Parity: n/a, phone app only.
-## 2026-12-23 (EVR-140: real checks on Forgejo pull requests)
+## 2026-12-23 (real checks on Forgejo pull requests)
 
 - Forgejo ignores `.github/workflows` once `.forgejo/workflows` exists, so the Android jobs (`runs-on: ubuntu-24.04`, no such runner) stop queueing. The one
   workflow there, `check.yml`, runs `sh scripts/check.sh` on `prx-ci-light` for every pull request, and `--all` on `main` and nightly.
@@ -2557,7 +2557,7 @@
 - Removed: `VoiceState.Draft`, the page's `draft` view and its CSS, the `keepDraft` path. A failed upload (`ApiException`) rests the loop with an error; HTTP 413 shows "That recording was too long; please ask a shorter question".
 - Barge-in threshold: the wake detector uses `BARGE_IN_THRESHOLD` (0.85) for as long as the app's audio plays (`playbackStarted` to `playbackEnded`), in every state, not only Speaking.
 - No capture state survives a restart: the loop is a new object, and the draft that could be kept is gone.
-- nginx sample in `docs/server.md`: `client_max_body_size 10m` (was 1m). The public proxy limit is being raised separately (EVR-136).
+- nginx sample in `docs/server.md`: `client_max_body_size 10m` (was 1m). The public proxy limit is being raised separately.
 - Tests: `VoiceLoopTest` (wake speech at the cap is sent, silent wake is discarded with no upload or message, silent barge-in too, a tap at the cap is sent, cancel never sends, a restart clears the capture, the threshold while the app plays, 413 message), `UpdatePolicyTest` and `StateTextTest` without the draft state, `turns.test.mjs` (no draft view, native draft maps to idle).
 - Not verified on a device.
 
@@ -3059,7 +3059,7 @@
 - Cause (owner photo, "Edit the description" on a film): the sheet was a view added to the player's content, and the player activity sees every key first: `PlaybackActivity.dispatchKeyEvent` hands the key to the playback fragment, which shows its controls and takes the focus (the Play button in the photo). The D-pad never reached Stop or "Use this"; recording ended only by itself. The sheet itself also asked for no focus and its buttons showed none.
 - Now: the sheet is a dialog window of its own (`UtubotCutSpeechView.show`), so the player never sees the keys and the video keeps playing. Focus starts on Stop while recording and on "Use this" on the review; Up from "Use this" reaches the text field, Down reaches "Record again"; the buttons are focusable in touch mode too and show a white ring when focused. OK stops a recording from any focus, Back or Escape closes the sheet. Back no longer needs a focused sheet.
 - Recording for a description (search keeps its own short settings): cap 120 s (`UtubotSpeechInput.DESCRIBE_MAX_SECONDS`; backend `[speech] long_record_s`, `speech_long_s` in `GET /v1/me`), 4 s of silence after speech ends it (`UtubotSilenceGate.DESCRIBE_END_SILENCE_MS`; search 1.5 s). The sheet shows "Listening... press OK to stop", a level bar fed by `Capture.Result.onLevel` and "0:12 of 2:00".
-- Backend: the engine refuses a chunk over about 55 s (EVR-524), so `SpeechService.transcribe` cuts a WAV longer than `[speech] chunk_s` (45 s) at the quietest 100 ms window near each cut, transcribes the pieces in order and joins the text; `max_upload_bytes` is 8 MiB (120 s of 16 kHz mono is 3.8 MB). The phone's `max_record_s` (50 s, webm) is unchanged.
+- Backend: the engine refuses a chunk over about 55 s, so `SpeechService.transcribe` cuts a WAV longer than `[speech] chunk_s` (45 s) at the quietest 100 ms window near each cut, transcribes the pieces in order and joins the text; `max_upload_bytes` is 8 MiB (120 s of 16 kHz mono is 3.8 MB). The phone's `max_record_s` (50 s, webm) is unchanged.
 - Tests: `UtubotCutSpeechViewTest` (focus on Stop, on "Use this", Up/Down order, every button focusable, OK hands the edited text over, OK stops from any focus), `UtubotSilenceGateTest` and `AudioCaptureTest` (4 s versus 1.5 s, level per chunk), `UtubotSpeechInputTest` (silence and levels passed on), `tests/test_speech.py` (a 100 s WAV is cut into 3 pieces that keep every sample and is transcribed in pieces).
 - Emulator (x86 TV image, classic skin, uid nobody, loopback-only firewall rules, real local ai-backend with only the speech model call stubbed, film from the local mock add-on; DPAD and ENTER only): Up showed the player controls, five Rights and OK on the "u" button opened "Director's cut", four Downs and OK on "Describe by voice..." opened the dialog with focus on STOP, the hint "Listening... press OK to stop", the level bar and "0:03 of 2:00". The emulator has no microphone signal, so the recording ended by the silence gate and the screen showed "The recording had no speech" with focus on RECORD AGAIN; Back closed the dialog and the player kept its state. The review screen (text field, USE THIS) cannot be reached there without a signal; its focus order is covered by `UtubotCutSpeechViewTest`. Screenshots: `/tmp/utubot-films/shots18/` (`q5-cutmenu`, `v1-recording`, `v3-up`).
 - Part 2 (the "Your cuts" list, queueing, web) follows in its own pull request.
@@ -3080,10 +3080,10 @@
 
 ## 2026-11-29 (voice backend setting, #383)
 
-- New per-user setting `voice.speech_alias` (policy field `speech_alias`, web only, Advanced page, "Voice backend"). Unset it follows `[speech] alias`; `POST /v1/speech` sends the user's alias to modelgate. A write must name an alias in modelgate's speech list (skipped when modelgate cannot list).
-- New `GET /v1/speech/backends` reads modelgate's `GET /v1/audio/models` (cached 30 s): alias, class, balanced flag and engine names. The Services page (#384) can reuse the route.
-- Failover and load balancing between the Mac Whisper and the XTX Nemotron engines live in modelgate (alias `stt`, Mac first, spill to XTX); see modelgate PR 28.
-- Tests: `tests/test_speech.py` (choice sent, default, unlisted refused, reset, list, older modelgate), `tests/js/settings.test.mjs` (`backendOptions`).
+- New per-user setting `voice.speech_alias` (policy field `speech_alias`, web only, Advanced page, "Voice backend"). Unset it follows `[speech] alias`; `POST /v1/speech` sends the user's alias to the gateway. A write must name an alias in the gateway's speech list (skipped when the gateway cannot list).
+- New `GET /v1/speech/backends` reads the gateway's `GET /v1/audio/models` (cached 30 s): alias, class, balanced flag and engine names. The Services page (#384) can reuse the route.
+- Failover and load balancing between the Mac Whisper and the XTX Nemotron engines live in the gateway (alias `stt`, Mac first, spill to XTX); see the gateway's PR 28.
+- Tests: `tests/test_speech.py` (choice sent, default, unlisted refused, reset, list, older gateway), `tests/js/settings.test.mjs` (`backendOptions`).
 
 ## 2026-11-29 (cut requests are saved on the TV and sent in the background, #378 part 2)
 

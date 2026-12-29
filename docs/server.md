@@ -108,7 +108,7 @@ sent with a claim, the token must be scoped to it), `ttl_s` (1800), `renew_every
 user's request calls the service, and its address and token are never logged or shown.
 
 **`[usage]`**: per-feature cost/time telemetry behind the admin *Features* page: `price_usd_per_million` (a map from alias to
-dollars per 1M prompt+completion tokens; cost is estimated since this server has no modelgate, and is unknown for an alias with no
+dollars per 1M prompt+completion tokens; cost is estimated since this server has no gateway, and is unknown for an alias with no
 price), `window_days` (7: the look-back for calls, tokens, cost and median/p90 time), `keep_days` (30: how long per-call rows are
  kept). The same section also carries the per-user limits: `user_budget_usd` (a daily UTC cost ceiling for calls on each user's own
  upstream only; `0` = unlimited) and `user_requests_per_min` (a per-user request cap; `0` = follow the global limit). Own-upstream calls
@@ -548,7 +548,7 @@ open pages cannot overwrite each other; scripts using a bearer token may leave i
 | `summaries` | `language`, `auto_long` |
 | `transcripts` | `auto_transcribe` (`off`, `on_dwell`, `on_open`, default `on_open`), `auto_transcribe_max_minutes` (default 30), `captions_translate_to` (subtitle language: a code such as `en`, or `off` to keep the spoken language; unset follows `[captions] translate_to`) |
 | `cuts` | `cut_mode` (`quick` default or `watched`): the viewer's default director's-cut mode; a request can still choose the other mode |
-| `voice` | `speech_alias`: the modelgate speech alias used for this user's voice prompts; unset follows `[speech] alias`. A chosen alias must be one `GET /v1/speech/backends` lists |
+| `voice` | `speech_alias`: the gateway speech alias used for this user's voice prompts; unset follows `[speech] alias`. A chosen alias must be one `GET /v1/speech/backends` lists |
 | `analysis` | `analysis_speed` (`fast`, `balanced` default or `accurate`): how the analysis runs. `fast` takes the quickest healthy speech engine, longer audio chunks and no re-listen, a longer watch-along picture interval and the fast vision alias; `accurate` does the reverse (chunks never below 60 s, the interval never below its floor); `balanced` is the server's own configuration (`ai/CONTRACT.md`, "Analysis speed") |
 | `tv` | `summary_delay_ms`, `summary_panel`, `auto_captions`, `update_checks` |
 
@@ -786,11 +786,11 @@ The key is read from the named environment variable and never logged. Past measu
 measurement, the production switch and the table of what to expect: `CHOICE-2026-11-29.md`).
 
 The bench sends what the backend sends (`max_tokens` 2500, `reasoning_effort` none) and stops the
-run when an answer comes from an engine that is not a local one (the gateway's `X-Modelgate-Engine`
-header against `LOCAL_ENGINES`; `--local-engine NAME` adds one), so an eval never scores a cloud
-model by accident. `--allow-cloud` scores a cloud model on purpose. `--real-db COPY.sqlite --real
-VIDEO_ID:PRESET[,PRESET]` runs real transcripts of a read-only copy of the server database (no
-marks: read length, parts, failures and time).
+run when an answer comes from an engine that is not a local one (the gateway's engine header
+(`--engine-header`, default `x-gateway-engine`) against `LOCAL_ENGINES`; `--local-engine NAME` adds
+one), so an eval never scores a cloud model by accident. `--allow-cloud` scores a cloud model on
+purpose. `--real-db COPY.sqlite --real VIDEO_ID:PRESET[,PRESET]` runs real transcripts of a
+read-only copy of the server database (no marks: read length, parts, failures and time).
 
 **Local by default, cloud on purpose.** `[llm.cuts]` names a local-only alias and has no cloud
 fallback; so does `[llm.cuts_vision]`. A cut request may name another alias in `model`
@@ -908,15 +908,15 @@ else `{"evidence": true, "best": <id|null>, "subtitles": [{"id","verdict","offse
 ## Voice prompts
 
 The phone records a spoken cut description and posts it to `POST /v1/speech`; this backend sends
-the audio on to modelgate's `POST /v1/audio/transcriptions` with `[speech] alias` (the route from
-EVR-464) and returns only the text. Nothing is stored locally, and the log keeps the client, alias,
+the audio on to the gateway's `POST /v1/audio/transcriptions` with `[speech] alias` and returns only
+the text. Nothing is stored locally, and the log keeps the client, alias,
 bytes and duration, never the audio or the words. Wire details:
 [../ai/CONTRACT.md](../ai/CONTRACT.md#voice-prompts-addendum-2026-11-21).
 
-- `[speech] alias` names modelgate's transcription alias; without it the sheet's mic says
+- `[speech] alias` names the gateway's transcription alias; without it the sheet's mic says
   "Speech is not configured on this server; type the cut instead." and `GET /v1/me` features
   carries `"speech": false`.
-- `GET /v1/speech/backends` (any signed-in user) lists the speech aliases modelgate offers (its `GET /v1/audio/models`, cached 30 s) with the engines behind each and whether the alias balances load; `listed` is false when modelgate cannot be asked (an older modelgate), and the list then holds only the alias in use. A user picks one in the web UI under Advanced, Voice backend (`voice.speech_alias`); the Services page can reuse the same route. Failover and balancing between engines happen inside modelgate, not here.
+- `GET /v1/speech/backends` (any signed-in user) lists the speech aliases the gateway offers (its `GET /v1/audio/models`, cached 30 s) with the engines behind each and whether the alias balances load; `listed` is false when the gateway cannot be asked (an older gateway), and the list then holds only the alias in use. A user picks one in the web UI under Advanced, Voice backend (`voice.speech_alias`); the Services page can reuse the same route. Failover and balancing between engines happen inside the gateway, not here.
 - `[speech] stop_phrases` (default `["send it jarvis", "goodbye jarvis"]`) names the phrases that end a
   hands-free capture: the last words of a transcript that match one of them (the name word tolerates
   small spelling slips, `jarvus`) are removed by `stopphrase.strip_stop_phrase` before the text is used.
@@ -924,20 +924,20 @@ bytes and duration, never the audio or the words. Wire details:
   `security.max_body_bytes` (256 KiB) covers JSON bodies only; oversize answers `413`
   `"request too large"` before the form is read.
 - A per-user rate limit (`[speech] per_user_per_min`, 10 default) stops a retry loop. Upstream
-  busy (`429`/`503`/`504`), timeouts and transport failures (modelgate unreachable) answer `503
+  busy (`429`/`503`/`504`), timeouts and transport failures (the gateway unreachable) answer `503
   "Speech service is busy, try again or type it."`; other refusals answer `502 "Speech could not
   be transcribed, try again or type it."`. The forwarded file part gets an extension from its
   content type when the client sent a bare filename (STT servers often pick the decoder by it).
 - The text lands in the description box and stays editable; the phone never sends it itself.
   `[speech] max_record_s` (50 default) is the recording limit the sheet reads from `GET /v1/me`; `[speech] long_record_s` (120 default, `speech_long_s`) is the TV's describe-a-cut recording. A WAV longer than `[speech] chunk_s` (45 s) is cut at quiet points, transcribed piece by piece and joined, so the engine's limit never shows.
-  The modelgate route's oMLX whisper refuses a chunk over about 55 s (upstream `500 "Engine not
-  started"`, tracked in EVR-524), so one recording stops below that; a longer description is
+  The gateway route's oMLX whisper refuses a chunk over about 55 s (upstream `500 "Engine not
+  started"`), so one recording stops below that; a longer description is
   spoken in several taps and the answers append to the same box. The phone sends the whole
   recording as one file, so keep the configured limit under 55 s.
 - The page's `Permissions-Policy` allows the microphone for its own origin (`microphone=(self)`);
   camera and geolocation stay off. The microphone is requested only when the owner taps Speak.
-- ffmpeg is needed on the modelgate host when the phone's webm/opus cannot be passed through
-  (EVR-464 documents the format matrix).
+- ffmpeg is needed on the gateway host when the phone's webm/opus cannot be passed through
+  (the gateway documents the format matrix).
 
 ## Voice control
 
@@ -1032,7 +1032,7 @@ the sources do not cover the episode while a page that was read names it.
 Models: quick mode uses `[research] quick_model` (empty: the `[llm.summary]` model), accurate mode `accurate_model` (empty: `[llm.answer]`), the
 queries `plan_model` and the resolve `resolve_model` (empty: `[llm.summary]`) and the frame `vision_model` (empty: `[llm.cuts_vision]` when set, else `[llm.summary]`). The owner's `analysis_speed`
 picks the frame alias of its speed: `vision_fast_model` at Fast and `vision_accurate_model` at Accurate, each empty
-falling back to `vision_model`. Set them to modelgate aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer when the question refers to it (this, he, the episode, what am I watching, ...), the resolver says it is about the screen, or a turn of the thread it follows was about it. `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.
+falling back to `vision_model`. Set them to gateway aliases. The words lead: a question is cleaned first (repeats, trailing "...", filler), a remark made only of `chatter_phrases` (`[research]`; testing, hello, hi, can you hear me, okay, ...) gets one acknowledgement sentence with no model call, and the screen goes to the planner and the writer when the question refers to it (this, he, the episode, what am I watching, ...), the resolver says it is about the screen, or a turn of the thread it follows was about it. `asr_loop` marks a transcript that was one phrase repeated. See `ai/CONTRACT.md`.
 Answers are reused for `cache_ttl_s` (1 h) when the question, the screen's video or film and 30 s position bucket, and the mode match. The screen is in the key whenever a screen exists; a question with no screen keys on no screen, so it is reused at any position. A give-up answer (one that says the sources do not tell or asks the viewer to name the film) is never served from the cache. The TV's screen counts only when it reported within `screen_max_age_s` (600) and the app is in front (`away` is no screen); otherwise the question is answered from the question alone.
 Tables `research_tasks`, `research_steps`, `research_urls` and `research_sessions` are `CREATE IF NOT EXISTS`, and the new task columns (`session_id`,
 `parent_id`, `mode_reason`, `raw_question`, `speech_state`) are additive: a rollback needs no database step.
@@ -1053,7 +1053,7 @@ follow-ups form a tree), and the spoken answer is made on the server: `[research
 at each use), `tts_timeout_s`, `tts_retry_wait_s`, `tts_sentence_max_chars`, `tts_max_chars`, `tts_enabled`. The MP3 is kept in `<data_dir>/research-speech/`
 and goes with the task after `keep_days`. A question's picture (`frame`) is cleared after `frame_keep_days` (7) by a daily job; the answer stays. The page takes `?theme=auto|light|dark`. The page's CSP gains `media-src 'self'` for the audio.
 
-Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. the VM104 gateway at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the browser does not read the page. Check a setup with `utubot reader-check <url>`.
+Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `research_browser = true` may have pages read through one of two drivers, chosen in this order. With `RESEARCH_MCP_TOKEN` set and `[research] browser_mcp_url` set, the Playwright MCP server; otherwise, with `[research] browser_gateway_url` set (your own read-only gateway, e.g. at `http://gateway.example:8933`, placeholder), `GET <url>/page?url=<page>` with no token and a 30 s timeout. Neither set: browser reads are `unavailable` and the answer falls back to a plain fetch. A gateway `403` "host not allowed" is reported as `not_allowed`, so the browser does not read the page. Check a setup with `utubot reader-check <url>`.
 
 Which pages go to the browser (UTB-1656): `[research] browser_read_hosts` lists the host suffixes research reads through the browser instead of a plain fetch — the sites that need your session. Empty (the default) reads every page with plain HTTP. A page of a listed host the browser cannot read leaves the step "Could not read `<site>`"; only a page that is really behind a sign-in (the browser ended on a login page, or the snapshot is a login form) also leaves the answer one line per site, in the answer's language: "You need to sign in to `<site>` to read that page." A browser that is busy (it takes one task at a time), down, or does not allow the host says nothing about a sign-in.
 
