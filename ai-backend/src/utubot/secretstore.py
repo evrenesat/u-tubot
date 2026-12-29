@@ -12,7 +12,6 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import ipaddress
 import json
 import os
 import re
@@ -26,6 +25,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .db import Database
+from .security import is_local_host
 
 KEY_BYTES = 32
 NONCE_BYTES = 12
@@ -45,7 +45,6 @@ RD_PROXY_REQUIRED = "films_rd_proxy_required"
 # The reserved value of `films_rd_proxy_url` kept for ONE TV: that TV goes direct although the user has a proxy.
 RD_PROXY_DIRECT = "direct"
 RD_PROXY_DIRECT_HINT = "(direct)"
-PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".home", ".internal", ".ts.net")
 VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION = "web", "tv", "cli", "migration"
 
 
@@ -76,24 +75,13 @@ def key_id_of(key: bytes) -> str:
     return hashlib.sha256(b"utubot-secret-key-id" + key).hexdigest()[:8]
 
 
-def _private_host(host: str) -> bool:
-    host = host.lower().rstrip(".")
-    if host == "localhost" or host.endswith(PRIVATE_HOST_SUFFIXES) or "." not in host:
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local
-
-
 def check_addon_url(value: str) -> str:
     """The stream add-on address: https, or http for a private host. Returns its host for display."""
     split = urlsplit(value.strip())
     host = split.hostname or ""
     if split.scheme not in ("http", "https") or not host:
         raise InvalidSecret("must be an https:// address")
-    if split.scheme == "http" and not _private_host(host):
+    if split.scheme == "http" and not is_local_host(host):
         raise InvalidSecret("http is only allowed for a private host")
     return host
 

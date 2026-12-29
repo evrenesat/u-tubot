@@ -102,6 +102,44 @@ deadline_background_s = 120.0     # triage, tier-2 analysis, caption translation
 upstream_max_concurrent = 2       # in-flight requests per user's own upstream slot pool
 upstream_reserved_interactive = 1 # slots kept free for interactive calls (capped at max_concurrent - 1)
 
+# Aliases a cloud endpoint serves, written `provider:model` or as a bare model on the default
+# provider. The server refuses to start when a route below breaks the privacy rule with one.
+cloud_aliases = []
+
+# ---- LLM routes (per call site) -------------------------------------------------------------
+# A route names the alias a call site runs on, so token-heavy work can stay on a local alias on
+# your own hardware while a fast cloud alias serves only fast interactive calls. Each table is
+# `[llm.tasks.<name>]`:
+#   alias            the alias the call starts on ("provider:model" or a bare model); never empty
+#   fallback         aliases tried in order when the primary stays busy or unavailable
+#   priority         "interactive" or "background" (parsed, not yet used: a later slice wires the
+#                    deadline and the queue slots)
+#   cloud_ok         true when the route may leave your own network: an alias listed in
+#                    `cloud_aliases`, or a provider whose address is public. False (the default)
+#                    keeps the route on local providers.
+#   personal         true when the call carries the viewer's own data; it stays on a local provider
+#                    even with cloud_ok
+#   timeout_s        per-route deadline, over 0; unset uses the deadline of the route's priority
+#                    (parsed, not yet used)
+#   max_prompt_tokens  a prompt over this size is not sent on this route, 1 or more (parsed, not
+#                    yet used)
+# A provider is on your own network when its `base_url` host is loopback, `localhost`, a private or
+# link-local address, a single-label name or a private suffix (`.local`, `.lan`, `.home`,
+# `.internal`, `.ts.net`); any other host is off it, whether or not `cloud_aliases` lists the alias.
+# The server refuses to start when a route without `cloud_ok` — or a `personal` one — names an alias
+# of an off-network provider, naming the route and the alias.
+# Precedence is unchanged: a model the caller names (a prompt's or the viewer's own choice) and
+# the admin's per-feature override both beat the route alias.
+# [llm.tasks.heavy-local]
+# alias = "llama3.1:8b"          # a local alias on your own hardware
+# fallback = ["fast"]
+# priority = "background"
+#
+# [llm.tasks.fast-interactive]
+# alias = "cloud-provider:fast-model"   # a fast cloud alias, only for interactive calls
+# priority = "interactive"
+# cloud_ok = true                            # required once the provider is off your network
+
 # First provider: a local OpenAI-compatible server (Ollama, llama.cpp, vLLM, LM Studio ...).
 # Omit api_key_env for servers that need no key.
 [llm.providers.local]

@@ -33,6 +33,10 @@ option. Highlights:
 - `[llm.providers.NAME]` any number of OpenAI-compatible providers; `[llm.triage|summary|glance|answer|analysis|captions]`
   pick provider and model per task (`glance` is the optional fast model for the side-panel summary). A prompt's `model` may be
   `alias` or `provider:model`.
+- `[llm.tasks.NAME]` (optional) names a route per model call site and `[llm].cloud_aliases` lists the cloud aliases; a `personal`
+  route may not reach one and the server refuses to start when a route breaks that rule. The same refusal covers a provider whose
+  address is not on the owner's own network: a route without `cloud_ok` (and a `personal` route even with it) may only name aliases of
+  local providers. `priority`, `timeout_s` and `max_prompt_tokens` are parsed but not yet read.
 - `[summary]` token budget and strategy, `panel_prompt` (side-panel prompt, `builtin/glance`), `auto_long` (also build the long
   summary in the background, off by default).
 - `[security]` rate limits, pairing limits, request size cap, web sign-in (sessions, password hashing, lockout), `trusted_proxies` for

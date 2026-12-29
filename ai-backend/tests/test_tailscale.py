@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from tests.conftest import PASSWORD, anon_client
-from utubot.security import is_loopback
+from utubot.security import is_local_host, is_loopback
 
 LOGIN = "/v1/auth/login"
 SESSION = "/v1/auth/session"
@@ -18,6 +18,26 @@ def test_is_loopback():
     assert not is_loopback("localhost")
     assert not is_loopback(None)
     assert not is_loopback("")
+
+
+def test_is_local_host():
+    # The route table's privacy rule asks whether a provider is on the owner's own network.
+    assert is_local_host("127.0.0.1")
+    assert is_local_host("::1")
+    assert is_local_host("localhost")
+    assert is_local_host("LOCALHOST.")
+    assert is_local_host("ollama")
+    assert is_local_host("ollama.local")
+    assert is_local_host("node.ts.net")
+    assert is_local_host("192.168.1.50")
+    assert is_local_host("10.0.0.8")
+    assert is_local_host("172.16.0.2")
+    assert is_local_host("fd00::1")
+    assert is_local_host("169.254.1.1")
+    assert not is_local_host("api.openai.com")
+    assert not is_local_host("93.184.216.34")
+    assert not is_local_host("")
+    assert not is_local_host(None)
 
 
 def enable(env, users=None):

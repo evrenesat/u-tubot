@@ -1,0 +1,209 @@
+"""Route config (`[llm.tasks.<name>]`, `[llm].cloud_aliases`): slice 1 of UTB-1099.
+
+Later slices append their tests here.
+"""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from utubot.config import LLMConfig, LLMRoute, LLMTask, ProviderConfig
+from utubot.llm import LLMClient
+
+
+def test_route_resolves_its_alias_and_fallback(cfg):
+    cfg.llm.tasks["heavy"] = LLMRoute(
+        alias="local:big-model", fallback=["local:small-model"], priority="background"
+    )
+    base = LLMTask(model="worker", max_tokens=900, feature="summary")
+    task = cfg.llm.route_task("heavy", base)
+    assert task.model == "local:big-model"
+    assert task.fallback == ["local:small-model"]
+    assert task.route == "heavy"
+    assert task.max_tokens == 900
+    assert task.feature == "summary"
+
+
+def test_unrouted_task_is_untouched(cfg):
+    base = LLMTask(model="worker")
+    assert cfg.llm.route_task("x", base) is base
+
+
+def test_cloud_alias_refused_for_personal_route():
+    with pytest.raises(ValidationError, match="llm.tasks.private"):
+        LLMConfig(
+            providers={"local": {}, "cloud": {}},
+            cloud_aliases=["cloud:big-cloud-model"],
+            tasks={
+                "private": LLMRoute(alias="cloud:big-cloud-model", personal=True, cloud_ok=True)
+            },
+        )
+
+
+def test_cloud_fallback_refused_without_cloud_ok():
+    with pytest.raises(ValidationError, match="llm.tasks.local-only"):
+        LLMConfig(
+            providers={"local": {}, "cloud": {}},
+            cloud_aliases=["cloud:big-cloud-model"],
+            tasks={
+                "local-only": LLMRoute(alias="local:big-model", fallback=["cloud:big-cloud-model"])
+            },
+        )
+
+
+def test_cloud_alias_allowed_for_public_cloud_ok_route():
+    cfg = LLMConfig(
+        providers={"local": {}, "cloud": {}},
+        cloud_aliases=["cloud:big-cloud-model"],
+        tasks={"fast": LLMRoute(alias="cloud:big-cloud-model", cloud_ok=True)},
+    )
+    assert cfg.is_cloud("cloud", "big-cloud-model")
+
+
+def test_tagged_model_alias_is_a_model_not_a_provider():
+    # A tagged model (llama3.1:8b) is a model on the default provider, not a provider:model pair:
+    # the config loads and split_alias mirrors LLMClient.resolve, so an unconfigured prefix stays
+    # part of the model name instead of being refused as an unknown provider.
+    cfg = LLMConfig(
+        providers={"local": {}, "default": {}},
+        default_provider="local",
+        tasks={"heavy-local": LLMRoute(alias="llama3.1:8b")},
+    )
+    assert cfg.split_alias("llama3.1:8b") == ("local", "llama3.1:8b")
+
+
+def test_tagged_model_in_cloud_aliases_loads():
+    cfg = LLMConfig(
+        providers={"local": {}, "default": {}},
+        default_provider="default",
+        cloud_aliases=["kimi-k2:cloud"],
+    )
+    assert cfg.is_cloud("default", "kimi-k2:cloud")
+
+
+def test_personal_route_does_not_inherit_the_base_provider(cfg):
+    # The route's alias is the whole specification: route_task clears the base task's provider so
+    # the pair the privacy rule checked at load is the pair that runs. A bare alias runs on the
+    # default provider, which the load rule refuses unless it is on the owner's own network.
+    cfg.llm.providers["cloud"] = ProviderConfig()
+    cfg.llm.cloud_aliases = ["cloud:big"]
+    cfg.llm.tasks["private"] = LLMRoute(alias="big", personal=True)
+    task = cfg.llm.route_task("private", LLMTask(model="worker", provider="cloud"))
+    assert task.provider is None
+    client = LLMClient(cfg)
+    assert client.chain(task, None) == [("default", "big")]
+
+
+def test_bare_alias_on_a_cloud_default_provider_is_refused():
+    # The hole review r1 measured: one cloud endpoint as `default_provider`, `cloud_aliases` left
+    # empty, and a bare route alias — the pair that runs is (cloud, alias), which the
+    # owner-declared list cannot see. The provider's own address refuses it at load.
+    with pytest.raises(ValidationError, match="llm.tasks.heavy"):
+        LLMConfig(
+            providers={"local": {}, "cloud": ProviderConfig(base_url="https://llm.example.org/v1")},
+            default_provider="cloud",
+            summary=LLMTask(model="worker", provider="local"),
+            tasks={"heavy": LLMRoute(alias="llama3.1:8b")},
+        )
+
+
+def test_cloud_provider_allowed_when_the_route_says_cloud_ok(cfg):
+    cfg.llm.providers["cloud"] = ProviderConfig(base_url="https://llm.example.org/v1")
+    cfg.llm.default_provider = "cloud"
+    cfg.llm.tasks["fast"] = LLMRoute(alias="fast-model", cloud_ok=True)
+    task = cfg.llm.route_task("fast", LLMTask(model="worker"))
+    assert LLMClient(cfg).chain(task, None) == [("cloud", "fast-model")]
+
+
+def test_personal_route_stays_local_even_with_cloud_ok():
+    with pytest.raises(ValidationError, match="personal route stays local"):
+        LLMConfig(
+            providers={"cloud": ProviderConfig(base_url="https://llm.example.org/v1")},
+            default_provider="cloud",
+            tasks={"private": LLMRoute(alias="big", personal=True, cloud_ok=True)},
+        )
+
+
+def test_route_on_a_private_or_localhost_provider_is_allowed():
+    urls = (
+        "http://192.168.1.50:11434/v1",
+        "http://ollama.local:11434/v1",
+        "http://localhost:11434/v1",
+    )
+    for base_url in urls:
+        cfg = LLMConfig(
+            providers={"local": ProviderConfig(base_url=base_url)},
+            default_provider="local",
+            tasks={"heavy": LLMRoute(alias="llama3.1:8b", fallback=["fast"])},
+        )
+        assert cfg.provider_is_local("local")
+        assert cfg.route_task("heavy", LLMTask(model="worker")).model == "llama3.1:8b"
+
+
+def test_route_fallback_on_a_cloud_provider_is_refused():
+    with pytest.raises(ValidationError, match="llm.tasks.heavy"):
+        LLMConfig(
+            providers={"local": {}, "cloud": ProviderConfig(base_url="https://llm.example.org/v1")},
+            tasks={"heavy": LLMRoute(alias="local:big", fallback=["cloud:big"])},
+        )
+
+
+def test_empty_route_alias_is_refused():
+    with pytest.raises(ValidationError):
+        LLMRoute(alias="")
+
+
+def test_route_priority_is_the_queue_name_and_nothing_else():
+    # `priority` is not a fourth name for the two queue classes: they are `llm.INTERACTIVE`/
+    # `llm.BACKGROUND`, printed by `captions.events.PRIORITY_NAMES`.
+    from utubot import llm as llm_module
+    from utubot.captions.events import PRIORITY_NAMES
+
+    assert PRIORITY_NAMES[llm_module.INTERACTIVE] == "interactive"
+    assert PRIORITY_NAMES[llm_module.BACKGROUND] == "background"
+    assert LLMRoute(alias="x", priority="interactive").priority == "interactive"
+    with pytest.raises(ValidationError):
+        LLMRoute(alias="x", priority="prime")
+
+
+def test_route_deadline_and_prompt_cap_must_be_positive():
+    assert LLMRoute(alias="x", timeout_s=30.0, max_prompt_tokens=1).timeout_s == 30.0
+    with pytest.raises(ValidationError):
+        LLMRoute(alias="x", timeout_s=0)
+    with pytest.raises(ValidationError):
+        LLMRoute(alias="x", max_prompt_tokens=0)
+
+
+def test_routed_task_resolves_end_to_end(cfg):
+    cfg.llm.providers["local"] = ProviderConfig()
+    cfg.llm.tasks["heavy"] = LLMRoute(alias="local:big-model", fallback=["local:small-model"])
+    task = cfg.llm.route_task("heavy", LLMTask(model="worker", feature="summary"))
+    client = LLMClient(cfg)
+    assert client.chain(task, None) == [("local", "big-model"), ("local", "small-model")]
+
+
+def test_tagged_bare_alias_resolves_on_default_provider(cfg):
+    cfg.llm.tasks["local-tag"] = LLMRoute(alias="llama3.1:8b")
+    task = cfg.llm.route_task("local-tag", LLMTask(model="worker"))
+    client = LLMClient(cfg)
+    assert client.chain(task, None) == [("default", "llama3.1:8b")]
+
+
+def test_route_timeout_defaults_to_none():
+    assert LLMRoute(alias="x").timeout_s is None
+
+
+def test_explicit_model_and_feature_override_beat_the_route_alias(cfg, monkeypatch):
+    cfg.llm.tasks["summary"] = LLMRoute(alias="local:routed-model")
+    task = cfg.llm.route_task("summary", LLMTask(model="worker", feature="summary"))
+    client = LLMClient(cfg)
+    assert client.effective_model(task, "mine", None) == "mine"
+    monkeypatch.setattr(client.features, "override_for", lambda feature: "admin-alias")
+    assert client.effective_model(task, None, "summary") == "admin-alias"
+    assert client.effective_model(task, None, None) == "local:routed-model"
+
+
+def test_config_example_loads(example_config):
+    assert example_config.llm.cloud_aliases == []
+    assert example_config.llm.tasks == {}

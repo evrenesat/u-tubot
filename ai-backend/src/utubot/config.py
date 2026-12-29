@@ -5,8 +5,11 @@ import re
 import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .security import is_local_host
 
 CONFIG_ENV = "UTUBOT_CONFIG"
 DEFAULT_CONFIG_PATH = "./config.toml"
@@ -38,6 +41,27 @@ class LLMTask(BaseModel):
     # The feature this task serves (assess, summaries, ...), so per-feature alias overrides and
     # cost/time telemetry can be attributed. Left null for ad-hoc tasks a caller builds on the fly.
     feature: str | None = None
+    # The `[llm.tasks.<name>]` route this call belongs to; null is the fixed task, unchanged.
+    route: str | None = None
+
+
+class LLMRoute(BaseModel):
+    """One `[llm.tasks.<name>]`: the alias (and its fallbacks) a call site runs on, whether it may
+    reach a cloud alias, whether its calls carry the viewer's own data, and its queue class."""
+
+    alias: str = Field(min_length=1)
+    fallback: list[str] = Field(default_factory=list)
+    # The queue class of the route: `llm.INTERACTIVE` (0) and `llm.BACKGROUND` (1), the same two
+    # names `captions.events.PRIORITY_NAMES` prints (ai/CONTRACT.md, "LLM routes").
+    priority: Literal["interactive", "background"] = "background"
+    # True: this route may leave the owner's own network — an alias listed in `cloud_aliases`, or a
+    # provider whose address is public. False (the default): the route stays on local providers.
+    cloud_ok: bool = False
+    # True: the call carries the viewer's own data; it stays on a local provider even with cloud_ok.
+    personal: bool = False
+    # Null: the deadline of the route's priority (`deadline_interactive_s` / `deadline_background_s`).
+    timeout_s: float | None = Field(None, gt=0)
+    max_prompt_tokens: int | None = Field(None, ge=1)
 
 
 class GlanceTask(LLMTask):
@@ -87,6 +111,44 @@ class LLMConfig(BaseModel):
     changelog: LLMTask | None = (
         None  # optional plain-words rewrite of the deploy notes (2 s budget)
     )
+    # Aliases a cloud endpoint serves, written `provider:model` or a bare model on the default
+    # provider. A route that is `personal` never reaches one; a route reaches one only with
+    # `cloud_ok = true`.
+    cloud_aliases: list[str] = Field(default_factory=list)
+    # `[llm.tasks.<name>]`: the route table a call site names (UTB-1099). Empty: no routes exist.
+    tasks: dict[str, LLMRoute] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _routes_privacy(self) -> LLMConfig:
+        """A route that breaks the privacy rule refuses the config at load, naming the route and the
+        alias; nothing is dropped silently. `cloud_ok` is the only way past the rule, and it has two
+        limbs: an alias `is_cloud` (listed in `cloud_aliases`), and an alias whose provider's address
+        is not on the owner's own network (`security.is_local_host`) — so a bare alias on a cloud
+        `default_provider` with an empty `cloud_aliases` does not start either, and a `personal`
+        route stays local even with `cloud_ok`. A `:` prefix counts as a provider only when that
+        provider is configured (as `LLMClient.resolve` does), so a tagged model like `llama3.1:8b` is
+        a model name on the default provider, not a provider pair; a prefix that is not configured is
+        part of the model name."""
+        for name, route in self.tasks.items():
+            stays_local = route.personal or not route.cloud_ok
+            for alias in (route.alias, *route.fallback):
+                provider, model = self.split_alias(alias)
+                if self.is_cloud(provider, model) and stays_local:
+                    raise ValueError(
+                        f"llm.tasks.{name} may not use the cloud alias {alias!r}: a route "
+                        + ("carries personal data" if route.personal else "needs cloud_ok = true")
+                    )
+                if stays_local and not self.provider_is_local(provider):
+                    raise ValueError(
+                        f"llm.tasks.{name} may not use the alias {alias!r}: the provider "
+                        f"{provider!r} is not on your own network"
+                        + (
+                            "; a personal route stays local"
+                            if route.personal
+                            else "; set cloud_ok = true to allow a cloud provider"
+                        )
+                    )
+        return self
 
     @model_validator(mode="after")
     def _vision_fallback_same_provider(self) -> LLMConfig:
@@ -150,6 +212,45 @@ class LLMConfig(BaseModel):
 
     def feature_configured(self, feature: str) -> bool:
         return self.feature_model(feature) is not None
+
+    def split_alias(self, target: str) -> tuple[str, str]:
+        """`(provider, model)` of an alias: a `provider:` prefix counts only when that provider is
+        configured (as `LLMClient.resolve` does), else the default provider serves it."""
+        prefix, sep, rest = target.partition(":")
+        if sep and prefix in self.providers:
+            return prefix, rest
+        return self.default_provider, target
+
+    def is_cloud(self, provider: str, model: str) -> bool:
+        """Whether `(provider, model)` is an alias a cloud endpoint serves (`cloud_aliases`)."""
+        return (provider, model) in {self.split_alias(entry) for entry in self.cloud_aliases}
+
+    def provider_is_local(self, provider: str) -> bool:
+        """Whether a provider's endpoint is on the owner's own network (`security.is_local_host`:
+        loopback, a private or link-local address, `localhost`, a private suffix). A public hostname
+        or address is not, whether or not the owner listed the alias in `cloud_aliases`, so the
+        privacy rule does not depend on that list being complete."""
+        pc = self.providers.get(provider)
+        return is_local_host(urlsplit(pc.base_url).hostname) if pc is not None else False
+
+    def route_task(self, name: str, base: LLMTask) -> LLMTask:
+        """The caller's task on the `[llm.tasks.<name>]` route. Without the table the base task
+        comes back itself, so an install with no routes behaves exactly as before. The base task's
+        `provider` is cleared: the route's alias is the whole specification (`provider:model` or a
+        bare model on the default provider), so the pair the privacy rule checked at load is the
+        pair that runs — and a route that is not `cloud_ok` may only name aliases of local
+        providers, checked at load (`_routes_privacy`)."""
+        route = self.tasks.get(name)
+        if route is None:
+            return base
+        return base.model_copy(
+            update={
+                "model": route.alias,
+                "fallback": list(route.fallback),
+                "route": name,
+                "provider": None,
+            }
+        )
 
 
 class BatchConfig(BaseModel):

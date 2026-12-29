@@ -109,7 +109,14 @@ to `"none"` and `max_tokens` to 160. `[llm.captions]` also defaults to `reasonin
 translation are JSON over many short strings. `[llm.cuts]` (optional) is the model that builds director's cuts — an explicit alias, no
 default; without the table every cuts route reports "not configured". `[llm.cuts_vision]` (optional) is the vision model for
 Watched mode; without it Watched is unavailable, Quick still works, and every fallback in this table must name the same provider
-because the grids never go elsewhere. Pick the cuts model with the offline test set (`uv run python scripts/cut_bench.py`,
+because the grids never go elsewhere. `[llm].cloud_aliases` lists the aliases a cloud endpoint serves (`provider:model` or a bare
+model on the default provider); a route that is `personal` may not use one and a route reaches one only with `cloud_ok = true` — the
+server refuses to start when a route breaks that rule. `[llm.tasks.NAME]` (optional) names a route per model call site (`alias`,
+`fallback`, `priority`, `cloud_ok`, `personal`, `timeout_s`, `max_prompt_tokens`); `priority`, `timeout_s` and `max_prompt_tokens`
+are parsed but not yet read. The same refusal covers a provider that is not on the owner's own network (a `base_url` host that is
+neither loopback, `localhost`, a private or link-local address, a single-label name nor a private suffix such as `.local` or `.ts.net`):
+a route without `cloud_ok`, and a `personal` route even with it, may only name aliases of such providers, so a bare route alias on a
+cloud `default_provider` does not start the server even with `cloud_aliases` empty. Pick the cuts model with the offline test set (`uv run python scripts/cut_bench.py`,
 [Director's cuts](#directors-cuts)). See [llm-providers.md](llm-providers.md).
 
 **`[cuts]`**: the director's-cut engine. `default_mode` (`quick` or `watched`), the unit/keep rules (`unit_max_pause_s`, `unit_max_s`, `merge_gap_s`, `min_part_s`, `pad_before_s`,

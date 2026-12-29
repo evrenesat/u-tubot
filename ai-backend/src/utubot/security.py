@@ -81,6 +81,26 @@ def is_realtime_client(client: str | None, presented: str | None, expected: str 
     )
 
 
+PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".home", ".internal", ".ts.net")
+
+
+def is_local_host(host: str | None) -> bool:
+    """True for a host on the owner's own network: `localhost`, a single-label name, a private
+    suffix (`.local`, `.lan`, `.home`, `.internal`, `.ts.net`) or a loopback, link-local or private
+    address. A public hostname or address is not local, and neither is an empty host: a name that
+    cannot be classified counts as off the machine."""
+    host = (host or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(PRIVATE_HOST_SUFFIXES) or "." not in host:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
 def is_loopback(host: str | None) -> bool:
     """True for a loopback peer address, including an IPv4 address written as IPv4-mapped IPv6."""
     try:
