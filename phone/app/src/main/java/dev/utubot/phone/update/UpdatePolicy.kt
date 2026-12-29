@@ -114,8 +114,8 @@ sealed interface TapAction {
     data object Run : TapAction
 }
 
-fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean, apkCached: Boolean): TapAction =
-    if (needsMobileConfirm(wifiOnly, unmeteredNow, apkCached)) TapAction.Ask else TapAction.Run
+fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean, apkCached: Boolean, newerKnown: Boolean = true): TapAction =
+    if (!newerKnown) TapAction.Run else if (needsMobileConfirm(wifiOnly, unmeteredNow, apkCached)) TapAction.Ask else TapAction.Run
 
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED

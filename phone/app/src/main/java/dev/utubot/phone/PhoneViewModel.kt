@@ -32,6 +32,7 @@ import dev.utubot.phone.update.UpdatePath
 import dev.utubot.phone.update.UpdatePrompt
 import dev.utubot.phone.update.UpdateState
 import dev.utubot.phone.update.UpdateScheduler
+import dev.utubot.phone.update.newerKnown
 import dev.utubot.phone.update.notificationAction
 import dev.utubot.phone.update.tapAction
 import dev.utubot.phone.voice.ListeningController
@@ -289,7 +290,8 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
                 UpdateDownloader.cachedIn(UpdateInstallReceiver.updatesDir(app), latest)
             }
             val wifi = appStore.settings.first().wifiOnly
-            when (tapAction(wifi, UpdateScheduler.onUnmetered(app), cached)) {
+            val known = newerKnown(latest, BuildConfig.VERSION_CODE)
+            when (tapAction(wifi, UpdateScheduler.onUnmetered(app), cached, known)) {
                 TapAction.Ask -> {
                     pendingPass = PendingPass(installNow, path)
                     tapMobileAsk.value = true

@@ -3002,8 +3002,9 @@ Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosni
   when a newer build is found, downloads it and opens the installer prompt (a manual install: it ignores the 30 s background rule, but never a
   voice turn). Network use per path: the feed check (a few hundred bytes) runs on any network, mobile data included, and "Check now" never asks
   before it. Only the APK download obeys "Only on Wi-Fi" (`downloadAllowed`): a scheduled pass that must wait queues a one-time pass that
-  requires an unmetered network (`scheduleOnUnmetered`); "Check now" and Install (banner, Settings, notification tap) ask once ("Download over
-  mobile data?") when no unmetered network is up and no verified APK is cached (`needsMobileConfirm`). "Not now" still runs the check
+  requires an unmetered network (`scheduleOnUnmetered`); Install (banner, Settings, notification tap) asks once ("Download over
+  mobile data?") when no unmetered network is up and no verified APK is cached (`needsMobileConfirm`); "Check now" asks only when a newer
+  build is already known, and when none is known it checks first and, if it finds one, leaves it `Available` with the Install button. "Not now" still runs the check
   (without the download), and an install of a cached APK never asks. A download already cached and verified is not downloaded again, and a
   second caller waiting for the lock reuses it.
 - Settings: "Update automatically" (default on), "Only on Wi-Fi" (default on). Automatic: download in the background; install only when

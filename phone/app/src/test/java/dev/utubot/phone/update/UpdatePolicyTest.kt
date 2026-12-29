@@ -195,6 +195,16 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun checkNowWithNoKnownNewerBuildNeverAsksAboutMobileData() {
+        assertEquals(TapAction.Run, tapAction(wifiOnly = true, unmeteredNow = false, apkCached = false, newerKnown = false))
+    }
+
+    @Test
+    fun aKnownNewerBuildStillAsksBeforeADownloadOverMobileData() {
+        assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false, apkCached = false, newerKnown = true))
+    }
+
+    @Test
     fun notificationTapNeverDownloadsOverMobileDataSilently() {
         assertEquals(TapAction.Ask, tapAction(wifiOnly = true, unmeteredNow = false, apkCached = false))
         assertEquals(TapAction.Run, tapAction(wifiOnly = true, unmeteredNow = true, apkCached = false))
