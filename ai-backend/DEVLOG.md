@@ -73,6 +73,19 @@
   switch, the history rows, the rate limit). Round 1 adds: the landing at 595 of 600 with the end said, the stored length when the video
   is not on the TV, no confirmation question on a long spoken skip, the config minute unit, `skip 0 seconds`, the phrase in a `busy` row
   and the device checked before the kind on `resolve`.
+## 2026-12-29 (UTB-998: the answer page reads the follow-up questions before the Sources)
+
+- Owner report 6 Dec: on the answer page the "follow-up questions" section came after the Sources. The reading order is now
+  answer, gallery, held cards, follow-up box, then the Sources last. `article.js` gains `answerPageSections`, the page's child
+  list in reading order (missing parts are null); `main.js` `renderDocument` builds the page from it and moves
+  `renderSources(links)` out of `body` into its own `sources` slot. The non-document branch keeps its sources inside the blocks.
+  The citation chips still scroll to `#src-N` and open the `<details>` of the clicked source.
+- Port of the ordering half of PR 597 (`conduktor/UTB-1001`, f30d05fa4) onto the current main; the task's signature also
+  threads the `thread` section through, which `renderDocument` passes as before.
+- Tests: new `tests/js/answer-order.test.mjs` (the order, nulls stay in place, the Sources keep their ids);
+  `tests/js/phone-answer.test.mjs` passes unchanged. One sentence in `ai/CONTRACT.md`, "Phone research".
+- Screenshots: `docs/screenshots/phone-answer/` (before and after, desktop 1440 and phone 390, the page served by
+  `utubot serve` with the research view stubbed in `capture.cjs`, which also checks the child order).
 
 ## 2026-12-28 (UTB-2936: upstream slot limit as a config setting)
 

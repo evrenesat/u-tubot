@@ -2195,7 +2195,8 @@ All routes take a user token or browser session (a state-changing call from a se
   playing fetched while it lasts), so an answer starts after its first sentence; the shell hears one `playbackStarted` and one `playbackEnded` per
   answer and never one per sentence, or the microphone would reopen between them (`phone/segments.js`). A server with no segments route (404) gets
   the joined file as before, and `UtubotNative.speak` reads the answer only when nothing of it was heard.
-  The document view has a follow-up input that posts with `parent_id`. A follow-up belongs to the conversation of the answer it was asked on,
+  The document view has a follow-up input that posts with `parent_id`. The answer page reads the answer, then the follow-up box and
+  controls, then the Sources last (citation chips still scroll to them). A follow-up belongs to the conversation of the answer it was asked on,
   also when the intent gate held it first ("Ask anyway" keeps the parent) and when its transcript is made after a long recording (the page
   renews the follow-up mark when transcription starts). Clients: phone page only; the TV app has no UI for it; extension row
   `phone-research` in the parity matrix covers documents, sessions and speech with it.
