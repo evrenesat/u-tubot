@@ -1,3 +1,30 @@
+## 2026-12-29 (UTB-3249: the stuck subtitle-sync walk was stray emulator frames and a missing allowlist line on main)
+
+- Why: UTB-3249 is a find-and-fix on flow-630, checkpoint b4 of plan run 15 (`subsync-autosync`, "the emulator walks the button: the happy path
+  and every failure line"), branch `conduktor/flow-f612887a-630`, head `375a78b12`. The flow item gave up after repeated accept failures. The
+  accept gate runs main's copy of `scripts/` against the branch (UTB-2526, UTB-2735), so the two defects that kept it from converging had to be
+  repaired on main.
+- Cause 1 (whole backend suite over the 15-minute accept limit): eight emulator frames committed at the `ai-backend/` root by checkpoint commits
+  (`frames-calibration-film-a/b.png`, `frames-inspect-film-a/b.png`, `frames-flow-film-a/b.png`, `frames-probe-film-a/b.png`) are files no module or
+  test names. `check_select.select_backend_tests` treated any unnamed data file under `ai-backend/` as "run the whole suite", so the branch selected
+  all 233 backend test files; the whole suite is the 934.8 s UTB-2735 recorded at `-n 4`, over the accept route's 900 s limit on its own.
+- Cause 2 (allowlist gap on main): main's `scripts/check_allowlist.txt` had no entry for the happy-path suite's fixture resolver address in
+  `scripts/happy_path/backend.py` (example.com's documentation address), while the branch added that entry in its own copy of the allowlist
+  (`8bf210d40`). Main's copy of the gate could not clear that address without the line, and any later change to `backend.py` on main would fail
+  no-secrets.
+- Fix: `scripts/check_select.py` treats an image under `ai-backend/` outside the web assets as a screenshot or frame: named by a module or test it is
+  followed like data, unnamed it is scratch and selects only the source readers (the full suite is still required for unnamed non-image data, the
+  dependency files, the test setup and the settings schema). `scripts/check_allowlist.txt` gains the suite's resolver-address line with its reason.
+  `AGENTS.md` says emulator frames and failure screenshots stay untracked; `docs/development.md` describes the image rule.
+- Verified: the same 25 changed files of flow-630 now select 18 of 247 backend test files (not the whole suite) and `check_no_secrets.py` reports all
+  25 clean; the branch's new `test_emulator_mock_films.py` tests pass (9), ruff check and format are clean. A full gate simulated as the accept stage
+  runs it (main's `scripts/check.py --root <flow-630 checkout> --files <its changed files> --gate`) ends `check: pass` in 44 s, backend-tests 18 of
+  247 test files; nothing was changed on the flow branch or its pull request.
+- Tests: `scripts/tests/test_check_select.py` gains two rules (an unnamed backend image selects only the source readers; a backend image a test names
+  is followed by that test); 23 pass. `sh scripts/check.sh --base origin/main`: pass.
+- Assumption: "the emulator walks the button: the happy path and every failure line" is checkpoint b4 of the subtitle-sync plan (flow-630, the
+  `sync_walk.py`/step `3b` work), and the accept route's 15-minute limit is the conductor's and stays, as in UTB-2526 and UTB-2735.
+
 ## 2026-12-29 (UTB-3234: The TV's device report counts caption uploads, failures and videos with no caption track)
 
 - Why: UTB-705 slice 3 of 3. The owner must see whether the TV is doing its part on captions. The plan says "the device report counts
