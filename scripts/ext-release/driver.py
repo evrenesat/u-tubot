@@ -16,6 +16,10 @@ The signed package is written straight into signed/<version>/ and reused by ever
 ledger, so a lost state file cannot reset it), and 0.1.0 is never signed. The channel is unlisted: never a public listing.
 Secrets stay in the environment of the child that needs them: never in an argument, a log line or a message.
 
+Required in the environment: $UTUBOT_FORGEJO, the Forgejo base URL (no default; the service gets it from a drop-in
+EnvironmentFile or an Environment= line, e.g. via `systemctl edit utubot-ext-release`), and $FORGEJO_TOKEN, which
+`vault-run forgejo-conduktor-bot` injects. Without $UTUBOT_FORGEJO the first forge() call stops with a clear error.
+
 State lives in $UTUBOT_EXT_RELEASE_DIR (default /var/lib/utubot-ext-release): state.json, status.json, signed/, tools/ (the pinned Firefox
 and geckodriver), logs/, work/, tick.lock. `touch hold` in it pauses the timer. Docs: docs/development.md, "Extension release".
 """
@@ -48,7 +52,6 @@ import plan  # noqa: E402
 
 CODE_DIR = Path(__file__).resolve().parent
 STATE_DIR = Path(os.environ.get("UTUBOT_EXT_RELEASE_DIR", "/var/lib/utubot-ext-release"))
-FORGEJO = os.environ.get("UTUBOT_FORGEJO", "https://forge.tail0fad23.ts.net")
 REPO = "evrenesat/u-tubot"
 EXTENSION_ID = "extension@utubot.dev"
 PUBLIC_EXT = os.environ.get("UTUBOT_PUBLIC_EXT", "https://utubot.evren.io/ext")
@@ -254,8 +257,15 @@ def ledger_summary(host: Host) -> tuple[tuple[float, ...], dict[str, str], dict[
     return tuple(tries), last, commits
 
 
+def forgejo_url() -> str:
+    url = os.environ.get("UTUBOT_FORGEJO")
+    if not url:
+        raise RuntimeError("UTUBOT_FORGEJO is not set (see docs/development.md, 'Extension release')")
+    return url
+
+
 def forge(host: Host, path: str, **kwargs):
-    return host.http(f"{FORGEJO}/api/v1/repos/{REPO}{path}", auth=True, **kwargs)
+    return host.http(f"{forgejo_url()}/api/v1/repos/{REPO}{path}", auth=True, **kwargs)
 
 
 def served_version(host: Host) -> str | None:

@@ -3,7 +3,7 @@
 
 Run by utubot-watchdog.timer every 30 minutes on p100. The three actions that keep a release moving
 (the gate, the TV install, the disk cleanup) are run by fixed rules before the model is asked, so a
-release is gated even when the model is unreachable; Haiku (modelgate alias utubot-watchdog) may only
+release is gated even when the model is unreachable; Haiku (model alias utubot-watchdog) may only
 choose `comment`, and the executor re-checks every action against the caller it is allowed for. Every
 action that keeps the workflow going is logged in Conduktor as an automation candidate. Problems it
 cannot fix are escalated: a held UTB record plus one line in ESCALATIONS, which wakes the Utubot chat
@@ -28,7 +28,6 @@ STATE_DIR = os.environ.get("WATCHDOG_STATE_DIR", "/root/code/temp/utubot-watchdo
 STATE_FILE = f"{STATE_DIR}/state.json"
 RUN_LOG = f"{STATE_DIR}/runs.jsonl"
 ESCALATIONS = f"{STATE_DIR}/escalations.jsonl"
-MODELGATE_URL = os.environ.get("MODELGATE_URL", "http://modelgate.tail0fad23.ts.net:8787/v1")
 MODEL_ALIAS = os.environ.get("WATCHDOG_MODEL", "utubot-watchdog")
 MODEL_TIMEOUT_S = 120
 MODEL_MAX_TOKENS = 8000
@@ -214,10 +213,18 @@ def rule_actions(found):
 
 # ---------- model ----------
 
+def gateway_url():
+    url = os.environ.get("GATEWAY_URL")
+    if not url:
+        raise RuntimeError("GATEWAY_URL is not set (see scripts/watchdog/README.md)")
+    return url
+
+
 def ask_model(facts, found, state):
-    token = os.environ.get("MG_TOKEN")
+    url = gateway_url()
+    token = os.environ.get("GATEWAY_TOKEN")
     if not token:
-        raise RuntimeError("MG_TOKEN not set (vault item modelgate-client-utubot-dev missing?)")
+        raise RuntimeError("GATEWAY_TOKEN is not set (see scripts/watchdog/README.md)")
     with open(f"{HERE}/prompt.md") as f:
         system = f.read()
     recent = [e for e in state.get("escalated", {}).values()]
@@ -227,7 +234,7 @@ def ask_model(facts, found, state):
             "\n\n## Snapshot\n" + json.dumps(facts, indent=1))
     body = {"model": MODEL_ALIAS, "max_tokens": MODEL_MAX_TOKENS, "temperature": 0,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-    req = urllib.request.Request(f"{MODELGATE_URL}/chat/completions", data=json.dumps(body).encode(),
+    req = urllib.request.Request(f"{url}/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=MODEL_TIMEOUT_S) as r:
         resp = json.load(r)

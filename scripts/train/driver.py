@@ -21,6 +21,11 @@ Every tick fetches the mirror and then `self_update`s: the installed code is com
 differs and no gate worker runs, the copy of main that answers `status` replaces it (the old set stays in /var/lib/utubot-train/previous).
 The new code runs at the next tick; status.json names the commit the train is at as `train_commit` and says in one plain line
 (`train_update`) what this tick did, or why it did not.
+
+Required in the environment: $UTUBOT_HEALTH_URL, the backend health URL the `await` check reads (no default; the service gets
+it from a drop-in EnvironmentFile or an Environment= line, e.g. via `systemctl edit utubot-train`). Without it a tick stops
+with a clear error.
+
 Docs: docs/development.md, "Release train".
 """
 from __future__ import annotations
@@ -54,7 +59,6 @@ REPO = "evrenesat/u-tubot"
 TAG_PREFIX = "utubot-v"
 CLONE = Path(os.environ.get("UTUBOT_CLONE", "/root/code/u-tubot/u-tubot"))
 MIRROR = STATE_DIR / "repo.git"
-HEALTH_URL = os.environ.get("UTUBOT_HEALTH_URL", "https://svc.tail0fad23.ts.net/v1/health")
 WAKER_URL = os.environ.get("TV_WAKER_URL", "http://192.168.1.214:8942")
 WAKER_TOKEN_ENV = "TV_WAKER_TOKEN"
 WAKER_TIMEOUT_S = 8
@@ -638,6 +642,13 @@ def reasons_of(status: dict) -> list[train.Reason]:
     ]
 
 
+def health_url() -> str:
+    url = os.environ.get("UTUBOT_HEALTH_URL")
+    if not url:
+        raise RuntimeError("UTUBOT_HEALTH_URL is not set (see docs/development.md, 'Release train')")
+    return url
+
+
 def status_line(state: str, line: str, reasons: list[train.Reason]) -> str:
     return f"train: {state}: {line}{train.reason_suffix(reasons)}"
 
@@ -645,7 +656,7 @@ def status_line(state: str, line: str, reasons: list[train.Reason]) -> str:
 def watch_backend(state: dict, run=subprocess.run, opener=urllib.request.urlopen) -> dict:
     """What the backend reports, for `await`: its commit, whether the mirror knows it (the mirror is refreshed once when not), and since when it has
     reported no known commit (the start is kept in state.json; empty while it does)."""
-    short = str(deploy_check.read_health(HEALTH_URL, opener).get("commit") or "")
+    short = str(deploy_check.read_health(health_url(), opener).get("commit") or "")
     known = bool(short) and bool(deploy_check.resolve(MIRROR, short, run))
     if short and not known:
         refresh_mirror(run)
@@ -740,7 +751,7 @@ def await_state(status: dict, ref: str, first_seen: float | None = None, run=sub
             return train.WAIT, f"{why} ({line})"
         return state, line if verdict == deploy_check.OK else why
     backend = status.get("backend") if isinstance(status.get("backend"), dict) else {}
-    verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), HEALTH_URL, time.time(), first_seen, run, opener,
+    verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), health_url(), time.time(), first_seen, run, opener,
                                       backend.get("unknown_since") or None, refresh_if_root)
     if verdict == deploy_check.RED:
         return train.RED, why

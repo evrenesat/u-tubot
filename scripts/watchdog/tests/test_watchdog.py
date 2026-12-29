@@ -494,7 +494,7 @@ def test_a_run_gates_the_release_and_needs_no_model(monkeypatch, tmp_path, capsy
     monkeypatch.setattr(probe, "collect", lambda: facts)
 
     def unreachable(*args, **kw):
-        raise RuntimeError("modelgate is down")
+        raise RuntimeError("the gateway is down")
 
     def fake_escalate(state, esc, source, open_keys=()):
         esc_keys.append(esc["key"])
@@ -548,3 +548,61 @@ def test_recent_escalation_is_skipped(monkeypatch, tmp_path):
     esc, state, calls, _ = _escalation_env(monkeypatch, tmp_path, at)
     assert watchdog.escalate(state, esc, "haiku", ["UTB-1"]).startswith("already escalated")
     assert calls == []
+
+
+def test_ask_model_without_gateway_url_raises_a_clear_error(monkeypatch):
+    """The gateway address is never defaulted: without GATEWAY_URL the model call stops with a message that names the variable (UTB-876-3)."""
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    monkeypatch.setenv("GATEWAY_TOKEN", "t")
+    with pytest.raises(RuntimeError) as exc:
+        watchdog.ask_model({}, [], {})
+    assert "GATEWAY_URL is not set" in str(exc.value)
+    assert "scripts/watchdog/README.md" in str(exc.value)
+
+
+def test_backend_health_without_a_url_raises_a_clear_error(monkeypatch):
+    """probe reads BACKEND_HEALTH_URL lazily so importing it still works, but the health check itself stops with a clear error."""
+    monkeypatch.delenv("BACKEND_HEALTH_URL", raising=False)
+    with pytest.raises(RuntimeError) as exc:
+        probe.backend_facts()
+    assert "BACKEND_HEALTH_URL is not set" in str(exc.value)
+
+
+RUN_SH_ENV = """GATEWAY_ITEM=gateway-item
+GATEWAY_FIELD=GATEWAY_TOKEN
+GATEWAY_URL=https://gateway.example.com/v1
+BACKEND_HEALTH_URL=https://backend.example.com/v1/health
+WATCHDOG_MODEL=utubot-watchdog
+"""
+
+
+def _run_run_sh(tmp_path, env_text):
+    """Run run.sh against a temp env file and a stub vault-run that records the environment it was called with."""
+    env_file = tmp_path / "env"
+    env_file.write_text(env_text)
+    seen = tmp_path / "seen.env"
+    stub = tmp_path / "vault-run"
+    stub.write_text('#!/bin/sh\nenv | sort > "$WATCHDOG_STUB_SEEN"\n')
+    stub.chmod(0o755)
+    environ = {**os.environ, "WATCHDOG_ENV_FILE": str(env_file), "WATCHDOG_VAULT_RUN": str(stub),
+               "WATCHDOG_STUB_SEEN": str(seen)}
+    return subprocess.run(["bash", str(HERE / "run.sh")], capture_output=True, text=True, env=environ), seen
+
+
+def test_run_sh_exports_the_addresses_to_the_pass(tmp_path):
+    """Sourcing the env file only sets shell variables; run.sh must export them, or the probe and the model call never see them."""
+    done, seen = _run_run_sh(tmp_path, RUN_SH_ENV)
+    assert done.returncode == 0, done.stderr
+    shown = dict(line.split("=", 1) for line in seen.read_text().splitlines() if "=" in line)
+    assert shown["GATEWAY_URL"] == "https://gateway.example.com/v1"
+    assert shown["BACKEND_HEALTH_URL"] == "https://backend.example.com/v1/health"
+    assert shown["WATCHDOG_MODEL"] == "utubot-watchdog"
+
+
+def test_run_sh_stops_when_a_required_address_is_missing(tmp_path):
+    """A missing GATEWAY_URL or BACKEND_HEALTH_URL is visible at start, not swallowed into a pass's errors map."""
+    for missing in ("GATEWAY_URL", "BACKEND_HEALTH_URL"):
+        env_text = "".join(line for line in RUN_SH_ENV.splitlines(keepends=True) if not line.startswith(missing + "="))
+        done, _ = _run_run_sh(tmp_path, env_text)
+        assert done.returncode != 0, missing
+        assert missing in done.stderr, missing

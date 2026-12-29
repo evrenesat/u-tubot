@@ -25,7 +25,6 @@ CONDUKTOR_HOST = "prx-agent"
 CONDUKTOR_CT = "310"
 CONDUKTOR_TOKEN_FILE = "/var/lib/conduktor/tokens/utubot-watchdog"
 CONDUKTOR_BIN = "/opt/conduktor/current/.venv/bin/conduktor"
-BACKEND_HEALTH_URL = "https://svc.tail0fad23.ts.net/v1/health"
 TV = os.environ.get("TV", "192.168.1.195:5555")
 TV_PACKAGE = "dev.utubot.tv"
 PASS_DIR = "/root/code/temp/happy-path"
@@ -202,9 +201,16 @@ def tv_facts():
     return {"version": ver.group(1) if ver else None, "last_update": upd.group(1).strip() if upd else None}
 
 
+def backend_health_url():
+    url = os.environ.get("BACKEND_HEALTH_URL")
+    if not url:
+        raise RuntimeError("BACKEND_HEALTH_URL is not set (see scripts/watchdog/README.md)")
+    return url
+
+
 def backend_facts():
     try:
-        with urllib.request.urlopen(BACKEND_HEALTH_URL, timeout=HTTP_TIMEOUT_S) as r:
+        with urllib.request.urlopen(backend_health_url(), timeout=HTTP_TIMEOUT_S) as r:
             return {"health_http": r.status, "body": r.read(200).decode(errors="replace")}
     except urllib.error.HTTPError as e:
         return {"health_http": e.code}

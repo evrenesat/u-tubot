@@ -3,10 +3,12 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,6 +154,9 @@ class ReleaseTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.host = FakeHost(self.tmp.name)
+        env = unittest.mock.patch.dict(os.environ, {"UTUBOT_FORGEJO": "https://forge.example.com"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def programs(self):
         return [call[0] for call in self.host.calls]
@@ -535,6 +540,15 @@ class ReleaseTests(unittest.TestCase):
             env = driver.child_env(UTUBOT_PAIR_CODE="x")
         self.assertNotIn("FORGEJO_TOKEN", env)
         self.assertEqual(env["UTUBOT_PAIR_CODE"], "x")
+
+    def test_forgejo_url_without_the_url_raises_a_clear_error(self):
+        """UTUBOT_FORGEJO has no default: without it the first forge() call stops with a message that names the variable and the docs."""
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("UTUBOT_FORGEJO", None)
+            with self.assertRaises(RuntimeError) as ctx:
+                driver.forgejo_url()
+        self.assertIn("UTUBOT_FORGEJO is not set", str(ctx.exception))
+        self.assertIn("docs/development.md", str(ctx.exception))
 
 
 import unittest.mock  # noqa: E402

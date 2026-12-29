@@ -23,7 +23,8 @@ rules not model choice: UTB-2384.
      regular file another, non-root uid owns (UTB-1302). Only a held Android lock means a gate
      or an install is running; a worker's emulator holding the emulator lock is normal and blocks
      neither (UTB-1272, UTB-1300).
-   - TV (adb): installed u-tubot version. Backend: `https://svc.tail0fad23.ts.net/v1/health`.
+   - TV (adb): installed u-tubot version. Backend: the health URL in `BACKEND_HEALTH_URL`
+     (Configuration below).
    - p100: free disk, load, heavy processes (emulator, Gradle).
 2. `watchdog.py` turns the facts into findings with fixed rules (gate missing for the newest
    release, TV behind a vetted release, flow idle for 120 min or waiting on a question, main CI
@@ -68,15 +69,11 @@ the waiter replays unseen lines from its offset file on the next start.
 
 ## Cost and model
 
-- Model: modelgate alias `utubot-watchdog` (Claude Haiku), client `utubot-dev`, token in vault
-  item `modelgate-client-utubot-dev`. This client shares the owner's 100 USD Anthropic credit,
-  which is reserved for u·tubot development (UTB-573).
+- Model: the alias in `WATCHDOG_MODEL` (default `utubot-watchdog`), served by the gateway in
+  `GATEWAY_URL`; the client token is read from the vault item in `GATEWAY_ITEM`, field
+  `GATEWAY_FIELD`.
 - One call is about 5,000 input and 1,000 output tokens, about 1 US cent. With the call rules
   above that is a few cents a day.
-- Until the modelgate alias exists, `/root/.config/utubot-watchdog/env` points the watchdog at the
-  existing `watchdog` client and alias, which today answers from its local fallback (no Anthropic
-  key is set). The alias `conductor-local` was tried first and often spent all its tokens on
-  reasoning without an answer. Switch to `utubot-watchdog` as soon as it exists (UTB-573).
 
 ## Files and state
 
@@ -94,13 +91,19 @@ the waiter replays unseen lines from its offset file on the next start.
 
 ## Configuration
 
-`/root/.config/utubot-watchdog/env` (no secrets; sourced by `run.sh`):
+`/root/.config/utubot-watchdog/env` (no secrets; sourced by `run.sh`). There are no defaults for
+the addresses or the vault items: `run.sh` stops at startup, naming the variable, when `GATEWAY_URL`,
+`BACKEND_HEALTH_URL`, `GATEWAY_ITEM` or `GATEWAY_FIELD` is missing, and it exports the two addresses
+so the probe and the model call see them.
 
-```sh
-MG_ITEM=modelgate-client-utubot-dev   # vault item with the modelgate client token
-MG_FIELD=MG_TOKEN                     # field in that item
-WATCHDOG_MODEL=utubot-watchdog        # modelgate alias
-```
+| variable | what | example |
+|---|---|---|
+| `GATEWAY_URL` | base URL of the model gateway (OpenAI-compatible) | `https://<gateway url>/v1` |
+| `GATEWAY_ITEM` | vault item holding the gateway client token | `<vault item>` |
+| `GATEWAY_FIELD` | field in that item with the token | `GATEWAY_TOKEN` |
+| `BACKEND_HEALTH_URL` | backend health endpoint the probe checks | `https://<backend host>/v1/health` |
+| `WATCHDOG_MODEL` | model alias to ask (kept, plain alias name) | `utubot-watchdog` |
+| `FORGE_ITEM` | vault item with the Forgejo read token (default `forgejo-ci-read`) | `<vault item>` |
 
 ## Operation
 
@@ -113,11 +116,14 @@ tail -n 5 /root/code/temp/utubot-watchdog/runs.jsonl
 systemctl disable --now utubot-watchdog.timer     # stop it
 ```
 
-Dry run (no actions, no escalations, no state change), for example after changing the prompt:
+Dry run (no actions, no escalations, no state change), for example after changing the prompt. The env
+file is sourced and its addresses exported first, as `run.sh` does, so the probe and the model call see them:
 
 ```sh
-vault-run forgejo-ci-read -- vault-run modelgate-client-utubot-dev -- \
-  bash -c 'MG_TOKEN=$MG_TOKEN python3 -I scripts/watchdog/watchdog.py --dry-run'
+. /root/.config/utubot-watchdog/env                     # the env file run.sh reads (no secrets in it)
+export GATEWAY_URL BACKEND_HEALTH_URL WATCHDOG_MODEL   # the addresses the pass reads from the environment
+vault-run "$FORGE_ITEM" -- vault-run "$GATEWAY_ITEM" -- \
+  bash -c 'GATEWAY_TOKEN="${!1}" python3 -I scripts/watchdog/watchdog.py --dry-run' _ "$GATEWAY_FIELD"
 ```
 
 ## Why it runs on p100

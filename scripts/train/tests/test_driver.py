@@ -216,6 +216,9 @@ class DriverTests(unittest.TestCase):
         self.saved = [(module, name, getattr(module, name)) for module, name, _ in self.patches]
         for module, name, value in self.patches:
             setattr(module, name, value)
+        self.env = unittest.mock.patch.dict(os.environ, {"UTUBOT_HEALTH_URL": "https://backend.example.com/v1/health"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
         self.health = ""
         self.known = set()
         self.mocks = [
@@ -715,6 +718,15 @@ class DriverTests(unittest.TestCase):
             driver.await_state(status, "abc")
         self.assertEqual(check.call_args.args[8], 1234.0)
         self.assertIs(check.call_args.args[9], driver.refresh_if_root)
+
+    def test_health_url_without_the_url_raises_a_clear_error(self):
+        """UTUBOT_HEALTH_URL has no default: without it the await check stops with a message that names the variable and the docs."""
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("UTUBOT_HEALTH_URL", None)
+            with self.assertRaises(RuntimeError) as ctx:
+                driver.health_url()
+        self.assertIn("UTUBOT_HEALTH_URL is not set", str(ctx.exception))
+        self.assertIn("docs/development.md", str(ctx.exception))
 
     def test_a_second_tick_while_one_runs_does_nothing(self):
         import fcntl

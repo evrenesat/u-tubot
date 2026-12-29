@@ -455,6 +455,9 @@ or running, the load and the free memory of the host, and every device with what
 collects the facts, does the actions and
 writes the status. Install it from a main checkout on p100 with `scripts/train/install.sh` (as root; `--enable` also starts the 5-minute timer
 `utubot-train.timer`). It also installs `tv-install` and `phone-install` from `scripts/train/device-tools/` (the old copies stay as `.before-sync`).
+The train reads the backend health at `$UTUBOT_HEALTH_URL` (no default), so the service needs it in its environment: a drop-in through
+`systemctl edit utubot-train` (`Environment=UTUBOT_HEALTH_URL=https://backend.example.com/v1/health`, or an `EnvironmentFile=`); a tick without
+it stops with `UTUBOT_HEALTH_URL is not set`.
 
 - The train updates its own code first (`self_update.py`): the installed copy on p100 was of 24 Dec on 29 Dec, so UTB-2845 and UTB-3078 were merged
   but not live. After the mirror is fetched, the files it runs (`train.py`, `driver.py`, `deploy_check.py`, `self_update.py`, `utubot_ci_changes.py`)
@@ -566,7 +569,10 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
 - `utubot-ext-release tick --dry-run` reads and decides and prints the facts, the decision, what svc has and the video it would use; it signs, copies and
   opens nothing. `utubot-ext-release status` prints the last status line (exit 0 idle or released, 75 wait, 1 failed or refused).
   `utubot-ext-release live-check FILE [--no-video]` runs only the live check for an already signed package (a rehearsal; it pairs and revokes a device).
-- Run it under `vault-run forgejo-conduktor-bot --` (the forge token); the service does. Tests: `python3 -m unittest discover -s scripts/ext-release/tests`.
+- Run it under `vault-run forgejo-conduktor-bot --` (the forge token, `$FORGEJO_TOKEN`); the service does. The forge address
+  `$UTUBOT_FORGEJO` has no default, so the service needs it in its environment: a drop-in through `systemctl edit
+  utubot-ext-release` (`Environment=UTUBOT_FORGEJO=https://forge.example.com`, or an `EnvironmentFile=`); a tick without it
+  stops with `UTUBOT_FORGEJO is not set`. Tests: `python3 -m unittest discover -s scripts/ext-release/tests`.
 
 ### Happy-path suite (the gate before a release reaches a TV)
 
