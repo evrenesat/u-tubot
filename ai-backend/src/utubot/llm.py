@@ -53,6 +53,9 @@ TRUNCATION_RETRY_FACTOR = 2
 CUT_MARK = " …"
 MIN_HTTP_TIMEOUT_S = 0.001
 JSON_NUDGE = "Reply with JSON only, no prose, no reasoning."
+# The same chars-per-token estimate as the cut engine's `[cuts].chars_per_token`, but fixed: a route's
+# `max_prompt_tokens` cap needs one number for every call site, not a per-engine tunable.
+PROMPT_CHARS_PER_TOKEN = 4
 RETRYABLE_TRANSPORT = (
     httpx.NetworkError,
     httpx.TimeoutException,
@@ -279,6 +282,15 @@ class LLMClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
+    def route_priority(self, task: LLMTask, priority: int) -> int:
+        """A routed call runs at its route's queue class. An `interactive` route promotes the caller's
+        priority; a `background` route keeps the caller's priority unchanged, never demoting it (the cut
+        engine passes INTERACTIVE when nobody paused it and the viewer is waiting)."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if route is None or route.priority != "interactive":
+            return priority
+        return INTERACTIVE
+
     def limiter(self, provider: str) -> PriorityLimiter:
         if provider == USER_PROVIDER:
             # one slot pool per user: one person's own upstream never queues behind another's
@@ -349,7 +361,16 @@ class LLMClient:
             target = self.resolve(task, name)
             if target not in out:
                 out.append(target)
-        return out
+        return self._private(task, out)
+
+    def _private(self, task: LLMTask, chain: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """A routed task keeps only the aliases it may use: a `personal` route or one without `cloud_ok`
+        never reaches a cloud alias, even as a fallback. The config load already refuses such a route;
+        this is the runtime guard for a per-request `model=` that names a cloud alias."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if route is None or (not route.personal and route.cloud_ok):
+            return chain
+        return [t for t in chain if not self.cfg.llm.is_cloud(*t)]
 
     @staticmethod
     def alias_value(provider: str, name: str) -> str:
@@ -366,6 +387,42 @@ class LLMClient:
             return deadline_s
         llm = self.cfg.llm
         return llm.deadline_interactive_s if priority == INTERACTIVE else llm.deadline_background_s
+
+    def _route_deadline(self, task: LLMTask, deadline_s: float | None) -> float | None:
+        """A routed call's own `timeout_s` when the caller gave no deadline of its own; null keeps the
+        priority default (`deadline_for`)."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if deadline_s is not None or route is None:
+            return deadline_s
+        return route.timeout_s
+
+    @staticmethod
+    def _prompt_chars(messages: list[dict[str, Any]]) -> int:
+        """Text characters of a prompt; image parts are not counted (they are not text tokens)."""
+        total = 0
+        for message in messages:
+            content = message.get("content")
+            if isinstance(content, str):
+                total += len(content)
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        total += len(str(part.get("text") or ""))
+        return total
+
+    def _check_prompt(self, task: LLMTask, messages: list[dict[str, Any]]) -> None:
+        """A routed call with `max_prompt_tokens` is refused before any send when its prompt (chars /
+        PROMPT_CHARS_PER_TOKEN) is larger. No fallback or retry: the same prompt on another alias is the
+        same size, so it fails once, loudly."""
+        route = self.cfg.llm.tasks.get(task.route) if task.route else None
+        if route is None or route.max_prompt_tokens is None:
+            return
+        tokens = self._prompt_chars(messages) // PROMPT_CHARS_PER_TOKEN
+        if tokens > route.max_prompt_tokens:
+            raise LLMError(
+                f"prompt of about {tokens} tokens exceeds the {task.route} route's "
+                f"max_prompt_tokens ({route.max_prompt_tokens})"
+            )
 
     def _endpoint(self, provider: str) -> tuple[str, str | None]:
         """Where one call goes and which key authenticates it: the caller's own upstream when one is
@@ -468,11 +525,17 @@ class LLMClient:
         tool_choice: Any = None,
     ) -> Completion:
         klass = normalize_class(klass if klass is not None else current_class())
+        self._check_prompt(task, messages)
         loop = asyncio.get_running_loop()
         started = loop.time()
+        priority = self.route_priority(task, priority)
         if deadline_at is None:
-            deadline_at = loop.time() + self.deadline_for(priority, deadline_s)
+            deadline_at = loop.time() + self.deadline_for(
+                priority, self._route_deadline(task, deadline_s)
+            )
         chain = self.chain(task, model, feature)
+        if not chain:
+            raise LLMError(f"no alias this route may use: {task.route}")
         last: LLMError | None = None
         caller = current_user()
         budget = self.cfg.per_user_budget(caller)
@@ -679,10 +742,15 @@ class LLMClient:
         """One streamed call on the first model of the chain, measured. A busy answer is not retried and
         never fails over: the caller backs off (watch along never moves to another engine because one is busy)."""
         klass = normalize_class(klass if klass is not None else current_class())
+        self._check_prompt(task, messages)
         loop = asyncio.get_running_loop()
         started = loop.time()
-        deadline_at = started + self.deadline_for(priority, deadline_s)
-        provider, name = self.chain(task, model, feature)[0]
+        priority = self.route_priority(task, priority)
+        deadline_at = started + self.deadline_for(priority, self._route_deadline(task, deadline_s))
+        chain = self.chain(task, model, feature)
+        if not chain:
+            raise LLMError(f"no alias this route may use: {task.route}")
+        provider, name = chain[0]
         caller = current_user()
         budget = self.cfg.per_user_budget(caller)
         # A user's own upstream runs on their daily budget (the owner pays for the server
@@ -901,7 +969,9 @@ class LLMClient:
         convo = list(messages)
         max_tokens: int | None = None
         last = "unknown"
-        deadline_at = asyncio.get_running_loop().time() + self.deadline_for(priority, deadline_s)
+        deadline_at = asyncio.get_running_loop().time() + self.deadline_for(
+            priority, self._route_deadline(task, deadline_s)
+        )
         for _ in range(attempts):
             done = await self.complete(
                 task,

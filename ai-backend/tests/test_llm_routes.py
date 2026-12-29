@@ -1,15 +1,18 @@
 """Route config (`[llm.tasks.<name>]`, `[llm].cloud_aliases`): slice 1 of UTB-1099.
 
-Later slices append their tests here.
+Slice 2 (the client obeys the route) appends below. Later slices append their tests here.
 """
 
 from __future__ import annotations
 
+import asyncio
+
+import httpx
 import pytest
 from pydantic import ValidationError
 
-from utubot.config import LLMConfig, LLMRoute, LLMTask, ProviderConfig
-from utubot.llm import LLMClient
+from utubot.config import Config, LLMConfig, LLMRoute, LLMTask, ProviderConfig
+from utubot.llm import BACKGROUND, INTERACTIVE, PROMPT_CHARS_PER_TOKEN, LLMClient, LLMError
 
 
 def test_route_resolves_its_alias_and_fallback(cfg):
@@ -207,3 +210,170 @@ def test_explicit_model_and_feature_override_beat_the_route_alias(cfg, monkeypat
 def test_config_example_loads(example_config):
     assert example_config.llm.cloud_aliases == []
     assert example_config.llm.tasks == {}
+
+
+# --- slice 2: the client obeys the route (privacy, priority, deadline, prompt cap) ---
+
+MSGS = [{"role": "user", "content": "hello"}]
+
+
+def _client(cfg: Config, mock_llm) -> LLMClient:
+    cfg.llm.retry_base_s = 0.01
+    cfg.llm.retry_max_s = 0.05
+    cfg.llm.retry_max_attempts = 1
+    return LLMClient(cfg, transport=httpx.ASGITransport(app=mock_llm.app))
+
+
+def _route(cfg: Config, name: str, **kw) -> None:
+    cfg.llm.tasks[name] = LLMRoute(**kw)
+
+
+def test_interactive_route_promotes_and_background_route_never_demotes(cfg):
+    # An interactive route promotes a background caller; a background route keeps an interactive
+    # caller's priority (the cut engine passes INTERACTIVE when the viewer is waiting), never demotes.
+    _route(cfg, "question", alias="heavy", priority="interactive")
+    _route(cfg, "cuts", alias="heavy", priority="background")
+    client = LLMClient(cfg)
+    question = cfg.llm.route_task("question", LLMTask(model="heavy"))
+    cuts = cfg.llm.route_task("cuts", LLMTask(model="heavy"))
+    assert client.route_priority(question, BACKGROUND) == INTERACTIVE
+    assert client.route_priority(cuts, INTERACTIVE) == INTERACTIVE
+    assert client.route_priority(cuts, BACKGROUND) == BACKGROUND
+    # an unknown route keeps the caller's priority unchanged
+    unknown = LLMTask(model="worker", route="nope")
+    assert client.route_priority(unknown, INTERACTIVE) == INTERACTIVE
+
+
+def test_route_timeout_is_the_default_deadline(cfg):
+    _route(cfg, "question", alias="heavy", timeout_s=17.0)
+    task = cfg.llm.route_task("question", LLMTask(model="x"))
+    client = LLMClient(cfg)
+    assert client._route_deadline(task, None) == 17.0
+    assert client._route_deadline(task, 5.0) == 5.0
+
+
+def test_caller_deadline_beats_route_timeout(cfg):
+    _route(cfg, "question", alias="heavy", timeout_s=17.0)
+    task = cfg.llm.route_task("question", LLMTask(model="x"))
+    client = LLMClient(cfg)
+    assert client._route_deadline(task, 3.0) == 3.0
+
+
+def test_route_without_timeout_keeps_the_priority_default(cfg):
+    _route(cfg, "question", alias="heavy")
+    task = cfg.llm.route_task("question", LLMTask(model="x"))
+    client = LLMClient(cfg)
+    assert client._route_deadline(task, None) is None
+    # and end to end: with no route timeout the priority default applies
+    assert client.deadline_for(INTERACTIVE, client._route_deadline(task, None)) == (
+        cfg.llm.deadline_interactive_s
+    )
+
+
+def test_personal_route_drops_cloud_target_named_per_request(cfg):
+    # The load check cannot see a per-request model name; the chain filter must still drop it.
+    cfg.llm.providers["cloud"] = ProviderConfig()
+    cfg.llm.cloud_aliases = ["cloud:big"]
+    _route(cfg, "insight", alias="local:heavy", personal=True)
+    task = cfg.llm.route_task("insight", LLMTask(model="worker"))
+    client = LLMClient(cfg)
+    assert ("cloud", "big") not in client.chain(task, "cloud:big")
+
+
+def test_cloud_ok_route_keeps_cloud_fallback(cfg):
+    cfg.llm.providers["cloud"] = ProviderConfig()
+    cfg.llm.cloud_aliases = ["cloud:big"]
+    _route(cfg, "proofread", alias="local:heavy", fallback=["cloud:big"], cloud_ok=True)
+    task = cfg.llm.route_task("proofread", LLMTask(model="worker"))
+    client = LLMClient(cfg)
+    assert ("cloud", "big") in client.chain(task, None)
+
+
+def test_chain_left_empty_raises_before_send(cfg, mock_llm):
+    # A personal route whose only target is a cloud alias named per request: the chain empties and
+    # the call is refused before any send, naming the route.
+    cfg.llm.providers["cloud"] = ProviderConfig()
+    cfg.llm.cloud_aliases = ["cloud:big"]
+    _route(cfg, "insight", alias="local:heavy", personal=True)
+    task = cfg.llm.route_task("insight", LLMTask(model="worker"))
+    client = _client(cfg, mock_llm)
+
+    async def run() -> None:
+        with pytest.raises(LLMError, match="no alias this route may use: insight"):
+            await client.complete(task, MSGS, model="cloud:big")
+
+    asyncio.run(run())
+    assert mock_llm.calls == []
+
+
+async def test_prompt_over_max_prompt_tokens_is_refused_before_send(cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    with pytest.raises(LLMError, match="max_prompt_tokens"):
+        await client.complete(task, [{"role": "user", "content": "x" * 100}])
+    assert mock_llm.calls == []
+
+
+async def test_prompt_within_limit_is_sent(cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    # 40 chars / PROMPT_CHARS_PER_TOKEN = 10 tokens: at the limit, not over it.
+    await client.complete(task, [{"role": "user", "content": "x" * (10 * PROMPT_CHARS_PER_TOKEN)}])
+    assert len(mock_llm.calls) == 1
+
+
+async def test_route_without_limit_sends_a_large_prompt(cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy")
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    await client.complete(task, [{"role": "user", "content": "x" * 100000}])
+    assert len(mock_llm.calls) == 1
+
+
+async def test_image_parts_do_not_count(cfg, mock_llm):
+    # A picture part is not text: the cap counts the text of `{"type": "text"}` parts only.
+    _route(cfg, "describe", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("describe", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "x" * (10 * PROMPT_CHARS_PER_TOKEN)},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+            ],
+        }
+    ]
+    await client.complete(task, messages)
+    assert len(mock_llm.calls) == 1
+
+
+async def test_chat_json_does_not_retry_a_refused_prompt(cfg, mock_llm):
+    # A refused prompt fails once, loudly: chat_json re-raises it without a nudge round.
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    with pytest.raises(LLMError, match="max_prompt_tokens"):
+        await client.chat_json(task, [{"role": "user", "content": "x" * 100}])
+    assert mock_llm.calls == []
+
+
+async def test_stream_path_refuses_an_oversized_prompt(cfg, mock_llm):
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    with pytest.raises(LLMError, match="max_prompt_tokens"):
+        await client.stream_complete(task, [{"role": "user", "content": "x" * 100}])
+    assert mock_llm.calls == []
+
+
+async def test_unrouted_task_is_untouched_by_all_of_it(cfg, mock_llm):
+    # No route: the old path exactly — no priority change, no deadline change, no cap, no filter.
+    task = LLMTask(model="worker")
+    client = _client(cfg, mock_llm)
+    assert client.route_priority(task, INTERACTIVE) == INTERACTIVE
+    assert client._route_deadline(task, None) is None
+    await client.complete(task, MSGS)
+    assert len(mock_llm.calls) == 1
