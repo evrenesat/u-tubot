@@ -1,10 +1,10 @@
 """Per-feature model alias overrides and their cost/time telemetry.
 
 The admin points each feature (assess, summaries, the quick and watched cut editors, the captions
-proofread/translate pass, ...) at a modelgate alias from the web UI. The choice is stored here,
+proofread/translate pass, ...) at a gateway alias from the web UI. The choice is stored here,
 overrides the ``[llm.<task>]`` default in config.toml for everyone, and takes effect on the next call
-(no restart). modelgate reports a real cost per alias (EVR-560, modelgate#18/#20); this server has no
-gateway, so cost is estimated from tokens and an optional per-alias price. Every model call records
+(no restart). The gateway reports a real cost per alias; this server has no gateway, so cost is
+estimated from tokens and an optional per-alias price. Every model call records
 which alias it used, how long it took and its tokens, and this module turns those rows into the
 last-7-days calls, tokens, cost, median and p90 the admin page shows.
 """

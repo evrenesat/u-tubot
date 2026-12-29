@@ -307,7 +307,7 @@ class SettingsService:
                 raise SettingsError(400, str(exc), unlisted=value) from exc
 
     async def _check_speech_alias(self, alias: Any) -> None:
-        """A chosen voice backend must be a speech alias modelgate lists (when it can be asked)."""
+        """A chosen voice backend must be a speech alias the gateway lists (when it can be asked)."""
         if not alias or self.speech is None:
             return
         listed = await self.speech.backends()

@@ -1,7 +1,7 @@
-"""Voice prompts: the phone's recording becomes text through modelgate only.
+"""Voice prompts: the phone's recording becomes text through the gateway only.
 
-The audio is posted here as multipart, sent on to modelgate's `POST /v1/audio/transcriptions`
-with the configured alias (EVR-464), and only the text comes back. Nothing is stored: no file,
+The audio is posted here as multipart, sent on to the gateway's `POST /v1/audio/transcriptions`
+with the configured alias, and only the text comes back. Nothing is stored: no file,
 no transcript row, no log of the bytes or the words; the log keeps the client, alias, size and
 duration.
 """
@@ -137,9 +137,9 @@ class SpeechService:
         return name, self.cfg.llm.providers.get(name)
 
     async def backends(self) -> list[dict] | None:
-        """modelgate's speech aliases (`GET /audio/models`), or None when it cannot be asked.
+        """The gateway's speech aliases (`GET /audio/models`), or None when it cannot be asked.
 
-        Kept for `BACKENDS_TTL_S` so the settings page and a save do not hit modelgate each time.
+        Kept for `BACKENDS_TTL_S` so the settings page and a save do not hit the gateway each time.
         """
         now = time.monotonic()
         if self._backends is not None and now - self._backends[0] < BACKENDS_TTL_S:
@@ -160,7 +160,7 @@ class SpeechService:
             resp.raise_for_status()
             data = resp.json()["data"]
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            log.warning("speech backends: modelgate did not list its speech aliases")
+            log.warning("speech backends: the gateway did not list its speech aliases")
             return None
         out = [
             {
@@ -211,7 +211,7 @@ class SpeechService:
         language: str | None = None,
         alias: str | None = None,
     ) -> str:
-        """The text of one recording; a plain error when modelgate cannot answer.
+        """The text of one recording; a plain error when the gateway cannot answer.
 
         `alias` is the user's own voice backend; unset it follows `[speech] alias`.
 
@@ -294,7 +294,7 @@ class SpeechService:
             log.warning("speech timed out: alias=%s bytes=%s", alias, len(audio))
             raise SpeechError(MSG_BUSY, status=503) from exc
         except httpx.HTTPError as exc:
-            # Unreachable modelgate is "busy" to the owner: retrying is the right next move.
+            # An unreachable gateway is "busy" to the owner: retrying is the right next move.
             log.warning(
                 "speech transport error: alias=%s bytes=%s error=%s",
                 alias,

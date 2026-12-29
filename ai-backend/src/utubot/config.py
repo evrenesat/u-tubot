@@ -1025,7 +1025,7 @@ class ResearchConfig(BaseModel):
     quick_context_share: float = Field(0.3, gt=0, le=1)
     answer_reserve_tokens: int = Field(8000, ge=0)
     context_window_default: int = Field(100000, ge=1000)
-    # the context window of an alias in tokens, by the alias name the model call uses (modelgate's contract)
+    # the context window of an alias in tokens, by the alias name the model call uses (the gateway's contract)
     context_windows: dict[str, int] = Field(default_factory=dict)
     # other episodes of the same series, whose stored captions the server holds, added after the title, at most
     # this many; 0 turns them off
@@ -1507,15 +1507,15 @@ class ClassesConfig(BaseModel):
 
 
 class SpeechConfig(BaseModel):
-    """Voice prompts for director's cuts: the phone's recording goes to modelgate only.
+    """Voice prompts for director's cuts: the phone's recording goes to the gateway only.
 
-    `alias` is the modelgate transcription alias (EVR-464's `/v1/audio/transcriptions` route);
+    `alias` is the gateway transcription alias (the `/v1/audio/transcriptions` route);
     without it the speech route reports "not configured". The upload has its own cap because
     audio is far larger than the JSON bodies the global `security.max_body_bytes` covers.
     """
 
-    # The live modelgate route (oMLX whisper) refuses a chunk over about 55 s (upstream 500,
-    # "Engine not started"; EVR-524). A longer WAV recording (a film cut is described at length,
+    # The live gateway route (oMLX whisper) refuses a chunk over about 55 s (upstream 500,
+    # "Engine not started"). A longer WAV recording (a film cut is described at length,
     # up to `long_record_s`; the phone's `max_record_s` stays below the limit) is cut here into pieces of `chunk_s` at quiet points, transcribed
     # one after the other and joined, so the client records once.
     alias: str = ""
@@ -1847,7 +1847,7 @@ TASK_ANSWER = "answer"
 TASK_TRIAGE = "triage"
 TASK_ANALYSIS = "analysis"
 MODEL_TASKS = ("glance", "summary", TASK_ANSWER, TASK_TRIAGE, TASK_ANALYSIS)
-# Every feature the admin can point at a modelgate alias. These are the `[llm.<task>]` tables; a
+# Every feature the admin can point at a gateway alias. These are the `[llm.<task>]` tables; a
 # feature with no table (cuts, cuts_vision) is only listed once configured (`feature_configured`).
 FEATURE_KEYS = (
     "glance",
@@ -1919,7 +1919,7 @@ class UserPolicy(BaseModel):
             return None
         clean = v.strip()
         if clean and not SPEECH_ALIAS_RE.fullmatch(clean):
-            raise ValueError("speech_alias is a modelgate alias name")
+            raise ValueError("speech_alias is a gateway alias name")
         return clean or None
 
     @field_validator("captions_translate_to")
@@ -2137,8 +2137,8 @@ class AppConfig(BaseModel):
 class UsageConfig(BaseModel):
     """Per-feature cost/time telemetry.
 
-    modelgate reports a real dollar cost per alias (EVR-560, modelgate#18/#20); this server has no
-    gateway, so cost is estimated from tokens and an optional per-alias price. `price_usd_per_million`
+    The gateway reports a real dollar cost per alias; this server has no gateway, so cost is
+    estimated from tokens and an optional per-alias price. `price_usd_per_million`
     maps an alias (the value `GET /v1/models` shows, e.g. `worker` or `openai:gpt-5`) to its price in
     US dollars per 1M prompt+completion tokens. An alias with no price reports an unknown cost rather
     than a wrong one. The telemetry window is how many days the per-feature page looks back.
@@ -2149,7 +2149,7 @@ class UsageConfig(BaseModel):
     # how long per-call rows are kept before the sweep drops them (keeps the table from growing).
     keep_days: int = Field(30, ge=1)
     # Per-user limits for a user who runs their calls on their own upstream (issue 212). A user's
-    # own provider key overrides the owner's modelgate budget for their cuts/answers; these cap how
+    # own provider key overrides the owner's gateway budget for their cuts/answers; these cap how
     # much and how fast they may spend, shared with the owner on the admin page. 0 = no limit.
     user_budget_usd: float = Field(0, ge=0)  # daily (UTC) cost ceiling per user; 0 = unlimited
     # Price in US dollars per 1M prompt+completion tokens charged to a user for calls on their own

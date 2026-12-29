@@ -159,7 +159,7 @@ async function usersPage(view) {
       card(
         "Feature models",
         h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/features", text: "Choose the model each feature runs on" })),
-        note("Point each feature at a modelgate alias, with the last 7 days of calls, tokens, cost and time."),
+        note("Point each feature at a gateway alias, with the last 7 days of calls, tokens, cost and time."),
       ),
       card(
         "Error ledger",
@@ -379,7 +379,7 @@ async function featuresPage(view) {
       host,
       h("a", { class: "back", href: "#/admin", text: "Back to admin" }),
       h("h1", { class: "page-title", text: "Feature models" }),
-      note("Choose the modelgate alias each feature runs on. A choice overrides the server's configured model for everyone and takes effect on the next call; the default stays in config.toml."),
+      note("Choose the gateway alias each feature runs on. A choice overrides the server's configured model for everyone and takes effect on the next call; the default stays in config.toml."),
       card(
         "Feature models",
         doc.features.length

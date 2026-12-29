@@ -18,6 +18,16 @@
   cut to 600; blank sends nothing; every chunk of a long recording carries it; a recogniser that refuses the prompt is
   asked once more without it and the text comes back with two requests only; the prompt text is not logged). Existing
   speech tests unchanged. `ai/CONTRACT.md` gains the `context` field of `POST /v1/speech`.
+## 2026-12-29 (UTB-3049: no gateway product name in the backend source, step 1 of 6)
+
+- Wording only, no behaviour change: the product name is gone from `speech.py`, `config.py`, `app.py`, `feature.py`,
+  `settings.py`, `userproviders.py`, `tests/test_speech.py` and the two admin/settings JS pages ("the gateway",
+  "gateway alias"); the private tracker ids (EVR-464, EVR-524, EVR-560, modelgate#18/#20) went with it, the facts stayed.
+  Three test function names in `test_speech.py` follow the wording; the `X-Modelgate-Engine` header in `test_cutbench.py`
+  is a wire value and belongs to step 2. `git grep -n -i modelgate -- src tests/test_speech.py` is empty.
+- Verified: `uv run pytest -q tests/test_speech.py tests/test_settings.py tests/test_config.py tests/test_feature.py
+  tests/test_userproviders.py` (136 pass), `tests/test_webui.py` (22 pass), `uv run ruff check`,
+  `uv run ruff format --check`.
 
 ## 2026-12-29 (UTB-3027: the MCP configuration plan reaches main)
 

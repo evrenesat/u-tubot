@@ -1,4 +1,4 @@
-"""Voice prompts: the phone's recording goes to modelgate and only the text comes back."""
+"""Voice prompts: the phone's recording goes to the gateway and only the text comes back."""
 
 from __future__ import annotations
 
@@ -188,12 +188,12 @@ async def test_an_upstream_refusal_says_try_again_or_type_it(env):
     assert r.json()["error"] != MSG_TOO_LARGE
 
 
-async def test_an_unreachable_modelgate_says_try_again_or_type_it(env):
+async def test_an_unreachable_gateway_says_try_again_or_type_it(env):
     speech_cfg(env)
     env.cfg.speech.max_upload_bytes = 4 * 1024 * 1024
 
     def unreachable(_request):
-        raise httpx.ConnectError("modelgate is down")
+        raise httpx.ConnectError("the gateway is down")
 
     failing = httpx.MockTransport(unreachable)
     env.svc.speech._http = httpx.AsyncClient(transport=failing, timeout=1.0)
@@ -245,7 +245,7 @@ async def test_without_a_choice_the_voice_backend_follows_the_server_alias(env):
     assert doc["overrides"] == {}
 
 
-async def test_a_voice_backend_modelgate_does_not_list_is_refused(env):
+async def test_a_voice_backend_the_gateway_does_not_list_is_refused(env):
     speech_cfg(env)
     r = await env.client.put(
         "/v1/me/settings", json={"settings": {"voice": {"speech_alias": "fast"}}}
@@ -276,9 +276,9 @@ async def test_backends_lists_the_speech_aliases_with_their_engines(env):
     assert [t["engine"] for t in stt["targets"]] == ["mac-omlx", "xtx-stt"]
 
 
-async def test_backends_falls_back_to_the_alias_in_use_when_modelgate_cannot_list(env):
+async def test_backends_falls_back_to_the_alias_in_use_when_the_gateway_cannot_list(env):
     speech_cfg(env)
-    env.llm.audio_models_status = 404  # an older modelgate without the list
+    env.llm.audio_models_status = 404  # an older gateway without the list
     body = (await env.client.get("/v1/speech/backends")).json()
     assert body["listed"] is False
     assert body["backends"] == [{"id": "stt", "targets": []}]

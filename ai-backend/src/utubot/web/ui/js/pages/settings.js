@@ -204,7 +204,7 @@ export function parseRest(rest) {
   return { tab: "my" };
 }
 
-// The Voice backend picker: modelgate's speech aliases with the engines behind each. `info` is
+// The Voice backend picker: the gateway's speech aliases with the engines behind each. `info` is
 // GET /v1/speech/backends; a value the list lacks (an alias since removed) stays selectable.
 export function backendOptions(info, value) {
   const rows = (info && info.backends) || [];

@@ -1,7 +1,7 @@
 """Per-user upstream: a user brings their own AI provider (base url + key) for their calls.
 
 Issue 212 (multi-user). Each person can store one OpenAI-compatible upstream of their own; their
-cuts and answers then run on it instead of the owner's modelgate budget, and the per-user daily cost
+cuts and answers then run on it instead of the owner's gateway budget, and the per-user daily cost
 budget and request cap (``[usage]``) still apply. The key is needed to make the call, so it is stored
 on the server (never logged, never returned in an API response or a log line) exactly like the env-var
 provider keys are held in memory: the self-hosted backend is trusted, and the key travels to the

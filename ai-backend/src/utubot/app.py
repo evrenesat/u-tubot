@@ -1146,7 +1146,7 @@ def create_app(
     @app.put("/v1/me/provider")
     async def me_provider_set(body: ProviderBody, user: UserConfig = Depends(browser_user)):
         """Store the caller's own upstream. Their next model calls run on it instead of the owner's
-        modelgate budget, still under their per-user daily budget and request cap; clearing it returns
+        gateway budget, still under their per-user daily budget and request cap; clearing it returns
         them to the server default. A non-admin base url must not resolve to a private or internal
         address (SSRF); admins may point at a LAN upstream. A non-empty `model` is the name the
         upstream serves and must be in the list the reachability check already fetched; an empty one
@@ -1463,7 +1463,7 @@ def create_app(
     async def admin_feature_alias(
         feature: str, body: dict[str, Any], admin: UserConfig = Depends(admin_user)
     ):
-        """Point one feature at a modelgate alias. The alias is validated against the model list;
+        """Point one feature at a gateway alias. The alias is validated against the model list;
         an unknown one is refused. Applied at once, logged, effective on the next call."""
         store = svc.llm.features
         if feature not in store.feature_names():
@@ -2306,7 +2306,7 @@ def create_app(
 
     @app.post("/v1/speech")
     async def speech(request: Request, user: UserConfig = Depends(current_user)):
-        """One recording's text: the phone posts audio here, modelgate transcribes it, and
+        """One recording's text: the phone posts audio here, the gateway transcribes it, and
         nothing is stored. Its own upload cap (the body-limit override) is `[speech]
         max_upload_bytes`; the per-user rate limit keeps a phone from retrying in a loop."""
         svc.limiter.check(f"speech:{user.name}", cfg.speech.per_user_per_min)
@@ -2356,9 +2356,9 @@ def create_app(
 
     @app.get("/v1/speech/backends")
     async def speech_backends(user: UserConfig = Depends(current_user)):
-        """The voice backends the user can pick: modelgate's speech aliases and what each runs on.
+        """The voice backends the user can pick: the gateway's speech aliases and what each runs on.
 
-        `listed` is false when modelgate cannot be asked; `backends` then holds only the alias in use."""
+        `listed` is false when the gateway cannot be asked; `backends` then holds only the alias in use."""
         return await svc.speech.backend_choices(user.policy.speech_alias)
 
     @app.post("/v1/feedback")
