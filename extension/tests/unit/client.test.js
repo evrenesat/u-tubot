@@ -382,3 +382,21 @@ test("without the option nothing is reported", async () => {
   await assert.rejects(() => createClient(BASE, TOKEN, fetchImpl).me());
   assert.equal(urls.length, 1);
 });
+
+test("filmsSearch calls /v1/films/search with q and bearer header", async () => {
+  const call = await one(
+    (client) => client.filmsSearch("dune"),
+    { connected: true, rows: [] },
+  );
+  assert.equal(call.url.pathname, "/v1/films/search");
+  assert.equal(call.url.searchParams.get("q"), "dune");
+  assert.equal(authOf(call), `Bearer ${TOKEN}`);
+});
+
+test("filmsSearch rejects an empty query before any request", async () => {
+  const { calls, fetchImpl } = fake({ connected: false, rows: [] });
+  const client = createClient(BASE, TOKEN, fetchImpl);
+  await assert.rejects(() => client.filmsSearch(""), /Empty search/);
+  await assert.rejects(() => client.filmsSearch("   "), /Empty search/);
+  assert.equal(calls.length, 0);
+});

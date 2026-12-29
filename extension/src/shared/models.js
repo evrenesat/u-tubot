@@ -380,6 +380,27 @@ export function reviveProcessed(processed) {
   return processed;
 }
 
+export function parseFilmSearch(json) {
+  const rows = (Array.isArray(json?.rows) ? json.rows : [])
+    .filter((row) => row && typeof row.key === "string" && row.key)
+    .map((row) => ({
+      key: row.key,
+      title: text(row, "title") ?? "",
+      addon: text(row, "addon") ?? "",
+      type: text(row, "type") ?? "",
+      items: (Array.isArray(row.items) ? row.items : [])
+        .filter((item) => item && typeof item.id === "string" && item.id)
+        .map((item) => ({
+          id: item.id,
+          type: text(item, "type"),
+          name: text(item, "name"),
+          poster: text(item, "poster"),
+          year: text(item, "year"),
+        })),
+    }));
+  return { connected: Boolean(json?.connected), rows };
+}
+
 export function reviveVerdict(verdict) {
   return attachHelpers(verdict, { isReady: () => verdict.status === "ready" });
 }

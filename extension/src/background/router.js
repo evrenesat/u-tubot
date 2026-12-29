@@ -365,6 +365,9 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "processed":
         return (await clientFor(await connection())).processed(payload.limit ?? 50);
 
+      case "films.search":
+        return (await clientFor(await connection())).filmsSearch(payload.query);
+
       case "open.set":
         await setOpenRequest(storage, payload.video_id, payload.request ?? { kind: "captions" });
         return { ok: true };
@@ -551,7 +554,7 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
 
       try {
         if (["setup.fetch", "setup.apply", "pair", "backend.set", "backend.clear", "connection.read", "token.set", "health", "me", "prompts.import", "prompts.refresh",
-          "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read"].includes(type)) {
+          "prompts.default", "settings.write", "processed", "open.set", "diagnostics.read", "films.search"].includes(type)) {
           return await dispatchPage(type, payload);
         }
 

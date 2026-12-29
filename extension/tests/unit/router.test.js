@@ -819,3 +819,37 @@ test("without the stored flag the test build's summary request keeps its own tim
   const answer = await router.handleMessage({ type: "summary", payload: { video_id: VIDEO, prompt: "panel" } }, CONTENT);
   assert.equal(answer.text, "T");
 });
+
+test("films.search from the page sender returns the parsed rows", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({
+    connected: true,
+    rows: [
+      {
+        key: "row1",
+        title: "Movies",
+        addon: "cinemeta",
+        type: "movie",
+        items: [{ id: "item1", type: "movie", name: "Dune", poster: null, year: "2021" }],
+      },
+    ],
+  });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const answer = await router.handleMessage({ type: "films.search", payload: { query: "dune" } }, PAGE);
+  assert.equal(answer.connected, true);
+  assert.equal(answer.rows.length, 1);
+  assert.equal(answer.rows[0].key, "row1");
+  assert.equal(fake.calls[0].url.pathname, "/v1/films/search");
+  assert.equal(fake.calls[0].url.searchParams.get("q"), "dune");
+});
+
+test("films.search from the content sender throws extension page only", async () => {
+  const storage = memory();
+  prepared(storage);
+  const router = createRouter({ storage, fetchImpl: fakeFetch().fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(
+    () => router.handleMessage({ type: "films.search", payload: { query: "dune" } }, CONTENT),
+    /extension page only/,
+  );
+});

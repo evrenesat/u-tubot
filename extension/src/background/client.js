@@ -10,6 +10,7 @@ import {
   parseCaptions,
   parseCutRequest,
   parseCuts,
+  parseFilmSearch,
   parseInsight,
   parseMe,
   parseProcessed,
@@ -32,6 +33,7 @@ const REQUEST_ID_LENGTH = 12;
 const ROUTE_WORDS = new Set(["cut-presets", "transcripts"]);
 const REPORT_WINDOW_MS = 60000;
 const MAX_REPORTS_PER_WINDOW = 10;
+const MAX_SEARCH_CHARS = 200;
 /** How the server learns which extension version this browser runs (ai/CONTRACT.md, "Extension version"). */
 export const VERSION_HEADER = "X-Utubot-Extension-Version";
 
@@ -409,6 +411,17 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
     async processed(limit = 0) {
       const url = withQuery(backendUrl(base, "/processed"), { limit: limit > 0 ? limit : null });
       return parseProcessed(await json(url));
+    },
+
+    async filmsSearch(query) {
+      const trimmed = String(query ?? "").trim();
+
+      if (!trimmed) {
+        throw new Error("Empty search");
+      }
+
+      const url = withQuery(backendUrl(base, "/films/search"), { q: trimmed.slice(0, MAX_SEARCH_CHARS) });
+      return parseFilmSearch(await json(url));
     },
 
     cutRequestUrl(requestId) {

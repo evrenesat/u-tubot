@@ -23,6 +23,7 @@ export const PAGE_ONLY = new Set([
   "processed",
   "open.set",
   "diagnostics.read",
+  "films.search",
 ]);
 
 export const CONTENT = new Set([

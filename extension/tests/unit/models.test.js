@@ -6,6 +6,7 @@ import {
   parseCaptions,
   parseCutRequest,
   parseCuts,
+  parseFilmSearch,
   parseProcessed,
   parsePrompts,
   parseSummary,
@@ -138,4 +139,33 @@ test("revived helpers stay out of the serialized form", () => {
 test("an unknown type is left untouched", () => {
   const value = { status: "ready" };
   assert.equal(revive("no.such", value), value);
+});
+
+test("parseFilmSearch drops rows without key and items without id, returns empty for {}", () => {
+  const result = parseFilmSearch({
+    connected: true,
+    rows: [
+      {
+        key: "row1",
+        title: "Movies",
+        addon: "cinemeta",
+        type: "movie",
+        items: [
+          { id: "item1", type: "movie", name: "Dune", poster: "https://example.test/dune.jpg", year: "2021" },
+          { type: "movie", name: "No id item" },
+        ],
+      },
+      { title: "No key row", items: [] },
+    ],
+  });
+
+  assert.equal(result.connected, true);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].key, "row1");
+  assert.equal(result.rows[0].items.length, 1);
+  assert.equal(result.rows[0].items[0].id, "item1");
+
+  const empty = parseFilmSearch({});
+  assert.equal(empty.connected, false);
+  assert.deepEqual(empty.rows, []);
 });
