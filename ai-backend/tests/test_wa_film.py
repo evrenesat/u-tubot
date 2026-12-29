@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from tests.wa_helpers import HIGH, JPEG, MARKER, VIDEO, captions, cfg, stage, talk  # noqa: F401
+from utubot.watchalong.context import KIND_CAPTION
+from utubot.watchalong.hearing import HEARD_READY, REASON_NO_TRANSCRIPT
 from utubot.watchalong.prompts import SPOILER_GUARD
 
 FILM = {
@@ -245,6 +247,66 @@ async def test_a_film_uses_the_scene_analysis_a_watched_cut_stored_for_its_relea
     scenes = stage.session().visible(kinds=["scene"])
     assert scenes and "A crane lifts a girder." in scenes[0].text
     assert stage.script.of("frame") == []
+
+
+TV_LINES = {
+    10.0: "line at ten",
+    14.0: "line at fourteen",
+    20.0: "line at twenty",
+    40.0: "line at forty",
+    46.0: "line at forty six",
+    52.0: "line at fifty two",
+    58.0: "line at fifty eight",
+    63.0: "line not played yet",
+}
+
+
+async def test_a_film_is_heard_from_the_subtitle_lines_the_tv_sends(env, stage):
+    await stage.tv(position=0, film=FILM, duration=2700)
+    await stage.start(depth="listen", strategy="live")
+    position = 0.0
+    while position < 60.0:
+        position = min(60.0, position + 5.0)
+        stage.clock.advance(5.0)
+        near = [
+            {"t_s": t_s, "text": text}
+            for t_s, text in sorted(TV_LINES.items())
+            if position - 20.0 <= t_s <= position + 5.0
+        ]
+        await stage.tv(position=position, film={**FILM, "subtitles_near": near}, duration=2700)
+        stage.current = position
+        await stage.wa.tick_all()
+        await stage.wa.settle()
+    session = stage.session()
+    assert session.hear(session.position_s).state == HEARD_READY
+    texts = [item.text for item in session.visible(kinds=[KIND_CAPTION])]
+    assert "line at ten" in texts and "line at twenty" in texts and "line at fifty two" in texts
+    assert "line not played yet" not in texts
+    assert not session.watched.contains(63.0, 67.0)
+    view = (await env.client.get("/v1/me/watch")).json()["session"]
+    assert view["heard"]["state"] == "ready"
+
+
+async def test_a_film_without_subtitle_lines_stays_quiet(env, stage):
+    stage.script.replies["decision"] = [HIGH]
+    await stage.tv(position=0, film=FILM, duration=2700)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(120, film=FILM)
+    session = stage.session()
+    assert session.hear(session.position_s).reason == REASON_NO_TRANSCRIPT
+    assert stage.script.of("decision") == []
+    assert not [i for i in (await stage.events())["items"] if i["kind"] == "remark"]
+
+
+async def test_a_stored_film_transcript_wins_over_the_tv_lines(env, stage):
+    stored = talk(0, 10, step=6, length=2)
+    captions(env, FILM["id"], stored)
+    near = [{"t_s": 3.0, "text": "a line the tv sent"}]
+    await stage.tv(position=0, film={**FILM, "subtitles_near": near}, duration=2700)
+    await stage.start(depth="listen", strategy="live")
+    await stage.play(30, film={**FILM, "subtitles_near": near})
+    session = stage.session()
+    assert [text for _, _, text in session.segments()] == [text for _, _, text in stored]
 
 
 async def test_a_film_never_shows_the_youtube_block_message(env, stage):

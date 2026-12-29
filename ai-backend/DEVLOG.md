@@ -1,3 +1,19 @@
+## 2026-12-29 (UTB-738: a film is heard from the subtitle lines the TV sends)
+
+- Watch-along followed a film but stayed quiet: `segments()` read only the transcript cache and the pieces store, and for a film
+  nothing is stored unless a director's cut was built or the TV uploaded its own track. The TV already sends the lines around the
+  playhead in every screen state (`film.subtitles_near`), which `research._subtitles_near` reads for questions and watch-along did not.
+- `watchalong/session.py`: `_tv_lines` (time to text, reset with the subject) is filled by `_take_tv_lines()` on every tick before
+  `_feed_captions()`, from the TV's latest state and only for a film; a time already kept stays as it is and over `film_lines_max`
+  lines the earliest go. `segments()` falls back to those lines when nothing is stored: a line runs to the next one or `film_line_s`,
+  whichever is first. A cached transcript or stored parts still win, `_feed_captions` stores what is played as a `caption` note and
+  `hear()` finds it through `ctx.heard_until`, so the remark placement and the status line work as before.
+- `config.py` and `config.example.toml`: `[watchalong] film_line_s` (4.0) and `film_lines_max` (600).
+- Tests: three new in `tests/test_wa_film.py` (a film is heard from the TV's lines and the view says `ready`; a film without them
+  stays quiet with `no_transcript` and no remark; a stored transcript wins over the TV's lines).
+- `ai/CONTRACT.md`, "Film context": the TV's lines are what a film is heard from when nothing is stored; a stretch the TV did not
+  send is not heard, and with no subtitle track selected on the TV the old quiet note stays.
+
 ## 2026-12-29 (UTB-3052: a voice recording can carry a context the recogniser is biased toward)
 
 - Port of `conduktor/UTB-1094` (PR 655), slice 1 of UTB-1094. The owner asked "Is KID a spy?" in Stargate SG-1; the

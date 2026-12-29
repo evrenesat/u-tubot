@@ -204,6 +204,7 @@ class WatchSession:
         self.gate_reason: str | None = None
         self._segments: list[tuple[float, float, str]] | None = None
         self._segments_from_parts = False
+        self._tv_lines: dict[float, str] = {}
         self._heard_source: tuple[str, str | None, str | None, str | None] | None = None
         self.transcript_row: dict[str, Any] = {}
         self._segments_checked: float = -math.inf
@@ -313,7 +314,8 @@ class WatchSession:
         return Prefix(self.system_text(), self.wa.chars_per_token, self.wa.prefix_max_tokens)
 
     def segments(self) -> list[tuple[float, float, str]]:
-        """Timed transcript lines of the video, from the cache only (looked at again after `caption_retry_s`)."""
+        """Timed transcript lines of the video, from the cache only (looked at again after `caption_retry_s`). A film
+        with nothing stored is heard from the subtitle lines the TV sent (`_tv_lines`)."""
         now = self.d.now()
         if self._reload_due() and now - self._segments_checked >= self.wa.caption_retry_s:
             self._segments_checked = now
@@ -331,7 +333,19 @@ class WatchSession:
                     if full
                     else (SOURCE_ASR, None, None, self._parts_lang())
                 )
+        if not self._segments and self.subject_kind == KIND_FILM and self._tv_lines:
+            return self._tv_line_segments()
         return self._segments or []
+
+    def _tv_line_segments(self) -> list[tuple[float, float, str]]:
+        """The subtitle lines the TV sent as timed lines: one runs to the next line's start or `film_line_s`,
+        whichever is first, and the last one to `film_line_s`."""
+        times = sorted(self._tv_lines)
+        out: list[tuple[float, float, str]] = []
+        for i, start in enumerate(times):
+            nxt = times[i + 1] if i + 1 < len(times) else start + self.wa.film_line_s
+            out.append((start, min(nxt, start + self.wa.film_line_s), self._tv_lines[start]))
+        return out
 
     def _parts_lang(self) -> str | None:
         rows = self.d.parts.rows(self.video_id)
@@ -423,6 +437,7 @@ class WatchSession:
         self.watched = Watched([[0.0, ph.position_s]])
         self._segments = None
         self._segments_from_parts = False
+        self._tv_lines = {}
         self._heard_source = None
         self.transcript_row = {}
         self._segments_checked = -math.inf
@@ -517,6 +532,7 @@ class WatchSession:
         self._check_persona()
         self._resolve_strategy()
         self._resolve_transcript()
+        self._take_tv_lines()
         self._feed_captions()
         self.heard = self.hear(self.position_s)
         if self.reloaded_at is not None and now - self.reloaded_at > self.wa.reload_notice_s:
@@ -634,6 +650,30 @@ class WatchSession:
         if self.prefix is not None:
             self.prefix.append(start_s, text)
             self.new_chars += len(text)
+
+    def _take_tv_lines(self) -> None:
+        """Keep the subtitle lines the TV reported around the playhead (`film.subtitles_near`: `{t_s, text}`) of a
+        film: with nothing stored for it they are what the persona hears. A time already kept stays as it is, and
+        over `film_lines_max` lines the earliest times go."""
+        if self.subject_kind != KIND_FILM:
+            return
+        latest = self.d.screens.latest(self.user, self.device_id)
+        film = ((latest or {}).get("state") or {}).get("film") or {}
+        for line in film.get("subtitles_near") or []:
+            if not isinstance(line, dict):
+                continue
+            t_s, text = line.get("t_s"), line.get("text")
+            if (
+                isinstance(t_s, bool)
+                or not isinstance(t_s, int | float)
+                or not isinstance(text, str)
+                or not text
+            ):
+                continue
+            self._tv_lines.setdefault(float(t_s), text)
+        keep = self.wa.film_lines_max
+        if len(self._tv_lines) > keep:
+            self._tv_lines = {t: self._tv_lines[t] for t in sorted(self._tv_lines)[-keep:]}
 
     def _feed_captions(self) -> None:
         """Every line the viewer has played through, once; the log only gets lines from `log_from_s` on."""

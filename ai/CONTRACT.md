@@ -2844,7 +2844,10 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
 - **Film context.** A film or episode gets what the film pipeline has, in this order: its captions (`transcripts` keyed by the film id, which
   the cut pipeline already uses), the scene analysis a Watched cut stored for that release id (read even before captions arrive), and a
   picture: the frame request for a film carries the stream address from the TV's latest state; with no stream there is no picture and no
-  failure is counted. Every note keeps `knows_until_s`, so the spoiler rule is the same. The system prompt of a film or other subject adds
+  failure is counted. With no stored transcript a film is heard from the subtitle lines the TV sends around the playhead
+  (`film.subtitles_near`, kept per session up to `[watchalong] film_lines_max` lines, one line running to the next one or `film_line_s`):
+  a stretch the TV did not send is not heard, and with no subtitle track selected on the TV nothing is heard and the quiet note above
+  stays. Every note keeps `knows_until_s`, so the spoiler rule is the same. The system prompt of a film or other subject adds
   the guard "You may only use what you have seen up to the current position, from the notes below. Do not use your own memory of the plot,
   cast changes or later episodes." (`prompts.SPOILER_GUARD`; not added to a YouTube video).
   The film's `imdb`, `season` and `episode` in the screen state are accepted and used only for the episode key (`film:imdb:<tt>:<season>:<episode>`);

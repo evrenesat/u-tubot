@@ -1246,6 +1246,10 @@ class WatchAlongConfig(BaseModel):
     client_captions_wait_s: float = Field(120.0, gt=0)
     # after this many failed speech-to-text jobs a video is unavailable for 6 times `transcript_retry_s`
     transcript_attempts_max: int = Field(3, ge=1)
+    # a film's subtitle line runs to the next line the TV sent or this many seconds (the TV sends start times only)
+    film_line_s: float = Field(4.0, gt=0)
+    # subtitle lines of a film kept per session; over this many the earliest times are dropped
+    film_lines_max: int = Field(600, ge=1)
     # the whole call, queue included, may take at most this long
     call_deadline_s: float = Field(90.0, gt=0)
     # pictures: one frame about every `glance_frame_s` of watching; allowed range per persona and setting
