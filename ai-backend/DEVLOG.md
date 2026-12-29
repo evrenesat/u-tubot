@@ -20,6 +20,34 @@
 - `ai/CONTRACT.md` gains "MCP endpoint (UTB-654-2)"; `docs/server.md` a short section. A subset of
   `ai/MCP_CONFIG_PLAN.md`; the per-user and device tools, dry run, undo, pairing and the assistant are later slices.
   Parity: backend only, no client uses the endpoint yet.
+## 2026-12-29 (UTB-3148: every routed model call leaves one measurement row, kept a week)
+
+- Port of slice 4 of `conduktor/UTB-1099` (re-applied on current main). New `src/utubot/llm_routes.py`: `RouteUsage`
+  records one row per routed call attempt in `llm_route_calls` (table + `(route, ts)` index in `db.py`, additive
+  `CREATE TABLE IF NOT EXISTS` next to `feature_calls`) and serves `table(routes)` for the last 24 h (p50/p90 of
+  `total_ms` of successful calls, p50 of `ttft_ms`, token sums, per-alias success counts, fallbacks, errors; zeros for
+  a route with no calls, `median_p90` from `feature.py`). Only numbers and the alias string are stored.
+- Two additions over the branch: a failed insert is caught, logged at warning with the route name and never raised
+  (a full disk or a locked database cannot fail a model call), and a sweep throttled to `SWEEP_INTERVAL_S` drops rows
+  older than `ROUTE_KEEP_DAYS` (7) from `record`, so the table stays bounded (the branch never deleted).
+- `llm.py`: `self.routes = RouteUsage(db)`; `_record_route` hooks in `complete` (each failed alias attempt as
+  `ok=0` with that alias; the success with the answering alias, `fallback_used = idx > 0`, tokens, `total_ms`,
+  `queue_ms`) and in `stream_complete` (slot-wait timeout as `ok=0` with the wait in `total_ms`; success with
+  `ttft_ms`). `_call` stores the slot wait on `resp.extensions["queue_ms"]`. A refused prompt and an empty chain
+  raise before the loop and record nothing.
+- Tests: eleven new in `tests/test_llm_routes.py` (row contents; fallback; failure counts as error; unrouted, refused
+  prompt and empty chain write no row; a raising `Database` does not fail the call; old rows swept and throttled by
+  `SWEEP_INTERVAL_S` with a fake monotonic clock; the table's zeros and its one-day window; the stream row's first
+  token). `tests/test_db_migrations.py` unchanged and green. `ai/CONTRACT.md`, "LLM routes": the recorded columns.
+- Not in this slice: the admin endpoint and page (slice 5). Parity: backend only, clients not applicable.
+- Review r0 (fix round r1): the three gaps that broke "every routed attempt leaves one row" are closed. A streamed
+  call that fails after the send (429/500 answer, deadline mid-stream, dropped connection) records `ok=0` with the
+  `ttft_ms` reached and the slot wait (`finally` in `stream_complete`, `streamed` flag); a 200 whose body cannot be
+  parsed records `ok=0` with the counted tokens instead of vanishing before `_record_route` (`complete`); and
+  `LLMError`/`LLMBusyError` now carry `queue_ms`, so failure rows keep the slot wait the attempt paid (the slot-wait
+  timeout in `_call` carries the deadline-bound wait; the stream slot-wait row carries its wait in `queue_ms` too).
+  A comment notes the failure row's `total_ms` is "time until failure" (earlier fallback attempts included). Three
+  new tests: stream 500 leaves a row, malformed 200 leaves a row, a queued-then-failed call keeps its wait.
 
 ## 2026-12-29 (UTB-738: a film is heard from the subtitle lines the TV sends)
 

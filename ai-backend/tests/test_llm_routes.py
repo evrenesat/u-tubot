@@ -6,13 +6,18 @@ Slice 2 (the client obeys the route) appends below. Later slices append their te
 from __future__ import annotations
 
 import asyncio
+import json
+import time
 
 import httpx
 import pytest
 from pydantic import ValidationError
 
 from utubot.config import Config, LLMConfig, LLMRoute, LLMTask, ProviderConfig
+from utubot.db import Database
+from utubot.feature import SWEEP_INTERVAL_S
 from utubot.llm import BACKGROUND, INTERACTIVE, PROMPT_CHARS_PER_TOKEN, LLMClient, LLMError
+from utubot.llm_routes import ROUTE_KEEP_DAYS, RouteUsage
 
 
 def test_route_resolves_its_alias_and_fallback(cfg):
@@ -377,3 +382,279 @@ async def test_unrouted_task_is_untouched_by_all_of_it(cfg, mock_llm):
     assert client._route_deadline(task, None) is None
     await client.complete(task, MSGS)
     assert len(mock_llm.calls) == 1
+
+
+# --- slice 4: every routed call leaves one measurement row ---
+
+
+@pytest.fixture
+def db() -> Database:
+    return Database(":memory:")
+
+
+def _rows(db: Database) -> list[dict]:
+    return db.all(
+        "SELECT route, alias, fallback_used, ok, priority, prompt_tokens, completion_tokens, "
+        "ttft_ms, total_ms, queue_ms FROM llm_route_calls"
+    )
+
+
+def _insert_row(db: Database, ts: float) -> None:
+    db.execute(
+        "INSERT INTO llm_route_calls(route,ts,alias,fallback_used,ok,priority,prompt_tokens,"
+        "completion_tokens,ttft_ms,total_ms,queue_ms) VALUES('question',?,'heavy',0,1,"
+        "'background',0,0,NULL,1,0)",
+        [ts],
+    )
+
+
+async def test_row_records_alias_tokens_and_time(cfg, mock_llm, db):
+    _route(cfg, "question", alias="heavy", priority="interactive")
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(db)
+    task = cfg.llm.route_task("question", LLMTask(model="heavy"))
+    await client.complete(task, MSGS, priority=INTERACTIVE)
+    rows = _rows(db)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["route"] == "question"
+    assert row["alias"] == "heavy"
+    assert row["ok"] == 1
+    assert row["fallback_used"] == 0
+    assert row["priority"] == "interactive"
+    assert row["total_ms"] >= 0
+    assert row["queue_ms"] >= 0
+    assert row["ttft_ms"] is None  # the non-stream path has no first token
+    assert isinstance(row["prompt_tokens"], int)
+    assert isinstance(row["completion_tokens"], int)
+
+
+async def test_fallback_is_recorded_as_fallback_used(cfg, mock_llm, db):
+    _route(cfg, "question", alias="heavy", fallback=["light"])
+    mock_llm.busy_models = {"heavy"}
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(db)
+    task = cfg.llm.route_task("question", LLMTask(model="heavy"))
+    await client.complete(task, MSGS)
+    rows = _rows(db)
+    assert [r["alias"] for r in rows] == ["heavy", "light"]
+    assert [r["ok"] for r in rows] == [0, 1]
+    assert [r["fallback_used"] for r in rows] == [0, 1]
+
+
+async def test_failed_call_counts_as_error(cfg, mock_llm, db):
+    _route(cfg, "question", alias="heavy")
+    mock_llm.fail_status = 400
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(db)
+    task = cfg.llm.route_task("question", LLMTask(model="heavy"))
+    with pytest.raises(LLMError):
+        await client.complete(task, MSGS)
+    rows = _rows(db)
+    assert len(rows) == 1
+    assert rows[0]["ok"] == 0
+    assert rows[0]["alias"] == "heavy"
+
+
+async def test_unrouted_call_writes_no_row(cfg, mock_llm, db):
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(db)
+    await client.complete(LLMTask(model="worker"), MSGS)
+    assert _rows(db) == []
+
+
+async def test_refused_prompt_writes_no_row(cfg, mock_llm, db):
+    # A refused prompt and an empty chain raise before the loop: no send happened, no row.
+    _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(db)
+    task = cfg.llm.route_task("condense", LLMTask(model="heavy"))
+    with pytest.raises(LLMError, match="max_prompt_tokens"):
+        await client.complete(task, [{"role": "user", "content": "x" * 100}])
+    assert _rows(db) == []
+
+
+async def test_empty_chain_writes_no_row(cfg, db):
+    cfg.llm.providers["cloud"] = ProviderConfig()
+    cfg.llm.cloud_aliases = ["cloud:big"]
+    _route(cfg, "insight", alias="local:heavy", personal=True)
+    client = LLMClient(cfg, db=db)
+    task = cfg.llm.route_task("insight", LLMTask(model="worker"))
+    with pytest.raises(LLMError, match="no alias this route may use"):
+        await client.complete(task, MSGS, model="cloud:big")
+    assert _rows(db) == []
+
+
+async def test_record_failure_does_not_fail_the_call(cfg, mock_llm):
+    class BrokenDB:
+        def execute(self, sql, params=()):
+            raise OSError("database is locked")
+
+        def execute_rc(self, sql, params=()):
+            raise OSError("database is locked")
+
+    _route(cfg, "question", alias="heavy")
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(BrokenDB())  # type: ignore[arg-type]
+    task = cfg.llm.route_task("question", LLMTask(model="heavy"))
+    assert await client.complete(task, MSGS)  # the call still returns
+
+
+def test_table_lists_routes_without_calls_as_zero(db):
+    table = RouteUsage(db).table(["idle"])
+    assert table["window_hours"] == 24
+    assert table["routes"][0]["calls"] == 0
+    assert table["routes"][0]["p50_ms"] is None
+
+
+def test_table_ignores_calls_older_than_a_day(db):
+    usage = RouteUsage(db)
+    usage.record(
+        "question",
+        "heavy",
+        fallback_used=False,
+        ok=True,
+        priority="interactive",
+        prompt_tokens=1,
+        completion_tokens=1,
+        ttft_ms=5,
+        total_ms=10,
+        queue_ms=0,
+    )
+    later = 2 * 86400 + time.time()
+    assert usage.table(["question"], now=later)["routes"][0]["calls"] == 0
+
+
+def test_old_rows_are_swept(db, monkeypatch):
+    usage = RouteUsage(db)
+    now = time.time()
+    _insert_row(db, now - (ROUTE_KEEP_DAYS + 1) * 86400)  # older than the retention window
+    _insert_row(db, now - 60.0)  # newer: kept
+    ticks = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: ticks[0])
+    usage.record(
+        "question",
+        "heavy",
+        fallback_used=False,
+        ok=True,
+        priority="background",
+        prompt_tokens=0,
+        completion_tokens=0,
+        ttft_ms=None,
+        total_ms=1,
+        queue_ms=0,
+    )
+    # the first record sweeps: the old row is gone, the recent one and the new row stay
+    assert len(_rows(db)) == 2
+    _insert_row(db, now - (ROUTE_KEEP_DAYS + 1) * 86400)
+    usage.record(
+        "question",
+        "heavy",
+        fallback_used=False,
+        ok=True,
+        priority="background",
+        prompt_tokens=0,
+        completion_tokens=0,
+        ttft_ms=None,
+        total_ms=1,
+        queue_ms=0,
+    )
+    # throttled by SWEEP_INTERVAL_S: the second record does not sweep, the old row stays
+    assert len(_rows(db)) == 4
+    ticks[0] += SWEEP_INTERVAL_S + 1
+    usage.record(
+        "question",
+        "heavy",
+        fallback_used=False,
+        ok=True,
+        priority="background",
+        prompt_tokens=0,
+        completion_tokens=0,
+        ttft_ms=None,
+        total_ms=1,
+        queue_ms=0,
+    )
+    # the sweep ran: no row older than the retention window is left
+    rows = db.all("SELECT ts FROM llm_route_calls")
+    assert len(rows) == 4
+    assert all(r["ts"] >= now - ROUTE_KEEP_DAYS * 86400 for r in rows)
+
+
+def _sse(*chunks: dict) -> bytes:
+    return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+
+
+async def test_stream_row_records_first_token(cfg, db):
+    cfg.llm.providers["default"].base_url = "http://mock/v1"
+    transport = httpx.MockTransport(
+        lambda r: httpx.Response(
+            200,
+            content=_sse(
+                {"choices": [{"delta": {"content": "Hi"}}]},
+                {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+            ),
+        )
+    )
+    _route(cfg, "watch", alias="talk")
+    client = LLMClient(cfg, transport=transport, db=db)
+    task = cfg.llm.route_task("watch", LLMTask(model="talk", feature="watch_talk"))
+    await client.stream_complete(task, MSGS)
+    rows = _rows(db)
+    assert len(rows) == 1
+    assert rows[0]["ok"] == 1
+    assert rows[0]["alias"] == "talk"
+    assert rows[0]["ttft_ms"] is not None
+    assert rows[0]["queue_ms"] >= 0
+
+
+async def test_stream_failure_after_send_leaves_a_row(cfg, db):
+    # Review r0 finding 1: the call was sent, the provider answers 500 — the row still lands, as an error.
+    cfg.llm.providers["default"].base_url = "http://mock/v1"
+    transport = httpx.MockTransport(lambda r: httpx.Response(500, json={"error": "boom"}))
+    _route(cfg, "watch", alias="talk")
+    client = LLMClient(cfg, transport=transport, db=db)
+    task = cfg.llm.route_task("watch", LLMTask(model="talk", feature="watch_talk"))
+    with pytest.raises(LLMError, match="llm http 500"):
+        await client.stream_complete(task, MSGS)
+    rows = _rows(db)
+    assert len(rows) == 1
+    assert rows[0]["ok"] == 0
+    assert rows[0]["alias"] == "talk"
+
+
+async def test_malformed_answer_leaves_a_row(cfg, db):
+    # Review r0 finding 2: a 200 whose body holds no choices is sent and answered, so it is measured
+    # too — as an error, not as a silent hole in the count.
+    cfg.llm.providers["default"].base_url = "http://mock/v1"
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"choices": []}))
+    _route(cfg, "question", alias="heavy")
+    client = LLMClient(cfg, transport=transport, db=db)
+    task = cfg.llm.route_task("question", LLMTask(model="worker"))
+    with pytest.raises(LLMError, match="malformed llm response"):
+        await client.complete(task, MSGS)
+    rows = _rows(db)
+    assert len(rows) == 1
+    assert rows[0]["ok"] == 0
+    assert rows[0]["alias"] == "heavy"
+
+
+async def test_failure_row_keeps_its_slot_wait(cfg, mock_llm, db):
+    # Review r0 finding 3: a call that queued behind another and then failed records the wait, so
+    # latency forensics on failed calls do not read 0 ms queued.
+    cfg.llm.providers["default"].max_concurrent = 1
+    mock_llm.delay_s = 0.3
+    mock_llm.fail_status = 400
+    _route(cfg, "question", alias="heavy")
+    client = _client(cfg, mock_llm)
+    client.routes = RouteUsage(db)
+    task = cfg.llm.route_task("question", LLMTask(model="heavy"))
+
+    async def one() -> None:
+        with pytest.raises(LLMError):
+            await client.complete(task, MSGS)
+
+    await asyncio.gather(one(), one())
+    rows = _rows(db)
+    assert len(rows) == 2
+    assert all(r["ok"] == 0 for r in rows)
+    assert max(r["queue_ms"] for r in rows) >= 200

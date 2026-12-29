@@ -18,6 +18,7 @@ from .classes import NORMAL, RANK, current_class, normalize_class
 from .config import DEFAULT_PROVIDER, Config, LLMTask
 from .db import Database
 from .feature import FeatureStore, cost_for, own_upstream_cost, run_accumulate
+from .llm_routes import RouteUsage
 from .studio import RECORDER as STUDIO_RECORDER
 from .usage import (
     METRIC_LLM_CALLS,
@@ -64,11 +65,13 @@ RETRYABLE_TRANSPORT = (
 
 
 class LLMError(RuntimeError):
-    """Model call failed. `failover` means another model may still succeed."""
+    """Model call failed. `failover` means another model may still succeed. `queue_ms` is how long
+    the failed attempt waited for a slot, so a failure row keeps its share of the latency."""
 
-    def __init__(self, message: str, *, failover: bool = False):
+    def __init__(self, message: str, *, failover: bool = False, queue_ms: int = 0):
         super().__init__(message)
         self.failover = failover
+        self.queue_ms = queue_ms
 
 
 class LLMBadJSONError(LLMError):
@@ -78,8 +81,8 @@ class LLMBadJSONError(LLMError):
 class LLMBusyError(LLMError):
     """The endpoint kept answering busy (429/503/connection errors) until the deadline."""
 
-    def __init__(self, message: str):
-        super().__init__(message, failover=True)
+    def __init__(self, message: str, *, queue_ms: int = 0):
+        super().__init__(message, failover=True, queue_ms=queue_ms)
 
 
 class PriorityLimiter:
@@ -276,6 +279,7 @@ class LLMClient:
         self.usage = Usage(db)
         self.features = FeatureStore(cfg, db)
         self.user_usage = PerUserUsage(db)
+        self.routes = RouteUsage(db)
         self._limiters: dict[str, PriorityLimiter] = {}
         self._http = httpx.AsyncClient(timeout=cfg.llm.timeout_s, transport=transport)
 
@@ -396,6 +400,36 @@ class LLMClient:
             return deadline_s
         return route.timeout_s
 
+    def _record_route(
+        self,
+        task: LLMTask,
+        alias: str,
+        idx: int,
+        priority: int,
+        *,
+        ok: bool,
+        elapsed_ms: int,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        ttft_ms: int | None = None,
+        queue_ms: int = 0,
+    ) -> None:
+        """One measurement row per routed call attempt; an unrouted call records nothing."""
+        if task.route is None or self.routes is None:
+            return
+        self.routes.record(
+            task.route,
+            alias,
+            fallback_used=idx > 0,
+            ok=ok,
+            priority="interactive" if priority == INTERACTIVE else "background",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            ttft_ms=ttft_ms,
+            total_ms=elapsed_ms,
+            queue_ms=queue_ms,
+        )
+
     @staticmethod
     def _prompt_chars(messages: list[dict[str, Any]]) -> int:
         """Text characters of a prompt; image parts are not counted (they are not text tokens)."""
@@ -464,13 +498,19 @@ class LLMClient:
         url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
         limiter = self.limiter(provider)
         attempt = 0
+        queue_ms = 0
         while True:
+            queued_at = loop.time()
             try:
                 await asyncio.wait_for(
                     limiter.acquire(priority, klass), timeout=max(0.0, deadline_at - loop.time())
                 )
             except TimeoutError as exc:
-                raise LLMBusyError("llm slot wait exceeded deadline") from exc
+                raise LLMBusyError(
+                    "llm slot wait exceeded deadline",
+                    queue_ms=max(0, int((deadline_at - queued_at) * 1000)),
+                ) from exc
+            queue_ms = max(0, int((loop.time() - queued_at) * 1000))
             retry_after: float | None = None
             try:
                 resp = await self._http.post(
@@ -485,7 +525,9 @@ class LLMClient:
             except RETRYABLE_TRANSPORT as exc:
                 reason = f"connection error {type(exc).__name__}"
             except httpx.HTTPError as exc:
-                raise LLMError(f"llm request failed: {type(exc).__name__}", failover=True) from exc
+                raise LLMError(
+                    f"llm request failed: {type(exc).__name__}", failover=True, queue_ms=queue_ms
+                ) from exc
             else:
                 if resp.status_code in RETRYABLE_STATUS:
                     reason = f"http {resp.status_code}"
@@ -494,15 +536,19 @@ class LLMClient:
                     raise LLMError(
                         f"llm http {resp.status_code}{error_code_suffix(resp)}",
                         failover=resp.status_code >= HTTP_SERVER_ERROR_FLOOR,
+                        queue_ms=queue_ms,
                     )
                 else:
+                    resp.extensions["queue_ms"] = queue_ms
                     return resp
             finally:
                 limiter.release()
             attempt += 1
             delay = self._backoff(attempt - 1, retry_after)
             if attempt >= llm.retry_max_attempts or loop.time() + delay > deadline_at:
-                raise LLMBusyError(f"llm busy after {attempt} attempts ({reason})")
+                raise LLMBusyError(
+                    f"llm busy after {attempt} attempts ({reason})", queue_ms=queue_ms
+                )
             log.info("llm %s %s, retry %d in %.1fs", provider, reason, attempt, delay)
             await asyncio.sleep(delay)
 
@@ -570,6 +616,17 @@ class LLMClient:
             except LLMError as exc:
                 self.usage.add(METRIC_LLM_ERRORS)
                 last = exc
+                self._record_route(
+                    task,
+                    self.alias_value(provider, name),
+                    idx,
+                    priority,
+                    ok=False,
+                    # Measured from the call's start: on a fallback this is "time until failure",
+                    # including the earlier attempts (review r0 finding 3).
+                    elapsed_ms=max(0, int((loop.time() - started) * 1000)),
+                    queue_ms=exc.queue_ms,
+                )
                 recorder = STUDIO_RECORDER.get()
                 if recorder is not None:
                     recorder.call(
@@ -604,7 +661,34 @@ class LLMClient:
             # so the per-user budget and the admin page see own-upstream spending alone.
             if caller is not None and own_upstream_active():
                 self.user_usage.add(caller, cost)
-            done = self._parse(resp)
+            try:
+                done = self._parse(resp)
+            except LLMError:
+                # The call was sent and answered; a malformed answer is still a measurement row,
+                # counted as an error (review r0 finding 2).
+                self._record_route(
+                    task,
+                    alias,
+                    idx,
+                    priority,
+                    ok=False,
+                    elapsed_ms=elapsed_ms,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    queue_ms=int(resp.extensions.get("queue_ms", 0)),
+                )
+                raise
+            self._record_route(
+                task,
+                alias,
+                idx,
+                priority,
+                ok=True,
+                elapsed_ms=elapsed_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                queue_ms=int(resp.extensions.get("queue_ms", 0)),
+            )
             self._record_call(
                 alias, name, task, messages, done, prompt_tokens, completion_tokens, elapsed_ms
             )
@@ -778,6 +862,16 @@ class LLMClient:
                 limiter.acquire(priority, klass), timeout=max(0.0, deadline_at - loop.time())
             )
         except TimeoutError as exc:
+            waited_ms = max(0, int((loop.time() - started) * 1000))
+            self._record_route(
+                task,
+                self.alias_value(provider, name),
+                0,
+                priority,
+                ok=False,
+                elapsed_ms=waited_ms,
+                queue_ms=waited_ms,
+            )
             raise LLMBusyError("llm slot wait exceeded deadline") from exc
         queue_ms = max(0, int((loop.time() - started) * 1000))
         sent = loop.time()
@@ -786,6 +880,7 @@ class LLMClient:
         usage: dict[str, Any] = {}
         finish: str | None = None
         url = self._endpoint(provider)[0].rstrip("/") + "/chat/completions"
+        streamed = False
         try:
             async with asyncio.timeout(max(MIN_HTTP_TIMEOUT_S, deadline_at - loop.time())):
                 async with self._http.stream(
@@ -823,6 +918,7 @@ class LLMClient:
                             if piece:
                                 parts.append(piece)
                             finish = choice.get("finish_reason") or finish
+                streamed = True
         except TimeoutError:
             raise LLMBusyError("llm call exceeded its deadline") from None
         except RETRYABLE_TRANSPORT as exc:
@@ -831,6 +927,19 @@ class LLMClient:
             raise LLMError(f"llm request failed: {type(exc).__name__}", failover=True) from None
         finally:
             limiter.release()
+            if not streamed:
+                # The call was sent, so every failure after the send leaves a row too: a 429/500
+                # answer, a deadline hit mid-stream or a dropped connection (review r0 finding 1).
+                self._record_route(
+                    task,
+                    self.alias_value(provider, name),
+                    0,
+                    priority,
+                    ok=False,
+                    elapsed_ms=max(0, int((loop.time() - started) * 1000)),
+                    ttft_ms=ttft_ms,
+                    queue_ms=queue_ms,
+                )
         total_ms = max(0, int((loop.time() - started) * 1000))
         prompt_tokens = int(usage.get("prompt_tokens") or 0)
         completion_tokens = int(usage.get("completion_tokens") or 0)
@@ -851,6 +960,18 @@ class LLMClient:
         # so the per-user budget and the admin page see own-upstream spending alone.
         if caller is not None and own_upstream_active():
             self.user_usage.add(caller, cost)
+        self._record_route(
+            task,
+            alias,
+            0,
+            priority,
+            ok=True,
+            elapsed_ms=total_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            ttft_ms=ttft_ms,
+            queue_ms=queue_ms,
+        )
         return Measured(
             strip_thinking("".join(parts)),
             alias,
