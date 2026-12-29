@@ -116,6 +116,17 @@
   `tests/js/phone-answer.test.mjs` passes unchanged. One sentence in `ai/CONTRACT.md`, "Phone research".
 - Screenshots: `docs/screenshots/phone-answer/` (before and after, desktop 1440 and phone 390, the page served by
   `utubot serve` with the research view stubbed in `capture.cjs`, which also checks the child order).
+## 2026-12-29 (UTB-683-1: research entries and sessions as Markdown)
+
+- `research_markdown.py`: the renderers (`about_line`, `task_entry`, `entry_markdown`, `session_markdown`, the block
+  renderers). A `spoiler` block is `**Spoiler:** <warning>` plus its text as a block quote; an unknown block type or a
+  known type missing its field is skipped. No token, no frame bytes, no screen state beyond the About line.
+- `research_routes.py`: `GET /v1/me/research/{id}.md` and `GET /v1/me/research/sessions/{id}.md`, registered before
+  `/sessions` and `/{task_id}`, `text/markdown`, `Cache-Control: no-store`; non-digit, foreign and missing ids are `404`.
+- `research_sessions.py`: `SessionStore.task_rows(user, session_id)`, the session row and its task rows oldest first.
+- Tests: `test_research_markdown.py` (the About line, every block type incl. spoilers, the document, failed and
+  unfinished entries, escaped link labels, session order and nesting, unknown blocks, the routes' auth and scoping).
+  Contract in `ai/CONTRACT.md` ("Research as Markdown").
 
 ## 2026-12-28 (UTB-2936: upstream slot limit as a config setting)
 

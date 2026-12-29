@@ -3441,3 +3441,23 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 - Slice 2 wires the client (`complete`, `stream_complete`, `chat_json`); no call site uses a route yet, so no behaviour changes without the table. Per-alias slot pools, route recording and the call sites land in later slices.
 - Clients: backend only — no client sees routes (parity: not applicable).
 
+### Research as Markdown (addendum, 2026-12-29, UTB-683-1)
+
+- Markdown export: `GET /v1/me/research/{id}.md` (one entry) and `GET /v1/me/research/sessions/{id}.md` (the whole session,
+  tasks oldest first, follow-ups nested under their parent). Both `Depends(current_user)`, `Content-Type: text/markdown;
+  charset=utf-8`, `Cache-Control: no-store`, registered before `/sessions` and `/{task_id}` so the path parameter cannot
+  swallow them. An id that is not digits, or is not the caller's or does not exist, is `404` with one body (no leak of
+  whether it exists); no token is `401` as every `/v1/me/` route. A session with no entries returns the header block and
+  `**Entries:** 0`, not an error.
+- The text: the session title (`Research` when none), the video line for a video session, the entry count and time; per
+  entry the question as a heading, mode, time, the About line, the answer (text, headings, pictures as links, cards,
+  timelines, quotes, tables, video links), the sources numbered as the answer's `[n]` citations, the failure line for a
+  failed entry and `Status:` for a queued or working one. Markup in a question is escaped where it becomes a link label.
+- A `spoiler` block is written as `**Spoiler:** <warning>` followed by its text as a block quote, never plain text under
+  a heading; no raw HTML such as `<details>`. A block with an unknown `type`, or a known type missing its required field,
+  is skipped, not an error.
+- The export carries no token, no frame bytes (the frame is a link to `/v1/me/research/{id}/frame`, never inlined) and no
+  screen state beyond the About line. Tests: `tests/test_research_markdown.py`.
+- Clients: web only (plain authenticated GETs); the web page that uses them is UTB-683-3. The phone page already shows
+  research; a Markdown button there is not this slice. The TV has no research page; the extension row `phone-research`
+  opens the phone page, nothing to add.

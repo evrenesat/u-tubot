@@ -232,9 +232,7 @@ def _blocks(blocks: list[dict[str, Any]], level: int) -> list[str]:
         elif kind == "spoiler" and block.get("markdown"):
             warning = _text(block.get("warning"))
             head = f"**Spoiler:** {warning}" if warning else "**Spoiler:**"
-            quoted = "\n".join(
-                "> " + line for line in str(block["markdown"]).splitlines()
-            )
+            quoted = "\n".join("> " + line for line in str(block["markdown"]).splitlines())
             out.append(f"{head}\n\n{quoted}")
     return [block for block in out if block]
 

@@ -15,3 +15,4 @@
 ^ai-backend/tests/test_rd_proxy\.py:\d+: YouTube host in a test or check file :: the hosts that must not be treated as Real-Debrid, held as plain data; the test asks a loopback proxy only
 ^common/src/test/java/com/liskovsoft/smartyoutubetv2/common/utubot/UtubotRdProxyTest\.java:\d+: YouTube host in a test or check file :: a YouTube host is not a Real-Debrid host, held as plain data; the test asks a loopback proxy only
 ^common/src/test/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderControllerTest\.java:\d+: YouTube host in a test or check file :: the made-up rr1---sn-test host of a fixture URL for a client switch, plain data; no test contacts it
+^ai-backend/tests/test_research_markdown\.py:\d+: YouTube host in a test or check file :: the Markdown export is asserted against a made-up watch address (aaaaaaaaaaa) held as plain data; no test opens YouTube
