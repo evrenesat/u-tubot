@@ -2262,6 +2262,19 @@ class PlaybackConfig(BaseModel):
     )
 
 
+class McpConfig(BaseModel):
+    """The admin MCP endpoint (`[mcp]`, `src/utubot/mcp_server.py`, `ai/CONTRACT.md` "MCP endpoint").
+
+    Off until `enabled`; admin tokens only. A subset of `ai/MCP_CONFIG_PLAN.md`.
+    """
+
+    enabled: bool = False
+    # the protocol version `initialize` reports
+    protocol_version: str = "2025-06-18"
+    # the server name `initialize` reports
+    server_name: str = "utubot"
+
+
 class Config(BaseModel):
     security: SecurityConfig = Field(default_factory=SecurityConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -2294,6 +2307,7 @@ class Config(BaseModel):
     services: ServicesConfig = Field(default_factory=ServicesConfig)
     ledger: LedgerConfig = Field(default_factory=LedgerConfig)
     playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
     default_policy: UserPolicy = Field(default_factory=UserPolicy)
     users: list[UserConfig] = Field(default_factory=list)
     config_path: str = ""

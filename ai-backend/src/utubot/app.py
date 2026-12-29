@@ -89,6 +89,7 @@ from .inbox import (
 from .intentgate import IntentGate
 from .ledger import LEDGER_COMPONENTS, LedgerService
 from .llm import LLMClient, LLMError
+from .mcp_server import install_mcp_routes
 from .media_archive import ENTRY_LIMIT, MediaArchive
 from .modelcatalog import ModelCatalog
 from .models import (
@@ -2464,6 +2465,7 @@ def create_app(
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
     install_watchalong_routes(app, deps)
+    install_mcp_routes(app, deps)
     install_film_routes(app, deps)
     install_stremio_routes(app, deps)
     install_film_state_routes(app, deps)

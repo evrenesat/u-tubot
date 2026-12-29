@@ -1327,3 +1327,12 @@ change and the `config.toml` value applies again). `GET /v1/admin/server-setting
 (`GET /v1/admin/server-settings/history`, the token id only). A restart key (`workers`, `image_cache_mb`, the browser addresses)
 is saved and marked `restart_needed` until the server restarts. Secrets and file paths (`tts_key_file`, `browser_token_env`) are
 not settings here. Plan and contract: `ai/CONTRACT.md` ("Server settings").
+
+## MCP endpoint
+
+An admin agent can read and change the server settings through MCP: `POST /mcp`, a stateless JSON-RPC 2.0 endpoint
+(`GET` and `DELETE` answer `405`: no server-initiated stream, no session). It is off until `[mcp] enabled = true` and
+admin only (no token `401`, non-admin `403`). Two tools: `server_settings_list` (the same document as
+`GET /v1/admin/server-settings`) and `server_settings_set` (the same keys, validation and audit as
+`PUT /v1/admin/server-settings`). A subset of `ai/MCP_CONFIG_PLAN.md`; wire contract: `ai/CONTRACT.md`
+("MCP endpoint").

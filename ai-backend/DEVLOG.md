@@ -1,3 +1,26 @@
+## 2026-12-29 (UTB-654-2: an admin MCP endpoint over the server settings registry)
+
+- The owner asked (UTB-654) for the suite to expose an MCP server so agents can change all configuration out of band,
+  exposed gradually, minimum surface first. This is the first slice: a stateless JSON-RPC 2.0 route `POST /mcp` over the
+  `[research]` registry `server_settings.py` already serves at `/v1/admin/server-settings`. Not the MCP SDK's own ASGI
+  app: the SDK app brings its own session manager, lifespan and auth hook, and the existing admin token check and audit
+  token id are reused. A client that speaks Streamable HTTP can talk to a server that answers every POST with one JSON body.
+- `mcp_server.py` (new): `install_mcp_routes(app, d)`; `initialize`, `notifications/initialized` (202, empty), `ping`,
+  `tools/list` and `tools/call`; `GET`/`DELETE` answer 405 (no server-initiated stream, no session); invalid JSON is
+  400 with -32700, a batch -32600, an unknown method -32601. The admin token check runs first (an anonymous caller is
+  401 whatever the flag says, as `tests/test_webui.py` requires of every data route), then the flag: while off every
+  method of an authenticated caller answers 404. Two tools: `server_settings_list` (the document) and
+  `server_settings_set` (`changes`: key to value or null; the same validation, one transaction and audit as the PUT
+  route; the audit token id is the caller's). A refused change is `isError: true` with the message, never a JSON-RPC
+  error. Secrets are never returned (the document omits them).
+- `config.py` and `config.example.toml`: `[mcp]` (`enabled` false by default, `protocol_version` "2025-06-18",
+  `server_name` "utubot"); `app.py` installs the route next to the watch-along ones.
+- Tests: eleven new in `tests/test_mcp_server.py` (the flag off; admin only; initialize; the 202; the two tool names;
+  the list and set round trips with the audit row; a bad value writes no row; -32601; the 400; the 405s).
+- `ai/CONTRACT.md` gains "MCP endpoint (UTB-654-2)"; `docs/server.md` a short section. A subset of
+  `ai/MCP_CONFIG_PLAN.md`; the per-user and device tools, dry run, undo, pairing and the assistant are later slices.
+  Parity: backend only, no client uses the endpoint yet.
+
 ## 2026-12-29 (UTB-738: a film is heard from the subtitle lines the TV sends)
 
 - Watch-along followed a film but stayed quiet: `segments()` read only the transcript cache and the pieces store, and for a film

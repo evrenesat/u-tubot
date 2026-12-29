@@ -365,6 +365,11 @@ max_tokens = 2000
 # planner = 0.25
 # talker = 0.40
 
+# [mcp]                          # the admin MCP endpoint (POST /mcp, ai/CONTRACT.md "MCP endpoint"): admin agents read and change the server settings; off until enabled
+# enabled = false
+# protocol_version = "2025-06-18"  # the MCP protocol version `initialize` reports
+# server_name = "utubot"           # the server name `initialize` reports
+
 # [research]                      # phone research: questions about what the TV shows, answered with sources and rich blocks
 # search_url = "http://searxng.example:8080/search"   # SearXNG JSON endpoint (placeholder); empty: no web search, answers use the screen context; this host is allowed at a private address
 # search_timeout_s = 15.0
