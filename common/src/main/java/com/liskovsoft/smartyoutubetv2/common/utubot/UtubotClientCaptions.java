@@ -93,10 +93,10 @@ public final class UtubotClientCaptions {
     }
 
     /** What the device report says about caption uploads: tracks kept, failed attempts, videos reported without tracks */
-    static final class Counts {
-        final int uploads;
-        final int failures;
-        final int noTracks;
+    public static final class Counts {
+        public final int uploads;
+        public final int failures;
+        public final int noTracks;
 
         Counts(int uploads, int failures, int noTracks) {
             this.uploads = uploads;
@@ -208,12 +208,12 @@ public final class UtubotClientCaptions {
         }
     }
 
-    static Counts counts() {
+    public static Counts counts() {
         return new Counts(sUploads.get(), sUploadFailures.get(), sNoTracks.get());
     }
 
     @VisibleForTesting
-    static void resetCounts() {
+    public static void resetCounts() {
         sUploads.set(0);
         sUploadFailures.set(0);
         sNoTracks.set(0);

@@ -1,9 +1,15 @@
 package com.liskovsoft.smartyoutubetv2.common.diagnostics;
 
+import android.app.Activity;
+
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClientCaptions;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
@@ -20,6 +26,11 @@ import static org.junit.Assert.assertTrue;
 @Config(sdk = 28)
 public class ReportUploaderTest {
     private static final String RD_TOKEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+
+    @Before
+    public void resetCounters() {
+        UtubotClientCaptions.resetCounts();
+    }
 
     @Test
     public void aReportCarriesNoStreamAddressOrToken() throws Exception {
@@ -85,5 +96,34 @@ public class ReportUploaderTest {
         assertTrue(kept.length() < events.size());
         assertTrue(kept.getString(kept.length() - 1).startsWith("event 2999 "));
         assertTrue(report.toString().length() <= ReportUploader.MAX_REPORT_CHARS + 200);
+    }
+
+    @Test
+    public void theReportCarriesTheCaptionCounters() throws Exception {
+        UtubotClientCaptions.resetCounts();
+        Activity activity = Robolectric.buildActivity(Activity.class).get();
+        
+        // After reset, all counters are zero; build() adds the captions object
+        JSONObject report = ReportUploader.build(activity, Collections.emptyList(), Collections.emptyList(), null);
+        
+        assertTrue(report.has("captions"));
+        JSONObject captions = report.getJSONObject("captions");
+        assertEquals(0, captions.getInt("uploads"));
+        assertEquals(0, captions.getInt("failures"));
+        assertEquals(0, captions.getInt("no_tracks"));
+    }
+
+    @Test
+    public void theReportStillBuildsWithZeroCounters() throws Exception {
+        UtubotClientCaptions.resetCounts();
+        Activity activity = Robolectric.buildActivity(Activity.class).get();
+        
+        JSONObject report = ReportUploader.build(activity, Collections.emptyList(), Collections.emptyList(), null);
+        
+        assertTrue(report.has("captions"));
+        JSONObject captions = report.getJSONObject("captions");
+        assertEquals(0, captions.getInt("uploads"));
+        assertEquals(0, captions.getInt("failures"));
+        assertEquals(0, captions.getInt("no_tracks"));
     }
 }

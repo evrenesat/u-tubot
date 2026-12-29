@@ -1760,6 +1760,9 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   sit in an add-on address), values after token/key/secret/password/authorization, bearer and device tokens, the token and add-on
   address the TV holds, the Real-Debrid proxy's host and any login its address carries (masked at any length), IP and email addresses. The
   server stores the report as it came and never logs its content.
+- The report has an extra object `captions`: `{"uploads","failures","no_tracks"}`, counts since the app started: caption uploads the
+  backend kept (answered), failed upload attempts, and videos the player listed no caption track for (reported with `none`). Counters only.
+- A caption upload that fails is retried in the same playback after 2 s and 4 s (three attempts in all); the video is then left for the next play.
 - Stored in `device_reports` per user and device (name, app version, crash, ANR and error counts), kept `[reports] keep_days` (30) and at
   most `max_bytes_per_user` (50 MiB, oldest first). CLI: `utubot reports list [--user U] [--limit N]`, `utubot reports show ID`.
 - `GET /v1/status` also has `"reports":{"days":7,"reports","crashes","anrs"}` (the whole server for an admin, else the caller's own).

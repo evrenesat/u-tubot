@@ -1,3 +1,18 @@
+## 2026-12-29 (UTB-3234: The TV's device report counts caption uploads, failures and videos with no caption track)
+
+- Why: UTB-705 slice 3 of 3. The owner must see whether the TV is doing its part on captions. The plan says "the device report counts
+  uploads, failures and 'no tracks'". Counters only, so the admin can see on the next report that uploads are arriving or failing.
+- Change: `ReportUploader.build()` now adds a `captions` object to the report with three counters from `UtubotClientCaptions.counts()`:
+  `uploads` (caption tracks the backend kept), `failures` (failed upload attempts), and `no_tracks` (videos the player listed no caption track
+  for). Counters since the app started. No video id, no title, no URL. When the counters are unreadable the report is still sent without the object.
+- Contract: two lines added to the device reports section describing the `captions` object and the retry rule from slice 2 (three attempts,
+  2 s and 4 s pauses, a refused request is not retried, the video is left for the next play).
+- Tests: `ReportUploaderTest.theReportCarriesTheCaptionCounters` and `theReportStillBuildsWithZeroCounters` verify the report carries the
+  counters object. The tests reset counters before each run and check zero values.
+- Parity: TV only; phone n/a; the Firefox extension has no player to log (parity matrix as the existing line says).
+- Acceptance: after a play on the TV and the next report upload, `utubot reports show <id>` on the server shows a `captions` object with the
+  three counts.
+
 ## 2026-12-29 (UTB-3186: the What's-new rebase stall was main moving under the branch; the rebase fix round resolved it, nothing left here)
 
 - Why: UTB-3186 is the find-and-fix on the same stuck item as UTB-3067 and UTB-3146 (flow-548, PR 989, branch `conduktor/UTB-2480`): the card
