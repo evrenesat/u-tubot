@@ -1,3 +1,22 @@
+## 2026-12-29 (UTB-3186: the What's-new rebase stall was main moving under the branch; the rebase fix round resolved it, nothing left here)
+
+- Why: UTB-3186 is the find-and-fix on the same stuck item as UTB-3067 and UTB-3146 (flow-548, PR 989, branch `conduktor/UTB-2480`): the card
+  reports a merge conflict after the deterministic rebase, the rebase task run twice. By the time this run looked, the conflict was already gone.
+- Cause, re-verified: after UTB-3146 retargeted PR 989 to `main`, main moved again — PR #1073 (UTB-3044) landed the same review-fix content.
+  The branch's seven commits then replayed onto main conflicting on every feature file (main carries the squashed final content, the branch the
+  intermediate commits), and the branch's one real delta — the test refinement `0f232fbc3` — conflicted with #1073's version of
+  `ai-backend/tests/test_ci_changes.py` (`git merge-tree --write-tree` named that one file). The rebase task failed twice on this.
+- Resolution, not here: the rebase fix round 2 (run 5850, UTB-3185) rebased the branch onto `main` (`b22a09c48`), resolved every conflict to
+  main's side, git dropped the already-upstream commits, and the unique commit survived — `scripts/check.sh` added to the developer-script list
+  in `test_ci_changes.py` plus one DEVLOG line — and was pushed (`092313e02`). Verified on this host: `main` is an ancestor of the branch,
+  `git merge-tree --write-tree origin/main origin/conduktor/UTB-2480` is clean, the delta is 2 lines, `uv run pytest tests/test_ci_changes.py`
+  47 passed and `sh scripts/check.sh --base origin/main` passed in that run. PR 989 is mergeable again; the flow's checks adopt the new head
+  and proceed to review and merge on their own.
+- Not taken here: closing PR 983 or 989 (superseded once the flow merges) — the conductor's cleanup, and a public act on other tasks' pull
+  requests. No file of this branch touches the stuck branch.
+- Assumption: the rebase run's resolution (main's side for the feature files, the test refinement kept) preserves both sides' intent, since the
+  surviving branch diff is exactly the one fix not yet upstream; the record is written so the next card naming this stall does not re-derive it.
+
 ## 2026-12-29 (UTB-3146: the stuck What's-new fix round was PR 989's stacked base; retargeted to main, the rule UTB-3067 wrote)
 
 - Why: UTB-3146 is the same find-and-fix as UTB-3067 on the same stuck item (flow-548, PR 989, branch `conduktor/UTB-2480`): the merge stage
