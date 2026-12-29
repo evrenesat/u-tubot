@@ -10,9 +10,21 @@ from fastapi.responses import JSONResponse, Response
 from .config import UserConfig
 from .intentgate import held_by_gate
 from .research import DEFAULT_SPOKEN_DETAIL, SPOKEN_DETAILS, ResearchRefused, is_web_url
+from .research_markdown import entry_markdown, session_markdown, task_entry
 from .screens import onset_ago_ms, onset_source
 
 NO_IMAGE = "that picture is not available"
+MARKDOWN = "text/markdown; charset=utf-8"
+
+
+def _md_id(raw: str) -> int:
+    if not raw.isdigit():
+        raise HTTPException(404, "no such research")
+    return int(raw)
+
+
+def _markdown(text: str) -> Response:
+    return Response(text, media_type=MARKDOWN, headers={"Cache-Control": "no-store"})
 
 
 def _id_field(body: dict[str, Any], name: str) -> int | None:
@@ -95,6 +107,27 @@ def install_research_routes(app: FastAPI, d: Any) -> None:
         user: UserConfig = Depends(current_user),
     ):
         return {"items": svc.research.history(user.name, limit, before)}
+
+    @app.get("/v1/me/research/sessions/{session_ref}.md")
+    async def research_session_md(session_ref: str, user: UserConfig = Depends(current_user)):
+        found = svc.research.sessions.task_rows(user.name, _md_id(session_ref))
+        if found is None:
+            raise HTTPException(404, "no such session")
+        row, tasks = found
+        session = {
+            "title": row["title"],
+            "subject_kind": row["subject_kind"],
+            "subject_id": row["subject_id"],
+            "updated_at": float(row["updated_at"]),
+        }
+        return _markdown(session_markdown(session, [task_entry(t) for t in tasks]))
+
+    @app.get("/v1/me/research/{task_ref}.md")
+    async def research_one_md(task_ref: str, user: UserConfig = Depends(current_user)):
+        row = svc.research.one(user.name, _md_id(task_ref))
+        if row is None:
+            raise HTTPException(404, "no such research")
+        return _markdown(entry_markdown(task_entry(row)))
 
     @app.get("/v1/me/research/sessions")
     async def research_sessions(
