@@ -71,6 +71,18 @@ class SelectBackendTests(unittest.TestCase):
         for rel in ("ai-backend/pyproject.toml", "ai-backend/uv.lock", "ai-backend/prompts/a.txt", "ai-backend/fixtures/x.json"):
             self.assertIsNone(self.select([rel]), rel)
 
+    def test_an_unnamed_backend_image_is_scratch_and_selects_only_the_source_readers(self):
+        write(self.root, "ai-backend/frames-a.png", "")
+        write(self.root, "ai-backend/tests/fixtures/frame.png", "")
+        self.assertEqual(self.select(["ai-backend/frames-a.png"]), ["tests/test_reads_source.py"])
+        self.assertEqual(self.select(["ai-backend/tests/fixtures/frame.png"]), ["tests/test_reads_source.py"])
+
+    def test_a_backend_image_a_test_names_is_followed_by_that_test(self):
+        write(self.root, "ai-backend/tests/fixtures/frame.png", "")
+        write(self.root, "ai-backend/tests/test_frame.py", "FRAME = 'fixtures/frame.png'\n")
+        got = self.select(["ai-backend/tests/fixtures/frame.png"])
+        self.assertEqual(got, ["tests/test_frame.py", "tests/test_reads_source.py"])
+
     def test_a_fixture_is_followed_by_the_test_that_names_it(self):
         write(self.root, "ai-backend/tests/fixtures/cases.json", "[]")
         write(self.root, "ai-backend/tests/test_cases.py", "CASES = 'fixtures/cases.json'\n")

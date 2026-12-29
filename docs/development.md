@@ -381,7 +381,8 @@ areas side by side, then prints `check: pass` or `check: fail` as its last line.
 - The backend step runs only the test files a change can reach, found from the Python import graph (`scripts/check_select.py`). A change to the test
   setup, the dependencies (`pyproject.toml`, `uv.lock`) or the settings schema runs all of them. Any other committed file under `ai-backend/` — a fixture,
   a phrase table, a cassette — is data: a module or a test that names it by file name joins the changed set and the usual closure picks the tests, and data
-  nobody names runs all of them. The step prints how many files it ran. Test databases skip fsync
+  nobody names runs all of them. An image outside the web assets is a screenshot or frame: named it is followed like data, unnamed it is scratch and selects
+  only the source readers (an emulator frame committed by a run does not cost the gate its whole suite). The step prints how many files it ran. Test databases skip fsync
   (`no_database_fsync` in `ai-backend/tests/conftest.py`; the suite opens about 4000 databases and fsync was most of its run time); a test that checks the real
   setting is marked `real_sync`.
 - A step ends as `fail`, `timeout` or `missing-tool` (all fail the check), `pass`, or `skipped-heavy`. Skipped steps are named on `NOT RUN:` lines and
