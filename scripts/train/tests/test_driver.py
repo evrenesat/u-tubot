@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import deploy_check  # noqa: E402
 import driver  # noqa: E402
+import self_update  # noqa: E402
 import train  # noqa: E402
 
 RELEASES = [
@@ -31,6 +32,19 @@ PHONE_APK = b"a signed phone build"
 
 FREE_MACHINE = train.HostLoad(1.0, 8192)
 BUSY_MACHINE = train.HostLoad(27.1, 400)
+
+TRAIN_COMMIT = "3f7a1c9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a"
+TRAIN_FILES = {
+    "scripts/train/train.py": b"RULES = 'new'\n",
+    "scripts/train/driver.py": b"print('train: live: the copy runs')\n",
+    "scripts/train/deploy_check.py": b"OK = 'ok'\n",
+    "scripts/train/self_update.py": b"NAME = 'new'\n",
+    "scripts/utubot_ci_changes.py": b"PREFIX = 'ai-backend/'\n",
+    "scripts/devices/tv-install": b"#!/bin/sh\necho new tv\n",
+    "scripts/devices/phone-install": b"#!/bin/sh\necho new phone\n",
+    "scripts/train/systemd/utubot-train.service": b"[Unit]\n",
+    "scripts/train/systemd/utubot-train.timer": b"[Timer]\n",
+}
 
 
 class FakeClock:
@@ -152,6 +166,32 @@ class FakeHost:
         return [c for c in self.calls if os.path.basename(c[0]) == driver.SYSTEMD_RUN]
 
 
+class MirrorHost(FakeHost):
+    """FakeHost with a mirror behind the train's own update: main holds TRAIN_FILES, `rev-parse` answers TRAIN_COMMIT and the staged
+    copy answers `status` with a train line, so a tick really compares, stages and replaces the installed set."""
+
+    def __call__(self, argv, **kwargs):
+        done = self.self_update(argv)
+        if done is not None:
+            self.calls.append(argv)
+            self.cwds.append(kwargs.get("cwd"))
+            return done
+        return super().__call__(argv, **kwargs)
+
+    def self_update(self, argv):
+        """The answers the self update needs, or None for everything the plain FakeHost handles."""
+        if os.path.basename(argv[0]) == os.path.basename(sys.executable) and argv[-2:] == ["driver.py", "status"]:
+            return SimpleNamespace(returncode=75, stdout=b"train: wait: the staged copy runs\n", stderr="")
+        if "-C" not in argv or argv[argv.index("-C") + 1] != str(self_update.MIRROR):
+            return None
+        args = argv[argv.index("-C") + 2:]
+        if args[:1] == ["rev-parse"]:
+            return SimpleNamespace(returncode=0, stdout=TRAIN_COMMIT.encode(), stderr="")
+        if args[:1] == ["show"]:
+            return SimpleNamespace(returncode=0, stdout=TRAIN_FILES.get(args[1].split(":", 1)[-1], b""), stderr="")
+        return None
+
+
 class DriverTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -166,6 +206,12 @@ class DriverTests(unittest.TestCase):
             (driver, "MIRROR", root / "state" / "repo.git"),
             (driver, "ANDROID_LOCK", str(root / "android.lock")),
             (driver, "LEASE_DIR", root / "lease"),
+            (self_update, "STATE_DIR", root / "state"),
+            (self_update, "MIRROR", root / "state" / "repo.git"),
+            (self_update, "PREVIOUS", root / "state" / "previous"),
+            (self_update, "LIB", root / "lib"),
+            (self_update, "TOOLS_DIR", root / "bin"),
+            (self_update, "UNITS_DIR", root / "units"),
         ]
         self.saved = [(module, name, getattr(module, name)) for module, name, _ in self.patches]
         for module, name, value in self.patches:
@@ -252,6 +298,39 @@ class DriverTests(unittest.TestCase):
         self.assertIn("gate 0.3.171: started", record["did"])
         self.assertFalse([c for c in host.calls if c[0] == "bash"], "the tick itself ran no suite")
         self.assertEqual(json.loads((self.root / "state" / "gate-target.json").read_text())["version"], "0.3.171")
+
+    def install(self, folder, entries, content):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, repo_path in entries:
+            (folder / name).write_bytes(content(name, repo_path))
+
+    def old_train_code(self):
+        """The installed set as it was before the tick: old code and installers, the units main already has."""
+        self.install(self_update.LIB, self_update.CODE, lambda name, _: f"OLD {name}\n".encode())
+        self.install(self_update.TOOLS_DIR, self_update.TOOLS, lambda name, _: f"OLD {name}\n".encode())
+        self.install(self_update.UNITS_DIR, self_update.UNITS, lambda _, repo: TRAIN_FILES[repo])
+
+    def test_a_tick_installs_the_code_of_main_and_records_its_commit(self):
+        self.old_train_code()
+        record = driver.tick(run=MirrorHost())
+        self.assertEqual(record["train_commit"], TRAIN_COMMIT)
+        self.assertIn(TRAIN_COMMIT[:7], record["train_update"])
+        self.assertEqual(self.status()["train_commit"], TRAIN_COMMIT)
+        self.assertEqual((self_update.LIB / "train.py").read_bytes(), TRAIN_FILES["scripts/train/train.py"])
+        self.assertEqual((self_update.TOOLS_DIR / "tv-install").read_bytes(), TRAIN_FILES["scripts/devices/tv-install"])
+        self.assertEqual((self_update.PREVIOUS / "driver.py").read_bytes(), b"OLD driver.py\n")
+        self.assertEqual((self_update.LIB / "train.py").stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self_update.TOOLS_DIR / "tv-install").stat().st_mode & 0o777, 0o755)
+        self.assertFalse([path.name for path in self_update.LIB.iterdir() if path.name.startswith(".")])
+
+    def test_a_tick_compares_itself_with_the_mirror_it_just_fetched(self):
+        self.old_train_code()
+        host = MirrorHost()
+        driver.tick(run=host)
+        fetched = next(index for index, call in enumerate(host.calls) if "fetch" in call)
+        compared = next(index for index, call in enumerate(host.calls)
+                        if "rev-parse" in call and str(self_update.MIRROR) in call)
+        self.assertLess(fetched, compared)
 
     def test_the_worker_takes_the_lease_runs_the_suite_there_and_records_a_pass(self):
         host = FakeHost()

@@ -16,6 +16,11 @@ not_promoted.
 State lives in $UTUBOT_TRAIN_DIR (default /var/lib/utubot-train, world readable): state.json (one record per device, busy-since),
 gates.json (gate runs, written by the worker), gate-target.json (the newest release, written by every tick), gate-worker.json (what the
 worker is doing), status.json (what `status` and `await` read), runs.jsonl (one line per tick), gate-<version>-<n>.log.
+
+Every tick fetches the mirror and then `self_update`s: the installed code is compared with the main this tick just fetched and, when it
+differs and no gate worker runs, the copy of main that answers `status` replaces it (the old set stays in /var/lib/utubot-train/previous).
+The new code runs at the next tick; status.json names the commit the train is at as `train_commit` and says in one plain line
+(`train_update`) what this tick did, or why it did not.
 Docs: docs/development.md, "Release train".
 """
 from __future__ import annotations
@@ -41,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import deploy_check  # noqa: E402
+import self_update  # noqa: E402
 import train  # noqa: E402
 
 STATE_DIR = Path(os.environ.get("UTUBOT_TRAIN_DIR", "/var/lib/utubot-train"))
@@ -584,7 +590,7 @@ def apply_all(actions: list[train.Action], facts: train.Facts, state: dict, run=
     return "; ".join(done) or "nothing to do"
 
 
-def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run) -> dict:
+def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run, update: self_update.Result | None = None) -> dict:
     verdict, line, reasons = train.assess(facts)
     target = train.wanted(facts)
     devices = {
@@ -604,6 +610,7 @@ def status_record(facts: train.Facts, state: dict, did: str, run=subprocess.run)
     return {
         "at": stamp(), "state": verdict, "line": line, "reasons": [reason.as_dict() for reason in reasons], "did": did,
         "newest": version, "newest_commit": commit, "gate": gate, "devices": devices,
+        "train_commit": update.commit if update else "", "train_update": update.line if update else "",
     }
 
 
@@ -657,6 +664,13 @@ def migrate_gates(state: dict) -> None:
         write_json(path, {"runs": state.pop("gate_runs", {})})
 
 
+def keep_commit(update: self_update.Result) -> self_update.Result:
+    """The commit the installed code is at: what this tick learned, or what the last status said when it could not tell."""
+    if update.commit:
+        return update
+    return dataclasses.replace(update, commit=str(read_status().get("train_commit", "")))
+
+
 def tick(dry_run: bool = False, run=subprocess.run) -> dict:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     STATE_DIR.chmod(0o755)
@@ -666,10 +680,12 @@ def tick(dry_run: bool = False, run=subprocess.run) -> dict:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 return {**read_status(), "did": "another tick is running"}
+        update = self_update.Result()
         state = read_json(STATE_DIR / "state.json")
         if not dry_run:
             migrate_gates(state)
             refresh_mirror(run)
+            update = keep_commit(self_update.update(run=run, worker_up=lock_held(gate_lock_path())))
         facts = collect(state, run)
         newest = train.candidate(facts)
         if newest is not None and not dry_run:
@@ -681,7 +697,7 @@ def tick(dry_run: bool = False, run=subprocess.run) -> dict:
             did = apply_all(actions, facts, state, run) if actions else "idle"
         if actions and not dry_run:
             facts = collect(state, run)
-        record = status_record(facts, state, did, run)
+        record = status_record(facts, state, did, run, update)
         if not dry_run:
             record["backend"] = watch_backend(state, run)
             write_json(STATE_DIR / "state.json", state)

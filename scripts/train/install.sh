@@ -7,7 +7,7 @@ set -euo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 DEST=/usr/local/lib/utubot-train
 install -d -m 0755 "$DEST" /var/lib/utubot-train
-install -m 0644 "$SRC/train.py" "$SRC/driver.py" "$SRC/deploy_check.py" "$SRC/../utubot_ci_changes.py" "$DEST/"
+install -m 0644 "$SRC/train.py" "$SRC/driver.py" "$SRC/deploy_check.py" "$SRC/self_update.py" "$SRC/../utubot_ci_changes.py" "$DEST/"
 for tool in tv-install phone-install; do
   target=/root/.local/bin/$tool
   if [ -e "$target" ] && ! cmp -s "$SRC/device-tools/$tool" "$target" && [ ! -e "$target.before-sync" ]; then cp -p "$target" "$target.before-sync"; fi

@@ -9,6 +9,44 @@
   no other job can hold a port, and none can press a key in its emulator, which ended a run the night before.
 - The quarter is a first guess, not a measurement; the recorded shares are what to tune it with.
 - Tests: `scripts/train/tests` (the unit's weight, the reading, a run that was held up, a high load alone holds nothing back).
+## 2026-12-29 (UTB-3100: the release train on p100 updates itself from main)
+
+- Why: `scripts/train` is installed on p100 by hand (`install.sh`). The installed copy was of 24 Dec on 29 Dec, so
+  UTB-2845 (an overloaded test run is no verdict) and UTB-3078 were merged but not live, and 0.3.261 went red for a
+  reason that was already repaired.
+- Change: after the mirror is fetched, `self_update.py` is what a tick does. It compares the installed files (`train.py`,
+  `driver.py`, `deploy_check.py`, `self_update.py`, `utubot_ci_changes.py` in `/usr/local/lib/utubot-train`, and
+  `tv-install` and `phone-install` in `/root/.local/bin`) with `refs/heads/main` in the mirror. When they differ and no
+  gate worker holds `gate.lock`, the files of that commit go to a temporary directory and `python3 -I driver.py status`
+  runs from there; a copy that answers with a train line replaces the installed files, the set it replaces stays in
+  `/var/lib/utubot-train/previous`, and the commit is recorded in `status.json` as `train_commit`. The new code runs at
+  the next tick. A copy that does not answer is not installed and `status.json` says why in one plain line
+  (`train_update`). `self_update.py` is among the compared files because the driver imports it: a staged copy cannot run
+  without it.
+- Change: the systemd units are compared too but never installed by the train. When only they differ, the line says a
+  person must run `install.sh` (it also does `daemon-reload` and, with `--enable`, starts the timer).
+- Tests: `test_self_update.py` (9: the same files do nothing; a change installs the code and the installers and names
+  the commit, keeping the old set; a copy that does not run is kept out; a running gate worker postpones; only the units
+  changed asks for a person; no main says nothing; a copy of this branch's real files runs; the record names the commit
+  and the line; a tick that cannot tell keeps the commit it knew). `sh scripts/check.sh --base origin/main`: pass.
+- Review r0 (PR #1082) fixes: every installed file now goes in by a rename of a temporary file made in the target's own
+  directory (`os.replace`, the way `write_json` writes `status.json`), not by a truncate-and-write in place. A tick
+  killed mid-swap used to leave a half-written `driver.py` that the next tick could not even import, so the self-repair
+  lived inside the tick that could not start; now it leaves whole files that differ from main and the next tick repairs
+  them. A swap that fails (an unwritable folder, no space) says so in one plain line and the tick carries on.
+- Review r0 fixes: the comparison runs after this tick's `refresh_mirror`, so the train is no longer a tick behind main
+  and cannot be moved back to an older main the mirror still holds.
+- Review r0 fixes: `sh` tells a missing command (127) from a slow one (124), as `driver.py` does, and the file ends with
+  a newline.
+- Tests: 5 more, each of which fails when its fix is reverted: `test_self_update.py` (12: every file goes in by a rename
+  inside its own directory and no temporary is left; a swap that fails leaves every installed file whole and says so; a
+  missing command and a slow one say which) and `test_driver.py` (+2, with a `MirrorHost` that answers the self update's
+  `rev-parse`, `git show` and the staged `status`: a tick installs the code of main, records its commit and keeps the
+  old set in `previous`; a tick compares itself with the mirror it just fetched). `sh scripts/check.sh --base
+  origin/main`: pass (8 steps).
+- Not done here (the review's observation, not a request): a rollback to `previous` when a tick that follows an install
+  cannot finish needs a watcher outside the train (`scripts/watchdog` reads no `status.json`); `docs/development.md` now
+  says how to stop the update and how to copy `previous` back. The first install on p100 is the coordinator's.
 
 ## 2026-12-29 (a repaired release suite makes the release that carries it)
 

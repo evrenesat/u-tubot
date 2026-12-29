@@ -456,6 +456,17 @@ collects the facts, does the actions and
 writes the status. Install it from a main checkout on p100 with `scripts/train/install.sh` (as root; `--enable` also starts the 5-minute timer
 `utubot-train.timer`). It also installs `tv-install` and `phone-install` from `scripts/train/device-tools/` (the old copies stay as `.before-sync`).
 
+- The train updates its own code first (`self_update.py`): the installed copy on p100 was of 24 Dec on 29 Dec, so UTB-2845 and UTB-3078 were merged
+  but not live. After the mirror is fetched, the files it runs (`train.py`, `driver.py`, `deploy_check.py`, `self_update.py`, `utubot_ci_changes.py`)
+  and the two device installers are compared with `refs/heads/main` as of that fetch; when they differ and no gate worker holds `gate.lock`, the files
+  of that commit go to a temporary directory and `python3 -I driver.py status` runs from there. A copy that answers with a train line replaces the
+  installed files, each one by a rename inside its own directory, so a reader sees the old file or the new one and never half of either, and a
+  tick killed in the middle leaves whole files the next tick repairs (the set it replaces stays in `/var/lib/utubot-train/previous`) and its commit is
+  recorded in `status.json` as `train_commit`; the new code runs at the next tick. A copy that does not answer is not installed, and `status.json`
+  says why in one plain line (`train_update`). The systemd units are no code: when only they differ, the line says a person must run `install.sh`.
+  To stop the train updating itself, `systemctl stop utubot-train.timer`, or make the installed folders unwritable (`chmod a-w /usr/local/lib/utubot-train
+  /root/.local/bin`): the update then fails with one plain line and the tick carries on. To go back, copy the set in
+  `/var/lib/utubot-train/previous` over the installed files.
 - One tick runs two tracks that never wait for each other (a second tick cannot start while one runs: `tick.lock`).
   - Installs: promote a signed-off prerelease (`gh release edit --prerelease=false --latest`), then install the newest signed-off release on every device
     that is on and behind, all at the same moment. This never waits for the suite: when 0.3.190 waits for the host, 0.3.189 still reaches every device.
