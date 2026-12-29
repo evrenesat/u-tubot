@@ -45,7 +45,7 @@ const val WAKE_STOP_HOLD_MS = 3_000L
 const val WAKE_PHRASE_TRIM_MS = 1_500L
 
 /** Shown when a recording had too little voice in it to be sent; never spoken. */
-fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or raise Input gain."
+fun nothingHeard(rms: Int, threshold: Int): String = "I didn't hear words. Level $rms (needs $threshold). Speak closer or louder."
 
 /**
  * A wake or barge-in capture with less voiced time than this is no speech: it is discarded without an upload or a message.

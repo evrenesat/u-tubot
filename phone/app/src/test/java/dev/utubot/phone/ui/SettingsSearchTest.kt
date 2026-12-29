@@ -52,6 +52,16 @@ class SettingsSearchTest {
     }
 
     @Test
+    fun theMicrophoneSourceNamesAndHelpAreInTheIndex() {
+        val screen = settingsRows(null, ListenScope.Always)
+        val row = screen.single { it.title == "Microphone source (debug build)" }
+        assertTrue(row.help.contains("applies the next time listening starts"))
+        assertEquals(listOf("Microphone source (debug build)"), SettingsSearch.search(screen, "voice recognition").map { it.title })
+        assertEquals(listOf("Microphone source (debug build)"), SettingsSearch.search(screen, "unprocessed").map { it.title })
+        assertEquals(listOf("Microphone source (debug build)"), SettingsSearch.search(screen, "automatic gain").map { it.title })
+    }
+
+    @Test
     fun theSleepRowsOfTheScreenAreInTheIndex() {
         val screen = settingsRows(null, ListenScope.Always)
         assertTrue(screen.any { it.title == "Sleep when unused" && it.help.contains("without use") })

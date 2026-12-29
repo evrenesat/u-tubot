@@ -1,7 +1,9 @@
 package dev.utubot.phone.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -34,6 +36,21 @@ class MicSourceTest {
     fun voiceRecognitionRefusedFailsTheCapture() {
         assertThrows(IOException::class.java) { honouredSource(MicSource.VoiceRecognition) { false } }
         assertThrows(IOException::class.java) { honouredSource(MicSource.Unprocessed) { false } }
+    }
+
+    @Test
+    fun everySourceHasAShortDistinctHelp() {
+        val helps = MicSource.entries.map { it.help }
+        helps.forEach { help ->
+            assertTrue(help.isNotBlank())
+            assertTrue(help.length <= 100)
+        }
+        assertEquals(helps.size, helps.distinct().size)
+    }
+
+    @Test
+    fun theGainHintDoesNotPromiseAFix() {
+        assertFalse(INPUT_GAIN_HINT.contains("Raise it"))
     }
 
     @Test

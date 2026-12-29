@@ -130,7 +130,7 @@ class QuietMicrophoneTest {
         assertEquals("room noise is not sent", 0, api.speechCalls)
         assertEquals(1, errors.size)
         assertTrue("the message names the level and the threshold: ${errors.single()}", errors.single().startsWith("I didn't hear words. Level "))
-        assertTrue(errors.single().endsWith("Speak closer or raise Input gain."))
+        assertTrue(errors.single().endsWith("Speak closer or louder."))
     }
 
     @Test

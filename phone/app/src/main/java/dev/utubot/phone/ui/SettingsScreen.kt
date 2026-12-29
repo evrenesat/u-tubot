@@ -41,7 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.unit.dp
-import dev.utubot.phone.voice.DEFAULT_INPUT_GAIN
+import dev.utubot.phone.voice.INPUT_GAIN_HINT
 import dev.utubot.phone.voice.applySliders
 import dev.utubot.phone.voice.MAX_INPUT_GAIN
 import dev.utubot.phone.voice.MAX_MAX_RECORD_S
@@ -264,10 +264,7 @@ fun SettingsScreen(
                     valueRange = MIN_INPUT_GAIN..MAX_INPUT_GAIN,
                     steps = GAIN_STEPS,
                 )
-                Text(
-                    "Raise it when the phone hears you quietly (${"%.1f".format(DEFAULT_INPUT_GAIN)}x is no change).",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Text(INPUT_GAIN_HINT, style = MaterialTheme.typography.bodySmall)
                 Text(diagnostics, style = MaterialTheme.typography.bodySmall)
             }
             if (debuggable) {
@@ -280,6 +277,7 @@ fun SettingsScreen(
                         )
                         Text(option.label, style = MaterialTheme.typography.bodyLarge)
                     }
+                    Text(option.help, style = MaterialTheme.typography.bodySmall)
                 }
             }
             OutlinedTextField(
@@ -370,9 +368,10 @@ internal fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow
     SettingsRow("Voice", SLEEP_CHARGER_ROW, ""),
     SettingsRow("Voice", "Pause listening for 10 minutes", ""),
     SettingsRow("Voice", "Sensitivity", "Higher wakes more easily, and wakes by mistake more often."),
-    SettingsRow("Voice", "Input gain", "Raise it when the phone hears you quietly (1.0x is no change)."),
+    SettingsRow("Voice", "Input gain", INPUT_GAIN_HINT),
     SettingsRow("Voice", "Microphone source (debug build)",
-        "A microphone source change applies the next time listening starts."),
+        "A microphone source change applies the next time listening starts. " +
+            MicSource.entries.joinToString(" ") { "${it.label}: ${it.help}" }),
     SettingsRow("Voice", "Longest recording", ""),
     SettingsRow("Voice", "Spoken answers",
         "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer."),

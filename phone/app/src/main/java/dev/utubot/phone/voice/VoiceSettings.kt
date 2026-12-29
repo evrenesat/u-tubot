@@ -70,6 +70,7 @@ enum class ListenScope(val param: String) {
 const val MIN_INPUT_GAIN = 0.5f
 const val MAX_INPUT_GAIN = 4f
 const val DEFAULT_INPUT_GAIN = 1f
+const val INPUT_GAIN_HINT = "Scales the sound before the wake word model. The model copes with quiet voices on its own, so leave it at 1.0x unless the diagnostics line in Settings shows a very low level."
 
 /**
  * How long a spoken or typed question waits before it is sent; 0 sends at once. The three numbers are the page's
