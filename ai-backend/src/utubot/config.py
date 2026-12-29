@@ -1357,6 +1357,8 @@ class WatchAlongConfig(BaseModel):
     voices: list[str] = Field(
         default_factory=lambda: ["Bella", "Jasper", "Luna", "Bruno", "Rosie", "Hugo", "Kiki", "Leo"]
     )
+    voice_preview_text: str = "Hello, this is how I sound. Shall we watch something?"
+    voice_preview_per_min: int = Field(6, ge=1)
     # events and storage
     long_poll_max_ms: int = Field(25000, ge=0)
     events_page_max: int = Field(100, ge=1)

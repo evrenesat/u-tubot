@@ -34,6 +34,7 @@ async def test_every_route_needs_a_login(env):
         ("post", "/v1/me/personas"),
         ("get", "/v1/me/personas/x"),
         ("get", "/v1/me/voices"),
+        ("post", "/v1/me/voices/Luna/preview"),
         ("post", "/v1/me/watch"),
         ("put", "/v1/me/watch"),
         ("delete", "/v1/me/watch"),
@@ -163,3 +164,45 @@ async def test_an_idle_session_ends_when_the_tv_has_been_away_too_long(env, stag
     stage.clock.advance(env.svc.cfg.watchalong.session_idle_end_s + 1)
     await stage.wa.tick_all()
     assert (await env.client.get("/v1/me/watch")).json()["session"] is None
+
+
+async def test_a_voice_preview_speaks_the_fixed_sentence(env, stage):
+    res = await env.client.post("/v1/me/voices/Luna/preview")
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "audio/mpeg"
+    assert res.content.startswith(b"MP3[")
+    text, voice = stage.voice.spoken[-1]
+    assert voice == "Luna"
+    assert text == env.svc.cfg.watchalong.voice_preview_text
+
+
+async def test_voice_preview_unknown_voice_404(env, stage):
+    res = await env.client.post("/v1/me/voices/Nobody/preview")
+    assert res.status_code == 404
+
+
+async def test_voice_preview_unavailable_gives_503(env, stage):
+    stage.voice.on = False
+    res = await env.client.post("/v1/me/voices/Luna/preview")
+    assert res.status_code == 503
+
+
+async def test_voice_preview_speech_failure_gives_502(env, stage):
+    stage.voice.fail = True
+    res = await env.client.post("/v1/me/voices/Luna/preview")
+    assert res.status_code == 502
+
+
+async def test_voice_preview_rate_limit(env, stage):
+    limit = env.svc.cfg.watchalong.voice_preview_per_min
+    for _ in range(limit):
+        res = await env.client.post("/v1/me/voices/Luna/preview")
+        assert res.status_code == 200
+    stage.clock.advance(61)
+    res = await env.client.post("/v1/me/voices/Luna/preview")
+    assert res.status_code == 200
+    for _ in range(limit - 1):
+        res = await env.client.post("/v1/me/voices/Luna/preview")
+        assert res.status_code == 200
+    res = await env.client.post("/v1/me/voices/Luna/preview")
+    assert res.status_code == 429

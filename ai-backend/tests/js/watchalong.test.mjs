@@ -265,6 +265,9 @@ function fakeServer({ session = null, items = [] } = {}) {
     }
     if (path === "/v1/me/watch/ask") return json({ id: 9, command: null }, 202);
     if (path === "/v1/me/personas" && method === "POST") return json({ ...PERSONAS[0], id: "p9", name: body.name }, 201);
+    if (path.match(/^\/v1\/me\/voices\/[^/]+\/preview$/) && method === "POST") {
+      return { ok: true, status: 200, blob: async () => new Blob(["fake-audio"]), headers: new Headers({ "content-type": "audio/mpeg" }) };
+    }
     return json({ error: "no route " + path }, 404);
   };
   return calls;
@@ -594,4 +597,27 @@ test("a film without captions shows its title and its sentence once on the phone
   assert.equal(shown.filter((t) => t.includes("Farscape S04E13") && !t.startsWith("Following")).length, 0);
   assert.equal(shown.filter((t) => t.startsWith("Following: Farscape S04E13")).length, 1);
   view.leave();
+});
+
+test("the persona form has a Hear it button that calls the preview route", async () => {
+  globalThis.URL = globalThis.URL || {};
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = () => "blob:fake";
+  URL.revokeObjectURL = () => {};
+  const calls = fakeServer();
+  const { view } = mountView();
+  await view.enter();
+  buttons(view.root, "New persona")[0].dispatch("click");
+  const hearButtons = buttons(view.root, "Hear it");
+  assert.equal(hearButtons.length, 1);
+  assert.equal(hearButtons[0].disabled, false);
+  hearButtons[0].dispatch("click");
+  await settle();
+  const previewCall = calls.find((c) => c.method === "POST" && c.path.includes("/preview"));
+  assert.ok(previewCall, "a POST to the preview route was made");
+  assert.ok(previewCall.path.startsWith("/v1/me/voices/"));
+  view.leave();
+  URL.createObjectURL = origCreate;
+  URL.revokeObjectURL = origRevoke;
 });

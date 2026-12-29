@@ -356,6 +356,8 @@ max_tokens = 2000
 # transcript_attempts_max = 3     # after this many failed jobs the video is unavailable for 6 times transcript_retry_s
 # film_line_s = 4.0               # a film's subtitle line runs to the next line the TV sent or this many seconds
 # film_lines_max = 600            # subtitle lines of a film kept per session; the earliest times go first
+# voice_preview_text = "Hello, this is how I sound. Shall we watch something?"  # the sentence spoken for a voice preview
+# voice_preview_per_min = 6        # at most this many previews per user per minute
 # [watchalong.roles]               # model aliases, local engines only; a bare name runs on `provider`
 # watcher = "watch-vision"
 # planner = "watch-plan"

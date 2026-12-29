@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -148,6 +149,31 @@ def install_watchalong_routes(app: FastAPI, d: Any) -> None:
             ],
             "available": engine.available(),
         }
+
+    _preview_calls: dict[str, deque[float]] = {}
+
+    @app.post("/v1/me/voices/{voice_id}/preview")
+    async def voice_preview(voice_id: str, user: UserConfig = Depends(current_user)):
+        on()
+        engine = wa.deps.voice
+        known = engine.voices()
+        if voice_id not in known:
+            raise HTTPException(404, "no such voice")
+        if not engine.available():
+            raise HTTPException(503, "the server has no voice on")
+        limit = svc.cfg.watchalong.voice_preview_per_min
+        now_ts = wa.deps.now()
+        bucket = _preview_calls.setdefault(user.name, deque())
+        while bucket and now_ts - bucket[0] >= 60.0:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise HTTPException(429, "too many previews")
+        bucket.append(now_ts)
+        try:
+            audio = await engine.speak(svc.cfg.watchalong.voice_preview_text, voice_id, "en")
+        except Exception:
+            raise HTTPException(502, "the speech service failed") from None
+        return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
     # -- the session
 

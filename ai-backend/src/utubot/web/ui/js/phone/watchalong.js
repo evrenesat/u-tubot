@@ -730,6 +730,23 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
     };
     const voice = h("select", { class: "field", "aria-label": "Voice" }, [h("option", { value: "" }, "Default voice"), ...state.voices.map((v) => h("option", { value: v, selected: v === f.voice_id }, v))]);
     voice.addEventListener("change", () => (f.voice_id = voice.value));
+    let previewAudio = null;
+    const hearBtn = h("button", { type: "button", class: "btn small", disabled: !state.voiceOn, title: state.voiceOn ? "" : "The server has no voice on" }, "Hear it");
+    hearBtn.addEventListener("click", async () => {
+      if (!state.voiceOn) return;
+      const vid = voice.value || (state.voices.length ? state.voices[0] : "");
+      if (!vid) return;
+      try {
+        const res = await fetch("/v1/me/voices/" + encodeURIComponent(vid) + "/preview", { method: "POST", credentials: "same-origin", headers: session.csrf ? { "X-CSRF-Token": session.csrf } : {} });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        if (previewAudio) { previewAudio.pause(); URL.revokeObjectURL(previewAudio.src); }
+        previewAudio = new Audio(url);
+        previewAudio.addEventListener("ended", () => URL.revokeObjectURL(url));
+        await previewAudio.play();
+      } catch { /* ignore */ }
+    });
     const choice = (key, options, label) => {
       const el = h("select", { class: "field", "aria-label": label }, [h("option", { value: "" }, FOLLOW_DEFAULT_LABEL), ...options.map((o) => h("option", { value: o.id, selected: o.id === f[key] }, o.label))]);
       el.addEventListener("change", () => (f[key] = el.value));
@@ -754,7 +771,7 @@ export function createWatchAlong({ getTv, getDevice = () => (getTv() || {}).devi
       h("div", { class: "form-group" }, h("h3", { text: "Manner" }), TRAIT_KEYS.map(([key, label]) => field(label, slider(() => f.traits[key], (v) => (f.traits[key] = v))))),
       field("Knows about", text("expertise", { placeholder: "film, science" }), "Up to five, comma separated"),
       field("Phrases", text("catchphrases", { placeholder: "Well, well; Now then" }), "Up to five, separated by semicolons"),
-      field("Voice", voice),
+      field("Voice", h("div", { class: "inline-field" }, voice, hearBtn)),
       field("How much they talk", slider(() => f.talkativeness, (v) => (f.talkativeness = v)), "Low: only the best remarks"),
       field("Pause between remarks (s)", number("cooldown_s", 0, 3600)),
       h("div", { class: "form-group" }, h("h3", { text: "Web checks" }), field("Checks a hour", number("per_hour", 0, 60), "0 keeps them offline"), h("label", { class: "check" }, fact, h("span", { text: "Fact-check claims they hear" }))),

@@ -1059,7 +1059,9 @@ uploads them), and, for the picture, the stream lookup that phone research alrea
   `planner` -> `watch-plan` (digests; slow is fine), `talker` -> `watch-talk` (remarks and answers; a model that remembers prompts keeps the live
   strategy fast). Point each at a local engine. For a gateway client token of its own, add `[llm.providers.watchalong]` and set
   `[watchalong] provider = "watchalong"`; the gateway should cap that client apart from interactive and development clients. Speech uses
-  `[research] tts_*` (`tts_enabled`, `tts_url`).
+  `[research] tts_*` (`tts_enabled`, `tts_url`). Voice preview: the persona form has a "Hear it" button that calls
+  `POST /v1/me/voices/{id}/preview`; the sentence is `[watchalong] voice_preview_text` and the rate limit is
+  `voice_preview_per_min` (default 6).
 - **Not disturbing other work.** Every call is in the background class (the backend queue lets interactive calls pass), an hourly budget
   (`engine_s_per_hour`, role shares) stops pre-watch, then pictures, then remarks, and a busy engine pauses it. The gateway has no client priority yet:
   a pre-watch job holds one request at a time.
