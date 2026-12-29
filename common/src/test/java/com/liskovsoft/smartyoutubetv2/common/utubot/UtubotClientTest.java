@@ -436,6 +436,24 @@ public class UtubotClientTest {
     }
 
     @Test
+    public void reportingNoCaptionsSendsAnEmptyListWithTheFlag() throws Exception {
+        AtomicReference<String> body = new AtomicReference<>();
+        AtomicReference<String> path = new AtomicReference<>();
+        mServer.on("/v1/videos/abc/captions/client", request -> {
+            path.set(request.path);
+            body.set(request.body);
+            return new TinyHttpServer.Response(200, "{\"stored\":false,\"reason\":\"no_captions\"}");
+        });
+
+        assertFalse(new UtubotClient(base(), TOKEN).reportNoCaptions("abc"));
+
+        assertEquals("/v1/videos/abc/captions/client", path.get());
+        JSONObject sent = new JSONObject(body.get());
+        assertEquals(0, sent.getJSONArray("tracks").length());
+        assertTrue(sent.getBoolean("none"));
+    }
+
+    @Test
     public void captionUrlIsAbsoluteAndTokenFreeAndTheHeaderStaysOnTheBackend() {
         UtubotClient client = new UtubotClient("https://host:8443/", TOKEN);
 

@@ -38,6 +38,22 @@
   content on its own branch, still open and mergeable) — the conductor's cleanup, and a public act on other tasks' pull requests.
 - Assumption: the retarget applies the invariant already on main rather than posing a new owner choice; the flow's merge of 989 releases the
   app as any merge to main does, which the owner's 28 Dec answer to this item already set in motion.
+## 2026-12-29 (UTB-3151: The TV tells the server when a video has no caption track, and retries a failed caption upload)
+
+- Why: the Turkish film of UTB-705 got no remark because the server never learned anything about its captions. The player listed no track
+  for it, and `UtubotClientCaptions` sent nothing at all, so the server waited out its own YouTube fetch (rate limited) before it went to
+  speech to text. An upload that failed once was left to the next play.
+- Change: a video whose track list is empty is reported once per app session as `{"tracks":[],"none":true}` on the same route
+  (`UtubotClient.reportNoCaptions`); the server marks it `no_captions` at once and a watch-along starts speech to text without the wait. A
+  list that holds tracks the picker passes over is left alone: those are the player's business, not a missing track.
+- Change: an upload is tried up to three times in the same playback, the pause doubling (2 s, then 4 s, so an io thread is held at most
+  6 s). A refusal from the server (400, 401, 403, 413) is not tried again — the same request would be refused again; only its own
+  failures (5xx) and a connection that went away are. The last error is thrown as before, so the video is released and the next play tries.
+- Change: the upload, failure and no-track counters are kept (`UtubotClientCaptions.counts()`); sending them in the device report is
+  slice 3 (UTB-705-3), so they are not read by anything yet.
+- Tests: `UtubotClientCaptionsTest` (the retry with a recorded doubling pause, the give-up after the last attempt, a first try that
+  works, a 400 refused once and a 503 tried three times, a video with no list reported once per session, a video with tracks but no pick
+  not reported and still up for a report) and `UtubotClientTest` (the `none` body and its route). `sh scripts/check.sh --base origin/main --heavy`: pass.
 
 ## 2026-12-29 (the release suite goes first on the processor instead of waiting for an idle machine)
 
