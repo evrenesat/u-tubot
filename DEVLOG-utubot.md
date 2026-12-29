@@ -1,3 +1,25 @@
+## 2026-12-29 (UTB-3146: the stuck What's-new fix round was PR 989's stacked base; retargeted to main, the rule UTB-3067 wrote)
+
+- Why: UTB-3146 is the same find-and-fix as UTB-3067 on the same stuck item (flow-548, PR 989, branch `conduktor/UTB-2480`): the merge stage
+  fails on the forge's CONFLICTING, the deterministic rebase onto main ran again (29 Dec 09:19Z, head `0f232fbc3`) and ended clean, the item
+  cycled back to needs_owner. UTB-3067's entry (merged as #1076) named the cause and left the fix as an ask; no owner card was ever recorded
+  for it, so the item re-escalated.
+- Cause, re-verified on this branch: PR 989's base is `fix/whats-new-notes` at `c530bb14c` (the head of PR 983, the stacked base), not `main`.
+  `git merge-tree --write-tree origin/main origin/conduktor/UTB-2480` is clean, while `git merge-tree --write-tree c530bb14c 0f232fbc3`
+  conflicts in the same files as before (changelog.py, changelog_corrections.json, releasenotes.py, the tests, `UtubotWhatsNew.java`,
+  docs/development.md, scripts/utubot_release.py). `c530bb14c` is not an ancestor of the head, so no rebase onto main can clear a conflict
+  against a base no rebase round touches. AGENTS.md (UTB-3067, on main) settles the target: a pull request always targets `main`, never
+  another feature branch.
+- Fix (forge side, one reversible call): `PATCH /repos/evrenesat/u-tubot/pulls/989` with `base: main`. The forge now answers
+  `mergeable: True` for PR 989 (base `main` at `786932474`, head `0f232fbc3`). Nothing was merged, closed or cancelled; flow-548 proceeds
+  through its own accept and merge stages on the pull request it owns.
+- Verified: the head merges cleanly into the moved main (`git merge-tree --write-tree 786932474 0f232fbc3` clean); the PR's mergeable flag
+  went false to true on the retarget alone.
+- Not taken here: closing PR 983 (superseded once 989 merges: the branch carries the UTB-2441 feature commit) and PR 1073 (UTB-3044, the same
+  content on its own branch, still open and mergeable) — the conductor's cleanup, and a public act on other tasks' pull requests.
+- Assumption: the retarget applies the invariant already on main rather than posing a new owner choice; the flow's merge of 989 releases the
+  app as any merge to main does, which the owner's 28 Dec answer to this item already set in motion.
+
 ## 2026-12-29 (the release suite goes first on the processor instead of waiting for an idle machine)
 
 - Why: the suite waited for a load under 6 (UTB-2845). p100 stays near 20 while Conduktor works, so no version was tested at all.
