@@ -50,11 +50,11 @@
   429 discipline, main branch access for tagging released commits, and root-only p100 release service state. None of these
   are available to a worker environment. The task description states: "Run by the coordinator, not by a worker: it needs
   the vault and the owner's browser."
-- No version bump is made: landing an unreleased 0.1.1 would leave main claiming a version that has not been signed or
-  published. The current version remains 0.0.15.
-- For the coordinator: bump `extension/version` to 0.1.1 in a reviewed PR → sign and publish via vault-run and the deploy
-  route → tag `utubot-ext-v0.1.1` on that main commit → send `<server>/ext/u-tubot-0.1.1.xpi`; then repeat for 0.1.2 after
-  the owner's `Check for updates` shows it, tag `utubot-ext-v0.1.2`, and record hashes/times in this DEVLOG.
+- Main now carries the 0.1.1 release commit `4e5b43e68` (PR #999), and the tag `utubot-ext-v0.1.1` is placed on that
+  released commit; no version bump belongs to this branch.
+- For the coordinator: the 0.1.1 release runs through vault-run signing and the deploy route, then send
+  `<server>/ext/u-tubot-0.1.1.xpi`; repeat for 0.1.2 after the owner's `Check for updates` shows it, tag
+  `utubot-ext-v0.1.2`, and record hashes/times in this DEVLOG.
 
 ## 2026-12-25 (checkpoint s06: the docs and the visual pack)
 
