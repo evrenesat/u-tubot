@@ -699,10 +699,16 @@ def refresh_if_root() -> None:
 
 
 def await_state(status: dict, ref: str, first_seen: float | None = None, run=subprocess.run, opener=urllib.request.urlopen) -> tuple[str, str]:
-    """(state, line) as the install step reports it: the train's own verdict, and with a commit also that this commit is live."""
+    """(state, line) as the install step reports it: the train's own verdict, and with a commit also that this commit is live.
+    A red newest release is no verdict on a commit whose own release is still to come: a repair that has just merged waits for it."""
     state, line = status["state"], status["line"]
-    if not ref or state == train.RED:
+    if not ref:
         return state, line
+    if state == train.RED:
+        verdict, why = deploy_check.own_release(MIRROR, ref, str(status.get("newest_commit", "")), time.time(), first_seen, run)
+        if verdict == deploy_check.WAIT:
+            return train.WAIT, f"{why} ({line})"
+        return state, line if verdict == deploy_check.OK else why
     backend = status.get("backend") if isinstance(status.get("backend"), dict) else {}
     verdict, why = deploy_check.check(MIRROR, ref, str(status.get("newest_commit", "")), HEALTH_URL, time.time(), first_seen, run, opener,
                                       backend.get("unknown_since") or None, refresh_if_root)

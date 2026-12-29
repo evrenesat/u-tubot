@@ -33,6 +33,9 @@ PIPELINE = re.compile(
 EXTENSION = re.compile(r"^(extension/|ai/CONTRACT\.md$|scripts/emulator_mock_backend\.py$)")
 REALTIME = re.compile(r"^realtime/")
 PHONE = re.compile(r"^phone/")
+# The release suite the train runs. It is read from the release's own tag, so a repaired suite judges nothing until a
+# release carries it. The suite's own tests (test_*) judge no release.
+SUITE = re.compile(r"^scripts/(happy_path_release\.sh$|happy_path\.sh$|happy_path/(?!test_))")
 UTUBOT_CODE = re.compile(r"^(common|smarttubetv)/(?:.*/)?utubot/")
 PLAN = "ai/BROWSER_EXTENSION_PLAN.md"
 CONTRACT = "ai/CONTRACT.md"
@@ -70,14 +73,15 @@ def classify_files(files: Iterable[str]) -> Classification:
 
 
 def release_decision(push: bool, files_since_tag: list[str] | None, has_tag: bool) -> bool:
-    """An APK release starts on a push to main that changed an app file since the newest utubot-v* tag."""
+    """An APK release starts on a push to main that changed an app file, or the suite that judges a release,
+    since the newest utubot-v* tag."""
     if not push:
         return False
     if not has_tag:
         return True
     if files_since_tag is None:
         return True
-    return any(not NON_APP.search(name) for name in files_since_tag)
+    return any(not NON_APP.search(name) or SUITE.search(name) for name in files_since_tag)
 
 
 def extension_release_decision(push: bool, version: str, tags: Iterable[str]) -> bool:
