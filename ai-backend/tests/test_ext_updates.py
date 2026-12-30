@@ -48,6 +48,20 @@ async def test_xpi_is_served_when_name_matches_and_file_exists(env, tmp_path):
     assert "set-cookie" not in r.headers
 
 
+async def test_a_head_request_answers_with_the_headers_only(env, tmp_path):
+    ext = tmp_path / "app" / "ext"
+    ext.mkdir(parents=True)
+    (ext / "u-tubot-1.2.3.xpi").write_bytes(b"xpi-bytes")
+    (ext / "updates.json").write_text("{}")
+    env.cfg.server.app_dir = str(tmp_path / "app")
+    r = await anon(env).head("/ext/u-tubot-1.2.3.xpi")
+    assert (r.status_code, r.content) == (200, b"")
+    assert r.headers["content-type"].startswith("application/x-xpinstall")
+    assert r.headers["content-length"] == str(len(b"xpi-bytes"))
+    assert (await anon(env).head("/ext/updates.json")).status_code == 200
+    assert (await anon(env).head("/ext/u-tubot-9.9.9.xpi")).status_code == 404
+
+
 async def test_xpi_missing_file_is_404(env, tmp_path):
     (tmp_path / "app" / "ext").mkdir(parents=True)
     env.cfg.server.app_dir = str(tmp_path / "app")
