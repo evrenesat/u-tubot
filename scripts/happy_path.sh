@@ -20,6 +20,7 @@
 #   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
 #   HP_RESULTS     where the signed-off pass file goes (default /root/code/temp/happy-path)
 #   HP_AVD_PORT    console port of the emulator (default 5554; adb serial emulator-<port>)
+#   HP_ADB_PORT, HP_FILMS_PORT, HP_BACKEND_PORT, HP_MODEL_PORT alternate the adb server and the three stub ports
 #   HP_EMU_RETRIES boot attempts after the first (default 0; the release gate asks for one, scripts/happy_path/emulator_up.sh)
 #   HP_EMU_LOCKED  1 when the caller already holds the emulator lock on an inherited fd (the release gate does, and runs
 #                  the suite with it): the suite then keeps that lock instead of taking it again
@@ -75,8 +76,11 @@ fi
 [ -z "${HP_NETNS:-}" ] || ip link set lo up || { echo "the suite's own network has no loopback" >&2; exit 1; }
 RESULTS=${HP_RESULTS:-/root/code/temp/happy-path}
 EMU_PORT=${HP_AVD_PORT:-5554}
-ADB_PORT=5199
-FILMS_PORT=18851; BACKEND_PORT=18852; MODEL_PORT=18853
+ADB_PORT=${HP_ADB_PORT:-5199}
+FILMS_PORT=${HP_FILMS_PORT:-18851}
+BACKEND_PORT=${HP_BACKEND_PORT:-18852}
+MODEL_PORT=${HP_MODEL_PORT:-18853}
+export HP_FILMS_PORT=$FILMS_PORT
 SDK=/opt/android-sdk
 NOBODY=65534
 FW_RULE=(! -o lo -m owner --uid-owner $NOBODY -j REJECT --reject-with icmp-port-unreachable)
@@ -153,7 +157,8 @@ fi
 
 # --- backend, model, film stubs (all on loopback)
 rm -rf "$W/data"; mkdir -p "$W/data"
-sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256sum | cut -d' ' -f1)#" \
+sed -e "s#@@W@@#$W#g" -e "s#18852#$BACKEND_PORT#g" -e "s#18851#$FILMS_PORT#g" -e "s#18853#$MODEL_PORT#g" \
+    -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256sum | cut -d' ' -f1)#" \
     "$REPO/scripts/happy_path/config.toml.in" > "$W/config.toml"
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml

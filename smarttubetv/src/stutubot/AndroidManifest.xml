@@ -12,7 +12,7 @@
         <activity
             android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.films.FilmDetailsActivity"
             android:exported="false"
-            android:theme="@style/Theme.Modern" />
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
     </application>
 
 </manifest>
