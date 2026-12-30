@@ -51,7 +51,9 @@ public class ModernNavRail extends FrameLayout {
     private final ScrollView mScroll;
     private final View mAccountItem;
     private final int mListShiftCollapsed;
+    private final int mItemX;
     private final int mCollapsedItemWidth;
+    private final int mCollapsedScrollWidth;
     private final int mPrimaryColor;
     private final int mInactiveColor;
     private final int mOnLightColor;
@@ -93,7 +95,9 @@ public class ModernNavRail extends FrameLayout {
         Resources res = getResources();
         mListShiftCollapsed = res.getDimensionPixelSize(R.dimen.modern_rail_first_item_y_collapsed)
                 - res.getDimensionPixelSize(R.dimen.modern_rail_first_item_y_expanded);
+        mItemX = res.getDimensionPixelSize(R.dimen.modern_rail_item_x);
         mCollapsedItemWidth = res.getDimensionPixelSize(R.dimen.modern_rail_item_width_collapsed);
+        mCollapsedScrollWidth = mItemX + mCollapsedItemWidth;
         mPrimaryColor = ContextCompat.getColor(context, R.color.modern_text_primary);
         mInactiveColor = ContextCompat.getColor(context, R.color.modern_icon_inactive);
         mOnLightColor = ContextCompat.getColor(context, R.color.modern_on_light);
@@ -406,6 +410,14 @@ public class ModernNavRail extends FrameLayout {
                 params.width = width;
                 item.setLayoutParams(params);
             }
+        }
+
+        ViewGroup.LayoutParams scrollParams = mScroll.getLayoutParams();
+        int scrollWidth = collapsed ? mCollapsedScrollWidth : ViewGroup.LayoutParams.MATCH_PARENT;
+
+        if (scrollParams != null && scrollParams.width != scrollWidth) {
+            scrollParams.width = scrollWidth;
+            mScroll.setLayoutParams(scrollParams);
         }
     }
 
