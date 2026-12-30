@@ -131,7 +131,7 @@ def touch_rail_open(name):
     dismiss_account_picker()
     touch_scroll_rail_to_bottom()
     if name == "Films":
-        pred = lambda ns: [x for x in ns if x.rid.endswith("modern_shelf_title") and x.text not in ("Search",)]
+        pred = lambda ns: [x for x in ns if x.rid.endswith("modern_shelf_title") and x.text.startswith("Library:")]
     else:
         pred = lambda ns: has_text(ns, "AI features") or has_text(ns, "Updates") or has_text(ns, "General")
     for _ in range(3):
@@ -171,7 +171,8 @@ def install_and_start():
 
 
 def seed_film_progress(title_id, position_ms, duration_ms):
-    """Put a film's watch position in the app's progress store: the next open resumes there (the suite's cut drops that second)."""
+    """Put a film's watch position in the app's progress store and queue it for the server: the next open resumes there and the
+    Continue watching row shows it even while the server's copy is fresh (the suite's cut drops that second)."""
     shell("am force-stop " + PKG)
     now = int(time.time() * 1000)
     entry = json.dumps({"type": "movie", "titleId": title_id, "name": FILM_TITLE, "poster": "", "season": 0, "episode": 0,
@@ -179,11 +180,17 @@ def seed_film_progress(title_id, position_ms, duration_ms):
                        separators=(",", ":"))
     prefs = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"%s\">%s</string>\n</map>\n" % (
         title_id, entry)
-    p = subprocess.run(["adb", "-s", droid.SERIAL, "shell",
-                        "run-as %s sh -c 'mkdir -p shared_prefs; cat > shared_prefs/utubot_films_progress.xml'" % PKG],
-                       input=prefs.encode(), capture_output=True, env=dict(os.environ, HOME=os.environ["HP_ADB_HOME"]))
-    if p.returncode:
-        raise StepFailed("could not write the film's progress: %s" % p.stderr.decode()[:200])
+    sync = ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"pending\">%s</string>\n"
+            "    <long name=\"seq\" value=\"0\" />\n    <boolean name=\"dismissals_migrated\" value=\"true\" />\n</map>\n"
+            % json.dumps([title_id]))
+    base = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n"
+    for name, content in (("utubot_films_progress.xml", prefs), ("utubot_films_progress_sync.xml", sync),
+                          ("utubot_films_progress_base.xml", base)):
+        p = subprocess.run(["adb", "-s", droid.SERIAL, "shell",
+                            "run-as %s sh -c 'mkdir -p shared_prefs; cat > shared_prefs/%s'" % (PKG, name)],
+                           input=content.encode(), capture_output=True, env=dict(os.environ, HOME=os.environ["HP_ADB_HOME"]))
+        if p.returncode:
+            raise StepFailed("could not write %s: %s" % (name, p.stderr.decode()[:200]))
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen after the progress seed", lambda n: text_of(n, "modern_top_bar_search"), timeout=60)
 
@@ -221,7 +228,7 @@ def rail_focus(name):
 def go_to_films():
     if TOUCH:
         nodes = dump()
-        if [x for x in nodes if x.rid.endswith("modern_shelf_title") and x.text not in ("Search",)]:
+        if [x for x in nodes if x.rid.endswith("modern_shelf_title") and x.text.startswith("Library:")]:
             return nodes
         return touch_rail_open("Films")[0]
     rail_focus("Films")
