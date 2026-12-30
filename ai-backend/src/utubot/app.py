@@ -2363,6 +2363,16 @@ def create_app(
             context = form.get("context")
         finally:
             await form.close()
+
+        prompt = None
+        if isinstance(context, str) and context.strip():
+            prompt = context
+        else:
+            try:
+                prompt = svc.research.asr_context(user.name) or None
+            except Exception:
+                log.warning("could not build ASR context from screen", exc_info=True)
+
         try:
             text, heard = await svc.speech.transcribe_detected(
                 audio,
@@ -2370,7 +2380,7 @@ def create_app(
                 filename=upload.filename or "recording",
                 content_type=upload.content_type or "application/octet-stream",
                 language=language if isinstance(language, str) else None,
-                prompt=context if isinstance(context, str) and context.strip() else None,
+                prompt=prompt,
             )
         except SpeechError as exc:
             # A real failure (an engine 5xx, or a too-large recording) is recorded; a 4xx like an

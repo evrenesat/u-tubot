@@ -2477,6 +2477,22 @@ class ResearchService:
             "session_id": str(session),
         }
 
+    def asr_context(self, user: str, device: str | None = None) -> str:
+        """The recogniser's prompt for a voice question: the title, the episode and the cast on the TV's screen
+        (the words a viewer is likely to say), or "" when the TV reports no usable screen."""
+        latest = self.screens.latest(user, device)
+        state = self._fresh_screen((latest or {}).get("state"), (latest or {}).get("age_s"))
+        if not state:
+            return ""
+        name, tag = screen_names(state)
+        parts = [part for part in (name, tag) if part]
+        cast = self._cast_of(state)
+        if cast:
+            line = cast_line(cast, self.cfg.research.scene_cast_max)
+            if line:
+                parts.append(line)
+        return ". ".join(parts)
+
     def _fresh_screen(self, state: dict[str, Any] | None, age_s: float | None) -> dict[str, Any]:
         """The TV's screen when it is usable for a question: reported within `screen_max_age_s` and the app in front.
         Anything else (no report, an old report, `away`) is no screen at all."""
