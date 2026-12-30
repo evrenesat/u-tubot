@@ -89,12 +89,19 @@ CUT_YIELD: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar("cut_yi
 
 
 def cuts_task(cfg: Config) -> LLMTask | None:
-    """The `[llm.cuts]` task, with the request's own alias and no fallback chain when it named one."""
+    """The `[llm.cuts]` task, tagged as the cuts feature, with the request's own alias and no
+    fallback chain when it named one."""
     task = cfg.llm.cuts
+    if task is None:
+        return None
+    feature = task.feature or "cuts"
     model = CUT_MODEL.get()
-    if task is None or not model or model == task.model:
+    if feature == task.feature and (not model or model == task.model):
         return task
-    return task.model_copy(update={"model": model, "fallback": []})
+    updates: dict[str, Any] = {"feature": feature}
+    if model and model != task.model:
+        updates.update({"model": model, "fallback": []})
+    return task.model_copy(update=updates)
 
 
 def cuts_model(cfg: Config) -> str:

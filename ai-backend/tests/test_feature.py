@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import time
+
+import pytest
+
+from tests.synth_video import ffmpeg_available, make_video
 from utubot.config import LLMTask
 from utubot.db import Database
 from utubot.feature import (
@@ -10,6 +15,7 @@ from utubot.feature import (
     median_p90,
     run_accumulate,
 )
+from utubot.watch import watched_deps_installed
 
 VID = "abcdefghijk"
 # the config default model for these features is "worker"; a distinct alias proves a switch moved.
@@ -108,6 +114,107 @@ async def test_cost_is_unknown_without_a_price(env):
         ["analysis", "worker"],
     )
     assert row["cost"] is None
+
+
+def _set_cut_transcript(fetcher, *, n: int = 12, seconds_each: float = 5.0):
+    segs = []
+    at = 0.0
+    for i in range(n):
+        segs.append((at, at + seconds_each / 2, f"Fragment {i} first part"))
+        segs.append((at + seconds_each / 2, at + seconds_each, f"Fragment {i} second part {i}."))
+        at += seconds_each
+    fetcher.segments = segs
+    fetcher.meta_extra = {"duration_s": int(at)}
+    return segs
+
+
+async def _wait_ready(env, request_id: str):
+    deadline = time.monotonic() + 120
+    while True:
+        r = await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": 5000})
+        doc = r.json()
+        if doc.get("state") in ("ready", "failed") or time.monotonic() > deadline:
+            return doc
+
+
+@pytest.mark.skipif(
+    not watched_deps_installed() or not ffmpeg_available(),
+    reason="ffmpeg and Pillow are required",
+)
+async def test_quick_and_watched_cuts_record_one_feature_call_per_model_call(
+    env, monkeypatch, tmp_path
+):
+    # Tasks built directly (not through config validation) carry no feature tag; cuts must still
+    # attribute every model call to its feature, alias, tokens, time and cost.
+    env.cfg.llm.cuts = LLMTask(model="cutmodel")
+    env.cfg.llm.cuts_vision = LLMTask(model="visionmodel")
+    env.cfg.usage.price_usd_per_million = {"cutmodel": 2.0, "visionmodel": 3.0}
+    env.cfg.cuts.poll_s = 0.02
+    env.cfg.cuts.transcript_wait_s = 60.0
+    env.cfg.cuts.wait_ms_cap = 3000
+    env.cfg.cuts.default_wait_ms = 0
+    env.cfg.captions.job_poll_s = 0.02
+    env.cfg.cuts.watched.describe_timeout_s = 20.0
+    monkeypatch.setattr(env.svc.llm, "_count", lambda resp: (120, 30))
+    cut_answer = {
+        "parts": [{"from": 1, "to": 4, "label": "The demo"}],
+        "summary": "The demo.",
+        "kept_s": 20,
+    }
+    _set_cut_transcript(env.fetcher)
+
+    env.llm.cut_answer = cut_answer
+    r = await env.client.post(
+        f"/v1/videos/{VID}/cuts", json={"preset": "cut-demo", "mode": "quick"}
+    )
+    assert r.status_code == 200, r.text
+    doc = await _wait_ready(env, r.json()["request_id"])
+    assert doc["state"] == "ready", doc.get("error")
+    quick_calls = len(env.llm.cut_calls)
+    assert quick_calls == 1
+    rows = env.svc.db.all(
+        "SELECT feature, alias, prompt_tokens, completion_tokens, elapsed_ms, cost "
+        "FROM feature_calls ORDER BY id"
+    )
+    assert len(rows) == quick_calls
+    assert rows[0]["feature"] == "cuts" and rows[0]["alias"] == "cutmodel"
+    assert rows[0]["prompt_tokens"] == 120 and rows[0]["completion_tokens"] == 30
+    assert rows[0]["elapsed_ms"] >= 0
+    assert rows[0]["cost"] == pytest.approx((120 + 30) * 2.0 / 1_000_000)
+
+    video = make_video(tmp_path / VID)
+    env.svc.archive.store(VID, video, kind="video")
+    env.llm.cut_answer = cut_answer
+    r = await env.client.post(
+        f"/v1/videos/{VID}/cuts", json={"preset": "cut-demo", "mode": "watched"}
+    )
+    assert r.status_code == 200, r.text
+    doc = await _wait_ready(env, r.json()["request_id"])
+    assert doc["state"] == "ready", doc.get("error")
+    describe_calls = len(env.llm.describe_calls)
+    assert describe_calls > 0
+    cut_calls = len(env.llm.cut_calls)
+    assert cut_calls > quick_calls
+
+    rows = env.svc.db.all(
+        "SELECT feature, alias, prompt_tokens, completion_tokens, elapsed_ms, cost "
+        "FROM feature_calls ORDER BY id"
+    )
+    assert len(rows) == len(env.llm.calls)
+    vision_rows = [row for row in rows if row["feature"] == "cuts_vision"]
+    cut_rows = [row for row in rows if row["feature"] == "cuts"]
+    assert len(vision_rows) == describe_calls
+    assert len(cut_rows) == cut_calls
+    for row in vision_rows:
+        assert row["alias"] == "visionmodel"
+        assert row["prompt_tokens"] == 120 and row["completion_tokens"] == 30
+        assert row["elapsed_ms"] >= 0
+        assert row["cost"] == pytest.approx((120 + 30) * 3.0 / 1_000_000)
+    for row in cut_rows:
+        assert row["alias"] == "cutmodel"
+        assert row["prompt_tokens"] == 120 and row["completion_tokens"] == 30
+        assert row["elapsed_ms"] >= 0
+        assert row["cost"] == pytest.approx((120 + 30) * 2.0 / 1_000_000)
 
 
 def test_cost_for_unknown_without_price(cfg):

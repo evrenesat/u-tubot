@@ -37,6 +37,17 @@
 - Verified: the product-name grep over docs, READMEs, DEVLOGs and fixtures is empty; the JSON loads;
   `uv run pytest -q tests/test_cutbench.py tests/test_config.py` (29 pass).
 
+## 2026-12-29 (UTB-3351: cut model calls record feature, alias, tokens, time and cost)
+
+- Cause: a cut task built directly (not through config validation) carried no `feature`, and
+  `FeatureUsage.record` skips rows with no feature, so quick and watched cut calls left no
+  `feature_calls` rows.
+- `cuts.py`: `cuts_task` now pins the task to `feature="cuts"` (keeping the request alias override
+  and fallback rules); both the quick engine and the watched editor use it. `watch/describe.py`
+  pins the vision describe task to `feature="cuts_vision"`.
+- Tests: `tests/test_feature.py` builds a quick and a watched cut with the mock model (and fake
+  token usage), asserts one `feature_calls` row per model call with its feature, alias, tokens,
+  elapsed time and priced cost; no call is recorded twice.
 ## 2026-12-29 (UTB-1094-3: the scene brief knows the cast and the episode synopsis)
 
 - Slice 3 of UTB-1094 (the misheard-word question repair): the scene brief now names the cast and the episode on screen.
