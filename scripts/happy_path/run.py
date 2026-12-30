@@ -511,14 +511,7 @@ def step_4_cut():
     if TOUCH:
         touch_activate(lambda ns: [row_nodes(ns, "Highlights in 5 min")[0]] if row_nodes(ns, "Highlights in 5 min")[0] else [], "the ready Highlights row")
         time.sleep(1.5)
-        for _ in range(2):
-            nodes = dump()
-            if has_text(nodes, FILM_TITLE, exact=True) and has_text(nodes, "Streams", exact=True):
-                break
-            if has_text(nodes, "Director's cut", exact=True):
-                touch_back(pause=1.5)
-            else:
-                time.sleep(0.5)
+        back_to("FilmDetailsActivity")
     else:
         key("DPAD_CENTER", pause=1.5)
         key("BACK", pause=2)
