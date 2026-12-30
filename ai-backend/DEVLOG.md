@@ -1,3 +1,8 @@
+## 2026-12-30 (UTB-1032 rebase: reader safety already on main)
+
+- Rebase onto `origin/main` found checkpoint B3 (URL pre-check, final-URL check, foreign snapshot retry, registrable domain, snapshot size cap, `research_browser` owner gate) already in `web_reader.py` and `tests/test_web_reader_safety.py`, merged from UTB-1032 into `read_page` in UTB-1046 (PR 587).
+- Kept main's implementation and tests (`unsafe`, `login_required`, publicsuffix2, size cap enforced while the body is read) and dropped the PR's duplicate standalone reader file and duplicate config lines in `config.py` and `config.example.toml`.
+
 ## 2026-12-24 (UTB-1228-4: the owner can save the home proxy address and login on the web Settings page)
 
 - The three secrets `films_rd_proxy_url`, `films_rd_proxy_user`, `films_rd_proxy_password` are in `ai/settings/schema.json` and
