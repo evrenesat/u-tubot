@@ -4098,3 +4098,10 @@
 - Tests: `tests/test_asr_context.py` — fresh SG-1 screen yields title, episode tag and cast; client context wins; stale screen, no TV and corrupted screen yield no prompt and still transcribe; the prompt carries no position or synopsis spoiler; `scene_cast_max = 0` leaves the cast out cleanly. `uv run pytest -q tests/test_asr_context.py tests/test_speech.py tests/test_research_scene.py` (59 passed), `uv run ruff check`, `uv run ruff format --check`.
 - Contract: `ai/CONTRACT.md` (`POST /v1/speech` bullet: a blank or missing client context sends no client prompt and the server builds the prompt from the TV's latest fresh screen).
 - Assumption: server-only feature (the phone page sends no context; the extension has no voice recording), so parity is n/a.
+
+## 2026-12-30 (UTB-3528: PR 1010's Turkish and Dutch voice leftovers are already on main)
+
+- Why: rebase r0 of PR 1010 (`conduktor run 5432: leftovers`) conflicted in `src/utubot/voice_commands.py`, `tests/test_voice_command_grammar_languages.py` and `ai/CONTRACT.md` because main already carries the same Turkish and Dutch grammar work from UTB-2803 (PR 1042) and its extension UTB-2865 (PR 1049).
+- Resolved: all three conflicts keep main's side — `normalise(text, language)` with "İ"→"i" and "I"→"ı" for `tr` (English and Dutch keep the plain casefold), the expanded language tests with the owner's phrases and capitals, and the contract's explanation of both Turkish i's. The one PR assertion main lacked, `İstanbul aç` → `open_title {"title": "istanbul"}`, is ported into `test_a_turkish_capital_i_stays_one_word`.
+- Checks: `uv run pytest -q` (5391 passed), `uv run ruff check`, `uv run ruff format --check`; `sh scripts/check.sh --base origin/main` after the rebase.
+- Note: no push here; the pipeline pushes the rebased branch with `--force-with-lease`.

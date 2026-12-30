@@ -402,6 +402,9 @@ def test_a_turkish_capital_i_stays_one_word():
     assert parse_command("Altyazıyı aç", "tr") == Command(
         action="subtitles", args={}, confirm=False
     )
+    assert parse_command("İstanbul aç", "tr") == Command(
+        action="open_title", args={"title": "istanbul"}, confirm=True
+    )
 
 
 def test_a_phrase_file_that_names_no_scope_or_no_phrase_is_refused(tmp_path, monkeypatch):
