@@ -204,9 +204,10 @@ never page text.
 its credit), read from TMDB for the research "who is that actor" question (`ai-backend/src/utubot/castlist.py`). Nothing
 shows it yet — the side-by-side card is UTB-731-3 — so there is no route and no wire change. `tmdb_key_env` names the
 environment variable that holds the API key (`UTUBOT_TMDB_KEY` by default): the key is never in the config file, never
-logged and never in an error message, and without that variable the lookup makes no request at all and answers nothing
-(the question is then answered as before). Tunables: `timeout_s` (10 s), `people_max` (30 people per title, main cast
-first and guests after), `response_max_bytes` (1 MiB, the cap one answer is read under).
+logged and never in an error message, and without that variable the lookup makes no request to TMDB; an episode then falls
+back to Wikidata main cast with Wikimedia Commons photos (series scope only, no guests). Every answer is cached per
+title for `cache_days` (30). Tunables: `timeout_s` (10 s), `people_max` (30 people per title, main cast first and
+guests after), `response_max_bytes` (1 MiB, the cap one answer is read under), `cache_days`.
 
 **`[taste]`**: taste profile — a compact summary of what the user has been watching, precomputed on the server for local models.
 The profile is personal data: it goes only to local model aliases and is never logged in full. `enabled` is the switch; `half_life_days`

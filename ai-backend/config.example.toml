@@ -481,14 +481,15 @@ max_tokens = 2000
 # tts_max_chars = 6000
 
 # The credited cast of a film or an episode (src/utubot/castlist.py), read from TMDB for the research "who is that
-# actor" question. The service needs an API key: `tmdb_key_env` names the environment variable that holds it (never
-# the key itself, and never in this file). Without that variable the source is off and the lookup answers None; the
-# Wikidata and Commons fallback and the cache are UTB-731-2. Nothing here compares a face.
+# actor" question; an episode falls back to Wikidata main cast with Commons photos when TMDB has no key or no answer.
+# `tmdb_key_env` names the environment variable that holds the TMDB API key (never the key itself, and never in this
+# file). Each answer is cached per title for `cache_days`. Nothing here compares a face.
 # [cast]
 # tmdb_key_env = "UTUBOT_TMDB_KEY"   # environment variable holding the TMDB API key
 # timeout_s = 10.0
 # people_max = 30                    # credited people kept per title, main cast first and guests after
 # response_max_bytes = 1048576       # one answer of the service is held to this size while it is read
+# cache_days = 30                    # a cached cast answer is fresh for this many days
 
 # [taste]                        # taste profile: a compact summary of the user's watching, precomputed on the server for local models; personal data, never logged in full
 # enabled = true                 # the switch the owner or the user turns off

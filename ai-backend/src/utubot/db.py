@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS captions(
 CREATE TABLE IF NOT EXISTS stage_cache(
   video_id TEXT NOT NULL, stage TEXT NOT NULL, cache_key TEXT NOT NULL, json TEXT NOT NULL,
   created_at REAL NOT NULL, PRIMARY KEY(video_id, stage, cache_key));
+CREATE TABLE IF NOT EXISTS cast_cache(
+  key TEXT PRIMARY KEY, json TEXT NOT NULL, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS device_tokens(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, token_sha256 TEXT NOT NULL UNIQUE, device TEXT NOT NULL,
   created_at REAL NOT NULL, last_used REAL, ext_version TEXT NOT NULL DEFAULT '', ext_seen_at REAL);

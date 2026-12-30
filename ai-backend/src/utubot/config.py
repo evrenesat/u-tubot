@@ -1162,12 +1162,13 @@ class ResearchConfig(BaseModel):
 
 class CastConfig(BaseModel):
     """The credited cast of a film or an episode (`castlist.py`), read from TMDB for the research
-    "who is that actor" question.
+    "who is that actor" question, and from Wikidata main cast with Commons photos for an episode when TMDB
+    has no key or no answer.
 
-    The service needs an API key. Its *name* is a config field (`tmdb_key_env`) and the key itself is read from
-    the environment when a cast is asked for: it is never in this file, never logged and never in an error
-    message. Without that variable the source is off and the lookup answers None (the Wikidata fallback is
-    UTB-731-2). Nothing here compares a face.
+    The TMDB service needs an API key. Its *name* is a config field (`tmdb_key_env`) and the key itself is read
+    from the environment when a cast is asked for: it is never in this file, never logged and never in an error
+    message. Without that variable TMDB is off and the lookup falls back to Wikidata for an episode. Each answer
+    is cached per title for `cache_days`. Nothing here compares a face.
     """
 
     tmdb_key_env: str = "UTUBOT_TMDB_KEY"
@@ -1176,6 +1177,8 @@ class CastConfig(BaseModel):
     people_max: int = Field(30, ge=1)
     # one answer of the service is held to this many bytes while it is read
     response_max_bytes: int = Field(1024 * 1024, ge=1024)
+    # a cached cast answer is fresh for this many days
+    cache_days: int = Field(30, ge=1)
 
 
 class ResearchModeSearchConfig(BaseModel):

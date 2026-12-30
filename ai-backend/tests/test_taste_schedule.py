@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -179,6 +180,15 @@ class TestDebounce:
         assert svc.mark("alice") is False
 
 
+async def wait_for_stored(svc, user: str, timeout_s: float = 5.0) -> None:
+    """Wait until the debounced recompute has stored the profile, instead of a fixed sleep."""
+    deadline = time.monotonic() + timeout_s
+    while svc.stored(user) is None and time.monotonic() < deadline:
+        await settle()
+        await asyncio.sleep(0.01)
+    assert svc.stored(user) is not None
+
+
 class TestRouteHooks:
     async def test_a_progress_write_marks_the_user(self, env):
         env.cfg.taste.debounce_s = 0.0
@@ -199,9 +209,7 @@ class TestRouteHooks:
             },
         )
         assert r.status_code == 200, r.text
-        await asyncio.sleep(0.01)
-        await settle()
-        assert env.svc.taste.stored("owner") is not None
+        await wait_for_stored(env.svc.taste, "owner")
 
     async def test_a_state_change_marks_the_user(self, env):
         env.cfg.taste.debounce_s = 0.0
@@ -210,9 +218,7 @@ class TestRouteHooks:
             json={"title_id": MOVIE_A, "state": "liked", "on": True},
         )
         assert r.status_code == 200, r.text
-        await asyncio.sleep(0.01)
-        await settle()
-        assert env.svc.taste.stored("owner") is not None
+        await wait_for_stored(env.svc.taste, "owner")
 
     async def test_clearing_a_state_marks_the_user(self, env):
         env.cfg.taste.debounce_s = 0.0
@@ -220,11 +226,9 @@ class TestRouteHooks:
             "/v1/films/states",
             json={"title_id": MOVIE_A, "state": "liked", "on": True},
         )
-        await asyncio.sleep(0.01)
-        await settle()
+        await wait_for_stored(env.svc.taste, "owner")
         r = await env.client.delete(f"/v1/films/states/{MOVIE_A}")
         assert r.status_code == 200, r.text
-        await asyncio.sleep(0.01)
         await settle()
         assert env.svc.taste.stored("owner") is not None
 
@@ -235,10 +239,7 @@ class TestRouteHooks:
         svc.bind(loop)
         svc.tcfg.debounce_s = 0.01
         assert svc.mark("alice") is True
-        await settle()
-        await asyncio.sleep(0.02)
-        await settle()
-        assert svc.stored("alice") is not None
+        await wait_for_stored(svc, "alice")
 
 
 class TestMutualExclusion:

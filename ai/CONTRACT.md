@@ -3518,10 +3518,11 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
   default — the key is never in the config file, never logged and never in an error message), `timeout_s` (10),
   `people_max` (30 credited people kept per title, main cast first and guests after) and `response_max_bytes` (1 MiB,
   the cap one answer is read under).
-- Without that variable the source is off: the lookup makes no request at all and answers nothing. So does a title that
-  does not parse, a service failure, an answer that is not JSON and an empty cast — the question is then answered as
-  before, from the screen and the web.
+- Without that variable TMDB is off: the lookup makes no request to it. An episode then falls back to Wikidata main cast
+  with Wikimedia Commons photos (`scope="series"`, source `"wikidata"`, no character and no guests) and every answer
+  is cached per title for `cache_days` (30); a title that does not parse, a failure, an answer that is not JSON and an
+  empty cast answer nothing, as before.
 - Every request goes through the guarded client (one host, no redirects, a timeout and the byte cap), and only the
-  title's name and the key leave the server. Nothing is cached and no face is compared here: a model never names a
-  person from a face, and the photo is shown beside the frame for the owner to recognise.
+  title's name and the key leave the server. No face is compared here: a model never names a person from a face,
+  and the photo is shown beside the frame for the owner to recognise.
 - Clients: backend only — no wire change and no client shows a cast list yet (parity: not applicable until UTB-731-3).

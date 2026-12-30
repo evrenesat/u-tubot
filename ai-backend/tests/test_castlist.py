@@ -7,13 +7,25 @@ Every answer below is invented — a fake show, fake actors and a fake image hos
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 
 import httpx
 import pytest
 
 from tests.test_films import public
-from utubot.castlist import EPISODE, MOVIE, CastRefused, TmdbCast, parse_title
+from utubot.castlist import (
+    EPISODE,
+    MOVIE,
+    CastLookup,
+    CastRefused,
+    TmdbCast,
+    WikidataCast,
+    cache_key,
+    cast_list_from_dict,
+    parse_title,
+)
 from utubot.config import Config
+from utubot.db import Database
 
 KEY = "invented-test-key"
 HOST = "api.themoviedb.org"
@@ -272,3 +284,263 @@ async def test_a_name_with_markup_is_plain_text(monkeypatch):
     found = await cast(Service(credits=credits)).resolve(parse_title(f"{SHOW} S01E19"))
 
     assert (found.people[0].name, found.people[0].character) == ("Ada Vernel", "Cmdr Ilse")
+
+
+# ---- Wikidata and Commons ---------------------------------------------------------------------------
+
+
+WIKI_SEARCH = {"search": [{"id": "Q9001"}]}
+WIKI_CLAIMS = {
+    "entities": {
+        "Q9001": {
+            "claims": {
+                "P161": [
+                    {"mainsnak": {"datavalue": {"value": {"id": "Q101"}}}},
+                    {"mainsnak": {"datavalue": {"value": {"id": "Q102"}}}},
+                    {"mainsnak": {"datavalue": {"value": {"id": "Q103"}}}},
+                ]
+            }
+        }
+    }
+}
+WIKI_PEOPLE = {
+    "entities": {
+        "Q101": {
+            "labels": {"en": {"value": "Ada Vernel"}},
+            "claims": {"P18": [{"mainsnak": {"datavalue": {"value": "Ada Vernel portrait.jpg"}}}]},
+        },
+        "Q102": {
+            "labels": {"en": {"value": "Bo Tam"}},
+            "claims": {"P18": [{"mainsnak": {"datavalue": {"value": "Bo Tam photo.png"}}}]},
+        },
+        "Q103": {"labels": {"en": {"value": "Cy Anwar"}}, "claims": {}},
+    }
+}
+COMMONS_PAGES = {
+    "query": {
+        "pages": {
+            "1": {
+                "title": "File:Ada Vernel portrait.jpg",
+                "imageinfo": [
+                    {
+                        "thumburl": "https://commons.example/thumb/ada.jpg",
+                        "extmetadata": {
+                            "Artist": {"value": "<a href='x'>Mira Lee</a>"},
+                            "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                        },
+                    }
+                ],
+            },
+            "2": {
+                "title": "File:Bo Tam photo.png",
+                "imageinfo": [
+                    {
+                        "thumburl": "https://commons.example/thumb/bo.png",
+                        "extmetadata": {
+                            "Artist": {"value": "Jon Doe"},
+                            "LicenseShortName": {"value": "CC BY-SA 3.0"},
+                        },
+                    }
+                ],
+            },
+        }
+    }
+}
+
+
+class Wikimedia:
+    """Wikidata, Commons and TMDB as one fake transport, routed on host and the action query parameter."""
+
+    def __init__(self, *, search=None, claims=None, people=None, commons=None, tmdb_search_tv=None):
+        self.search = WIKI_SEARCH if search is None else search
+        self.claims = WIKI_CLAIMS if claims is None else claims
+        self.people = WIKI_PEOPLE if people is None else people
+        self.commons = COMMONS_PAGES if commons is None else commons
+        self.tmdb_search_tv = tmdb_search_tv
+        self.requests: list[tuple[str, str | None, dict]] = []
+
+    def transport(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            host = request.headers.get("host")
+            action = request.url.params.get("action")
+            params = dict(request.url.params.multi_items())
+            self.requests.append((host, action, params))
+            if host == "api.themoviedb.org":
+                path = request.url.path
+                if path == "/3/configuration":
+                    return httpx.Response(200, json=CONFIGURATION)
+                if path == "/3/search/tv" and self.tmdb_search_tv is not None:
+                    return httpx.Response(200, json=self.tmdb_search_tv)
+                return httpx.Response(404)
+            if host == "www.wikidata.org":
+                if action == "wbsearchentities":
+                    return httpx.Response(200, json=self.search)
+                if action == "wbgetentities":
+                    if params.get("ids") == "Q9001":
+                        return httpx.Response(200, json=self.claims)
+                    return httpx.Response(200, json=self.people)
+                return httpx.Response(404)
+            if host == "commons.wikimedia.org" and action == "query":
+                return httpx.Response(200, json=self.commons)
+            return httpx.Response(404)
+
+        return httpx.MockTransport(handler)
+
+
+def wikidata(service: Wikimedia, cfg: Config | None = None) -> WikidataCast:
+    return WikidataCast(cfg or Config(), transport=service.transport(), resolver=public)
+
+
+async def test_wikidata_main_cast_with_commons_photos_has_series_scope():
+    service = Wikimedia()
+
+    found = await wikidata(service).resolve(parse_title(f"{SHOW} S01E02"))
+
+    assert (found.title, found.source, found.scope) == (SHOW, "wikidata", "series")
+    assert [(p.name, p.character, p.kind) for p in found.people] == [
+        ("Ada Vernel", "", "main"),
+        ("Bo Tam", "", "main"),
+        ("Cy Anwar", "", "main"),
+    ]
+    assert found.people[0].photo == "https://commons.example/thumb/ada.jpg"
+    assert found.people[0].credit == "Mira Lee, CC BY-SA 4.0, Wikimedia Commons"
+    assert found.people[1].photo == "https://commons.example/thumb/bo.png"
+    assert found.people[1].credit == "Jon Doe, CC BY-SA 3.0, Wikimedia Commons"
+    assert found.people[2].photo is None and found.people[2].credit is None
+    assert service.requests[0][0] == "www.wikidata.org"
+    assert service.requests[0][1] == "wbsearchentities"
+    assert service.requests[0][2]["search"] == SHOW
+    commons = next(r for r in service.requests if r[0] == "commons.wikimedia.org")
+    assert commons[2]["iiurlwidth"] == "185"
+    assert "File:Ada Vernel portrait.jpg" in commons[2]["titles"]
+
+
+async def test_wikidata_leaves_a_film_alone():
+    service = Wikimedia()
+
+    assert await wikidata(service).resolve(parse_title(f"{MOVIE_TITLE} (1994)")) is None
+    assert service.requests == []
+
+
+async def test_wikidata_people_are_cut_at_people_max():
+    cfg = Config()
+    cfg.cast.people_max = 2
+
+    found = await wikidata(Wikimedia(), cfg).resolve(parse_title(f"{SHOW} S01E02"))
+
+    assert [p.name for p in found.people] == ["Ada Vernel", "Bo Tam"]
+
+
+async def test_a_cast_list_dict_round_trip_keeps_every_person():
+    found = await wikidata(Wikimedia()).resolve(parse_title(f"{SHOW} S01E02"))
+
+    back = cast_list_from_dict(asdict(found))
+
+    assert back == found
+    assert cast_list_from_dict({"title": 1}) is None
+
+
+# ---- cache ------------------------------------------------------------------------------------------
+
+
+async def test_the_second_resolve_uses_the_cache_and_makes_no_request(monkeypatch):
+    monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
+    service = Wikimedia()
+    db = Database(":memory:")
+    now = [1000.0]
+    lookup = CastLookup(
+        Config(), db, transport=service.transport(), resolver=public, clock=lambda: now[0]
+    )
+
+    first = await lookup.resolve(parse_title(f"{SHOW} S01E02"))
+    seen = len(service.requests)
+    second = await lookup.resolve(parse_title(f"{SHOW} S01E02"))
+
+    assert first is not None and second == first
+    assert seen > 0 and len(service.requests) == seen
+    row = db.one("SELECT key, created_at FROM cast_cache")
+    assert row["key"] == cache_key(parse_title(f"{SHOW} S01E02"))
+    assert row["created_at"] == 1000.0
+    db.close()
+
+
+async def test_a_row_older_than_cache_days_is_asked_again(monkeypatch):
+    monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
+    service = Wikimedia()
+    db = Database(":memory:")
+    now = [1000.0]
+    cfg = Config()
+    lookup = CastLookup(
+        cfg, db, transport=service.transport(), resolver=public, clock=lambda: now[0]
+    )
+
+    await lookup.resolve(parse_title(f"{SHOW} S01E02"))
+    seen = len(service.requests)
+    now[0] += cfg.cast.cache_days * 86400 + 1
+    await lookup.resolve(parse_title(f"{SHOW} S01E02"))
+
+    assert len(service.requests) > seen
+    assert db.one("SELECT created_at FROM cast_cache")["created_at"] == now[0]
+    db.close()
+
+
+async def test_prune_removes_a_row_older_than_cache_days(monkeypatch):
+    monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
+    db = Database(":memory:")
+    now = [1000.0]
+    cfg = Config()
+    lookup = CastLookup(
+        cfg, db, transport=Wikimedia().transport(), resolver=public, clock=lambda: now[0]
+    )
+    await lookup.resolve(parse_title(f"{SHOW} S01E02"))
+
+    now[0] += cfg.cast.cache_days * 86400 + 1
+    lookup.prune()
+
+    assert db.one("SELECT COUNT(*) AS n FROM cast_cache")["n"] == 0
+    db.close()
+
+
+async def test_a_lookup_uses_wikidata_when_tmdb_gives_nothing(monkeypatch):
+    monkeypatch.setenv("UTUBOT_TMDB_KEY", KEY)
+    service = Wikimedia(tmdb_search_tv={"results": []})
+    db = Database(":memory:")
+
+    found = await CastLookup(Config(), db, transport=service.transport(), resolver=public).resolve(
+        parse_title(f"{SHOW} S01E02")
+    )
+
+    assert (found.source, found.scope) == ("wikidata", "series")
+    hosts = [host for host, _, _ in service.requests]
+    assert hosts[:2] == ["api.themoviedb.org", "api.themoviedb.org"]
+    assert "www.wikidata.org" in hosts and "commons.wikimedia.org" in hosts
+    db.close()
+
+
+async def test_when_both_sources_give_nothing_nothing_is_stored(monkeypatch):
+    monkeypatch.setenv("UTUBOT_TMDB_KEY", KEY)
+    service = Wikimedia(search={"search": []}, tmdb_search_tv={"results": []})
+    db = Database(":memory:")
+
+    found = await CastLookup(Config(), db, transport=service.transport(), resolver=public).resolve(
+        parse_title(f"{SHOW} S01E02")
+    )
+
+    assert found is None
+    assert db.one("SELECT COUNT(*) AS n FROM cast_cache")["n"] == 0
+    db.close()
+
+
+async def test_a_film_without_a_tmdb_key_answers_nothing_and_stores_nothing(monkeypatch):
+    monkeypatch.delenv("UTUBOT_TMDB_KEY", raising=False)
+    service = Wikimedia()
+    db = Database(":memory:")
+
+    found = await CastLookup(Config(), db, transport=service.transport(), resolver=public).resolve(
+        parse_title(f"{MOVIE_TITLE} (1994)")
+    )
+
+    assert found is None
+    assert service.requests == []
+    assert db.one("SELECT COUNT(*) AS n FROM cast_cache")["n"] == 0
+    db.close()

@@ -38,7 +38,7 @@ RD_CAPABLE = {
 }
 
 NOT_REAL_DEBRID = {
-    ("castlist.py", "TmdbCast._get_json"): "the cast service (TMDB), never a film",
+    ("castlist.py", "_get_json"): "the cast services (TMDB, Wikidata and Commons), never a film",
     ("captions/engines.py", "OpenAIEngine._ask"): "speech engine on the model host",
     ("engine_claim.py", "EngineClaimClient.ask"): "the engine claim service",
     ("engine_claim.py", "EngineClaimClient.lookup"): "the engine claim service",
