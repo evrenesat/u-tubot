@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -206,6 +207,12 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         }
 
         mIsFragmentCreated = false;
+        updateTopBar();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
         updateTopBar();
     }
 
