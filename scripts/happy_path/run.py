@@ -452,6 +452,16 @@ def touch_open_subtitles():
     return nodes
 
 
+def touch_close_dialog(pause=1.5):
+    """Edge swipe closes a dialog; retry when the drag was swallowed (a toast or a busy screen can leave it open)."""
+    for _ in range(3):
+        touch_back(pause=pause)
+        if "DialogActivity" not in droid.top_activity():
+            return
+        time.sleep(0.8)
+    raise StepFailed("the dialog did not close by touch (top: %s)" % droid.top_activity())
+
+
 def touch_subtitles_row(starts_with):
     """Tap the dialog's sync button. A film that started with no internet subtitle first takes its best one."""
     nodes = touch_open_subtitles()
@@ -462,7 +472,7 @@ def touch_subtitles_row(starts_with):
             raise StepFailed("the Subtitles dialog has no %r button or internet subtitle: %s"
                              % (starts_with, sorted({n.text for n in nodes if n.text})))
         tap_node(internet[0], pause=2)
-        touch_back(pause=1.5)  # the picker stays open after a pick; close it before opening it again
+        touch_close_dialog(pause=1.5)  # the picker stays open after a pick; close it before opening it again
         nodes = touch_open_subtitles()
         row = next((n for n in nodes if n.text.startswith(starts_with)), None)
     if row is None:
@@ -475,6 +485,7 @@ def sync_step():
     card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == SYNC_FILM_TITLE][:1]
     if TOUCH:
         go_to_films()
+        wait_for("the %s card" % SYNC_FILM_TITLE, card_match, timeout=15)
         touch_activate(card_match, "the %s card" % SYNC_FILM_TITLE)
     else:
         focus_node(card_match, "the %s card" % SYNC_FILM_TITLE)
@@ -489,7 +500,7 @@ def sync_step():
         row = touch_subtitles_row("Sync this subtitle")
         took = droid.toast_after(lambda: tap_node(row, pause=0), SYNC_MOVE_LINE, timeout=180)
         log("the sync landed after %.1f s" % took)
-        touch_back(pause=1.5)  # out of the dialog; the message is gone, so only the film can change the picture
+        touch_close_dialog(pause=1.5)  # out of the dialog; the message is gone, so only the film can change the picture
         droid.wait_playing("the film after the sync")
         if not droid.frames_advance(3.0, "frames-after-the-sync"):
             raise StepFailed("the picture stood still after the sync")
@@ -497,7 +508,7 @@ def sync_step():
         row = touch_subtitles_row("Undo sync")
         droid.toast_after(lambda: tap_node(row, pause=0), SYNC_UNDO_LINE, timeout=30)
         log("the sync is undone")
-        touch_back(pause=1.5)
+        touch_close_dialog(pause=1.5)
     else:
         sync_row("Sync this subtitle")
         took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_MOVE_LINE, timeout=180)
@@ -547,6 +558,7 @@ def step_4_cut():
     card_into_view(FILM_TITLE)
     card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1]
     if TOUCH:
+        wait_for("the %s card" % FILM_TITLE, card_match, timeout=15)
         touch_activate(card_match, "the %s card" % FILM_TITLE)
     else:
         focus_node(card_match, "the %s card" % FILM_TITLE)
