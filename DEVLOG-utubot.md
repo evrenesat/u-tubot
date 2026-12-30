@@ -56,6 +56,22 @@
 - Conclusion: no code change; the stuck record is for the conductor to resolve. This entry gives the task branch a diff of its own, so the run
   delivers.
 - Assumption: the truncated title is the UTB-1228-2 checkpoint named in UTB-3441's marker commit, the server-side half of PR 717.
+## 2026-12-30 (UTB-3454: plain tasks whose work is already on main left no commit, so the delivery proof refused them)
+
+- Why: UTB-3454 is the fix task for a repeated `failed/no_output`: runs 6155 (UTB-3439), 6158 (UTB-3441) and 6164 (UTB-3446) ended clean
+  with no commit, so the delivery proof answered "no delivery: branch conduktor/... has no commit against refs/remotes/origin/main". All
+  three tasks asked for Real-Debrid proxy work already on main (UTB-1228 slices).
+- Cause: a plain task run has no `nothing_to_do_file` in its spec (the conductor names one only for flow implement/fix/rebase tries), so
+  the worker prompt offered no place for a note; the agents wrote `temp/nothing-to-do.md` (gitignored), the "continue 1 of 3" loop sent
+  them back, and the run ended without a commit. The later retry runs committed empty marker commits (`4413cf467`, `8a4c05f52`,
+  `859f0aa70`) which also have no diff against the base.
+- Fix on this repo side: `AGENTS.md` now says a task whose work is already on main still owes a real change: record the finding in the
+  DEVLOG and commit and push it; never leave the branch with no commit, never commit an empty marker, and never track
+  `temp/nothing-to-do.md`. The conductor's plain-task path (a named nothing-to-do file and `nothing_to_do` outcome) is the conductor's
+  own fix.
+- Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step).
+- Assumption: the repeated failure is the plain-task no-commit pattern above, not a code defect in the three already-delivered
+  checkpoints; the conductor resolves the stuck records.
 
 ## 2026-12-30 (UTB-3434: the happy path waits for its own model stub, so a foreign model server is no verdict)
 
