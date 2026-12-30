@@ -1,3 +1,23 @@
+## 2026-12-30 (UTB-3434: the happy path waits for its own model stub, so a foreign model server is no verdict)
+
+- Why: 0.3.276 (b105d6052) failed the happy-path suite at step 4 twice, the train went red and nothing was reinstalled. The cut step calls the mock
+  model server; the suite waited for its backend stub (`hp_wait_backend`) but never for its model stub. A foreign server that bound the model port
+  during the dependency sync (the early port check runs before `hp_sync_backend`) made the model stub exit on "address already in use"; the backend
+  health check still passed and the cut answered "The model service is busy; try again." until step 4 timed out.
+- Change: `backend_up.sh` gains `hp_wait_model PORT PID LIMIT_S`, which polls the model stub's `/v1/models` until it lists the mock's own models
+  ("fast") and fails at once when the started process exits. A dead stub on a port something else still holds returns 8 (the host is not the suite's
+  alone, as the early port check refuses); a dead stub on a free port or one that never answers returns 1. `happy_path.sh` captures the model stub's
+  pid and exits with that code before the emulator boots, so a stolen model port is an inconclusive run for the train, never a red step 4.
+- Tests: `scripts/happy_path/test_backend_up.sh` +7 (the mock's models answer passes, another list times out, a dead start on a held port returns 8
+  at once and names the port, a dead start on a free port returns 1 and names the exited stub); `scripts/happy_path/test_release_gate.sh` +2 wiring
+  (the suite waits for the model stub, the refusal carries its code out).
+- Verified: `scripts/happy_path/test_backend_up.sh` and `scripts/happy_path/test_release_gate.sh` pass; `sh scripts/check.sh --base origin/main`
+  `check: pass` (52 s, scripts, happy-path-emulator/backend/gate, backend tests selected 16 of 252). On an x86 TV emulator as the worker uid with a
+  black-hole DNS and the suite's own stubs, step 4 alone passes on the fixed model stub (152 s); with the backend pointing at a foreign model server
+  on the model port the same step fails with "Failed: The model service is busy; try again. · Pick another stream", the reported failure.
+- Assumption: the red step 4 is the model-port race described above (the same symptom as 0.3.261 run 1, UTB-3078, on the stub not checked yet),
+  not an app regression; the app's step 4 passes on b105d6052 with its own model stub. No app code changed.
+
 ## 2026-12-30 (extension files answer HEAD requests)
 
 - The proof of the extension's update step asks `/ext/u-tubot-<version>.xpi` with HEAD; the server answered 405, so the step could never end.

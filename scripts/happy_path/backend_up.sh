@@ -45,6 +45,29 @@ hp_wait_backend() {
   return 1
 }
 
+# hp_wait_model PORT PID LIMIT_S: poll the mock model server's models endpoint until it answers the mock's own model
+# list; fail at once when the process this run started has exited. A dead start on a port something else still holds
+# is the host not alone (8), as the suite's early port check refuses; a dead start on a free port or no answer is a
+# broken stub (1). A foreign server on the model port answered "The model service is busy; try again." and step 4
+# timed out on the cut (0.3.276, UTB-3434).
+hp_wait_model() {
+  local port=$1 pid=$2 limit=$3 i
+  for ((i = 0; i < limit * 2; i++)); do
+    if ! hp_pid_alive "$pid"; then
+      echo "the model stub this run started (pid $pid) exited before its models endpoint answered" >&2
+      if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+        echo "port $port is held by another run ($(fuser "$port/tcp" 2>/dev/null | tr -s ' ')); the suite needs the host's ports to itself" >&2
+        return 8
+      fi
+      return 1
+    fi
+    curl -sf "localhost:$port/v1/models" 2>/dev/null | grep -q '"fast"' && return 0
+    sleep 0.5
+  done
+  echo "the model stub did not answer its own models endpoint on port $port within ${limit} s" >&2
+  return 1
+}
+
 # hp_fail_backend LOG REASON: print the failure and the last 30 lines of LOG.
 hp_fail_backend() {
   local log=$1 reason=$2

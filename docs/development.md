@@ -623,7 +623,10 @@ Run as root (the release gate), the suite restarts itself in a network namespace
 ports, and in its own network none of them can hold a port or reach its emulator.
 Without root there is no such network, and a run refuses at once (exit 8, no verdict on the release) when a stub, adb or emulator port is held: on held ports the
 suite would walk the other run's stubs and emulator and judge this release on them (UTB-3078). The stubs run the synced venv's python directly, so the
-cleanup's kill reaches them and no run leaves one holding a port.
+cleanup's kill reaches them and no run leaves one holding a port. After starting the mock model server the suite waits for it to answer its own model
+list (`hp_wait_model`): a foreign server that took the model port during the dependency sync makes the model stub exit, and its "The model service is
+busy; try again." answer would fail step 4; a dead stub on a held port now refuses the host (exit 8, no verdict) and a dead stub on a free port or one
+that never answers fails before the emulator starts (UTB-3434).
 `HP_WORK`, `HP_RESULTS` and `HP_AVD_PORT` change
 the working directory, the pass-file directory and the emulator port; `--only 2,3` runs some steps (never signs off); `--keep` leaves the emulator up,
 and with it the emulator lock, until that emulator is stopped.

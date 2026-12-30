@@ -152,8 +152,9 @@ ARCHIVE_MEDIA=$(cd "$REPO/ai-backend" && .venv/bin/python3 ../scripts/happy_path
 # The stubs run the synced venv's python directly, not `uv run`: uv keeps the server it started as a child, and
 # cleanup's kill reaches only the wrapper — the child would hold the stub port for the next run (UTB-3078).
 python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$ARCHIVE_MEDIA" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
-(cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
+(cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & MODEL_PID=$!; PIDS+=($MODEL_PID)
 (cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT "$W/media/demo.m4a" "$W/media/film.mp4") >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
+hp_wait_model $MODEL_PORT $MODEL_PID $HP_BACKEND_START_TIMEOUT_S || { rc=$?; echo "the model stub did not start"; exit "$rc"; }
 hp_wait_backend $BACKEND_PORT $BACKEND_PID $HP_BACKEND_START_TIMEOUT_S || { hp_fail_backend "$RUN/backend.log" "no answer on $HP_BACKEND_HEALTH_PATH within ${HP_BACKEND_START_TIMEOUT_S} s"; exit 1; }
 curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: application/json' \
   -d '{"email":"viewer@example.com","password":"fixture"}' localhost:$BACKEND_PORT/v1/films/stremio/login >/dev/null \

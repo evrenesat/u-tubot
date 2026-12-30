@@ -131,6 +131,8 @@ check "the port check precedes the firewall, the film and the stubs" 1 \
   "$(( $(grep -nF 'hp_port_busy' "$SUITE" | head -1 | cut -d: -f1) < $(grep -nF 'iptables -C OUTPUT' "$SUITE" | head -1 | cut -d: -f1) ))"
 check "both backend stubs run the venv's python directly" 2 "$(grep -c 'exec .venv/bin/python3' "$SUITE")"
 check "no stub is started through the uv wrapper" 0 "$(grep -c 'exec uv run' "$SUITE")"
+check "the suite waits for its model stub to answer its own models" 1 "$(grep -c 'hp_wait_model' "$SUITE")"
+check "the model stub refusal carries its code out (8 for a held port)" 1 "$(grep -c 'exit "$rc"' "$SUITE")"
 
 # --- root's suite runs in a network of its own: after the locks and the one step that may need the network, before
 # the port check and every server; both lock handovers and every argument pass through the restart

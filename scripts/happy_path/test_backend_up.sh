@@ -66,6 +66,40 @@ check "the wait does not run to its timeout" 1 "$(( $(date +%s) - start <= 2 ))"
 check "the failure says the started process exited" 1 "$(grep -c 'exited before the health endpoint answered' "$T/dead.out")"
 kill $STALE 2>/dev/null; wait $STALE 2>/dev/null
 
+# the model stub's own models endpoint: the mock lists "fast", so a foreign server that answers anything else or
+# does not answer must not pass the wait (0.3.276, UTB-3434: step 4 timed out on "The model service is busy")
+mkdir -p "$T/models/v1" && echo '{"data": [{"id": "fast"}]}' >"$T/models/v1/models"
+python3 -m http.server 18996 --bind 127.0.0.1 --directory "$T/models" >/dev/null 2>&1 & MODEL_UP=$!
+sleep 1
+hp_wait_model 18996 $MODEL_UP 5
+check "a models endpoint that lists the mock's models passes" 0 $?
+kill $MODEL_UP 2>/dev/null; wait $MODEL_UP 2>/dev/null
+
+mkdir -p "$T/other/v1" && echo '{"data": [{"id": "other"}]}' >"$T/other/v1/models"
+python3 -m http.server 18995 --bind 127.0.0.1 --directory "$T/other" >/dev/null 2>&1 & OTHER=$!
+sleep 1
+start=$(date +%s)
+hp_wait_model 18995 $OTHER 2 >"$T/other-model.out" 2>&1
+check "a models endpoint that is not the mock's fails" 1 $?
+check "the wrong model wait stops at the timeout" 1 "$(( $(date +%s) - start <= 4 ))"
+check "the failure names the models endpoint timeout" 1 "$(grep -c 'did not answer its own models endpoint' "$T/other-model.out")"
+kill $OTHER 2>/dev/null; wait $OTHER 2>/dev/null
+
+python3 -m http.server 18994 --bind 127.0.0.1 --directory "$T/models" >/dev/null 2>&1 & STALE_MODEL=$!
+sleep 1
+sleep 0 & DEAD_MODEL=$!; wait $DEAD_MODEL 2>/dev/null
+start=$(date +%s)
+hp_wait_model 18994 $DEAD_MODEL 5 >"$T/dead-model.out" 2>&1
+check "a model stub dead on a held port refuses the host (8)" 8 $?
+check "the model wait does not run to its timeout on a dead start" 1 "$(( $(date +%s) - start <= 2 ))"
+check "the model refusal names the held port" 1 "$(grep -c 'held by another run' "$T/dead-model.out")"
+kill $STALE_MODEL 2>/dev/null; wait $STALE_MODEL 2>/dev/null
+
+sleep 0 & DEAD_FREE=$!; wait $DEAD_FREE 2>/dev/null
+hp_wait_model 18993 $DEAD_FREE 2 >"$T/dead-free-model.out" 2>&1
+check "a model stub dead with its port free fails (1)" 1 $?
+check "the failure says the model stub exited" 1 "$(grep -c 'exited before its models endpoint answered' "$T/dead-free-model.out")"
+
 printf 'line %s\n' $(seq 45) >"$T/backend.log"
 hp_fail_backend "$T/backend.log" "no answer" >"$T/fail.out"
 check "the failure names the backend" 1 "$(grep -c '^backend did not start: no answer' "$T/fail.out")"
