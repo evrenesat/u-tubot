@@ -31,6 +31,19 @@
 - The proof of the extension's update step asks `/ext/u-tubot-<version>.xpi` with HEAD; the server answered 405, so the step could never end.
 - `/ext/updates.json` and `/ext/{filename}` answer HEAD with the same status and headers as GET.
 
+## 2026-12-30 (UTB-3453: an empty marker commit is refused as "changes only vendored paths", not as a real delivery)
+
+- Why: UTB-3453 is the fix task for the repeated `failed/no_output`: runs 6156 (UTB-3439), 6159 (UTB-3441) and 6165 (UTB-3446) answered "no delivery:
+  branch conduktor/... changes only vendored paths (0 file(s): vendored paths)" against refs/remotes/origin/main. All three tasks asked for Real-Debrid proxy
+  slices already delivered on main by PR #717 (874c8832e).
+- Cause: the runs pushed only an empty marker commit (`4413cf467`, `8a4c05f52`, `859f0aa70`) with no file diff. The delivery proof sees a commit count above
+  zero, an empty changed list and zero vendored files, and its wording reports that empty diff as "vendored paths". The wording belongs to the conductor's
+  proof; the repo-side cause is the empty marker commit.
+- Fix on this repo side: `AGENTS.md` says a task whose work is already on main still owes a real DEVLOG change, committed and pushed; never commit an empty
+  marker and never track `temp/nothing-to-do.md`. This entry gives this task branch a diff of its own, so the run delivers.
+- Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step). No test contacts YouTube.
+- Assumption: the three tasks are UTB-1228 Real-Debrid proxy slices already on main (PR #717), and no code change is in scope.
+
 ## 2026-12-29 (UTB-979: step 9 of the happy path waits for PR 556, which has not landed on main)
 
 - Why: UTB-979 adds step 9 (the film's Subtitles picker UI check) on top of PR 556 (`origin/conduktor/UTB-851`), whose step 8 owns
