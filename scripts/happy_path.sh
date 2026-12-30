@@ -145,7 +145,11 @@ if [ "$TABLET" = 1 ]; then
 fi
 # The adb server must not inherit the two lock fds: a kept server would hold them after this run (UTB-1272).
 adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1 8>&- 9>&-
-chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
+EMU_USER=()
+if [ "$(id -u)" = 0 ]; then
+  chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
+  EMU_USER=(setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)")
+fi
 
 # --- backend, model, film stubs (all on loopback)
 rm -rf "$W/data"; mkdir -p "$W/data"
@@ -173,7 +177,7 @@ echo "stubs up after $(( $(ts) - START )) s"
 # --- the emulator, as uid nobody, under the emulator lock (one emulator at a time on this host)
 SERIAL=emulator-$EMU_PORT
 HP_EMU_PORT=$EMU_PORT
-HP_EMU_LAUNCH=(env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)"
+HP_EMU_LAUNCH=(env "${EMU_ENV[@]}" "${EMU_USER[@]}"
   "$SDK/emulator/emulator" -avd "$AVD" -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim
   -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect)
 hp_emu_up "$SERIAL" "$RUN" || { echo "emulator did not boot"; exit 1; }

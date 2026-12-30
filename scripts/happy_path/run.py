@@ -21,7 +21,7 @@ sys.path.insert(0, HERE)
 RUN = os.environ["HP_RUN"]
 os.environ["HP_SHOTS"] = os.path.join(RUN, "shots")
 import droid  # noqa: E402
-from droid import StepFailed, dump, focus_node, has_text, key, shell, wait_for  # noqa: E402
+from droid import StepFailed, dump, focus_node, has_text, key, screen_size, shell, swipe, tap, tap_node, touch_back, wait_for  # noqa: E402
 
 REPO = os.environ["HP_REPO"]
 APK = os.environ["HP_APK"]
@@ -29,6 +29,7 @@ RESULTS = os.environ["HP_RESULTS"]
 FILMS = os.environ["HP_FILMS"]
 BACKEND = os.environ["HP_BACKEND"]
 ONLY = {s for s in os.environ.get("HP_ONLY", "").split(",") if s}
+TOUCH = os.environ.get("HP_TOUCH") == "1"
 PKG = droid.PKG
 HOME_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.launchers.HomeLauncherActivity"
 HARNESS_ACTIVITY = "com.liskovsoft.smartyoutubetv2.tv.utubot.harness.CaptionsHarnessActivity"
@@ -78,6 +79,83 @@ def row_nodes(nodes, title):
     t = t[0]
     s = [n for n in nodes if n.rid.endswith("/summary") and 0 < n.t - t.b < 20 and n.l == t.l]
     return t, (s[0] if s else None)
+
+
+def rail_frames(nodes):
+    return sorted([n for n in nodes if n.clickable and n.cls.endswith("FrameLayout") and n.l <= 50 and n.r - n.l <= 220],
+                  key=lambda n: n.t)
+
+
+def dismiss_account_picker():
+    if not TOUCH:
+        return
+    for _ in range(3):
+        nodes = dump()
+        guests = [n for n in nodes if n.rid.endswith("modern_picker_guest")]
+        if not guests:
+            return
+        tap_node(guests[0], pause=0.5)
+    raise StepFailed("the account picker did not close")
+
+
+def touch_scroll_rail_to_bottom():
+    width, height = screen_size()
+    x = min(84, width // 4)
+    for _ in range(4):
+        swipe(x, int(height * 0.78), x, int(height * 0.22), 300, pause=0.4)
+
+
+def touch_activate(match, what):
+    nodes = dump()
+    found = match(nodes)
+    if not found:
+        raise StepFailed("%s is not on the screen (top: %s)" % (what, droid.top_activity()))
+    target = found[0] if isinstance(found, list) else found
+    focused = [n for n in nodes if n.focused and n.l <= target.cx <= n.r and n.t <= target.cy <= n.b]
+    if focused:
+        clicked = time.time()
+        tap_node(target, pause=0.7)
+        return clicked
+    started = time.time()
+    tap_node(target, pause=0.5)
+    nodes = dump()
+    found = match(nodes)
+    if found:
+        clicked = time.time()
+        tap_node(found[0], pause=0.7)
+        return clicked
+    return started
+
+
+def touch_rail_open(name):
+    dismiss_account_picker()
+    touch_scroll_rail_to_bottom()
+    if name == "Films":
+        pred = lambda ns: [x for x in ns if x.rid.endswith("modern_shelf_title") and x.text not in ("Search",)]
+    else:
+        pred = lambda ns: has_text(ns, "AI features") or has_text(ns, "Updates") or has_text(ns, "General")
+    for _ in range(3):
+        nodes = dump()
+        labels = rail_item(name)(nodes)
+        frames = rail_frames(nodes)
+        if labels:
+            target = labels[0]
+        elif len(frames) >= 2:
+            target = frames[-2] if name == "Films" else frames[-1]
+        else:
+            touch_scroll_rail_to_bottom()
+            frames = rail_frames(dump())
+            if len(frames) < 2:
+                raise StepFailed("the rail has no %s entry" % name)
+            target = frames[-2] if name == "Films" else frames[-1]
+        tap_node(target, pause=0.8)
+        start = time.time()
+        while time.time() - start < 3:
+            nodes = dump()
+            if pred(nodes):
+                return nodes, time.time() - start
+            time.sleep(0.4)
+    raise StepFailed("touch did not open %s from the rail (top: %s)" % (name, droid.top_activity()))
 
 
 def install_and_start():
@@ -141,6 +219,11 @@ def rail_focus(name):
 
 
 def go_to_films():
+    if TOUCH:
+        nodes = dump()
+        if [x for x in nodes if x.rid.endswith("modern_shelf_title") and x.text not in ("Search",)]:
+            return nodes
+        return touch_rail_open("Films")[0]
     rail_focus("Films")
     key("right", pause=1.0)
     nodes, _ = wait_for("the Films rows", lambda n: [x for x in n if x.rid.endswith("modern_shelf_title") and x.text not in ("Search",)]
@@ -157,12 +240,17 @@ def step_1_start():
     log("main screen after %.1f s" % took)
     if "ModernBrowseActivity" not in droid.top_activity():
         raise StepFailed("the main screen is not the activity on top: %s" % droid.top_activity())
-    sidebar_open()
-    nodes = dump()
-    missing = [n for n in ("YouTube home", "Shorts", "Music") if not has_text(nodes, n, exact=True)]
-    if missing:
-        raise StepFailed("the rail lacks %s" % missing)
-    key("right", pause=0.5)
+    if TOUCH:
+        dismiss_account_picker()
+        nodes, took = touch_rail_open("Films")
+        log("the Films rail entry opened its rows by touch after %.1f s" % took)
+    else:
+        sidebar_open()
+        nodes = dump()
+        missing = [n for n in ("YouTube home", "Shorts", "Music") if not has_text(nodes, n, exact=True)]
+        if missing:
+            raise StepFailed("the rail lacks %s" % missing)
+        key("right", pause=0.5)
 
 
 def step_2_film_details():
@@ -172,9 +260,13 @@ def step_2_film_details():
     cards = [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE]
     if not cards:
         raise StepFailed("no %s card in the Films rows" % FILM_TITLE)
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
-    pressed = time.time()
-    key("DPAD_CENTER", pause=0)
+    card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1]
+    if TOUCH:
+        pressed = touch_activate(card_match, "the %s card" % FILM_TITLE)
+    else:
+        focus_node(card_match, "the %s card" % FILM_TITLE)
+        pressed = time.time()
+        key("DPAD_CENTER", pause=0)
     deadline_ok = []
 
     def details(n):
@@ -215,7 +307,10 @@ def back_to(activity, presses=5):
         if activity in droid.top_activity():
             time.sleep(1.0)
             return
-        key("BACK", pause=1.8)
+        if TOUCH:
+            touch_back(pause=1.8)
+        else:
+            key("BACK", pause=1.8)
     if activity not in droid.top_activity():
         raise StepFailed("Back did not lead to %s (top: %s)" % (activity, droid.top_activity()))
 
@@ -223,7 +318,10 @@ def back_to(activity, presses=5):
 def back_once(activity, what):
     """One Back press and nothing else must land on `activity`: the details screen carries the screen that opened it and goes back
     there itself, as it was (UTB-1258). A Back left to the system ended the app on the owner's TV."""
-    key("BACK", pause=0)
+    if TOUCH:
+        touch_back(pause=0)
+    else:
+        key("BACK", pause=0)
 
     try:
         took = droid.wait_activity(activity, 10)
@@ -247,7 +345,10 @@ def player_up(what):
 
 def step_3_play():
     """Play: the player opens and the picture runs; Back from the player is the details page, one Back from it the screen it came from."""
-    key("DPAD_CENTER", pause=0)
+    if TOUCH:
+        touch_activate(lambda ns: [n for n in ns if n.text.startswith("▶")][:1], "the Play button")
+    else:
+        key("DPAD_CENTER", pause=0)
     player_up("film")
     back_to("FilmDetailsActivity")
     back_once("ModernBrowseActivity", "the film details page")  # UTB-1258: the next step opens the film afresh, as a viewer would
@@ -373,19 +474,33 @@ def step_4_cut():
     go_to_films()
     wait_for_card_from_the_top(FILM_TITLE)
     card_into_view(FILM_TITLE)
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
-    key("DPAD_CENTER", pause=0)
+    card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1]
+    if TOUCH:
+        touch_activate(card_match, "the %s card" % FILM_TITLE)
+    else:
+        focus_node(card_match, "the %s card" % FILM_TITLE)
+        key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
     log("looking for the Cuts button")
-    details_button("\u2702")
-    log("on the Cuts button")
-    key("DPAD_CENTER", pause=0)
+    if TOUCH:
+        touch_activate(lambda ns: [n for n in ns if n.text.startswith("\u2702")][:1], "the Cuts button")
+    else:
+        details_button("\u2702")
+        log("on the Cuts button")
+        key("DPAD_CENTER", pause=0)
     wait_for("the stream chooser", lambda n: has_text(n, "Cuts for which stream?"), timeout=15)
-    key("DPAD_CENTER", pause=0)
+    if TOUCH:
+        touch_activate(lambda ns: [n for n in ns if "(Play uses this)" in n.label()][:1], "the stream Play uses")
+    else:
+        key("DPAD_CENTER", pause=0)
     nodes, took = wait_for("the Director's cut menu", lambda n: has_text(n, "Director's cut", exact=True) and row_nodes(n, "Highlights in 5 min")[0], timeout=20)
     log("cut menu after %.1f s" % took)
-    focus_node(lambda ns: [row_nodes(ns, "Highlights in 5 min")[0]] if row_nodes(ns, "Highlights in 5 min")[0] else [], "the Highlights row", in_menu=True)
-    key("DPAD_CENTER", pause=0)
+    highlights_match = lambda ns: [row_nodes(ns, "Highlights in 5 min")[0]] if row_nodes(ns, "Highlights in 5 min")[0] else []
+    if TOUCH:
+        touch_activate(highlights_match, "the Highlights row")
+    else:
+        focus_node(highlights_match, "the Highlights row", in_menu=True)
+        key("DPAD_CENTER", pause=0)
     ready = re.compile(r"^\d+:\d\d of \d+:\d\d$")
     nodes, took = wait_for("the cut to be ready", lambda n: (row_nodes(n, "Highlights in 5 min")[1] is not None
                                                              and ready.match(row_nodes(n, "Highlights in 5 min")[1].text)), timeout=CUT_BUILD_S)
@@ -393,14 +508,30 @@ def step_4_cut():
     log("cut ready after %.1f s: %s" % (took, row_nodes(nodes, "Highlights in 5 min")[1].text))
     droid.screenshot("cut-ready")
     log("applying the ready cut")
-    key("DPAD_CENTER", pause=1.5)
-    key("BACK", pause=2)
-    nodes = dump()
-    if not has_text(nodes, FILM_TITLE, exact=True):
+    if TOUCH:
+        touch_activate(lambda ns: [row_nodes(ns, "Highlights in 5 min")[0]] if row_nodes(ns, "Highlights in 5 min")[0] else [], "the ready Highlights row")
+        time.sleep(1.5)
+        for _ in range(2):
+            nodes = dump()
+            if has_text(nodes, FILM_TITLE, exact=True) and has_text(nodes, "Streams", exact=True):
+                break
+            if has_text(nodes, "Director's cut", exact=True):
+                touch_back(pause=1.5)
+            else:
+                time.sleep(0.5)
+    else:
+        key("DPAD_CENTER", pause=1.5)
         key("BACK", pause=2)
+        nodes = dump()
+        if not has_text(nodes, FILM_TITLE, exact=True):
+            key("BACK", pause=2)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True), timeout=10)
-    focus_node(lambda ns: [n for n in ns if n.text.startswith("▶")][:1], "the Play button")
-    key("DPAD_CENTER", pause=0)
+    play_match = lambda ns: [n for n in ns if n.text.startswith("▶")][:1]
+    if TOUCH:
+        touch_activate(play_match, "the Play button")
+    else:
+        focus_node(play_match, "the Play button")
+        key("DPAD_CENTER", pause=0)
     player_up("cut")
     # UTB-1252: the one-press cut on/off button is in the control bar while the cut plays. The player screen never goes idle for
     # uiautomator (its progress and elapsed-time views keep posting, "ERROR: could not get idle state" playing or paused), so the
@@ -408,11 +539,18 @@ def step_4_cut():
     # the captures go to the pull request (docs/screenshots/cuts).
     # KEYCODE_INFO toggles the bar: it is sent only when the dump does not show the bar already up, so the key cannot hide the
     # bar the capture is of (a dump that cannot read the busy player screen shows nothing, and the key goes as before)
-    if not any(n.rid.endswith("control_bar") for n in dump()):
-        key("KEYCODE_INFO", pause=2)
+    if TOUCH:
+        width, height = screen_size()
+        tap(width // 2, height // 2, pause=2)
+    else:
+        if not any(n.rid.endswith("control_bar") for n in dump()):
+            key("KEYCODE_INFO", pause=2)
     droid.screenshot("cut-bar")
     log("the control bar over the playing cut is captured (the button's states are pinned by the unit tests)")
-    key("BACK", pause=1.5)
+    if TOUCH:
+        touch_back(pause=1.5)
+    else:
+        key("BACK", pause=1.5)
     back_to("FilmDetailsActivity")
     back_once("ModernBrowseActivity", "the film details page")
 
@@ -442,10 +580,16 @@ def search_for(text, films=False):
     """From the main screen (or the Films section): the top bar's Search, the keyboard, the text, Enter."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
-    if films:
-        go_to_films()
-    focus_node(lambda ns: text_of(ns, "modern_top_bar_search")[:1], "the search box")
-    key("DPAD_CENTER", pause=1.5)
+    if TOUCH:
+        dismiss_account_picker()
+        if films:
+            go_to_films()
+        touch_activate(lambda ns: text_of(ns, "modern_top_bar_search")[:1], "the search box")
+    else:
+        if films:
+            go_to_films()
+        focus_node(lambda ns: text_of(ns, "modern_top_bar_search")[:1], "the search box")
+        key("DPAD_CENTER", pause=1.5)
     wait_for("the search field", lambda n: text_of(n, "modern_search_field"), timeout=15)
     shell("input text %s" % text)
     time.sleep(0.8)
@@ -457,11 +601,18 @@ def step_5_youtube():
     search_for("lofi")
     nodes, took = wait_for("the YouTube rows", lambda n: has_text(n, "Videos", exact=True) and [x for x in n if x.rid.endswith("modern_card_title")], timeout=30)
     log("YouTube rows after %.1f s" % took)
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and "lofi" in n.text.lower()][:1], "a video card")
-    key("DPAD_CENTER", pause=0)
+    card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and "lofi" in n.text.lower()][:1]
+    if TOUCH:
+        touch_activate(card_match, "a video card")
+    else:
+        focus_node(card_match, "a video card")
+        key("DPAD_CENTER", pause=0)
     droid.wait_activity("ModernPlaybackActivity", 20)
     log("the video opened the player screen")
-    key("BACK", pause=2)
+    if TOUCH:
+        touch_back(pause=2)
+    else:
+        key("BACK", pause=2)
     droid.shell("am force-stop " + PKG)
     shell("am start -n %s/%s --es video_id utubot_demo --es url http://10.0.2.2:%s/media/film.mp4" % (PKG, HARNESS_ACTIVITY, FILMS))
     pos = re.compile(r"position (\d+) s")
@@ -490,17 +641,25 @@ def step_6_search():
     chips = [c for c in ("All", "Films", "Series", "YouTube") if not has_text(nodes, c, exact=True)]
     if chips:
         raise StepFailed("the category chips lack %s" % chips)
-    key("BACK", pause=1.5)
-    key("BACK", pause=1.5)
+    if TOUCH:
+        touch_back(pause=1.5)
+        touch_back(pause=1.5)
+    else:
+        key("BACK", pause=1.5)
+        key("BACK", pause=1.5)
 
 
 def step_7_settings():
     """Settings opens from the rail and lists its entries."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
-    rail_focus("Settings")
-    key("right", pause=1.0)
-    nodes, took = wait_for("the settings entries", lambda n: has_text(n, "AI features") or has_text(n, "Updates") or has_text(n, "General"), timeout=20)
+    if TOUCH:
+        dismiss_account_picker()
+        nodes, took = touch_rail_open("Settings")
+    else:
+        rail_focus("Settings")
+        key("right", pause=1.0)
+        nodes, took = wait_for("the settings entries", lambda n: has_text(n, "AI features") or has_text(n, "Updates") or has_text(n, "General"), timeout=20)
     log("settings after %.1f s: %s" % (took, sorted({x.text for x in nodes if x.text})[:8]))
 
 
@@ -572,6 +731,7 @@ def main():
     dirty = bool(subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "."], capture_output=True, text=True).stdout.strip())
     passed = not failed and not ONLY and all(r["result"] == "pass" for r in results)
     record = {"version": version, "result": "pass" if passed else "fail", "apk_sha256": sha, "commit": commit, "tree_dirty": dirty,
+              "profile": "tablet-touch" if TOUCH else "tv-dpad",
               "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "seconds": round(time.time() - int(os.environ["HP_START"]), 1), "steps": results}
     out = os.path.join(RESULTS, "pass-%s.json" % version if passed else "last-fail-%s.json" % version)
     with open(out, "w") as f:
