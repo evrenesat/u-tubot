@@ -44,21 +44,26 @@
 - Assumptions: the update proof of the plan (0.1.2 on the owner's Firefox, and the two tags) is not this pull
   request's — the timer publishes 0.1.1 from main on its own and a later bump proves the update path; the About
   section stays the follow-up s05 named, because this checkpoint's files are `version` and this devlog.
-## 2026-12-25 (checkpoint s07: release 0.1.1 and update proof 0.1.2 — coordinator only)
+
+## 2026-12-30 (checkpoint s07: release 0.1.1 and update proof 0.1.2 — coordinator only)
 
 - This checkpoint requires the vault for Mozilla signing, the owner's fresh Firefox profile for real YouTube testing with
   429 discipline, main branch access for tagging released commits, and root-only p100 release service state. None of these
   are available to a worker environment. The task description states: "Run by the coordinator, not by a worker: it needs
   the vault and the owner's browser."
-- Main now carries the 0.1.1 release commit `4e5b43e68` (PR #999), and the tag `utubot-ext-v0.1.1` is placed on that
-  released commit.
-- `version`: raised to 0.1.2 on this branch for the update proof, and the tag `utubot-ext-v0.1.2` is placed on that
-  commit. The package itself is unchanged; the timer `utubot-ext-release` builds, signs unlisted, live-checks and
-  publishes a higher version from main once the commit's `conduktor/gate` is green (`docs/development.md`, "Extension
-  release").
-- For the coordinator: sign and publish 0.1.2 through vault-run and the deploy route, confirm on the owner's Firefox
-  that about:addons shows 0.1.2 after `Check for updates`, send `<server>/ext/u-tubot-0.1.2.xpi`, and record the
-  hashes and times in this DEVLOG. No test contacted YouTube.
+- Main carries the 0.1.1 release commit `4e5b43e68` (PR #999) and the tag `utubot-ext-v0.1.1` points at that released
+  main commit.
+- `version`: raised to 0.1.2 on this branch for the update proof. The package itself is unchanged; the timer
+  `utubot-ext-release` builds, signs unlisted, live-checks and publishes a higher version from main once the commit's
+  `conduktor/gate` is green (`docs/development.md`, "Extension release"). No tag is placed by this pull request: since
+  PR #1116 the timer's `tag` step creates or moves `utubot-ext-v<version>` on the released main commit itself, so the
+  tag belongs to that commit and not to any branch commit.
+- The s07 evidence the plan asks for (signed package hashes and times for 0.1.1 and 0.1.2, the owner-Firefox
+  `Check for updates` confirmation that about:addons shows 0.1.2, and the diagnostics text of the one real-YouTube look)
+  is not recorded here because none of it has been performed yet: no signing record for 0.1.2 exists on p100, and the
+  owner's Firefox check and the real-YouTube look are coordinator steps. The timer publishes 0.1.1 from main on its own;
+  once 0.1.2 is signed, live-checked and published by the timer, the coordinator records the versions, hashes, times and
+  diagnostics in this DEVLOG and on the Conduktor record (plan step h). No test contacted YouTube or any other service.
 
 ## 2026-12-25 (checkpoint s06: the docs and the visual pack)
 
