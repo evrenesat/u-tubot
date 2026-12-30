@@ -5,6 +5,26 @@
   step 4 looked for the title without going down. The app is right; the failure screenshot shows both rows.
 - Change: `run.py` goes down the shelves (at most three) while the card's title is below the screen; `focus_node` then moves the focus, or fails the step, as before.
 - The model stub check of UTB-3434 stays, but a foreign model server was not what failed these releases.
+## 2026-12-30 (UTB-3442: the server film-fetch proxy checkpoint is on main; UTB-3441's empty marker gave its run no diff)
+
+- Why: UTB-3442 is a find-and-fix on the stuck task UTB-3441 ("Every server fetch of a film goes through the home proxy, and a test..."), the
+  server-side checkpoint UTB-1228-2 of the Real-Debrid proxy. Its runs failed twice; the last run finished without producing a result and the
+  conductor reruns it, while no new run starts until the cause is fixed.
+- Cause, verified fresh on this branch against origin/main (`ab315f7f7`): the checkpoint is already on main via PR #717 (`874c8832e`).
+  `download_film` passes `proxy_url=watched.rd_proxy_url()` (`ai-backend/src/utubot/watch/film.py:137`) and maps `RdProxyUnreachable` and
+  `RdProxyInvalid` to `FilmDownloadError` with the fixed reasons (`:160-165`); `FilmSeekProxy.read_range` (`screens.py:1115`, reasons
+  `:1132-1136`) and `_forward` (`:1167`, reasons `:1203-1207`) do the same; `ai/CONTRACT.md:1657-1660` states every hop of a server film
+  fetch leaves through the proxy except `film_stream_hosts` and names both refusal reasons. The audit tests are on main:
+  `tests/test_rd_proxy_audit.py` (3: every outgoing call classified, capable callers pass the proxy, tables have no stale entries) and
+  `tests/test_rd_proxy_callers.py` (10: proxy used, unreachable/malformed fail plainly, no direct send); `tests/test_subsync_audio.py:164`
+  supplies `rd_proxy_url=lambda: None`.
+- Cause of the stuck record: branch `conduktor/UTB-3441` is `origin/main` plus one empty commit (`8a4c05f52`, "nothing-to-do marker") and has no
+  diff against `origin/main`, so its run produced no result. No code change is warranted: the checkpoint is delivered and green.
+- Runs: `cd ai-backend && uv run pytest -q tests/test_rd_proxy*.py tests/test_rd_hosts_parity.py tests/test_subsync_audio.py` (seven files)
+  110 passed; `sh scripts/check.sh --base origin/main` pass (docs only).
+- Conclusion: no code change; the stuck record is for the conductor to resolve. This entry gives the task branch a diff of its own, so the run
+  delivers.
+- Assumption: the truncated title is the UTB-1228-2 checkpoint named in UTB-3441's marker commit, the server-side half of PR 717.
 
 ## 2026-12-30 (UTB-3434: the happy path waits for its own model stub, so a foreign model server is no verdict)
 
