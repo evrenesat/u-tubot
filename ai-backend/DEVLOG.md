@@ -17,6 +17,16 @@
   Real-Debrid request). Contract: the Real-Debrid proxy bullet names the three secrets, the address forms, host-only display and empty meaning
   no proxy, and says the server's own downloads use `UTUBOT_RD_PROXY_URL` (`film_rd_proxy_env`), not these secrets.
 - Not in this slice: UTB-1228-5 to 8 (the TV stores, syncs and uses them); UTB-1228-1 to 3 (the server's own proxy from the environment).
+## 2026-12-30 (UTB-3439: the Real-Debrid proxy server core is already delivered on main)
+
+- Why: UTB-3439 is slice 1 of UTB-1228, the server core that decides how a hop to a Real-Debrid host leaves the server; PR 717
+  (`UTB-1228-rd-proxy`) merged it before this branch was cut, and later slices are on main too.
+- Finding on main: `urlguard.py` has `RD_HOST_SUFFIXES` (including `rdb.so`), `RdProxyUnreachable`, `RdProxyInvalid`,
+  `check_rd_proxy_url`, `is_rd_host` and `guarded_get(proxy_url=)`; `config.py` has `film_rd_proxy_env` and `rd_proxy_url()`;
+  `pyproject.toml` has `httpx[socks]>=0.27`; `tests/test_rd_proxy.py` carries the server-core tests. The task's `git grep` prints
+  matches, so the feature is no longer absent and no code change is in scope.
+- This entry gives the branch a real diff instead of an empty marker commit.
+- Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step).
 
 ## 2026-12-30 (UTB-3352 / issue 264: offline replay of every YouTube answer, emulator demo from recorded files)
 
