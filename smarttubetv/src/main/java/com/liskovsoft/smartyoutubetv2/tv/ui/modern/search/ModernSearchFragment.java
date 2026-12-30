@@ -111,6 +111,14 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         View root = inflater.inflate(R.layout.modern_search, container, false);
         mPage = root.findViewById(R.id.modern_search_page);
         mField = root.findViewById(R.id.modern_search_field);
+        ViewGroup.LayoutParams fieldParams = mField.getLayoutParams();
+        int fieldWidth = getResources().getDimensionPixelSize(R.dimen.modern_search_field_width);
+        int available = getResources().getDisplayMetrics().widthPixels
+                - 2 * getResources().getDimensionPixelSize(R.dimen.modern_content_left)
+                - getResources().getDimensionPixelSize(R.dimen.modern_search_mic_size)
+                - getResources().getDimensionPixelSize(R.dimen.modern_search_box_gap);
+        fieldParams.width = Math.min(fieldWidth, Math.max(0, available));
+        mField.setLayoutParams(fieldParams);
         mSuggestions = root.findViewById(R.id.modern_search_suggestions);
         mChips = root.findViewById(R.id.modern_search_chips);
         mScope = root.findViewById(R.id.modern_search_scope);

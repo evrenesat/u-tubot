@@ -67,14 +67,24 @@
             android:textSize="@dimen/modern_search_scope_text" />
 
         <!-- The category chips: All, Films, Series, YouTube, Shorts, Playlists, Channels (filled by the screen once a search starts) -->
-        <LinearLayout
-            android:id="@+id/modern_search_chips"
-            android:layout_width="wrap_content"
-            android:layout_height="@dimen/modern_search_chip_height"
+        <HorizontalScrollView
+            android:id="@+id/modern_search_chips_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/modern_content_left"
+            android:layout_marginEnd="@dimen/modern_content_left"
             android:layout_marginTop="@dimen/modern_search_chips_top"
-            android:orientation="horizontal"
-            android:visibility="gone" />
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/modern_search_chips"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/modern_search_chip_height"
+                android:orientation="horizontal"
+                android:visibility="gone" />
+        </HorizontalScrollView>
 
         <!-- Previous searches and suggestions: one column across the screen -->
         <LinearLayout
