@@ -174,14 +174,14 @@ def findings(facts, state):
     for fl in ((facts.get("conduktor") or {}).get("flows") or []):
         idle = minutes_since(fl.get("updated_at"))
         if fl.get("question_id"):
-            add(f"flow_question:{fl['id']}", "escalate", f"{fl['id']} waits on question {fl['question_id']}: {fl['title']}")
+            add(f"flow_question:{fl['id']}", "info", f"{fl['id']} waits on question {fl['question_id']}: {fl['title']}")
         elif idle is not None and idle >= FLOW_STALL_MIN:
-            add(f"flow_stalled:{fl['id']}:{fl['state']}", "escalate",
+            add(f"flow_stalled:{fl['id']}:{fl['state']}", "info",
                 f"{fl['id']} has been in state '{fl['state']}' for {idle:.0f} min: {fl['title']}")
 
     for run in ((facts.get("forge") or {}).get("main_ci") or [])[:1]:
         if run.get("conclusion") not in (None, "", "success", "skipped") or run.get("status") == "failure":
-            add(f"ci_red:{run.get('sha') or run.get('created_at')}", "escalate",
+            add("ci_red", "escalate",
                 f"latest main run '{run.get('name')}' ended {run.get('conclusion') or run.get('status')}")
 
     backend = facts.get("backend") or {}
@@ -345,11 +345,40 @@ def act(a, facts, found, state, allowed=ACTIONS):
     return "refused"
 
 
+def is_machine_fault(key):
+    return key.startswith("source_down:") or key in ("backend_down", "disk_low")
+
+
+def escalation_description(esc, title):
+    return (f"Finding: {title}\n"
+            f"{esc.get('why', '')}\n"
+            f"Evidence: {esc.get('evidence', '')}\n\n"
+            f"Files:\nThe worker finds the cause first and names the files it changes.\n\n"
+            f"Tests:\nsh scripts/check.sh --base origin/main\n\n"
+            f"Acceptance:\nThe fault of this report is gone and the watchdog does not report it again.")
+
+
+FLOW_ID_RE = re.compile(r"\bflow[-_ ]?\d+\b", re.I)
+
+
+def is_flow_escalation(key, esc):
+    text = " ".join(str(esc.get(field) or "") for field in ("title", "why", "evidence"))
+    if key.startswith("flow_") or "flow_stalled" in key or "flow_question" in key:
+        return True
+    return bool(FLOW_ID_RE.search(key) or FLOW_ID_RE.search(text))
+
+
 def escalate(state, esc, source, open_keys=()):
     key = str(esc.get("key") or esc.get("title"))[:120]
+    if is_flow_escalation(key, esc):
+        return f"refused: {key} is a flow finding; Conduktor's Stuck list and Repairs cover flows"
     if DRY_RUN:
         return f"dry-run: would escalate {key}: {esc.get('title')}"
+    if key.startswith("ci_red:"):
+        key = "ci_red"
     seen = state.setdefault("escalated", {})
+    if key == "ci_red":
+        _normalise_ci_red(seen, open_keys, state.get("absent"))
     prev = seen.get(key)
     if prev and (now() - parse_ts(prev["at"])).total_seconds() < ESCALATE_COOLDOWN_H * 3600:
         return f"already escalated {key} at {prev['at']}"
@@ -362,7 +391,11 @@ def escalate(state, esc, source, open_keys=()):
         seen[key] = entry
         append_jsonl(ESCALATIONS, entry)
         return f"updated {key} on {prev['record']}"
-    out = ck("task", "new", "--project", "UTB", "--hold", f"Watchdog escalation: {title}")
+    if is_machine_fault(key):
+        out = ck("task", "new", "--project", "UTB", "--record", f"Watchdog escalation: {title}")
+    else:
+        out = ck("task", "new", "--project", "UTB", "--description", escalation_description(esc, title),
+                 f"Watchdog escalation: {title}")
     rec = probe.record_key(out)
     ck("comment", rec, f"**{title}**\n- Why: {esc.get('why', '')}\n- Evidence: {esc.get('evidence', '')}\n"
                        f"- Raised by: watchdog ({source}); key `{key}`. The Utubot chat was woken for it (UTB-572).")
@@ -370,6 +403,132 @@ def escalate(state, esc, source, open_keys=()):
     seen[key] = entry
     append_jsonl(ESCALATIONS, entry)
     return f"escalated {key} as {rec}"
+
+
+def _fmt_time(value):
+    t = parse_ts(value)
+    return t.strftime("%d %b %H:%M UTC") if t else value
+
+
+def task_is_worked(rec):
+    try:
+        show = ck("task", "show", rec)
+    except Exception:
+        return True
+    first = None
+    ref = False
+    for line in show.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 4 and parts[0] == rec:
+            first = parts
+        if line.startswith("ref:"):
+            ref = True
+    if first is None:
+        return False
+    if first[2] != "run":
+        return False
+    return ref or str(first[3]).startswith("running")
+
+
+SOURCE_NAMES = ("conduktor", "forge", "gate", "backend", "host")
+
+
+def deterministic_sources(key):
+    """Sources needed to observe a deterministic finding absent; None for a key no finding produces."""
+    if key.startswith("source_down:"):
+        src = key[len("source_down:"):]
+        return (src,) if src in SOURCE_NAMES else None
+    for prefix, sources in (("gate_failing:", ("forge", "gate")), ("gate_missing:", ("forge", "gate")),
+                            ("tv_behind:", ("tv", "gate")), ("tv_unvetted:", ("tv", "gate")),
+                            ("flow_question:", ("conduktor",)), ("flow_stalled:", ("conduktor",))):
+        if key.startswith(prefix) and key[len(prefix):]:
+            return sources
+    if key == "ci_red" or (key.startswith("ci_red:") and key[len("ci_red:"):]):
+        return ("forge",)
+    if key == "backend_down":
+        return ("backend",)
+    if key == "disk_low":
+        return ("host",)
+    return None
+
+
+def _finding_present(key, ids):
+    return key in ids or (key.startswith("ci_red:") and "ci_red" in ids)
+
+
+def _normalise_ci_red(seen, open_keys, absent=None):
+    existing = seen.get("ci_red")
+    if existing and existing.get("record") in open_keys:
+        return
+    for old_key, entry in list(seen.items()):
+        if old_key.startswith("ci_red:") and entry.get("record") in open_keys:
+            entry = dict(entry)
+            entry["key"] = "ci_red"
+            seen.pop(old_key)
+            seen["ci_red"] = entry
+            if absent is not None and old_key in absent:
+                if "ci_red" not in absent:
+                    absent["ci_red"] = absent.pop(old_key)
+                else:
+                    absent.pop(old_key)
+            break
+
+
+def close_over(state, found, facts, open_keys):
+    """Close open escalations whose deterministic finding has been observed absent in two runs in a row."""
+    ids = {f["id"] for f in found}
+    errors = facts.get("errors") or {}
+    seen = state.get("escalated", {})
+    if (facts.get("conduktor") is None) or errors.get("conduktor"):
+        if not DRY_RUN:
+            absent = state.setdefault("absent", {})
+            for key in set(seen) | set(absent):
+                sources = deterministic_sources(key)
+                if sources is None or _finding_present(key, ids) or any(src in errors for src in sources):
+                    absent.pop(key, None)
+        return []
+    absent = state.setdefault("absent", {})
+    if not DRY_RUN:
+        _normalise_ci_red(seen, open_keys, absent)
+    results = []
+    for key, entry in list(seen.items()):
+        rec = entry.get("record")
+        if not rec or rec not in open_keys:
+            if not DRY_RUN:
+                absent.pop(key, None)
+            continue
+        sources = deterministic_sources(key)
+        if sources is None or any(src in errors for src in sources):
+            if not DRY_RUN:
+                absent.pop(key, None)
+            continue
+        if _finding_present(key, ids):
+            if not DRY_RUN:
+                absent.pop(key, None)
+            continue
+        info = absent.get(key) or {}
+        count = info.get("count", 0) + 1
+        since = info.get("since") or now().isoformat(timespec="seconds")
+        if DRY_RUN:
+            if count >= 2:
+                results.append(f"dry-run: would close {key} on {rec} (over since {_fmt_time(since)})")
+            continue
+        absent[key] = {"count": count, "since": since}
+        if count < 2:
+            continue
+        if task_is_worked(rec):
+            results.append(f"skipped {key} on {rec}: someone works on it")
+            continue
+        try:
+            ck("comment", rec, f"over since {_fmt_time(since)}")
+            ck("task", "cancel", rec)
+        except Exception as e:
+            results.append(f"failed close {key} on {rec}: {e}")
+            continue
+        seen.pop(key, None)
+        absent.pop(key, None)
+        results.append(f"closed {key} on {rec} (over since {_fmt_time(since)})")
+    return results
 
 
 def run_rules(found, facts, state, open_keys=()):
@@ -386,7 +545,8 @@ def run_rules(found, facts, state, open_keys=()):
 
 
 def main():
-    os.makedirs(STATE_DIR, exist_ok=True)
+    if not DRY_RUN:
+        os.makedirs(STATE_DIR, exist_ok=True)
     state = load_state()
     started = now()
     rec = {"at": started.isoformat(timespec="seconds")}
@@ -395,7 +555,8 @@ def main():
         open_keys = [r["key"] for r in ((facts.get("conduktor") or {}).get("open_records") or [])]
         found = findings(facts, state)
         rec["findings"] = [f["id"] for f in found]
-        results = run_rules(found, facts, state, open_keys)
+        results = close_over(state, found, facts, open_keys)
+        results += run_rules(found, facts, state, open_keys)
         if any(r.startswith("started") for r in results):
             state["last_digest"] = None  # look again next run, so a failed action is noticed in 30 min
         digest = hashlib.sha1(json.dumps(sorted(rec["findings"])).encode()).hexdigest()[:12]

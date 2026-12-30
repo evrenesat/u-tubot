@@ -27,8 +27,9 @@ rules not model choice: UTB-2384.
      (Configuration below).
    - p100: free disk, load, heavy processes (emulator, Gradle).
 2. `watchdog.py` turns the facts into findings with fixed rules (gate missing for the newest
-   release, TV behind a vetted release, flow idle for 120 min or waiting on a question, main CI
-   red, backend down twice, disk under 25 GiB, a source failing twice).
+   release, TV behind a vetted release, flow idle for 120 min or waiting on a question as `info`
+   only (Conduktor's Stuck list and Repairs cover flows), main CI red under the one key `ci_red`,
+   backend down twice, disk under 25 GiB, a source failing twice).
 3. Haiku is called only when there are findings and they changed, or 2 h after the last call with
    findings, or every 6 h as a heartbeat. It gets `prompt.md`, the findings, its recent actions,
    what is already escalated and the snapshot, and answers with JSON.
@@ -52,12 +53,26 @@ rules not model choice: UTB-2384.
 5. Every executed action other than `comment` adds a comment to the held record
    "Automation candidate (watchdog): ACTION" (created on first use). These records list what the
    pipeline should do by itself; fix the pipeline, then close the record.
-6. Escalation: a held UTB record "Watchdog escalation: TITLE" with why and evidence, plus one line
-   in `escalations.jsonl`. The same key is not escalated again within 6 h. A cause whose record is
-   still open gets a comment on that record instead of a new one. If the model fails two
-   runs in a row, the findings that only a human can fix (`escalate`) are escalated directly; the
-   ones the rules own were already run in step 4. If the run itself crashes
-   twice, a `watchdog_crash` line is written.
+6. Escalation: a UTB task "Watchdog escalation: TITLE" with why and evidence, plus one line in
+   `escalations.jsonl` (which wakes the chat). A fault of the repository is filed without `--hold`
+   and with `--description`: the finding, the evidence, and the headings Files, Tests and
+   Acceptance (Files says the worker finds the cause first and names the files it changes; Tests
+   names `sh scripts/check.sh --base origin/main`; Acceptance is "the fault of this report is gone
+   and the watchdog does not report it again"). Machine faults (`source_down:*`, `backend_down`,
+   `disk_low`) are filed as a record (`--record`) and wake the chat as before. The same key is not
+   escalated again within 6 h. A cause whose record is still open gets a comment on that record
+   instead of a new one; main CI always has the key `ci_red`, so a check that stays red keeps one
+   task and a later red night comments on it. Flow findings (`flow_question:*`, `flow_stalled:*`)
+   are never escalated: they are `info` only, and an escalation naming a flow (a `flow_` key,
+   a flow finding name or a Conduktor flow id) is refused. If the model fails two runs in a row,
+   the findings that only a human can fix (`escalate`) are escalated directly; the ones the rules
+   own were already run in step 4. When
+   the deterministic finding of an open escalation is observed absent in two runs in a row and
+   every source it needs succeeded, the watchdog comments `over since <time>` on its record and
+   closes it with `ck task cancel`, only while the record is still open and nobody works on it;
+   the absent count is kept in `state.json`. Escalations with no deterministic finding (model
+   keys, `action_failed:*`, `model_unreachable`) are never closed as over. If the run itself
+   crashes twice, a `watchdog_crash` line is written.
 
 ## Waking the Utubot chat
 
@@ -83,7 +98,7 @@ the waiter replays unseen lines from its offset file on the next start.
 | `/root/.local/lib/utubot-watchdog/` | installed copy (`install.sh`) |
 | `/etc/systemd/system/utubot-watchdog.{service,timer}` | runs at :07 and :37 every hour |
 | `/root/.local/bin/utubot-watchdog-wait` | the waiter |
-| `/root/code/temp/utubot-watchdog/state.json` | counters, cooldowns, candidate record keys |
+| `/root/code/temp/utubot-watchdog/state.json` | counters, cooldowns, candidate record keys, absent counts of open escalations |
 | `/root/code/temp/utubot-watchdog/runs.jsonl` | one line per run (findings, assessment, results, token use); last 2,000 kept |
 | `/root/code/temp/utubot-watchdog/escalations.jsonl` | escalations, read by the waiter |
 | `/tmp/happy_path_release.<version>.sh` | the release script a `run_release_gate` extracts from its tag and runs (`GATE_SCRIPT_DIR`, env `WATCHDOG_GATE_SCRIPT_DIR`, default `/tmp`) |

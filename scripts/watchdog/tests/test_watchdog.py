@@ -606,3 +606,347 @@ def test_run_sh_stops_when_a_required_address_is_missing(tmp_path):
         done, _ = _run_run_sh(tmp_path, env_text)
         assert done.returncode != 0, missing
         assert missing in done.stderr, missing
+
+
+def _ck_stub(monkeypatch, tmp_path, show=None, lines_name="escalations.jsonl"):
+    calls = []
+    lines = tmp_path / lines_name
+    monkeypatch.setattr(watchdog, "DRY_RUN", False)
+    monkeypatch.setattr(watchdog, "ESCALATIONS", str(lines))
+
+    def fake_ck(*args):
+        calls.append(args)
+        if args[:2] == ("task", "new"):
+            return "UTB-1234"
+        if args[:2] == ("task", "show"):
+            if show is not None:
+                return show
+            rec = args[2]
+            return f"{rec}\topen\trun\tnew task queued\ntitle: x\n"
+        return "ok"
+
+    monkeypatch.setattr(watchdog, "ck", fake_ck)
+    return calls, lines
+
+
+def test_a_stalled_flow_is_info_and_its_escalation_is_refused(monkeypatch, tmp_path):
+    """Conduktor's Stuck list and Repairs cover flows: flow findings are info and a flow_ key is refused (UTB-3287)."""
+    calls, lines = _ck_stub(monkeypatch, tmp_path)
+    facts = {"conduktor": {"flows": [
+        {"id": "flow-1", "state": "checks", "title": "stalled", "updated_at": OLD, "question_id": None},
+        {"id": "flow-2", "state": "ask", "title": "waiting", "updated_at": OLD, "question_id": "q-1"},
+    ]}}
+    found = watchdog.findings(facts, {})
+    flows = [f for f in found if f["id"].startswith("flow_")]
+    assert len(flows) == 2 and all(f["kind"] == "info" for f in flows)
+    assert not any(f["kind"] == "escalate" and f["id"].startswith("flow_") for f in found)
+    state = {}
+    result = watchdog.escalate(
+        state,
+        {"key": "flow_stalled:flow-1:checks", "title": "stalled", "why": "w", "evidence": "e"},
+        "haiku",
+        [],
+    )
+    assert result.startswith("refused")
+    assert calls == [] and not lines.exists()
+
+
+def test_two_red_nights_give_one_task_and_one_comment(monkeypatch, tmp_path):
+    """A red nightly check has the stable key ci_red: the second night comments on the one task (UTB-3287)."""
+    calls, lines = _ck_stub(monkeypatch, tmp_path)
+    night1 = {"forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "failure", "sha": "aaa"}]}}
+    night2 = {"forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "failure", "sha": "bbb"}]}}
+    f1 = watchdog.findings(night1, {})
+    f2 = watchdog.findings(night2, {})
+    assert [f["id"] for f in f1 if f["id"].startswith("ci_red")] == ["ci_red"]
+    assert [f["id"] for f in f2 if f["id"].startswith("ci_red")] == ["ci_red"]
+    esc = {"key": "ci_red", "title": "Main CI red", "why": "latest main run failed", "evidence": "conclusion failure"}
+    state = {}
+    assert watchdog.escalate(state, esc, "haiku", []) == "escalated ci_red as UTB-1234"
+    state["escalated"]["ci_red"]["at"] = OLD
+    assert watchdog.escalate(state, esc, "haiku", ["UTB-1234"]) == "updated ci_red on UTB-1234"
+    new_tasks = [c for c in calls if c[:2] == ("task", "new")]
+    assert len(new_tasks) == 1
+    comments = [c for c in calls if c[0] == "comment" and c[1] == "UTB-1234"]
+    assert len(comments) == 2 and any("still true" in c[2] for c in comments)
+    assert len(lines.read_text().splitlines()) == 2
+
+
+def test_the_filed_task_is_not_on_hold_and_carries_the_three_headings(monkeypatch, tmp_path):
+    """A repository fault is filed for a worker with its finding, evidence and Files/Tests/Acceptance (UTB-3287)."""
+    calls, _ = _ck_stub(monkeypatch, tmp_path)
+    esc = {"key": "ci_red", "title": "Main CI red", "why": "the nightly check failed",
+           "evidence": "run 42 conclusion failure"}
+    assert watchdog.escalate({}, esc, "haiku", []) == "escalated ci_red as UTB-1234"
+    new = [c for c in calls if c[:2] == ("task", "new")][0]
+    assert "--hold" not in new
+    assert "--description" in new
+    description = new[new.index("--description") + 1]
+    assert "the nightly check failed" in description
+    assert "run 42 conclusion failure" in description
+    for heading in ("Files", "Tests", "Acceptance"):
+        assert heading in description
+    assert "sh scripts/check.sh --base origin/main" in description
+    assert "worker finds the cause first and names the files it changes" in description
+    assert "The fault of this report is gone and the watchdog does not report it again" in description
+
+
+def test_a_machine_fault_is_filed_as_a_record(monkeypatch, tmp_path):
+    """source_down, backend_down and disk_low are machine faults: a record, not a work task (UTB-3287)."""
+    for key in ("source_down:conduktor", "backend_down", "disk_low"):
+        calls, lines = _ck_stub(monkeypatch, tmp_path, lines_name=f"{key.replace(':', '_')}.jsonl")
+        esc = {"key": key, "title": "Machine fault", "why": "w", "evidence": "e"}
+        assert watchdog.escalate({}, esc, "haiku", []).startswith("escalated")
+        new = [c for c in calls if c[:2] == ("task", "new")][0]
+        assert "--record" in new
+        assert "--hold" not in new and "--description" not in new
+        assert len(lines.read_text().splitlines()) == 1
+
+
+def test_a_fault_absent_twice_closes_its_task_once_absent_does_not(monkeypatch, tmp_path):
+    """An open escalation absent for two runs in a row is commented and cancelled; one absent run changes nothing (UTB-3287)."""
+    calls, _ = _ck_stub(monkeypatch, tmp_path)
+    state = {"escalated": {"ci_red": {"at": OLD, "key": "ci_red", "record": "UTB-1", "title": "ci red"}}}
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"}
+    ]}}
+    assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+    assert not any(c[0] in ("comment", "task") and c[1] in ("UTB-1", "cancel") for c in calls)
+    assert state["absent"]["ci_red"]["count"] == 1
+    results = watchdog.close_over(state, [], facts, ["UTB-1"])
+    assert any(r.startswith("closed ci_red on UTB-1") for r in results)
+    assert any(c[0] == "comment" and c[1] == "UTB-1" and c[2].startswith("over since ") for c in calls)
+    assert any(c == ("task", "cancel", "UTB-1") for c in calls)
+    assert "ci_red" not in state["escalated"] and "ci_red" not in state["absent"]
+
+
+def test_an_absent_fault_is_not_closed_while_someone_works_or_the_record_is_closed(monkeypatch, tmp_path):
+    """The close waits for nobody working on the record, and never touches a record that is not open (UTB-3287)."""
+    worked = "UTB-1\topen\trun\trunning (run-7)\ntitle: ci red\nref: run-7\n"
+    calls, _ = _ck_stub(monkeypatch, tmp_path, show=worked)
+    state = {"escalated": {"ci_red": {"at": OLD, "key": "ci_red", "record": "UTB-1", "title": "ci red"}}}
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"}
+    ]}}
+    watchdog.close_over(state, [], facts, ["UTB-1"])
+    watchdog.close_over(state, [], facts, ["UTB-1"])
+    assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)
+    assert state["absent"]["ci_red"]["count"] == 2
+
+    calls2, _ = _ck_stub(monkeypatch, tmp_path)
+    state2 = {"escalated": {"ci_red": {"at": OLD, "key": "ci_red", "record": "UTB-1", "title": "ci red"}}}
+    watchdog.close_over(state2, [], facts, [])
+    watchdog.close_over(state2, [], facts, [])
+    assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls2)
+
+
+def test_dry_run_writes_nothing(monkeypatch, tmp_path, capsys):
+    """A dry run makes no ck calls and changes no state or log file, including the absent close (UTB-3287)."""
+    calls = []
+
+    def fake_ck(*args):
+        calls.append(args)
+        raise AssertionError("ck must not be called in dry run")
+
+    monkeypatch.setattr(watchdog, "DRY_RUN", True)
+    monkeypatch.setattr(watchdog, "ck", fake_ck)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    state_file = state_dir / "state.json"
+    initial = json.dumps({"escalated": {"ci_red": {"at": OLD, "key": "ci_red", "record": "UTB-1", "title": "ci red"}},
+                          "absent": {"ci_red": {"count": 1, "since": OLD}}})
+    state_file.write_text(initial)
+    monkeypatch.setattr(watchdog, "STATE_DIR", str(state_dir))
+    monkeypatch.setattr(watchdog, "STATE_FILE", str(state_file))
+    monkeypatch.setattr(watchdog, "RUN_LOG", str(state_dir / "runs.jsonl"))
+    monkeypatch.setattr(watchdog, "ESCALATIONS", str(state_dir / "escalations.jsonl"))
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"}
+    ]}, "forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "failure", "sha": "aaa"}]}}
+    monkeypatch.setattr(probe, "collect", lambda: facts)
+    monkeypatch.setattr(watchdog, "ask_model",
+                        lambda *a, **kw: {"assessment": "x", "actions": [], "escalate": None})
+    state = watchdog.load_state()
+    watchdog.escalate(state, {"key": "ci_red", "title": "ci", "why": "w", "evidence": "e"}, "haiku", ["UTB-1"])
+    watchdog.main()
+    assert calls == []
+    assert state_file.read_text() == initial
+    assert not (state_dir / "runs.jsonl").exists()
+    assert not (state_dir / "escalations.jsonl").exists()
+
+
+def test_a_source_outage_does_not_count_as_absence(monkeypatch, tmp_path):
+    """A finding whose source probe failed is unobservable, not absent, so its open task stays open (UTB-3287)."""
+    for key, sources in (("ci_red", {"forge": "RuntimeError: gh failed"}),
+                         ("disk_low", {"host": "RuntimeError: disk probe failed"}),
+                         ("gate_failing:9.9.9", {"forge": "RuntimeError: gh failed",
+                                                  "gate": "RuntimeError: gate probe failed"})):
+        calls, _ = _ck_stub(monkeypatch, tmp_path, lines_name=f"{key.replace(':', '_')}.jsonl")
+        state = {"escalated": {key: {"at": OLD, "key": key, "record": "UTB-1", "title": key}}}
+        facts = {"conduktor": {"open_records": [
+            {"key": "UTB-1", "status": "open", "state": "run", "title": key}
+        ]}, "errors": sources}
+        assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+        assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+        assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)
+        assert key in state["escalated"]
+        assert key not in state.get("absent", {})
+
+
+def test_ongoing_non_finding_escalations_stay_open_and_keep_one_task(monkeypatch, tmp_path):
+    """action_failed and model_unreachable have no deterministic finding; absence never closes or re-files them."""
+    calls, lines = _ck_stub(monkeypatch, tmp_path)
+    state = {"escalated": {
+        "action_failed:run_release_gate": {"at": OLD, "key": "action_failed:run_release_gate",
+                                           "record": "UTB-1", "title": "action failed"},
+        "model_unreachable": {"at": OLD, "key": "model_unreachable", "record": "UTB-2",
+                              "title": "model unreachable"},
+    }}
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "action failed"},
+        {"key": "UTB-2", "status": "open", "state": "run", "title": "model unreachable"},
+    ]}}
+    assert watchdog.close_over(state, [], facts, ["UTB-1", "UTB-2"]) == []
+    assert watchdog.close_over(state, [], facts, ["UTB-1", "UTB-2"]) == []
+    assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)
+    assert "action_failed:run_release_gate" in state["escalated"]
+    assert "model_unreachable" in state["escalated"]
+    assert watchdog.escalate(
+        state,
+        {"key": "action_failed:run_release_gate", "title": "action failed", "why": "still fails", "evidence": "e"},
+        "executor",
+        ["UTB-1"],
+    ) == "updated action_failed:run_release_gate on UTB-1"
+    assert not any(c[:2] == ("task", "new") for c in calls)
+    assert watchdog.escalate(
+        state,
+        {"key": "model_unreachable", "title": "model unreachable", "why": "still down", "evidence": "e"},
+        "fallback",
+        ["UTB-2"],
+    ) == "updated model_unreachable on UTB-2"
+    assert not any(c[:2] == ("task", "new") for c in calls)
+    assert len(lines.read_text().splitlines()) == 2
+
+
+def test_one_absent_run_followed_by_the_finding_returning_resets_the_count(monkeypatch, tmp_path):
+    """Two absences must be consecutive: the finding returning clears the absent count (UTB-3287)."""
+    calls, _ = _ck_stub(monkeypatch, tmp_path)
+    state = {"escalated": {"ci_red": {"at": OLD, "key": "ci_red", "record": "UTB-1", "title": "ci red"}}}
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"}
+    ]}, "forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "failure", "sha": "aaa"}]}}
+    found = watchdog.findings(facts, {})
+    assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+    assert state["absent"]["ci_red"]["count"] == 1
+    assert watchdog.close_over(state, found, facts, ["UTB-1"]) == []
+    assert "ci_red" not in state["absent"]
+    assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+    assert state["absent"]["ci_red"]["count"] == 1
+    assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)
+    results = watchdog.close_over(state, [], facts, ["UTB-1"])
+    assert any(r.startswith("closed ci_red on UTB-1") for r in results)
+    assert any(c == ("task", "cancel", "UTB-1") for c in calls)
+
+
+def test_a_flow_escalation_with_another_key_or_title_is_refused(monkeypatch, tmp_path):
+    """A flow escalation is refused even when its key does not start with flow_ (UTB-3287)."""
+    for esc in (
+        {"key": "flow-1 stalled", "title": "stalled flow", "why": "w", "evidence": "e"},
+        {"title": "flow-1 stalled", "why": "w", "evidence": "e"},
+        {"key": "stalled flow-378", "title": "stalled", "why": "w", "evidence": "e"},
+    ):
+        calls, lines = _ck_stub(monkeypatch, tmp_path, lines_name="flow_other.jsonl")
+        result = watchdog.escalate({}, esc, "haiku", [])
+        assert result.startswith("refused"), esc
+        assert calls == [] and not lines.exists()
+
+
+def test_source_down_failure_does_not_count_as_absence(monkeypatch, tmp_path):
+    """A failing source resets the absent count of its source_down escalation instead of counting it absent (UTB-3287)."""
+    for src in watchdog.SOURCE_NAMES:
+        key = f"source_down:{src}"
+        assert watchdog.deterministic_sources(key) == (src,)
+        calls, _ = _ck_stub(monkeypatch, tmp_path, lines_name=f"{src}_source.jsonl")
+        state = {"escalated": {key: {"at": OLD, "key": key, "record": "UTB-1", "title": key}},
+                 "absent": {key: {"count": 1, "since": OLD}}}
+        conduit = {"open_records": [{"key": "UTB-1", "status": "open", "state": "run", "title": key}]}
+        facts = {"conduktor": None if src == "conduktor" else conduit,
+                 "errors": {src: "RuntimeError: probe failed"}}
+        assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+        assert key not in state.get("absent", {})
+        assert key in state["escalated"]
+        assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)
+
+
+def test_conduktor_outage_resets_absent_counts_for_present_and_conduktor_findings(monkeypatch, tmp_path):
+    """A Conduktor probe failure still resets absent counts for findings present and for conduktor-sourced faults (UTB-3287)."""
+    calls, _ = _ck_stub(monkeypatch, tmp_path, lines_name="conduktor_outage.jsonl")
+    state = {"escalated": {
+        "ci_red": {"at": OLD, "key": "ci_red", "record": "UTB-1", "title": "ci red"},
+        "source_down:conduktor": {"at": OLD, "key": "source_down:conduktor", "record": "UTB-2",
+                                  "title": "conduktor down"},
+    }, "absent": {"ci_red": {"count": 1, "since": OLD},
+                 "source_down:conduktor": {"count": 1, "since": OLD}}}
+    outage = {"conduktor": None,
+              "forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "failure", "sha": "aaa"}]},
+              "errors": {"conduktor": "RuntimeError: conduktor probe failed"}}
+    found = watchdog.findings(outage, {})
+    assert any(f["id"] == "ci_red" for f in found)
+    assert watchdog.close_over(state, found, outage, []) == []
+    assert "ci_red" not in state["absent"]
+    assert "source_down:conduktor" not in state["absent"]
+    assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)
+
+    healthy = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"},
+        {"key": "UTB-2", "status": "open", "state": "run", "title": "conduktor down"},
+    ]}, "forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "success"}]}}
+    assert watchdog.close_over(state, [], healthy, ["UTB-1", "UTB-2"]) == []
+    assert state["absent"]["ci_red"]["count"] == 1
+    assert not any(c == ("task", "cancel", "UTB-1") for c in calls)
+    results = watchdog.close_over(state, [], healthy, ["UTB-1", "UTB-2"])
+    assert any(r.startswith("closed ci_red on UTB-1") for r in results)
+
+
+def test_a_legacy_ci_red_sha_escalation_is_normalised_and_not_duplicated(monkeypatch, tmp_path):
+    """An open escalation filed under the old ci_red:<sha> key keeps one task when CI stays red (UTB-3287)."""
+    calls, lines = _ck_stub(monkeypatch, tmp_path, lines_name="legacy_ci_escalate.jsonl")
+    state = {"escalated": {"ci_red:aaa": {"at": OLD, "key": "ci_red:aaa", "record": "UTB-1", "title": "ci red"}}}
+    esc = {"key": "ci_red", "title": "Main CI red", "why": "latest main run failed", "evidence": "failure"}
+    assert watchdog.escalate(state, esc, "haiku", ["UTB-1"]) == "updated ci_red on UTB-1"
+    assert "ci_red:aaa" not in state["escalated"] and "ci_red" in state["escalated"]
+    assert state["escalated"]["ci_red"]["record"] == "UTB-1"
+    assert not any(c[:2] == ("task", "new") for c in calls)
+    assert any(c[0] == "comment" and c[1] == "UTB-1" for c in calls)
+    assert len(lines.read_text().splitlines()) == 1
+    assert json.loads(lines.read_text().splitlines()[0])["key"] == "ci_red"
+
+
+def test_a_legacy_ci_red_sha_escalation_closes_when_ci_recovers(monkeypatch, tmp_path):
+    """An open escalation filed under the old ci_red:<sha> key is observed absent and closed once CI is green (UTB-3287)."""
+    calls, _ = _ck_stub(monkeypatch, tmp_path, lines_name="legacy_ci_close.jsonl")
+    state = {"escalated": {"ci_red:aaa": {"at": OLD, "key": "ci_red:aaa", "record": "UTB-1", "title": "ci red"}}}
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"}
+    ]}, "forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "success"}]}}
+    assert watchdog.deterministic_sources("ci_red:aaa") == ("forge",)
+    assert watchdog.close_over(state, [], facts, ["UTB-1"]) == []
+    assert state["absent"]["ci_red"]["count"] == 1
+    results = watchdog.close_over(state, [], facts, ["UTB-1"])
+    assert any(r.startswith("closed ci_red on UTB-1") for r in results)
+    assert any(c == ("task", "cancel", "UTB-1") for c in calls)
+
+
+def test_a_legacy_ci_red_sha_is_present_while_ci_is_red(monkeypatch, tmp_path):
+    """The old ci_red:<sha> key is not treated as absent while the stable ci_red finding is present (UTB-3287)."""
+    calls, _ = _ck_stub(monkeypatch, tmp_path, lines_name="legacy_ci_red.jsonl")
+    state = {"escalated": {"ci_red:aaa": {"at": OLD, "key": "ci_red:aaa", "record": "UTB-1", "title": "ci red"}},
+             "absent": {"ci_red:aaa": {"count": 1, "since": OLD}}}
+    facts = {"conduktor": {"open_records": [
+        {"key": "UTB-1", "status": "open", "state": "run", "title": "ci red"}
+    ]}, "forge": {"main_ci": [{"name": "ci", "status": "completed", "conclusion": "failure", "sha": "bbb"}]}}
+    found = watchdog.findings(facts, {})
+    assert any(f["id"] == "ci_red" for f in found)
+    assert watchdog.close_over(state, found, facts, ["UTB-1"]) == []
+    assert not state.get("absent")
+    assert not any(c[0] == "comment" or c[:2] == ("task", "cancel") for c in calls)

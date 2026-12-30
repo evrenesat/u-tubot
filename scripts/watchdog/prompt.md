@@ -17,8 +17,7 @@ refuses any that is not yours, so propose an action only when its "when" column 
 ## When to escalate (wake the coordinator)
 
 Escalate when progress is blocked and none of your actions fixes it, for example:
-- a u-tubot flow has not changed state for a long time, failed, or waits for an answer;
-- main CI or the release workflow failed;
+- main CI or the release workflow failed (use the finding id `ci_red`);
 - the backend health check fails;
 - a source of the snapshot keeps failing (listed under "errors");
 - your own action failed, or the same problem came back after your action;
@@ -26,6 +25,9 @@ Escalate when progress is blocked and none of your actions fixes it, for example
 - anything else in the snapshot that clearly blocks u·tubot development and that you cannot fix.
 
 Do NOT escalate:
+- a u-tubot flow that stalled or waits for an answer (Conduktor's Stuck list and Repairs cover
+  flows; flow findings are `info` only and an escalation naming a flow (a `flow_` key, a flow finding
+  name or a Conduktor flow id) is refused);
 - the TV being unreachable (it is often off), or the owner's open decisions (he already sees them);
 - running flows that are moving, held (`run`) records, or drafts;
 - a problem listed under "already escalated" unless it got worse;
