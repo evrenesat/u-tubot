@@ -1,3 +1,34 @@
+## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
+
+- Why: UTB-3501 is a find-and-fix on flow-683 ("Wake word mode (on, paused until a time, off) and a pause that survives a restart"), whose runs gave up
+  after repeated failures — "conduktor run took too long: the run passed its time limit on the route above it as well" — with four more changes waiting on
+  the same cause: flow-684, flow-698, flow-702 and flow-714.
+- What the five are, verified against `origin/main` (`0ec5edf69`) and Forgejo: each one's work is committed on a pushed branch with an open WIP pull
+  request; none of it is on main.
+  - flow-683 = UTB-3254, PR #1101, `conduktor/UTB-3254` at `0dbab64d1` (the phone wake mode On/PausedUntil/Off and the stored pause);
+  - flow-684 = UTB-3251, PR #1102, `conduktor/UTB-3251` at `802c3e12d` (the Wikidata and Commons cast fallback with a per-title cache);
+  - flow-698 = UTB-3314, PR #1117, `conduktor/UTB-3314` at `84df91af8` (the quick interactive model calls under named routes);
+  - flow-702 = UTB-3354, PR #1121, `conduktor/UTB-3354` at `dc1fc2b02` (the film cache asks for a fresh Real-Debrid link when the held one expires mid-download);
+  - flow-714 = UTB-3437, PR #1133, `conduktor/UTB-3437` at `4464e696b` (the briefing document schema and its validator).
+  All five merge into main without a conflict: `git merge-tree --write-tree origin/main <head>` is clean for each. The `mergeable: false` on the pull
+  requests is the draft state, not a conflict — the non-draft open pull requests read true at the same time. No CI status sits on any of the five heads:
+  every run stopped after opening the WIP pull request, before the ready and accept stages.
+- The cause of the give-up is the conductor's route limit, as in UTB-2659 (the same wording, concluded a conductor matter) and UTB-2415: a run that passes
+  its time limit is a machine matter, and no repo file changes it. What the repo can answer is what a retry would meet, so each branch's changed files were
+  run through main's current `check_select.select_backend_tests` on an export of the branch tree:
+  - UTB-3251 selects 230 of the 253 backend test files and UTB-3314 selects 218 — the import closure of `config.py` (223 modules import it directly) and of
+    the llm, research and screens modules reaches nearly every test. The accept route's budget is 900 s and the whole suite is the 934.8 s UTB-2735 measured
+    at `-n 4` (the suite has grown to 253 files since), so those two runs would spend their whole budget on the backend step and pass the limit again
+    however often they are retried.
+  - The other three select 13, 13 and 41 files; the app-only Gradle steps this repo measured at 159–200 s (UTB-3249, UTB-2526) fit inside the budget.
+- Conclusion: no repo change is warranted for the give-up itself — the five items are complete work waiting on the conductor to carry them past the WIP
+  state (ready, gate, merge), and the run-time that ended each try is the conductor's. For UTB-3251 and UTB-3314 a retry converges only if the accept budget
+  rises (the conductor's call, as in UTB-2735) or those two tasks are re-scoped; narrowing their selection would be unsound with an import graph — a
+  `config.py` change reaches every test — and the repo keeps the soundness-first rule the three earlier fixes (UTB-2526, UTB-2735, UTB-3249) preserved.
+  This entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the truncated flow titles are the five pull request titles above (each matches the task's "Changes waiting" list); the accept route's 900 s
+  limit is unchanged since UTB-2735, as nothing in the repo records a change to it.
+
 ## 2026-12-30 (the happy path finds its film again after the subtitle sync step)
 
 - Why: every release since 0.3.275 failed the happy-path suite at step 4 with "the Paper Moons card is not on the screen", so no device got an update.
