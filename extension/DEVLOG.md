@@ -1,5 +1,19 @@
 # u·tubot browser extension devlog
 
+## 2026-12-30 (checkpoint s07: the update proof, 0.1.2)
+
+- `version`: 0.1.2. It carries the background call for the films rows (#1065), the package's only change since 0.1.1.
+- 0.1.1 is released. The timer `utubot-ext-release` built it from main commit `00831b49b`, signed it unlisted on 25 Dec
+  22:00 (NL time), checked the signed file in Firefox 140 against the live server and one real YouTube page, and
+  published it at 22:07. sha256 of `u-tubot-0.1.1.xpi`:
+  `f547cfb292b1cfd1a1ddd1ee125fd2009076eed7ec9ad06f9f59da024c8507b5`, the hash `/ext/updates.json` serves today.
+- When this commit is on main with a green gate, the same timer signs, checks, tags and publishes 0.1.2 (the tag step is
+  #1116). A tag `utubot-ext-v0.1.2` set earlier on a branch commit was wrong; only the timer sets it.
+- Not proved here, because it comes after the merge: the hash and time of 0.1.2, and 0.1.2 in about:addons of the
+  owner's Firefox. They go on the Conduktor record of this step.
+- The look at YouTube with the unsigned build in a fresh profile (plan step c) was not done as a separate step; the
+  check of the signed file on a real YouTube page took its place.
+
 ## 2026-12-29 (extension release: the timer tags the released main commit)
 
 - Cause of the stuck s07 card: the release pipeline signed, live-checked and published a higher version, but never made the
