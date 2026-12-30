@@ -30,6 +30,7 @@ import com.google.android.exoplayer2.util.MimeTypes;
 import android.net.Uri;
 import com.liskovsoft.smartyoutubetv2.common.exoplayer.selector.AudioTrackRoles;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmAudioChoice;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmLinkRefresh;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmPlay;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStart;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamChoice;
@@ -607,7 +608,7 @@ public class ExoPlayerController implements Player.EventListener {
         UtubotFilmStart.begin(film != null ? UtubotFilmStart.describe(film) : null);
         // The disk cache of films, when it is on and ready (see FilmCache); else the stream is read as before
         MediaSource mediaSource = mMediaSourceFactory.fromProgressiveUrl(url,
-                film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream) : null);
+                film != null ? upstream -> FilmCache.instance(mContext).open(film, upstream, new UtubotFilmLinkRefresh(film, UtubotSettings.instance(mContext))) : null);
         mFilmBaseSource = mediaSource;
         mFilmSelectPendingId = null;
         mFilmAttached.clear();

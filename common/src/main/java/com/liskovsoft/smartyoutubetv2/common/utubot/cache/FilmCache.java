@@ -106,6 +106,15 @@ public final class FilmCache {
      */
     @Nullable
     public DataSource.Factory open(UtubotFilmPlay film, DataSource.Factory upstream) {
+        return open(film, upstream, null);
+    }
+
+    /**
+     * As {@link #open(UtubotFilmPlay, DataSource.Factory)}, with a refresher that asks the add-on for a fresh link of the same
+     * release when the stream link expires during the download.
+     */
+    @Nullable
+    public DataSource.Factory open(UtubotFilmPlay film, DataSource.Factory upstream, @Nullable FilmCacheSession.LinkRefresher refresher) {
         closeSession();
 
         // The add-on's clip of a refused request is not the film: caching it would hold a 150 KB notice under the release's key
@@ -133,7 +142,7 @@ public final class FilmCache {
             return null;
         }
 
-        FilmCacheSession session = new FilmCacheSession(this, state, film, upstream);
+        FilmCacheSession session = new FilmCacheSession(this, state, film, upstream, refresher);
 
         if (film.videoId().equals(mCutRelease)) {
             session.setKeptMs(mCutKeptMs);

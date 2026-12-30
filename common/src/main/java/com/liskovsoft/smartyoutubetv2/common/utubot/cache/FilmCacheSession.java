@@ -39,9 +39,17 @@ public final class FilmCacheSession {
     private static final long IDLE_SLEEP_MS = 400;
     private static final long DONE_SLEEP_MS = 2_000;
     private static final int MAX_LINK_ERRORS = 5;
+    private static final int MAX_REFRESHES_PER_STREAK = 3;
+    private static final int[] EXPIRED_LINK_CODES = {403, 404, 410};
     private static final long MAX_BACKOFF_MS = 30_000;
     private static final long LOG_EVERY_MS = 30_000;
     private static final Pattern CONTENT_RANGE_TOTAL = Pattern.compile("/(\\d+)\\s*$");
+
+    /** Asks the add-on for a fresh link of the same release when the current one expires */
+    public interface LinkRefresher {
+        @Nullable
+        String freshUrl() throws IOException;
+    }
 
     /** What the player's screens show */
     public static final class Status {
@@ -67,9 +75,11 @@ public final class FilmCacheSession {
     private final UtubotFilmPlay mFilm;
     private final DataSource.Factory mUpstream;
     private final FilmCacheKey mKeys;
+    @Nullable
+    private final LinkRefresher mRefresher;
     private final FilmCacheGate mGate = new FilmCacheGate();
     private final AtomicBoolean mAbort = new AtomicBoolean();
-    private final String mUrl;
+    private volatile String mUrl;
     private volatile long mPositionMs;
     private volatile long mDurationMs;
     private volatile long mBufferedMs;
@@ -86,14 +96,17 @@ public final class FilmCacheSession {
     private long mLastPlayerBytes;
     private long mLastEvictions;
     private long mLastEvictedBytes;
+    private int mRefreshTries;
 
-    FilmCacheSession(FilmCache owner, FilmCache.State state, UtubotFilmPlay film, DataSource.Factory upstream) {
+    FilmCacheSession(FilmCache owner, FilmCache.State state, UtubotFilmPlay film, DataSource.Factory upstream,
+                     @Nullable LinkRefresher refresher) {
         mOwner = owner;
         mState = state;
         mFilm = film;
         mUpstream = upstream;
         mKeys = new FilmCacheKey(film.videoId());
         mUrl = film.streamUrl;
+        mRefresher = refresher;
         mSizeBytes = film.sizeBytes;
     }
 
@@ -298,6 +311,7 @@ public final class FilmCacheSession {
         probeSize();
         byte[] buffer = new byte[CacheUtil.DEFAULT_BUFFER_SIZE_BYTES];
         int errors = 0;
+        mRefreshTries = 0;
         UtubotPlayerLog.event("film.cache.start", "sizeMb=" + mSizeBytes / (1024 * 1024));
 
         while (!mClosed && !mState.broken) {
@@ -330,6 +344,7 @@ public final class FilmCacheSession {
                 mAbort.set(false);
                 fetch(hole[0], length, buffer);
                 errors = 0;
+                mRefreshTries = 0;
             } catch (InterruptedException e) {
                 if (mClosed) {
                     break;
@@ -340,11 +355,30 @@ public final class FilmCacheSession {
                     break;
                 }
 
-                errors++;
-
                 if (!mOwner.check(e)) {
                     break;
                 }
+
+                int tries = mRefreshTries;
+
+                if (mayRefresh(e, mRefresher != null, tries)) {
+                    mRefreshTries = tries + 1;
+                    String fresh = null;
+
+                    try {
+                        fresh = mRefresher.freshUrl();
+                    } catch (IOException | RuntimeException refreshError) {
+                        fresh = null;
+                    }
+
+                    if (fresh != null && !fresh.isEmpty() && !fresh.equals(mUrl)) {
+                        mUrl = fresh;
+                        UtubotPlayerLog.event("film.cache.link.refreshed", "n=" + (tries + 1));
+                        continue;
+                    }
+                }
+
+                errors++;
 
                 boolean linkProblem = e instanceof HttpDataSource.InvalidResponseCodeException;
                 UtubotPlayerLog.event("film.cache.error", e.getClass().getSimpleName() + (linkProblem ? " " + ((HttpDataSource.InvalidResponseCodeException) e).responseCode : "") + " n=" + errors);
@@ -401,6 +435,28 @@ public final class FilmCacheSession {
                 // nothing to release
             }
         }
+    }
+
+    /** An HTTP answer that means the signed link expired */
+    static boolean isExpiredLink(IOException e) {
+        if (!(e instanceof HttpDataSource.InvalidResponseCodeException)) {
+            return false;
+        }
+
+        int code = ((HttpDataSource.InvalidResponseCodeException) e).responseCode;
+
+        for (int expired : EXPIRED_LINK_CODES) {
+            if (code == expired) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether an error should ask for a fresh link before it counts as a failed chunk */
+    static boolean mayRefresh(IOException e, boolean haveRefresher, int triedInStreak) {
+        return haveRefresher && triedInStreak < MAX_REFRESHES_PER_STREAK && isExpiredLink(e);
     }
 
     static long totalFrom(@Nullable Map<String, List<String>> headers) {
