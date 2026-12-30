@@ -329,14 +329,14 @@ test("secret state shows the last four characters of a token, only the host of a
     ["secrets.films_rd_token", "secrets.films_addon_url", "secrets.films_rd_proxy_url", "secrets.films_rd_proxy_user", "secrets.films_rd_proxy_password"]);
 });
 
-function installSecrets({ available = true, rd = { set: true, last4: "4f2a", delivered_to: [{ id: "d1", device: "Den TV", at: 1 }] } } = {}) {
+function installSecrets({ available = true, rd = { set: true, last4: "4f2a", delivered_to: [{ id: "d1", device: "Den TV", at: 1 }] }, proxy = { set: true, last4: "home.example.org" } } = {}) {
   const calls = [];
   const secrets = {
     available,
     secrets: available ? [
       { key: "films_rd_token", ...rd },
       { key: "films_addon_url", set: false },
-      { key: "films_rd_proxy_url", set: true, last4: "home.example.org" },
+      { key: "films_rd_proxy_url", ...proxy },
       { key: "films_rd_proxy_user", set: true, last4: "" },
       { key: "films_rd_proxy_password", set: false },
     ] : [],
@@ -378,6 +378,31 @@ test("Accounts and services is write-only: it shows set, the hint and where it w
   assert.deepEqual(put.body, { value: "https://addon.example.org/CANARYKEY/manifest.json" });
   assert.ok(!view.textContent.includes("CANARYKEY"));
   assert.equal(find(view, (n) => n.tagName === "INPUT" && n.type === "password")[1].value, "");
+  stop();
+});
+
+test("the Real-Debrid direct line shows only with a token and no proxy address", async () => {
+  const line = "Real-Debrid is used directly from this device's connection.";
+  clearStaged("my");
+  installSecrets({ proxy: { set: false } });
+  let view = document.createElement("div");
+  let stop = await render(view, { rest: ["p", "films"] });
+  await settle();
+  assert.ok(view.textContent.includes(line));
+  stop();
+  clearStaged("my");
+  installSecrets();
+  view = document.createElement("div");
+  stop = await render(view, { rest: ["p", "films"] });
+  await settle();
+  assert.ok(!view.textContent.includes(line));
+  stop();
+  clearStaged("my");
+  installSecrets({ rd: { set: false }, proxy: { set: false } });
+  view = document.createElement("div");
+  stop = await render(view, { rest: ["p", "films"] });
+  await settle();
+  assert.ok(!view.textContent.includes(line));
   stop();
 });
 

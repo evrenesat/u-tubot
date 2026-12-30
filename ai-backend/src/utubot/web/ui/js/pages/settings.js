@@ -13,6 +13,8 @@ export const SIGN_IN_LINK_REFUSED_TEXT = "This page is closed for a browser that
 const HISTORY_LIMIT = 100;
 const SEARCHABLE = ["title", "description", "key", "help"];
 const LINKED_PAGES = { model: ["#/models", "Models"], prompt: ["#/prompts", "Prompts"] };
+const HOST_HINT_SUFFIXES = ["addon_url", "proxy_url"];
+const RD_DIRECT_TEXT = "Real-Debrid is used directly from this device's connection.";
 
 // Staged changes live outside the page so a tab switch or a reload keeps them. Key "my" is the user's
 // own values, otherwise a TV id. A value of null means "back to the default".
@@ -176,7 +178,7 @@ export function tooNewFor(schema, device) {
 // "Set" with the hint the server keeps: the host of an address, the last 4 characters of a token, and nothing of a proxy login.
 export function secretState(state, name) {
   if (!state.set) return "Not set";
-  if (name.endsWith("addon_url") || name.endsWith("proxy_url")) return "Set, host " + state.last4;
+  if (HOST_HINT_SUFFIXES.some((suffix) => name.endsWith(suffix))) return "Set, host " + state.last4;
   return state.last4 ? "Set, ends in " + state.last4 : "Set";
 }
 
@@ -665,7 +667,9 @@ export async function render(view, { rest = [] } = {}) {
     const defs = secretSettings(S.schema).filter((s) => matches(s, S.query));
     if (!defs.length) return null;
     if (!S.secrets.available) return card("Accounts and services", note("Secret storage is not set up on this server. The server's owner has to give it a master key first.", "warn"));
-    return card("Accounts and services", defs.map(secretRow));
+    const isSet = (name) => (S.secrets.secrets.find((x) => x.key === name) || { set: false }).set;
+    const direct = isSet("films_rd_token") && !isSet("films_rd_proxy_url");
+    return card("Accounts and services", defs.map(secretRow), ...(direct ? [note(RD_DIRECT_TEXT)] : []));
   }
 
   function secretRow(s) {

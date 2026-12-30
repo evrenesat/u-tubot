@@ -1652,8 +1652,8 @@ Real-Debrid proxy: a TV with such a token then plays no film until it is paired.
   On the server: `[cuts.watched] film_rd_proxy_env` names the environment variable (default `UTUBOT_RD_PROXY_URL`) that holds the proxy
   address, with `user:password@` when it needs a login; with it set, every hop of a film download or frame read to a Real-Debrid host goes
   through it, an unreachable proxy fails the job ("Real-Debrid proxy unreachable"), and a malformed address (no scheme, `socks4`, no host)
-  fails with "Real-Debrid proxy setting is invalid" — the address, host and user included, never enters that message. The u-tubot backend
-  address and YouTube never use it.
+  fails with "Real-Debrid proxy setting is invalid" — the address, host and user included, never enters that message. The server's own
+  downloads use that environment variable, not these three secrets; the u-tubot backend address and YouTube never use it.
   With a proxy set, every hop of a server fetch of a film leaves through it except a host listed in `film_stream_hosts` (the add-on's own
   host included: it may pass the caller's address on to Real-Debrid); `NO_PROXY` in the environment changes nothing. `GET /v1/admin/status`
   also carries `"rd_proxy":{"state":"off"|"invalid"|"reachable"|"unreachable","tv_assignments":N,"devices":[…]}` (`off`: the server's film reads leave directly; `tv_assignments`: how many proxy addresses are kept for users or TVs, a direct marker is none, so `off` next to a count above 0 is a warning; one row per paired TV: `id`, `name`, `user`, `route` (`proxy`|`direct`), `why` (`device marker`, `device value`, `user value`, `nothing set`), `reported_support` (its app sent `rd_proxy_required`), `applied`, `check`); never a value.

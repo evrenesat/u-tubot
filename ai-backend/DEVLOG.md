@@ -1,3 +1,23 @@
+## 2026-12-24 (UTB-1228-4: the owner can save the home proxy address and login on the web Settings page)
+
+- The three secrets `films_rd_proxy_url`, `films_rd_proxy_user`, `films_rd_proxy_password` are in `ai/settings/schema.json` and
+  `secretstore.py` (PR 717, on main): addresses `http://host:port`, `socks5://host:port` or `socks5h://host:port` with an empty or `/` path
+  are accepted (`400` with "must be http://host:port or socks5://host:port" otherwise); `hint_of` shows only the host for the address and
+  nothing for the user and password; a short user or password is allowed; empty (not set) means no proxy. The secret routes need no change.
+- `web/ui/js/pages/settings.js`: `HOST_HINT_SUFFIXES = ["addon_url", "proxy_url"]` names the host-showing suffixes in one constant; `secretState`
+  reads "Set, host <hint>" for them, plain "Set" for an empty hint and "Set, ends in <hint>" otherwise. The constant `RD_DIRECT_TEXT`
+  ("Real-Debrid is used directly from this device's connection.") is drawn in the "Accounts and services" card under the Real-Debrid rows
+  when `films_rd_token` is set and `films_rd_proxy_url` is not, from the same secrets list the page loads; it disappears once the proxy
+  address is set.
+- Tests: `tests/test_rd_proxy_secrets.py` covers accepted and refused addresses (route `400` and `InvalidSecret`), the short login, host-only
+  hint, the three values reaching a paired TV with no raw bytes in the database, a malformed address leaving `GET /v1/me/secrets` not set, and
+  the missing master key's `503` with no value in the log. `tests/js/settings.test.mjs` covers the direct line with and without the token and
+  proxy, and the proxy secret states.
+- Parity: `ai/BROWSER_EXTENSION_PLAN.md` row `film-rd-proxy` (TV feature; contract secrets; the extension has no films section and makes no
+  Real-Debrid request). Contract: the Real-Debrid proxy bullet names the three secrets, the address forms, host-only display and empty meaning
+  no proxy, and says the server's own downloads use `UTUBOT_RD_PROXY_URL` (`film_rd_proxy_env`), not these secrets.
+- Not in this slice: UTB-1228-5 to 8 (the TV stores, syncs and uses them); UTB-1228-1 to 3 (the server's own proxy from the environment).
+
 ## 2026-12-30 (UTB-3352 / issue 264: offline replay of every YouTube answer, emulator demo from recorded files)
 
 - `youtube_fixtures.py`: `OfflineYoutubeFetcher` now answers the metadata alone (`meta`, the metadata class)
