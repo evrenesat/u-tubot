@@ -39,6 +39,7 @@ FILM_TITLE = "Paper Moons"
 FILM_ID = "tt0000003"
 # The sync step plays a film of its own: it leaves a resume point behind, and the cut step starts its film at the beginning (UTB-3237)
 SYNC_FILM_TITLE = "Night Harbour"
+SHELVES_DOWN_MAX = 3
 PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
@@ -331,11 +332,21 @@ def sync_step():
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
 
 
+def card_into_view(title):
+    """Go down the shelves while the card's title is below the screen: a film left in "Continue watching" pushes the library shelf
+    down. `focus_node` reads the screen again after this and fails the step when the card is still not there."""
+    for _ in range(SHELVES_DOWN_MAX):
+        if [n for n in dump() if n.rid.endswith("modern_card_title") and n.text == title]:
+            return
+        key("down", pause=1.0)
+
+
 def step_4_cut():
     """Cuts: the film resumes at 1:00 inside a drop of the Highlights cut; the menu builds it, applies it and plays out of the drop."""
     seed_film_progress(FILM_ID, 60_000, 300_000)
     log("film progress seeded at 1:00")
     go_to_films()
+    card_into_view(FILM_TITLE)
     focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
     key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True) and any(x.text.endswith(" GB") for x in n), timeout=15)
