@@ -11,7 +11,12 @@ import java.io.File
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         UpdateHub.attach(context)
-        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (confirmIsStale(status)) {
+            UpdateHub.takeConfirm()
+            UpdateNotifier.cancelInstall(context)
+        }
+        when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

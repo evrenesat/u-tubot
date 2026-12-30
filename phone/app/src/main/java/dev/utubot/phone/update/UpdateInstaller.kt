@@ -13,6 +13,8 @@ const val ACTION_INSTALL_RESULT = "dev.utubot.phone.update.INSTALL_RESULT"
 /** Installs a verified APK through a [PackageInstaller] session; the result comes back to [UpdateInstallReceiver]. */
 object UpdateInstaller {
     fun install(context: Context, apk: File) {
+        UpdateHub.takeConfirm()
+        UpdateNotifier.cancelInstall(context)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(PHONE_PACKAGE)

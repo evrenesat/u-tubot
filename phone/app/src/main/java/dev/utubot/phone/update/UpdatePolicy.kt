@@ -119,3 +119,6 @@ fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean, apkCached: Boolean, newe
 
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+
+/** The held confirm and its notification are stale once the installer reports anything but a pending user action. */
+fun confirmIsStale(status: Int): Boolean = status != PackageInstaller.STATUS_PENDING_USER_ACTION

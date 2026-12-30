@@ -239,6 +239,14 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun confirmIsStaleForEveryResultButThePendingOne() {
+        assertTrue(confirmIsStale(PackageInstaller.STATUS_SUCCESS))
+        assertTrue(confirmIsStale(PackageInstaller.STATUS_FAILURE))
+        assertTrue(confirmIsStale(PackageInstaller.STATUS_FAILURE_ABORTED))
+        assertFalse(confirmIsStale(PackageInstaller.STATUS_PENDING_USER_ACTION))
+    }
+
+    @Test
     fun permissionDialogIsAskedOncePerVersionInAnyMode() {
         assertTrue(shouldAskPermission(askedCode = 0, feed = feed))
         assertFalse(shouldAskPermission(askedCode = 12, feed = feed))

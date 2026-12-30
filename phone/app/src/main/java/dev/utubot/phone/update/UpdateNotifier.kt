@@ -53,6 +53,10 @@ object UpdateNotifier {
         post(context, CONFIRM_ID, "Update ready", "Tap to confirm the install", tap)
     }
 
+    fun cancelInstall(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(CONFIRM_ID)
+    }
+
     /** Automatic mode with no install permission: say so in a notification whose tap opens the system page. */
     fun announcePermission(context: Context) {
         val tap = PendingIntent.getActivity(
