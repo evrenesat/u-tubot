@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -10,6 +11,7 @@ SHOTS = os.environ.get("HP_SHOTS", ".")
 PKG = "dev.utubot.tv"
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 KEYS = {"up": "KEYCODE_DPAD_UP", "down": "KEYCODE_DPAD_DOWN", "left": "KEYCODE_DPAD_LEFT", "right": "KEYCODE_DPAD_RIGHT"}
+TOAST_LISTEN_S = 4  # `uiautomator events` needs this long to start on a loaded emulator
 
 
 class StepFailed(Exception):
@@ -57,9 +59,12 @@ class Node:
 def dump(retries=5):
     """All nodes of the screen; uiautomator fails while the screen is busy, so it is tried again. The file is removed first and the
     dump's own success gates the cat: a dump that fails must never be answered with the previous screen's file, which reads as the
-    screen it replaced (a player screen that never goes idle then looks like the page behind it)."""
+    screen it replaced (a player screen that never goes idle then looks like the page behind it).
+
+    The dump is the plain one, not `--compressed`: on the emulator of the sync walk the compressed dump never answered on the
+    player screen, playing or paused, while the plain one did (and every other screen answers both)."""
     for _ in range(retries):
-        out = shell("rm -f /sdcard/hp.xml; uiautomator dump --compressed /sdcard/hp.xml >/dev/null 2>&1 && cat /sdcard/hp.xml", timeout=40)
+        out = shell("rm -f /sdcard/hp.xml; uiautomator dump /sdcard/hp.xml >/dev/null 2>&1 && cat /sdcard/hp.xml", timeout=40)
         i = out.find("<?xml")
         if i >= 0:
             try:
@@ -81,6 +86,39 @@ def key(*names, pause=0.5):
     for n in names:
         adb("shell", "input", "keyevent", KEYS.get(n, n))
         time.sleep(pause)
+
+
+def toast_after(press, text, timeout):
+    """Calls `press` and waits for a toast that holds `text`; returns the seconds it took.
+
+    A toast is in no `uiautomator dump`, and over a playing film a dump takes many seconds or never answers. The device
+    announces every toast with its text as an accessibility event, so those events are read instead. They are on before
+    the press: a job that ends at once is not missed."""
+    env = dict(os.environ, HOME=os.environ.get("HP_ADB_HOME", os.environ.get("HOME", "/root")))
+    events = subprocess.Popen(["adb", "-s", SERIAL, "shell", "uiautomator", "events"], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, errors="replace", env=env)
+    toasts, found = [], threading.Event()
+
+    def read():
+        for line in events.stdout:
+            if "TYPE_NOTIFICATION_STATE_CHANGED" in line:
+                said = re.search(r"Text: \[(.*?)\]; ", line)
+                toasts.append(said.group(1) if said else line.strip())
+                if text.lower() in toasts[-1].lower():
+                    found.set()
+                    return
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        time.sleep(TOAST_LISTEN_S)
+        start = time.time()
+        press()
+        if not found.wait(timeout):
+            raise StepFailed("no message %r within %d s; the messages shown: %s" % (text, timeout, toasts))
+        return time.time() - start
+    finally:
+        events.kill()
+        shell("pkill -f '[u]iautomator events'")
 
 
 def has_text(nodes, text, exact=False):
@@ -124,8 +162,11 @@ def focus(match, what, max_presses=60):
     raise StepFailed("could not move the focus onto %s" % what)
 
 
-def focus_node(match, what, max_presses=40):
-    """Press the D-pad until a focused node contains the centre of the node chosen by `match(nodes)`; returns that node."""
+def focus_node(match, what, max_presses=40, in_menu=False):
+    """Press the D-pad until a focused node contains the centre of the node chosen by `match(nodes)`; returns that node.
+
+    `in_menu` is for a list of rows: Left closes such a menu, so only Up and Down are pressed, and a screen read before
+    the menu has put its focus on a row is read again instead of answered with a key."""
     nodes = dump()
     for _ in range(max_presses):
         found = match(nodes)
@@ -142,13 +183,17 @@ def focus_node(match, what, max_presses=40):
         if focused:
             return target
         cur = [n for n in nodes if n.focused]
+        if in_menu and not [n for n in cur if abs(n.cy - target.cy) >= target.b - target.t]:
+            time.sleep(0.5)
+            nodes = dump()
+            continue
         if not cur:
             key("down")
             nodes = dump()
             continue
         c = min(cur, key=lambda n: (n.r - n.l) * (n.b - n.t))
         dx, dy = target.cx - c.cx, target.cy - c.cy
-        key(("right" if dx > 0 else "left") if abs(dx) > abs(dy) else ("down" if dy > 0 else "up"), pause=0.45)
+        key(("right" if dx > 0 else "left") if abs(dx) > abs(dy) and not in_menu else ("down" if dy > 0 else "up"), pause=0.45)
         nodes = dump()
     raise StepFailed("could not move the focus onto %s" % what)
 

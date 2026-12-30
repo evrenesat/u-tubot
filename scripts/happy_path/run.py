@@ -37,6 +37,8 @@ PLAYER_START_S = 30
 CUT_BUILD_S = 90
 FILM_TITLE = "Paper Moons"
 FILM_ID = "tt0000003"
+# The sync step plays a film of its own: it leaves a resume point behind, and the cut step starts its film at the beginning (UTB-3237)
+SYNC_FILM_TITLE = "Night Harbour"
 PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
@@ -247,6 +249,88 @@ def step_3_play():
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
 
 
+# The subtitle-sync step of the suite (checkpoint b4): the sync job's window step is the suite's own fixture
+# (fixtures.sync_listener), which hears the add-on's subtitle 2.4 s early, so the server answers a shift and the TV moves
+# every cue 2.4 s later while the film plays. The line below is the end of that answer; the plan file for run 15 is not on
+# disk, so the TV's own toast is what is waited for here (a4 names it "Subtitles synced." after the server's line).
+SYNC_MOVE_LINE = "2.4 s later"
+SYNC_UNDO_LINE = "Sync undone."
+TOAST_GONE_S = 4
+
+
+# The bar's keys that open the Subtitles dialog, in the order the modern skin holds its buttons (INFO shows the bar, two
+# rights reach Subtitles); the rest are the other orders a skin may use. The bar itself is never read (open_subtitles).
+SUBTITLE_REQUEST_ROW = "Request subtitles"
+SUBTITLE_DIALOG_KEYS = (("right", "right"), ("right",), ("down", "right"), ("right", "down"),
+                        ("down", "down", "right"), ("up", "right"), ("left", "right"), ())
+
+
+def open_subtitles():
+    """The player's Subtitles dialog; returns the texts of its rows, top to bottom, the focused first row included.
+
+    The bar is not read by the tree: over a playing film `uiautomator dump` waits for an idle screen that never comes.
+    The bar is opened by its keys instead and the press is verified by what the dialog itself lists, so a skin that
+    orders its buttons differently still lands on it."""
+    for moves in SUBTITLE_DIALOG_KEYS:
+        key("KEYCODE_INFO", pause=1.5)
+        for move in moves:
+            key(move, pause=0.5)
+        key("DPAD_CENTER", pause=2.5)
+        texts = [n.text for n in dump(retries=2) if n.text]
+        if SUBTITLE_REQUEST_ROW in texts:
+            return texts
+        if droid.top_activity() == "ModernDialogActivity":
+            key("KEYCODE_BACK", pause=1.2)
+    raise StepFailed("the player's Subtitles dialog did not open (the bar's keys tried: %s)" % (SUBTITLE_DIALOG_KEYS,))
+
+
+def move_to_row(texts, row):
+    """The focus on the dialog's button `row`, counted down from "Request subtitles", the row under the focused one.
+
+    No screen is read between the presses: each read takes seconds over a playing film, and the film ends meanwhile."""
+    for _ in range(1 + texts.index(row) - texts.index(SUBTITLE_REQUEST_ROW)):
+        key("down", pause=0.6)
+
+
+def sync_row(starts_with):
+    """The Subtitles dialog open with the focus on its sync button. The button is there only while a subtitle from the
+    internet is in use; the film starts with the best one, and the picker's first one is taken when it did not."""
+    texts = open_subtitles()
+    row = next((text for text in texts if text.startswith(starts_with)), None)
+    if row is None:
+        focus_node(lambda ns: [x for x in ns if x.text.startswith("From the internet")][:1], "the best internet subtitle")
+        key("DPAD_CENTER", pause=2)
+        texts = open_subtitles()
+        row = next((text for text in texts if text.startswith(starts_with)), None)
+    if row is None:
+        raise StepFailed("the Subtitles dialog has no %r button: %s" % (starts_with, texts))
+    move_to_row(texts, row)
+
+
+def sync_step():
+    """Play a film, sync its best internet subtitle while it plays, and take the sync back off."""
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == SYNC_FILM_TITLE][:1], "the %s card" % SYNC_FILM_TITLE)
+    key("DPAD_CENTER", pause=0)
+    wait_for("the details page", lambda n: has_text(n, "Streams", exact=True), timeout=15)
+    key("DPAD_CENTER", pause=0)  # the details page opens on its Play button: one press starts the film (as step 3 does)
+    player_up("film for the sync")
+    sync_row("Sync this subtitle")
+    took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_MOVE_LINE, timeout=180)
+    log("the sync landed after %.1f s" % took)
+    key("KEYCODE_BACK", pause=TOAST_GONE_S)  # out of the dialog, and past the message, so only the film can change the picture
+    droid.wait_playing("the film after the sync")
+    if not droid.frames_advance(3.0, "frames-after-the-sync"):
+        raise StepFailed("the picture stood still after the sync")
+    log("the film kept playing")
+    sync_row("Undo sync")
+    droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_UNDO_LINE, timeout=30)
+    log("the sync is undone")
+    key("BACK", pause=1.5)
+    back_to("FilmDetailsActivity")
+    back_once("ModernBrowseActivity", "the film details page")
+    wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
+
+
 def step_4_cut():
     """Cuts: the film resumes at 1:00 inside a drop of the Highlights cut; the menu builds it, applies it and plays out of the drop."""
     seed_film_progress(FILM_ID, 60_000, 300_000)
@@ -263,7 +347,7 @@ def step_4_cut():
     key("DPAD_CENTER", pause=0)
     nodes, took = wait_for("the Director's cut menu", lambda n: has_text(n, "Director's cut", exact=True) and row_nodes(n, "Highlights in 5 min")[0], timeout=20)
     log("cut menu after %.1f s" % took)
-    focus_node(lambda ns: [row_nodes(ns, "Highlights in 5 min")[0]] if row_nodes(ns, "Highlights in 5 min")[0] else [], "the Highlights row")
+    focus_node(lambda ns: [row_nodes(ns, "Highlights in 5 min")[0]] if row_nodes(ns, "Highlights in 5 min")[0] else [], "the Highlights row", in_menu=True)
     key("DPAD_CENTER", pause=0)
     ready = re.compile(r"^\d+:\d\d of \d+:\d\d$")
     nodes, took = wait_for("the cut to be ready", lambda n: (row_nodes(n, "Highlights in 5 min")[1] is not None
@@ -384,7 +468,9 @@ def step_7_settings():
 
 
 STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card opens details with streams", step_2_film_details),
-         ("3", "play a stream, Back returns to the browse screen", step_3_play), ("4", "build a cut, play it, Back returns", step_4_cut),
+         ("3", "play a stream, Back returns to the browse screen", step_3_play),
+         ("3b", "sync a subtitle while the film plays, then undo it", sync_step),
+         ("4", "build a cut, play it, Back returns", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
          ("7", "settings opens", step_7_settings)]
 

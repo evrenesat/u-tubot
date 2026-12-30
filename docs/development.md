@@ -580,7 +580,7 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
 
 ### Happy-path suite (the gate before a release reaches a TV)
 
-`scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 6 minutes (about 4 on p100). Seven steps,
+`scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 7 minutes (about 5 on p100). Eight steps,
 each asserting something visible (uiautomator text, the activity on top, a picture that moves; a screenshot, the screen's texts and the logcat
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
@@ -589,17 +589,30 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
    (the IMDb score on the facts line, the Rotten Tomatoes ones as chips, from `fixtures.SCORES` of the stub);
 3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots; one Back from the player is the details page and
    one Back from it is the browse screen the film was opened from, with its rows (UTB-1258);
-4. Cuts: the film's progress is seeded at 1:00 (the stub Highlights cut drops that second), pick the stream, the Director's cut menu opens,
+4. Subtitle sync: the film plays again, its best internet subtitle is picked, "Sync this subtitle" is pressed and the TV shows the server's line
+   that the cues move 2.4 s later while the player keeps playing (its position grows), then "Undo sync" takes it back off;
+5. Cuts: the film's progress is seeded at 1:00 (the stub Highlights cut drops that second), pick the stream, the Director's cut menu opens,
    "Highlights in 5 min" builds with the stubbed editor model (real backend) until the row says "N:NN of 5:00", the cut is applied and Play
    resumes at 1:00 and jumps out of the drop; one Back from the details page is the browse screen (as in step 3);
-5. a YouTube video opens from the search rows (the row data is the stub of `scripts/emulator_mock_films.py`), then the debug captions harness plays a
+6. a YouTube video opens from the search rows (the row data is the stub of `scripts/emulator_mock_films.py`), then the debug captions harness plays a
    local stream through the app's player and its position advances (the app cannot fetch YouTube video info offline, so the video itself is a local file);
-6. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
-7. Settings opens from the rail.
+7. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
+8. Settings opens from the rail.
+
+The steps are numbered in `scripts/happy_path/run.py` (`1`, `2`, `3`, `3b`, `4`, …): the subtitle-sync step is `3b`, so `--only 3,3b` runs it.
 
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
 model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
-(byte ranges, `/__mock/media?latency=S`) and YouTube search. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
+(byte ranges, `/__mock/media?latency=S`) and YouTube search. The sync job's window step is replaced too (`fixtures.sync_listener`, the `listener` seam of
+`subsync_service.py`): it answers each window with the words of the add-on's own subtitle that fall inside it, placed a fixed 2.4 s after their cue, so the
+listed subtitle measures 2.4 s early and no film audio is read and no speech-to-text engine runs. One file in the suite's state directory, `$HP_WORK/sync-mode`,
+picks the answer of a run — `shift` (the default), `in_sync`, `uncertain`, `other_language` and the failures `film_unreadable`, `asr_unavailable`,
+`timeout`, `busy` (the listener raises what the real one would) — either as that one word or as JSON that may also lower the job's own limits
+(`{"mode": "timeout", "sync": {"job_timeout_s": 15}}`; `busy` sets `max_jobs` to 0). `scripts/happy_path/sync_walk.py` is not part of the gate: it walks
+every mode once on its own backend per mode, asserts the message the TV shows (read from `uiautomator events`: a message is in no screen dump, and over a
+playing film a dump takes many seconds or never answers) and that the subtitle file on the TV did not change for the failures, and
+saves one screenshot per line under `docs/screenshots/films/sync/`. It runs with the backend's environment (`cd ai-backend && uv run --offline python
+../scripts/happy_path/sync_walk.py shift …`), not with the system python3: its fixtures import httpx. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
 missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
 `/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
 Run as root (the release gate), the suite restarts itself in a network namespace of its own once the dependencies are synced: other jobs use the same fixed

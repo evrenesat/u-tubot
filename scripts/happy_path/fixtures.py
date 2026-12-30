@@ -1,7 +1,9 @@
 """Stremio's HTTP, replaced for the happy-path suite: answers shaped like the real ones (stremio-core types, the Cinemeta manifest),
 for a made-up account. The ratings service of the films scores (`[films.ratings] url`) is answered here too, from the made-up
 `SCORES` table. Nothing here reaches the internet; the backend gets this transport instead of its real one."""
+import asyncio
 import json
+import os
 import pathlib
 
 import httpx
@@ -26,7 +28,8 @@ def item(i, kind, name, mtime, offset=0, duration=0):
                       "flaggedWatched": 0, "video_id": None, "watched": None}}
 
 
-LIBRARY = [item("tt0000003", "movie", "Paper Moons", "2026-11-27T20:00:00.000Z", 1_500_000, 7_560_000)]
+LIBRARY = [item("tt0000003", "movie", "Paper Moons", "2026-11-27T20:00:00.000Z", 1_500_000, 7_560_000),
+           item("tt0000002", "movie", "Night Harbour", "2026-11-26T20:00:00.000Z", 1_500_000, 6_720_000)]
 
 # The scores of the made-up titles, as the ratings service states them: (imdbRating, critics, audience). The real
 # service names the critics' score of Rotten Tomatoes only; the audience one is here to exercise that path too.
@@ -92,3 +95,132 @@ def handler(request: httpx.Request) -> httpx.Response:
 
 
 TRANSPORT = httpx.MockTransport(handler)
+
+
+# --------------------------------------------------------------------------------------------- the subtitle sync
+#
+# The `listener` seam of the sync job (checkpoint a2 of the plan, `ai-backend/src/utubot/subsync_service.py`), replaced for the suite:
+# no film audio is read and no speech-to-text engine runs. Each window is answered with the words of the cues of the subtitle the job is
+# checking (the add-on's own file, `scripts/emulator_mock_films.py` `subtitle_file`) that fall inside it, placed a fixed 2.4 s off their
+# subtitle clock, so the listed subtitle measures as 2.4 s early and the fit answers a shift. One mode of the suite's state directory
+# (`$HP_WORK/sync-mode`) picks the answer of a run; `busy` needs no listener at all (its mode file sets `max_jobs` to 0).
+
+
+MODES = ("shift", "in_sync", "uncertain", "other_language", "film_unreadable", "asr_unavailable", "timeout", "busy")
+SHIFT_S = 2.4  # the fixture hears every cue 2.4 s after its subtitle time: the listed subtitle measures 2.4 s early,
+#               so the sync moves every cue 2.4 s later (offset_ms +2400, the line of plan section 4)
+WORD_STEP_S = 0.4  # one word every 0.4 s, so an anchor lands exactly on the start of its cue
+NOISE = ["the", "quick", "brown", "fox", "jumps", "over", "a", "lazy", "dog", "then", "runs", "away"]
+
+
+def state_dir():
+    """The suite's state directory: `HP_WORK`, else the folder of the backend's config."""
+    work = os.environ.get("HP_WORK")
+    if work:
+        return work
+    config = os.environ.get("UTUBOT_CONFIG", "")
+    return os.path.dirname(config) if config else "."
+
+
+def mode_file():
+    """The file that picks the answer of one run: one mode name, or its JSON with the sync settings it overrides."""
+    return os.path.join(state_dir(), "sync-mode")
+
+
+def mode_of(path=None):
+    """What the mode file says: `{"mode": <one of MODES>, "sync": {...}}`, `shift` with no overrides when there is none."""
+    try:
+        with open(path or mode_file(), encoding="utf-8") as handle:
+            text = handle.read().strip()
+    except OSError:
+        text = ""
+    found = {}
+    if text.startswith("{"):
+        try:
+            loaded = json.loads(text)
+        except ValueError:
+            loaded = {}
+        if isinstance(loaded, dict):
+            found = loaded
+    else:
+        found = {"mode": text}
+    mode = found.get("mode")
+    return {"mode": mode if mode in MODES else "shift", "sync": found.get("sync") or {}}
+
+
+def seconds(stamp):
+    """One SRT time (`00:00:04,000`) in seconds."""
+    hours, minutes, rest = stamp.split(":")
+    whole, frac = rest.split(",")
+    return int(hours) * 3600 + int(minutes) * 60 + int(whole) + int(frac) / 1000.0
+
+
+def cues_of_srt(body):
+    """The cues of an SRT as `(start, end, text)` in seconds; the same shape the sync job keeps."""
+    out = []
+    for block in body.decode("utf-8", "replace").replace("\r\n", "\n").split("\n\n"):
+        lines = [line.strip() for line in block.strip().split("\n") if line.strip()]
+        timing = next((line for line in lines if "-->" in line), None)
+        if timing is None:
+            continue
+        start, end = (part.strip() for part in timing.split("-->"))
+        text = " ".join(line for line in lines[lines.index(timing) + 1:])
+        out.append((seconds(start), seconds(end), text))
+    return out
+
+
+def words_of(cues, window, shadow, noise=False):
+    """The words the fixture hears in one window: the cues that fall inside it, `shadow` seconds off their subtitle time."""
+    from utubot.captions.types import Word
+
+    words = []
+    for start, end, text in cues:
+        if start < window.start_s or end > window.start_s + window.length_s:
+            continue
+        tokens = NOISE if noise else text.split()
+        for number, token in enumerate(tokens):
+            at = start + shadow + number * WORD_STEP_S
+            words.append(Word(at, at + WORD_STEP_S, token))
+    return words
+
+
+def cues_of_job(sync):
+    """The cues of the subtitle the running job checks: the add-on's own file, as the server read it.
+
+    Every cue is numbered in its own words, once: the add-on's ten story lines come round again in a five-minute film and
+    `subsync.strip_sdh` drops the "(scene N)" they carry, so the gram index of `subsync.text_anchors` would find no cue
+    that occurs once, and no anchor at all. The words of a window are placed from these same cues, so what the film says
+    and what the file says stay the same text, and the fit, the verdict and the answer stay the real ones.
+    """
+    for job in list(getattr(sync, "_jobs", {}).values()):
+        if job.running and job.cues:
+            if not getattr(job, "fixture_numbered", False):
+                job.cues = [(start, end, "Line %d: %s" % (number + 1, text))
+                            for number, (start, end, text) in enumerate(job.cues)]
+                job.fixture_numbered = True
+            return list(job.cues)
+    return []
+
+
+def sync_listener(sync, cfg, path=None):
+    """The window step of the suite: one answer per mode of the mode file (the failures raise what the real listener raises)."""
+    from utubot.captions.asr import ASRError
+    from utubot.subsync_service import REASON_STREAM, WindowEvidence, _SyncFailed
+
+    async def listen(proxy, track, window):
+        mode = mode_of(path)["mode"]
+        if mode == "film_unreadable":
+            raise _SyncFailed(REASON_STREAM)  # what the real listener raises when the stream cannot be read
+        if mode == "asr_unavailable":
+            raise ASRError("the suite's speech to text is down")
+        if mode == "timeout":
+            await asyncio.sleep(cfg.films.sync.job_timeout_s + 1.0)  # the job's own timeout ends it
+        cues = cues_of_job(sync)
+        if mode == "uncertain":
+            return WindowEvidence(window.start_s, window.length_s, "eng", words_of(cues, window, SHIFT_S, noise=True))
+        if mode == "other_language":
+            return WindowEvidence(window.start_s, window.length_s, "fra", words_of(cues, window, SHIFT_S, noise=True))
+        shadow = 0.0 if mode == "in_sync" else SHIFT_S
+        return WindowEvidence(window.start_s, window.length_s, "eng", words_of(cues, window, shadow))
+
+    return listen

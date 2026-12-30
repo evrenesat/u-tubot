@@ -497,6 +497,64 @@
   need root, and `/tmp/utubot-android.lock` is root-owned): the same stack ran as this user on the stubs' own ports
   with `-dns-server 127.0.0.1`, so no real service was reached. A partial run is no sign-off and `run.py` records
   `fail` by design; steps 3-7 were not run, this change touches no screen outside the Films rows.
+## 2026-12-28 (UTB-2909 checkpoint b4: the emulator walks the subtitle sync, every line, with no real service)
+
+- Why: plan run 15 ("subsync-autosync"), checkpoint b4: the sync of a4 and the routes of a3 had no run on an emulator. The
+  happy-path suite's backend now builds its app with a fixture listener for `SubtitleSync` (the `listener` seam of a2), so
+  the walk reads no film audio and runs no speech-to-text engine, and one mode of the suite's state directory picks the
+  answer of a run.
+- What: `scripts/happy_path/fixtures.py` gains the fixture: `sync_listener` answers each window with the words of the cues
+  of the subtitle the running job checks (`emulator_mock_films.subtitle_file`, as the server read it) that fall inside that
+  window, placed 2.4 s off their subtitle clock, so the listed subtitle measures 2.4 s early and the fit answers a shift of
+  +2400 ms; `mode_of` reads `$HP_WORK/sync-mode` (one mode name, or JSON that may also lower the job's own limits) and
+  `MODES` names the eight answers (`shift`, `in_sync`, `uncertain`, `other_language`, `film_unreadable`,
+  `asr_unavailable`, `timeout`, `busy`), the failures raising what the real listener raises. `backend.py` applies the mode
+  file's sync settings, lets the loopback film host through the proxy's host rule (empty by default, so the job could not
+  read a window at all) and puts the listener on the service. `run.py` gains the step `3b`: play, pick the best internet
+  subtitle, "Sync this subtitle", wait the line that the cues move 2.4 s later, check the player's position grew, then
+  "Undo sync". `sync_walk.py` (new, not part of the release gate) walks every mode once on its own backend per mode, asserts
+  the line for each and that the subtitle file on the TV did not change for the failures, and saves one screenshot per line.
+- Tests: `ai-backend/tests/test_emulator_mock_films.py` +6, against the real chain (the fixture's windows, then
+  `SubtitleSync._verdict`): shift is a high-confidence +2400 ms with scale 1, `in_sync`/`uncertain`/`other_language` answer
+  their own verdict, the failure modes raise what the real listener raises (`_SyncFailed(stream_refused)`, `ASRError`, and a
+  window that outlasts the job's timeout), the mode file reads its two shapes and defaults to `shift`, and the fixture
+  numbers the cues so the add-on's repeated story lines are one cue each. The eight answers were also walked against the
+  real backend on loopback (a fresh database per mode): `shift` `offset_ms` 2400 high, `in_sync`, `uncertain`,
+  `other_language`, `stream_refused`, `asr_failed`, `timeout` and 409 `busy`, each with its line.
+- Docs: `docs/development.md` - the happy-path list carries the sync step (the steps are numbered in `run.py`, so
+  `--only 3,3b` runs it), the fixture listener, the mode file and `sync_walk.py`.
+- Fix r4 of the same checkpoint, on a worker with no root (the emulator as this run's uid under a blackhole DNS server, the
+  rootless path of `docs/development.md`; both locks of the host held): the three screenshots are still not in the tree,
+  because the walk that was to take them cannot take them on an emulator. Three defects of the walk were found on the way
+  and are fixed, and the junk an earlier round committed at the repository root (three `FAIL-sync-*.png`, four
+  `frames-*.png`) is removed: `droid.dump` asked `uiautomator dump --compressed`, which never answered on the player screen
+  (playing or paused) while the plain dump did, so no step could read the player at all; the walk imported `droid` before
+  `run.py` set `HP_SHOTS`, so its own screenshots landed in the working directory; and a mode's film resumed from the app's
+  stored watch progress near its end, so the film ended while the walk still read the player (`pm clear` per mode now). What
+  still stops the walk is the player screen itself: `uiautomator dump` waits about 10 s for an idle state that screen never
+  reaches, and by the time its tree is read the control bar has hidden again, so no step can reach the player's "Subtitles"
+  button by the tree (four dump probes and two full walks on this worker's emulator; the same holds for the suite's step
+  `3b`). The three lines of the checkpoint need a TV walk that does not read the player's bar by the tree; that is a
+  decision for the owner, not a fix of this round. The walk runs with the backend's environment (`cd ai-backend && uv run
+  --offline python ../scripts/happy_path/sync_walk.py …`), its fixtures import httpx.
+- Fix r6 of the same checkpoint: `sync_walk.py` passes for all eight modes on the emulator (2 to 3 s from the press to the
+  line) and every screenshot is in the tree. The player's bar was not the only stop. (1) The lines are toasts, which are in
+  no `uiautomator dump`: `droid.toast_after` reads them from `uiautomator events`, which is on before the press. (2) The
+  suite's backend ran with uvicorn's 5 s keep-alive, below the 30 s the TV keeps an idle connection, so the subtitle list
+  and the sync start fell on a closed connection ("unexpected end of stream"); it now uses `server.keep_alive_s` as the real
+  server does. (3) The TV sends the film's address as the emulator sees it (10.0.2.2), which the host cannot open;
+  `backend.py` names the same film on loopback. (4) The film starts with the best internet subtitle in use, so the sync
+  button is there at once, and the focus moves by counted presses, not by a dump per press (the film ended meanwhile).
+  Step `3b` of the suite asked the media session for a growing position, which it reports only at a change of state; it now
+  looks at the picture after the sync, as the play step does.
+- Assumption: the plan file for run 15 is not on disk (as in a4), so three points are mine. (1) The task says the words are
+  "moved by a fixed -2.4 s" and the TV shows "Subtitle moved 2.4 s later."; those are opposite signs (`subsync_fit` says
+  "later" only for a positive `offset_ms`), and the line is what the viewer sees, so the fixture places the words 2.4 s
+  *after* their cue (`SHIFT_S = 2.4`, `offset_ms` +2400, "Undo sync (+2.4 s)"). (2) The add-on's ten story lines come round
+  again in a five-minute film and `subsync.strip_sdh` drops their "(scene N)" suffix, so `text_anchors`' gram index finds no
+  cue that occurs once and no anchor at all; the fixture numbers each cue once, in the job's own cues, so the anchors exist
+  and the fit, the verdict and the answer stay the real ones. (3) The step waits for the end of the server's shift line
+  ("... 2.4 s later") and for the TV's own "Sync undone."; a4's toasts are the lines it has.
 
 ## 2026-12-28 (UTB-2887: the poster badge keeps its Rotten Tomatoes percent - "IMDb 8.9 · 91%")
 

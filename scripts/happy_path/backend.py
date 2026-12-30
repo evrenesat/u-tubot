@@ -45,10 +45,28 @@ def serve(config, port):
     async def public(host, port):
         return ["93.184.216.34"]
 
-    app = create_app(load_config(), stremio_transport=fixtures.TRANSPORT, stremio_resolver=public)
+    cfg = load_config()
+    # the films of this suite are served from loopback by the mock add-on, and the sync job reads its windows through the
+    # guarded proxy, whose host rule (`[cuts] film_stream_hosts`) is empty by default
+    cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    # the mode file of the suite may lower the sync's own limits (a short job timeout for the `timeout` mode, no job at all for `busy`)
+    for name, value in fixtures.mode_of()["sync"].items():
+        setattr(cfg.films.sync, name, value)
+    app = create_app(cfg, stremio_transport=fixtures.TRANSPORT, stremio_resolver=public)
     app.state.svc.film_ratings.transport = fixtures.TRANSPORT
     app.state.svc.film_ratings.resolver = public
-    uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False, log_level="warning")
+    # the window step of the sync job is the suite's: no film audio, no speech-to-text engine (fixtures.py)
+    app.state.svc.subsync._listener = fixtures.sync_listener(app.state.svc.subsync, cfg)
+    start_sync = app.state.svc.subsync.start
+
+    def start_from_host(source, file_name, size, subtitle, stream_url, *rest):
+        # the TV names the film as the emulator reaches this host (10.0.2.2); from the host itself the same film is on loopback
+        return start_sync(source, file_name, size, subtitle, stream_url.replace("//10.0.2.2:", "//127.0.0.1:"), *rest)
+
+    app.state.svc.subsync.start = start_from_host
+    # As the real server does (cli.py): the TV keeps an idle connection for 30 s, and uvicorn's own 5 s closes it under the app
+    uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False, log_level="warning",
+                timeout_keep_alive=cfg.server.keep_alive_s)
 
 
 def model(port, delay):
