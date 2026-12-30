@@ -1,3 +1,22 @@
+## 2026-12-30 (UTB-3352 / issue 264: offline replay of every YouTube answer, emulator demo from recorded files)
+
+- `youtube_fixtures.py`: `OfflineYoutubeFetcher` now answers the metadata alone (`meta`, the metadata class)
+  and the recorded player answer (`player_answer`, the yt-dlp info dict with formats and caption tables) beside
+  the captions (`__call__`); an unrecorded video raises `YoutubeOffline` with the clear offline message. New
+  `OfflineDownloader` replays recorded audio and video from the media archive (`MediaArchive.lookup`, both kinds),
+  copying the file into the work directory and calling `started`; an unrecorded video raises `YoutubeOffline`
+  (`CLASS_MEDIA`). Main's pipeline already reads the archive before the gate, so offline media works without an
+  extra config flag; large media stays in the archive, never git, and recording stays owner-only.
+- Tests (`tests/test_youtube_fixtures.py`): each proxied kind is served from a recorded file (metadata, captions,
+  player answer, archive audio and video) and each unrecorded answer fails with the clear offline message; the
+  autouse YouTube guard proves no network call.
+- Happy-path harness (`scripts/happy_path/backend.py`, `scripts/happy_path.sh`, `scripts/happy_path/run.py`): the
+  suite seeds `utubot_demo`'s recorded audio (`demo.m4a`) and video (`film.mp4`) into the media archive under the
+  run's data dir (never committed); `emulator_mock_films.py` serves those archived video bytes, and step 5's
+  harness plays the demo video with cassette id `utubot_demo` in the namespace with no route out.
+- Docs: `docs/development.md` ("Offline mode" and step 5), `ai-backend/README.md`, `config.example.toml`, root and
+  backend `AGENTS.md` name the media archive as part of offline answers.
+
 ## 2026-12-29 (UTB-3295 / UTB-1094-4: a misheard name is repaired with the cast and its confidence is read)
 
 - Slice 4 of UTB-1094 on main's thread-based resolver: `RESOLVE_SYSTEM` gains the cast and misheard-name rule (a

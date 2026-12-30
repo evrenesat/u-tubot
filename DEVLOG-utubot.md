@@ -20,6 +20,15 @@
 - Not run: the emulator step, the suite and an Android build; `sh scripts/check.sh --base origin/main` (docs only).
 - Assumption: the dependency gate is a rule that already answers whether to proceed, so no owner card was raised; the conductor handles
   the wait for PR 556.
+## 2026-12-30 (UTB-3352 / issue 264: emulator plays the recorded demo video offline, every YouTube answer replayed)
+
+- The happy-path harness now seeds the demo video's recorded audio and video into the media archive from the suite's
+  local media file (the large bytes stay in the archive, never git), and `emulator_mock_films.py` serves those archived
+  bytes. Step 5 plays `utubot_demo` through the debug harness in the network namespace with no route out; the backend
+  runs `[youtube] offline`, replaying metadata, player answer and captions from the cassette and media from the archive.
+- Backend detail (`youtube_fixtures.py` `OfflineDownloader`, `OfflineYoutubeFetcher.meta` / `player_answer` and the
+  tests of every proxied kind and unrecorded failure) is in `ai-backend/DEVLOG.md`. Docs: `docs/development.md`
+  ("Offline mode" and the happy-path step 5).
 
 ## 2026-12-29 (UTB-3249: the stuck subtitle-sync walk was stray emulator frames and a missing allowlist line on main)
 

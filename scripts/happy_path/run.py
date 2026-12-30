@@ -416,7 +416,7 @@ def search_for(text, films=False):
 
 
 def step_5_youtube():
-    """A YouTube video opens from the search rows (YouTube's answer is the stub); the player of the app then plays a local stream and its position advances."""
+    """A YouTube video opens from the search rows (YouTube's answer is the stub); the player of the app then plays the recorded demo video (cassette id `utubot_demo`, media from the archive served by the stub) and its position advances."""
     search_for("lofi")
     nodes, took = wait_for("the YouTube rows", lambda n: has_text(n, "Videos", exact=True) and [x for x in n if x.rid.endswith("modern_card_title")], timeout=30)
     log("YouTube rows after %.1f s" % took)
@@ -426,7 +426,7 @@ def step_5_youtube():
     log("the video opened the player screen")
     key("BACK", pause=2)
     droid.shell("am force-stop " + PKG)
-    shell("am start -n %s/%s --es video_id harnessHp --es url http://10.0.2.2:%s/media/film.mp4" % (PKG, HARNESS_ACTIVITY, FILMS))
+    shell("am start -n %s/%s --es video_id utubot_demo --es url http://10.0.2.2:%s/media/film.mp4" % (PKG, HARNESS_ACTIVITY, FILMS))
     pos = re.compile(r"position (\d+) s")
 
     def position():

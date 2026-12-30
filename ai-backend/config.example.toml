@@ -798,7 +798,7 @@ js_runtime = "deno"                # deno (default), node, bun or quickjs
 # js_runtime_path = "/usr/local/bin/deno"     # example; unset: yt-dlp looks the runtime up on PATH
 # remote_components = ["ejs:github"]          # example; lets yt-dlp fetch its challenge solver script
 # offline = true                    # dev-proxy mode for tests, the emulator and E2E runs: no request ever
-                                    # reaches YouTube; answers come from caches and recorded fixtures only
+                                    # reaches YouTube; answers come from caches, the media archive and recorded fixtures
 # fixtures_dir = "/path/fixtures"   # cassettes for offline mode (empty: the repository's fixtures/youtube)
 
 [archive]

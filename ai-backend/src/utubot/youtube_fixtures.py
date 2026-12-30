@@ -11,8 +11,10 @@ Recording (`record_cassette`, the `utubot youtube-record` command) is the only p
 touches YouTube, and it is an owner action, run by hand: never from tests, CI or an agent's
 verification runs — the real-network path refuses to run inside an automated test run. Everyone
 else replays: tests wire cassettes into `YoutubeFetcher`'s seams, and the offline dev-proxy mode
-(`[youtube] offline`) serves them through `OfflineYoutubeFetcher` — unknown videos then answer
-"offline" instead of leaving the machine.
+(`[youtube] offline`) serves the metadata, the player answer and the captions through
+`OfflineYoutubeFetcher`, and the media (audio, video) through `OfflineDownloader` from the media
+archive — unknown answers then raise `YoutubeOffline` with a clear message instead of leaving the
+machine.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -28,6 +32,8 @@ import httpx
 import yt_dlp
 
 from .config import Config
+from .db import Database
+from .media_archive import KIND_AUDIO, MediaArchive
 from .transcripts import (
     ANSWERED_NO_CAPTIONS,
     FetchResult,
@@ -43,6 +49,7 @@ from .transcripts import (
 )
 from .youtube import (
     CLASS_CAPTIONS,
+    CLASS_MEDIA,
     CLASS_METADATA,
     YoutubeOffline,
     strip_urls,
@@ -165,11 +172,28 @@ class OfflineYoutubeFetcher:
     def cassette(self, video_id: str) -> dict[str, Any] | None:
         return load_cassette(self._dir, video_id)
 
+    def player_answer(self, video_id: str) -> dict[str, Any]:
+        """The recorded yt-dlp answer (the player response essence and caption tables), else offline."""
+        cassette = self.cassette(video_id)
+        if cassette is None:
+            raise YoutubeOffline(CLASS_METADATA)
+        info = cassette.get("info")
+        if not isinstance(info, dict) or not info.get("title"):
+            raise YoutubeOffline(CLASS_METADATA)
+        return dict(info)
+
+    async def meta(self, video_id: str) -> FetchResult:
+        """The metadata alone, from the recorded answer; an unrecorded video raises offline."""
+        meta = extract_meta({"id": video_id, **self.player_answer(video_id)})
+        return FetchResult(meta, None, None, answered=(CLASS_METADATA,))
+
     async def __call__(self, video_id: str) -> FetchResult:
         cassette = self.cassette(video_id)
         if cassette is None:
             raise YoutubeOffline(CLASS_METADATA)
         info = cassette.get("info") or {}
+        if not isinstance(info, dict) or not info.get("title"):
+            raise YoutubeOffline(CLASS_METADATA)
         meta = extract_meta({"id": video_id, **info})
         track = cassette.get("track")
         if not track or not track.get("text"):
@@ -189,6 +213,44 @@ class OfflineYoutubeFetcher:
             words=words or None,
             caption_kind=track_kind_of(info, track.get("lang")),
         )
+
+
+class OfflineDownloader:
+    """The media replay of the offline dev-proxy: recorded audio or video from the media archive.
+
+    A real pipeline stores its downloaded media in the archive (content-addressed by sha256, never
+    in git); offline mode replays that file through this downloader, copying it into the work
+    directory and signalling the start. A video without a recorded archive entry raises
+    `YoutubeOffline(CLASS_MEDIA)` with a clear message — nothing leaves the machine.
+    """
+
+    def __init__(self, cfg: Config, db: Database | None = None):
+        self.cfg = cfg
+        self._db = db or Database(cfg.db_path)
+        self.archive = MediaArchive(cfg, self._db)
+
+    def entry(self, video_id: str, kind: str = KIND_AUDIO) -> dict[str, Any]:
+        entry = self.archive.lookup(video_id, kind)
+        if entry is None:
+            raise YoutubeOffline(CLASS_MEDIA)
+        return entry
+
+    def path(self, video_id: str, kind: str = KIND_AUDIO) -> Path:
+        return self.archive.path_of(self.entry(video_id, kind))
+
+    async def __call__(
+        self,
+        video_id: str,
+        out_dir: Path,
+        started: Callable[[], None],
+        *,
+        kind: str = KIND_AUDIO,
+    ) -> Path:
+        entry = await asyncio.to_thread(self.entry, video_id, kind)
+        dest = out_dir / f"{kind}.{entry['ext']}"
+        await asyncio.to_thread(shutil.copyfile, self.archive.path_of(entry), dest)
+        started()
+        return dest
 
 
 async def record_cassette(

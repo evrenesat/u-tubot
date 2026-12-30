@@ -5,8 +5,8 @@
 #
 # What it stands up (nothing reaches the internet; no YouTube, Stremio, Real-Debrid or Cinemeta is contacted):
 #   - the real ai-backend of this checkout (scripts/happy_path/backend.py): Stremio's HTTP replaced by fixtures, the editor model by the
-#     mock model server, `[youtube] offline`;
-#   - scripts/emulator_mock_films.py: the catalogue, the streams add-on, subtitles, the film file and YouTube's search;
+#     mock model server, `[youtube] offline` (recorded cassettes answer metadata and captions, the media archive answers the demo video's audio and video);
+#   - scripts/emulator_mock_films.py: the catalogue, the streams add-on, subtitles, the film file (the archived demo media bytes) and YouTube's search;
 #   - an Android TV emulator as uid nobody, with the loopback-only firewall rule of that uid (added if missing, removed again only
 #     when this run added it).
 # Everything runs under the Android lock (/tmp/utubot-android.lock) and the emulator lock (/tmp/utubot-emulator.lock,
@@ -122,10 +122,11 @@ START=$(ts)
 if iptables -C OUTPUT "${FW_RULE[@]}" 2>/dev/null; then echo "firewall: rule for uid $NOBODY already in place"
 else iptables -A OUTPUT "${FW_RULE[@]}" && FW_ADDED=1 && echo "firewall: rule for uid $NOBODY added"; fi
 
-# --- the film file (a 5 minute test pattern, kept between runs)
+# --- the film file (a 5 minute test pattern, kept between runs) and its audio-only track for the archive
 mkdir -p "$W/media"
 [ -f "$W/media/film.mp4" ] || ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 300 \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart "$W/media/film.mp4"
+[ -f "$W/media/demo.m4a" ] || ffmpeg -loglevel error -i "$W/media/film.mp4" -vn -c:a copy "$W/media/demo.m4a"
 
 # --- the AVD (created once)
 mkdir -p "$W/uhome" "$W/avdhome"
@@ -145,11 +146,14 @@ export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(
 export UTUBOT_CONFIG=$W/config.toml
 . "$REPO/scripts/happy_path/backend_up.sh"
 [ -n "${HP_NETNS:-}" ] || hp_sync_backend "$REPO/ai-backend" "$RUN/uv-sync.log" || { hp_fail_backend "$RUN/uv-sync.log" "the dependency sync failed"; exit 1; }
+# The demo media enters the media archive as `utubot_demo`'s recorded audio and video (the large file stays in the archive, not git).
+ARCHIVE_MEDIA=$(cd "$REPO/ai-backend" && .venv/bin/python3 ../scripts/happy_path/backend.py seed "$W/config.toml" "$W/media/demo.m4a" "$W/media/film.mp4") \
+  || { echo "the recorded demo media could not be stored in the media archive"; exit 1; }
 # The stubs run the synced venv's python directly, not `uv run`: uv keeps the server it started as a child, and
 # cleanup's kill reaches only the wrapper — the child would hold the stub port for the next run (UTB-3078).
-python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$W/media/film.mp4" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
+python3 "$REPO/scripts/emulator_mock_films.py" --port $FILMS_PORT --media "$ARCHIVE_MEDIA" --duration-s 300 >"$RUN/films.log" 2>&1 & PIDS+=($!)
 (cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py model $MODEL_PORT 3) >"$RUN/model.log" 2>&1 & PIDS+=($!)
-(cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT) >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
+(cd "$REPO/ai-backend" && exec .venv/bin/python3 ../scripts/happy_path/backend.py serve "$W/config.toml" $BACKEND_PORT "$W/media/demo.m4a" "$W/media/film.mp4") >"$RUN/backend.log" 2>&1 & BACKEND_PID=$!; PIDS+=($BACKEND_PID)
 hp_wait_backend $BACKEND_PORT $BACKEND_PID $HP_BACKEND_START_TIMEOUT_S || { hp_fail_backend "$RUN/backend.log" "no answer on $HP_BACKEND_HEALTH_PATH within ${HP_BACKEND_START_TIMEOUT_S} s"; exit 1; }
 curl -sf -X POST -H "Authorization: Bearer happy-path-token" -H 'content-type: application/json' \
   -d '{"email":"viewer@example.com","password":"fixture"}' localhost:$BACKEND_PORT/v1/films/stremio/login >/dev/null \

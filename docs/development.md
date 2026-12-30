@@ -35,7 +35,7 @@ Live YouTube checks: never poll or run a series from p100 or the server; at most
 
 Tests, the emulator and E2E runs must not touch YouTube (owner rule, `AGENTS.md`). The real backend has an offline dev-proxy mode for
 that: every request to YouTube is refused before it is made, and answers come from what the server has locally — cached transcripts
-and metadata, and recorded fixtures ("cassettes", `ai-backend/fixtures/youtube/`).
+and metadata, recorded fixtures ("cassettes", `ai-backend/fixtures/youtube/`) and the media archive (recorded audio and video).
 
 ```sh
 cd ai-backend
@@ -52,7 +52,7 @@ data_dir = "temp/dev-data"
 offline = true
 ```
 
-Recorded fixtures replay real YouTube answers (yt-dlp metadata, the caption track) without the network. `utubot_demo.json` is a
+Recorded fixtures replay real YouTube answers (yt-dlp metadata, the player answer and the caption track) without the network. `utubot_demo.json` is a
 hand-written demo cassette; the owner records real ones — the one command that reaches YouTube, run by hand only:
 
 ```sh
@@ -60,10 +60,13 @@ uv run utubot youtube-record VIDEO_ID [--lang en] [--note "why this video"]
 ```
 
 Cassettes carry no URLs at all (signed tokens can hide in URL paths too): the recorder replaces every URL with a `<url>` placeholder
-before writing, and `test_youtube_fixtures.py` checks every committed cassette for URL, signature and cookie text. An offline miss is
-not remembered as a failure: record the cassette (or turn offline off) and the video is fetched normally again. Point the emulator or
-the E2E run at this backend instead of `scripts/emulator_mock_backend.py` when you want the real routes;
-the mock script stays the lighter stand-in for panel checks.
+before writing, and `test_youtube_fixtures.py` checks every committed cassette for URL, signature and cookie text. Recorded media
+(audio, video) is large and lives in the media archive (`[archive] path`, empty: `<data dir>/archive`), never in git; the owner
+adds it with `utubot media import VIDEO_ID FILE [--kind audio|video]` (no network). In offline mode `OfflineDownloader` replays
+the archived audio or video instead of downloading, and an unrecorded video raises `offline` with a clear message — no request
+leaves the machine. An offline miss is not remembered as a failure: record the cassette or import the media (or turn offline off)
+and the video is fetched normally again. Point the emulator or the E2E run at this backend instead of `scripts/emulator_mock_backend.py`
+when you want the real routes; the mock script stays the lighter stand-in for panel checks.
 
 ### Tests without YouTube: the guard and recorded fixtures
 
@@ -594,16 +597,17 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 5. Cuts: the film's progress is seeded at 1:00 (the stub Highlights cut drops that second), pick the stream, the Director's cut menu opens,
    "Highlights in 5 min" builds with the stubbed editor model (real backend) until the row says "N:NN of 5:00", the cut is applied and Play
    resumes at 1:00 and jumps out of the drop; one Back from the details page is the browse screen (as in step 3);
-6. a YouTube video opens from the search rows (the row data is the stub of `scripts/emulator_mock_films.py`), then the debug captions harness plays a
-   local stream through the app's player and its position advances (the app cannot fetch YouTube video info offline, so the video itself is a local file);
+6. a YouTube video opens from the search rows (the row data is the stub of `scripts/emulator_mock_films.py`), then the debug captions harness plays the
+   recorded demo video through the app's player and its position advances: the cassette id is `utubot_demo`, the harness seeds its audio and video into the
+   media archive from the suite's local film file, and the stream stub serves those archived bytes (the app cannot fetch YouTube video info offline);
 7. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
 8. Settings opens from the rail.
 
 The steps are numbered in `scripts/happy_path/run.py` (`1`, `2`, `3`, `3b`, `4`, …): the subtitle-sync step is `3b`, so `--only 3,3b` runs it.
 
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
-model by the backend tests' mock OpenAI server, `[youtube] offline`; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
-(byte ranges, `/__mock/media?latency=S`) and YouTube search. The sync job's window step is replaced too (`fixtures.sync_listener`, the `listener` seam of
+model by the backend tests' mock OpenAI server, `[youtube] offline` with the demo cassette and the archived demo audio/video; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
+(the archived demo bytes, byte ranges, `/__mock/media?latency=S`) and YouTube search. The sync job's window step is replaced too (`fixtures.sync_listener`, the `listener` seam of
 `subsync_service.py`): it answers each window with the words of the add-on's own subtitle that fall inside it, placed a fixed 2.4 s after their cue, so the
 listed subtitle measures 2.4 s early and no film audio is read and no speech-to-text engine runs. One file in the suite's state directory, `$HP_WORK/sync-mode`,
 picks the answer of a run — `shift` (the default), `in_sync`, `uncertain`, `other_language` and the failures `film_unreadable`, `asr_unavailable`,

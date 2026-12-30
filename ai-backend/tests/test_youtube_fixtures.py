@@ -11,9 +11,11 @@ import pytest
 from tests.fakes import FakeClock
 from utubot.config import Config
 from utubot.db import Database
+from utubot.media_archive import KIND_AUDIO, KIND_VIDEO, MediaArchive
 from utubot.transcripts import TranscriptService, YoutubeFetcher
-from utubot.youtube import CLASS_MEDIA, FETCH_CLASSES, YoutubeGate, YoutubeOffline
+from utubot.youtube import CLASS_MEDIA, CLASS_METADATA, FETCH_CLASSES, YoutubeGate, YoutubeOffline
 from utubot.youtube_fixtures import (
+    OfflineDownloader,
     OfflineYoutubeFetcher,
     default_fixture_dir,
     guard_recording,
@@ -174,15 +176,86 @@ def test_guard_refuses_automated_runs(monkeypatch):
     guard_recording(Config())  # an owner run with a normal config passes
 
 
-async def test_offline_fetcher_serves_the_demo_cassette(demo):
+def offline_error(exc: YoutubeOffline) -> None:
+    """One clear message for an unrecorded answer, with no network call (the autouse guard proves that)."""
+    assert "offline" in exc.message.lower() and "local archive" in exc.message.lower()
+
+
+async def test_offline_fetcher_serves_the_demo_captions(demo):
     fetcher = OfflineYoutubeFetcher(Config(), default_fixture_dir())
     result = await fetcher(DEMO_ID)
     assert result.text and "fixture demo" in result.text
     assert result.lang == "en"
     assert result.meta["title"] == "u·tubot recorded fixture demo"
     assert result.meta["duration_s"] == 620
-    with pytest.raises(YoutubeOffline):
+    with pytest.raises(YoutubeOffline) as exc:
         await fetcher("zzzzzzzzzzz")
+    offline_error(exc.value)
+
+
+async def test_offline_fetcher_serves_metadata_from_the_cassette(demo):
+    fetcher = OfflineYoutubeFetcher(Config(), default_fixture_dir())
+    result = await fetcher.meta(DEMO_ID)
+    assert result.meta["title"] == "u·tubot recorded fixture demo"
+    assert result.meta["duration_s"] == 620
+    assert result.text is None and result.lang is None
+    assert result.answered == (CLASS_METADATA,)
+    with pytest.raises(YoutubeOffline) as exc:
+        await fetcher.meta("zzzzzzzzzzz")
+    offline_error(exc.value)
+
+
+def test_offline_fetcher_serves_the_player_answer(demo):
+    fetcher = OfflineYoutubeFetcher(Config(), default_fixture_dir())
+    answer = fetcher.player_answer(DEMO_ID)
+    assert answer["id"] == DEMO_ID
+    assert [f["format_id"] for f in answer["formats"]] == ["140", "251", "22"]
+    assert sorted(answer["automatic_captions"]) == ["en"]
+    assert url_keys(answer) == []
+    with pytest.raises(YoutubeOffline) as exc:
+        fetcher.player_answer("zzzzzzzzzzz")
+    offline_error(exc.value)
+
+
+async def test_offline_media_replays_recorded_audio_and_video(tmp_path):
+    """Media of both kinds is served from recorded archive files; an unrecorded video raises offline."""
+    cfg = Config()
+    cfg.youtube.offline = True
+    cfg.server.data_dir = str(tmp_path / "data")
+    db = Database(cfg.db_path)
+    archive = MediaArchive(cfg, db)
+    audio_bytes = b"recorded original-language audio"
+    video_bytes = b"recorded small video copy"
+    audio_src = tmp_path / "audio.m4a"
+    video_src = tmp_path / "video.mp4"
+    audio_src.write_bytes(audio_bytes)
+    video_src.write_bytes(video_bytes)
+    archive.store(
+        DEMO_ID,
+        audio_src,
+        kind=KIND_AUDIO,
+        format_id="140",
+        codec="mp4a.40.2",
+        bitrate_kbps=128.0,
+        language="en",
+        original=1,
+    )
+    archive.store(DEMO_ID, video_src, kind=KIND_VIDEO, original=1)
+    downloader = OfflineDownloader(cfg, db)
+    out = tmp_path / "work"
+    out.mkdir()
+    started: list[str] = []
+    audio = await downloader(DEMO_ID, out, lambda: started.append("audio"), kind=KIND_AUDIO)
+    video = await downloader(DEMO_ID, out, lambda: started.append("video"), kind=KIND_VIDEO)
+    assert audio.read_bytes() == audio_bytes and video.read_bytes() == video_bytes
+    assert started == ["audio", "video"]
+    assert downloader.path(DEMO_ID, KIND_AUDIO).is_file()
+    assert downloader.path(DEMO_ID, KIND_VIDEO).is_file()
+    with pytest.raises(YoutubeOffline) as exc:
+        await downloader("zzzzzzzzzzz", out, lambda: started.append("missing"))
+    offline_error(exc.value)
+    assert started == ["audio", "video"]
+    db.close()
 
 
 async def test_offline_fetcher_without_track_answers_no_captions(tmp_path, demo):

@@ -51,7 +51,7 @@
 - Tests and demos never reach YouTube (owner rule): `tests/conftest.py` `block_youtube()` makes real yt-dlp, httpx and DNS-resolved
   requests to YouTube hosts fail and records each one in `VIOLATIONS`, so the test fails even if the code caught the error (autouse fixture; opt-out only via `@pytest.mark.youtube_fixture`). Use the fake fetcher/downloader or a stand-in
   `yt_dlp.YoutubeDL`; `tests/webui_demo.py` is the same. The offline dev-proxy mode (`[youtube] offline = true`) is the same rule for a
-  running backend: it refuses every YouTube request and answers from caches and recorded fixtures (`youtube_fixtures.py`, cassettes in
+  running backend: it refuses every YouTube request and answers from caches, the media archive and recorded fixtures (`youtube_fixtures.py`, cassettes in
   `fixtures/youtube/`; unknown videos answer `offline`). Recording a cassette (`utubot youtube-record`) is the one command that reaches
   YouTube and belongs to the owner: never run it from tests, CI or an agent's verification runs — it refuses under pytest, in CI and
   with an offline config, and committed cassettes must carry no URL at all (signatures can sit in URL paths); the recorder replaces

@@ -1,8 +1,10 @@
 """The real ai-backend of this checkout for the happy-path suite, with only its outside world replaced:
 Stremio's HTTP and the ratings service of the films scores by fixtures.py, the editor model by the mock OpenAI server of the
-backend tests, YouTube by `[youtube] offline`.
+backend tests, YouTube by `[youtube] offline`: recorded cassettes answer metadata and captions, and the media archive holds the
+demo video's recorded audio and video (seeded here from the suite's local media file, never committed).
 
-    uv run python scripts/happy_path/backend.py serve CONFIG.toml PORT
+    uv run python scripts/happy_path/backend.py serve CONFIG.toml PORT [AUDIO VIDEO]
+    uv run python scripts/happy_path/backend.py seed CONFIG.toml AUDIO VIDEO
     uv run python scripts/happy_path/backend.py model PORT [DELAY_S]
 """
 import re
@@ -10,6 +12,8 @@ import sys
 from pathlib import Path
 
 import uvicorn
+
+DEMO_ID = "utubot_demo"
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -33,7 +37,37 @@ def cut_answer(system, user):
             "summary": "A short cut of the film.", "kept_s": 210}
 
 
-def serve(config, port):
+def seed(config, audio, video):
+    """Put the local demo media into the archive as the recorded audio and video of `utubot_demo`.
+
+    The large files stay in the archive (under the data dir), never in git. Returns the archived
+    video path so the emulator's local stream stub serves those recorded bytes.
+    """
+    import os
+    os.environ["UTUBOT_CONFIG"] = config
+    import shutil
+    from utubot.config import load_config
+    from utubot.db import Database
+    from utubot.media_archive import KIND_AUDIO, KIND_VIDEO, MediaArchive
+
+    cfg = load_config(config)
+    db = Database(cfg.db_path)
+    archive = MediaArchive(cfg, db)
+    for kind, media in ((KIND_AUDIO, audio), (KIND_VIDEO, video)):
+        if archive.lookup(DEMO_ID, kind) is not None:
+            continue
+        source = Path(media)
+        scratch = cfg.media_dir / f"seed-{kind}{source.suffix}"
+        scratch.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, scratch)
+        archive.store(DEMO_ID, scratch, kind=kind, original=1)
+    video_entry = archive.lookup(DEMO_ID, KIND_VIDEO)
+    path = archive.path_of(video_entry)
+    db.close()
+    return path
+
+
+def serve(config, port, audio=None, video=None):
     import os
     os.environ["UTUBOT_CONFIG"] = config
     # the ratings service needs a key of its own; the fixture transport below answers it, so the key is a fixture too
@@ -41,6 +75,9 @@ def serve(config, port):
     from utubot.app import create_app
     from utubot.config import load_config
     import fixtures
+
+    if audio and video:
+        seed(config, audio, video)
 
     async def public(host, port):
         return ["93.184.216.34"]
@@ -80,6 +117,8 @@ def model(port, delay):
 
 if __name__ == "__main__":
     if sys.argv[1] == "serve":
-        serve(sys.argv[2], int(sys.argv[3]))
+        serve(sys.argv[2], int(sys.argv[3]), *sys.argv[4:6])
+    elif sys.argv[1] == "seed":
+        print(seed(sys.argv[2], sys.argv[3], sys.argv[4]))
     else:
         model(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 3.0)
