@@ -128,6 +128,11 @@ object UpdateHub {
         prefs.edit().putBoolean(NOTIFICATIONS_REQUESTED, true).apply()
     }
 
+    /** The microphone flow launches the notification prompt only where it exists: Android 13 and later. */
+    fun markNotificationsRequestedForMic(prefs: SharedPreferences, sdk: Int) {
+        if (sdk >= NOTIFICATION_PERMISSION_SDK) markNotificationsRequested(prefs)
+    }
+
     /** Time in the background is measured from the last time the app left the foreground, persisted so a restarted process still knows it. */
     fun backgrounded(prefs: SharedPreferences, now: Long) {
         prefs.edit().putLong(LAST_BACKGROUND_MS, now).apply()

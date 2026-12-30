@@ -2,12 +2,14 @@ package dev.utubot.phone.shell
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -49,6 +51,8 @@ import dev.utubot.phone.ui.childCanScrollUp
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import dev.utubot.phone.update.UPDATE_PREFS
+import dev.utubot.phone.update.UpdateHub
 import dev.utubot.phone.voice.DEFAULT_SEND_AFTER_S
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
 import dev.utubot.phone.voice.MicStatus
@@ -119,6 +123,10 @@ fun PhoneWebScreen(
             action()
         } else {
             pending = action
+            UpdateHub.markNotificationsRequestedForMic(
+                context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE),
+                Build.VERSION.SDK_INT,
+            )
             permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
         }
     }
