@@ -36,6 +36,27 @@
   `cuts-scores-2026-11-20.json` changes only the `measured` text; every number stays.
 - Verified: the product-name grep over docs, READMEs, DEVLOGs and fixtures is empty; the JSON loads;
   `uv run pytest -q tests/test_cutbench.py tests/test_config.py` (29 pass).
+## 2026-12-29 (UTB-3286: the Research page in the web interface, slice 3 of UTB-683)
+
+- Port of `conduktor/UTB-683` slice 3 (web only). `src/utubot/web/ui/js/pages/research.js` (new): `#/research` lists
+  the sessions newest first, 20 a page (`PAGE`), with "Older sessions" sending `before=<next>` and a search box sending
+  `q` (max 200 chars); `#/research/<id>` shows the session's entries in order (follow-ups indented under the question
+  they follow), with the answer as the phone shows it (article for a document, blocks otherwise, spoilers hidden until
+  tapped), the sources, the steps collapsed and the video link. "Copy as Markdown" and "Download .md" fetch the session
+  `.md` route once and use its text; a refused clipboard falls back to the download and says so, a failed fetch shows
+  its error in a toast and keeps the buttons usable, an unknown session and a failed list load show the shell's failure
+  with Retry, and an empty search names the question searched for. Built only with `h()`.
+- `main.js`: `import * as research` and the `research` route (icon `info`) after `later`, with a pinned nav-routes test
+  so the new entry is the only change. `app.css`: the page's answer, sources, steps and spoiler styles.
+- Tests: `tests/js/research.test.mjs` (session links, newest-first list, paging and search, empty-search text, entries
+  in order with answer/About line/steps/video, follow-up indentation, Copy/Download route fetch, clipboard fallback,
+  failed fetch keeps buttons usable, no markup from strings, spoiler stays hidden until tapped, unknown session and
+  failed list reject to the shell failure) and `tests/test_webui.py` (nav routes pinned, page registered and calls the
+  routes). Contract in `ai/CONTRACT.md` ("Research as Markdown"), docs in `docs/server.md` ("Research in the web
+  interface").
+- Assumption: the About line uses the phone helper on main (`aboutLine` now says "Context: ..."), so the page follows
+  that wording rather than the branch's older "About: ...". Parity: web only; the phone page is the phone client, the
+  TV has no research page, the extension row `phone-research` opens the phone page.
 
 ## 2026-12-29 (UTB-3351: cut model calls record feature, alias, tokens, time and cost)
 

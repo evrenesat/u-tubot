@@ -1057,6 +1057,10 @@ Research browser reads (`ai/CONTRACT.md`, UTB-1030 and UTB-1061): a user with `r
 
 Which pages go to the browser (UTB-1656): `[research] browser_read_hosts` lists the host suffixes research reads through the browser instead of a plain fetch — the sites that need your session. Empty (the default) reads every page with plain HTTP. A page of a listed host the browser cannot read leaves the step "Could not read `<site>`"; only a page that is really behind a sign-in (the browser ended on a login page, or the snapshot is a login form) also leaves the answer one line per site, in the answer's language: "You need to sign in to `<site>` to read that page." A browser that is busy (it takes one task at a time), down, or does not allow the host says nothing about a sign-in.
 
+## Research in the web interface
+
+The main web UI has a Research page (nav "Research") with the sessions (one per video, film or day of other questions; newest first, searchable by question, 20 a page). A session shows every entry in order: question, mode, time, the About line, the answer as the phone shows it (spoilers stay hidden until tapped), the sources and the steps (collapsed), and links to the video. "Copy as Markdown" and "Download .md" use `GET /v1/me/research/sessions/{id}.md`; one entry is `GET /v1/me/research/{id}.md`. Both are `text/markdown`, need a signed-in user and only show that user's entries. Contract: `ai/CONTRACT.md` ("Research as Markdown").
+
 ## Watch along
 
 Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:

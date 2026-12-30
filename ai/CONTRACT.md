@@ -3484,9 +3484,19 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
   is skipped, not an error.
 - The export carries no token, no frame bytes (the frame is a link to `/v1/me/research/{id}/frame`, never inlined) and no
   screen state beyond the About line. Tests: `tests/test_research_markdown.py`.
-- Clients: web only (plain authenticated GETs); the web page that uses them is UTB-683-3. The phone page already shows
-  research; a Markdown button there is not this slice. The TV has no research page; the extension row `phone-research`
-  opens the phone page, nothing to add.
+- Web UI page (UTB-683-3): a "Research" page (`ai-backend/src/utubot/web/ui/js/pages/research.js`, route `#/research`,
+  nav icon `info`, after Later). The list is `GET /v1/me/research/sessions` (newest first, `limit=20`, `before` paging,
+  `q` matches the question text, at most 200 characters). A session opens at `#/research/{id}` and shows every entry in
+  order: question, mode, time, the About line, the answer as the phone shows it (article for a document, blocks
+  otherwise; spoilers stay hidden until tapped), the sources, the steps collapsed, and a link to the video (`youtubeHref`).
+  Follow-ups are indented under the question they follow. "Copy as Markdown" and "Download .md" fetch the session `.md`
+  route once and use the text; a failed fetch shows its error text in a toast and keeps the buttons usable, a refused
+  clipboard falls back to the download and says so, an unknown session shows the failure box with the reason, an empty
+  search names the question searched for, and a list that cannot load shows the failure with a Retry. Nothing is built
+  from strings (no `innerHTML`). Tests: `tests/test_webui.py`, `tests/js/research.test.mjs`.
+- Clients: web only for the page (plain authenticated GETs) and the web page is this slice (UTB-683-3). The phone page
+  already shows research; a Markdown button there is not this slice. The TV has no research page; the extension row
+  `phone-research` opens the phone page, nothing to add.
 
 ## MCP endpoint (addendum, UTB-654-2)
 
