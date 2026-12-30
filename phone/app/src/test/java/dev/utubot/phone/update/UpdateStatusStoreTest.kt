@@ -33,12 +33,21 @@ class UpdateStatusStoreTest {
     }
 
     @Test
-    fun aTransientStateKeepsThePreviousSavedStateAndReason() {
+    fun aTransientStateAfterAFailureRestoresTheFeedNotTheOldFailure() {
         val before = statusEntries(UpdateStatus(latest = feed, state = UpdateState.Failed("Feed HTTP 500")), emptyMap())
         val checking = statusEntries(UpdateStatus(latest = feed, state = UpdateState.Checking), before)
         val restored = restore(before, checking)
-        assertEquals(UpdateState.Failed("Feed HTTP 500"), restored.state)
+        assertEquals(UpdateState.Available, restored.state)
         assertEquals(feed, restored.latest)
+        val withoutFeed = restore(before, checking, installed = 13)
+        assertEquals(UpdateState.UpToDate, withoutFeed.state)
+    }
+
+    @Test
+    fun aTransientStateAfterReadyRestoresReady() {
+        val before = statusEntries(UpdateStatus(latest = feed, state = UpdateState.Ready), emptyMap())
+        val installing = statusEntries(UpdateStatus(latest = feed, state = UpdateState.Installing), before)
+        assertEquals(UpdateState.Ready, restore(before, installing).state)
     }
 
     @Test

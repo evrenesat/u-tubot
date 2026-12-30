@@ -13,13 +13,17 @@ internal fun savedStateName(state: UpdateState): String? = when (state) {
     UpdateState.Checking, is UpdateState.Downloading, UpdateState.Installing, UpdateState.AwaitingConfirm -> null
 }
 
-/** The key/value pairs a status is saved as; a null value removes the key. Transient states keep the previous saved state and reason. */
+/** The key/value pairs a status is saved as; a null value removes the key. A transient state after a failure saves Idle, otherwise it keeps the previous saved state. */
 internal fun statusEntries(status: UpdateStatus, previous: Map<String, String?>): Map<String, String?> {
     val feed = status.latest
     val state = status.state
     val stable = savedStateName(state)
-    val name = stable ?: previous[KEY_STATE] ?: "Idle"
-    val reason = if (state is UpdateState.Failed) state.reason else if (stable == null) previous[KEY_REASON] else null
+    val name = when {
+        stable != null -> stable
+        previous[KEY_STATE] == "Failed" -> "Idle"
+        else -> previous[KEY_STATE] ?: "Idle"
+    }
+    val reason = (state as? UpdateState.Failed)?.reason
     return mapOf(
         KEY_STATE to name,
         KEY_REASON to reason,
