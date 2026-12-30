@@ -3,7 +3,7 @@
 - Why: every release since 0.3.275 failed the happy-path suite at step 4 with "the Paper Moons card is not on the screen", so no device got an update.
   The new step 3b leaves its own film in "Continue watching". That row pushes the library row down until its card titles are below the screen, and
   step 4 looked for the title without going down. The app is right; the failure screenshot shows both rows.
-- Change: `run.py` goes down the shelves (at most three) until the card's title is on the screen, then moves the focus as before.
+- Change: `run.py` goes down the shelves (at most three) while the card's title is below the screen; `focus_node` then moves the focus, or fails the step, as before.
 - The model stub check of UTB-3434 stays, but a foreign model server was not what failed these releases.
 
 ## 2026-12-30 (UTB-3434: the happy path waits for its own model stub, so a foreign model server is no verdict)

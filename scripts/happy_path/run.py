@@ -333,13 +333,12 @@ def sync_step():
 
 
 def card_into_view(title):
-    """Go down the shelves until the card's title is on the screen: a film left in "Continue watching" pushes the library shelf down."""
-    nodes = dump()
+    """Go down the shelves while the card's title is below the screen: a film left in "Continue watching" pushes the library shelf
+    down. `focus_node` reads the screen again after this and fails the step when the card is still not there."""
     for _ in range(SHELVES_DOWN_MAX):
-        if [n for n in nodes if n.rid.endswith("modern_card_title") and n.text == title]:
+        if [n for n in dump() if n.rid.endswith("modern_card_title") and n.text == title]:
             return
         key("down", pause=1.0)
-        nodes = dump()
 
 
 def step_4_cut():
