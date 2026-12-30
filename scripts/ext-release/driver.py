@@ -157,14 +157,21 @@ class Host:
             raise
         return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
-    def http(self, url: str, *, auth: bool = False, binary: bool = False):
-        request = urllib.request.Request(url)
+    def http(self, url: str, *, auth: bool = False, binary: bool = False, method: str = "GET", payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        request = urllib.request.Request(url, data=data, method=method)
         token = os.environ.get("FORGEJO_TOKEN")
         if auth and token:
             request.add_unredirected_header("Authorization", f"token {token}")
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_S) as response:  # noqa: S310 - the forge and the public host only
             body = response.read()
-        return body if binary else json.loads(body)
+        if binary:
+            return body
+        if not body.strip():
+            return None
+        return json.loads(body)
 
     def svc(self, script: str) -> subprocess.CompletedProcess:
         return self.run(["bash", "-c", SVC_SHELL], input=SVC_ENV + script, timeout=SVC_TIMEOUT_S)
@@ -295,8 +302,22 @@ def collect_facts(host: Host, state: dict) -> tuple[plan.Facts, list[str]]:
         gate = gate_state(host, sha)
     except (OSError, ValueError, KeyError, TypeError) as error:
         problems.append(f"forge: {type(error).__name__}: {error}")
-    tries, last, _ = ledger_summary(host)
+    tries, last, commits = ledger_summary(host)
     kept = version is not None and kept_package(host, version) is not None
+    signed_record = state.get("signed") or {}
+    release_sha = signed_record.get("sha") if signed_record.get("version") == version else commits.get(version)
+    release_sha = release_sha or sha
+    tagged = None
+    if version is not None and release_sha is not None:
+        try:
+            tag = forge(host, f"/tags/utubot-ext-v{version}")
+            if ((tag or {}).get("commit") or {}).get("sha") == release_sha:
+                tagged = version
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                problems.append(f"forge tag: HTTP {error.code}")
+        except (OSError, ValueError, TypeError) as error:
+            problems.append(f"forge tag: {type(error).__name__}: {error}")
     failure = state.get("failure") or {}
     facts = plan.Facts(
         now=host.now(),
@@ -306,6 +327,7 @@ def collect_facts(host: Host, state: dict) -> tuple[plan.Facts, list[str]]:
         served_version=served_version(host),
         hold=(host.dir / "hold").exists(),
         signed_version=version if kept else None,
+        tagged_version=tagged,
         sign_blocked=version is not None and last.get(version) in ("started", "signed") and not kept,
         sign_tries=tries,
         last_failure_at=failure.get("at"),
@@ -407,6 +429,35 @@ def check_signed_package(version: str, directory: Path) -> Path:
     if entry.get("version") != version or entry.get("update_hash") != f"sha256:{digest}" or entry.get("update_link") != PACKAGE_URL.format(version=version):
         raise StepError("sign", "updates.json does not describe the signed package")
     return package
+
+
+def ensure_tag(host: Host, version: str, sha: str) -> None:
+    """The forge tag utubot-ext-v<version> must point at the released main commit: create it, or move a stale tag."""
+    name = f"utubot-ext-v{version}"
+    try:
+        existing = forge(host, f"/tags/{name}")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise StepError("tag", f"reading {name} failed: HTTP {error.code}") from None
+        existing = None
+    except OSError as error:
+        raise StepError("tag", f"reading {name} failed: {type(error).__name__}") from None
+    if existing is not None:
+        commit = (existing.get("commit") or {}).get("sha")
+        if commit == sha:
+            return
+        try:
+            forge(host, f"/tags/{name}", method="DELETE")
+        except urllib.error.HTTPError as error:
+            raise StepError("tag", f"removing {name} failed: HTTP {error.code}") from None
+        except OSError as error:
+            raise StepError("tag", f"removing {name} failed: {type(error).__name__}") from None
+    try:
+        forge(host, "/tags", method="POST", payload={"tag_name": name, "target": sha})
+    except urllib.error.HTTPError as error:
+        raise StepError("tag", f"{name} could not be created: HTTP {error.code}") from None
+    except OSError as error:
+        raise StepError("tag", f"{name} could not be created: {type(error).__name__}") from None
 
 
 def fsync_file(path: Path) -> None:
@@ -684,8 +735,9 @@ def release(host: Host, state: dict, facts: plan.Facts, progress: dict) -> str:
         record = None
     progress["step"] = "sign"
     record = record or adopt(host, version)
+    release_sha = (record or {}).get("sha") or sha
     progress["step"] = "checkout"
-    tree = checkout(host, (record or {}).get("sha") or sha, version)
+    tree = checkout(host, release_sha, version)
     if record is None:
         progress["step"] = "build"
         build(host, tree, version)
@@ -693,7 +745,8 @@ def release(host: Host, state: dict, facts: plan.Facts, progress: dict) -> str:
         record = sign(host, state, tree, sha, version)
     state["signed"] = record
     package = host.dir / "signed" / version / record["package"]
-    if not record["checked"]:
+    already_published = plan.version_key(version) <= plan.version_key(facts.served_version)
+    if not record["checked"] and not already_published:
         progress["step"] = "live_check"
         recent = [at for at in state.get("live_tries", []) if host.now() - at < plan.DAY_S]
         if len(recent) >= LIVE_TRIES_PER_DAY:
@@ -703,11 +756,19 @@ def release(host: Host, state: dict, facts: plan.Facts, progress: dict) -> str:
         live_check(host, tree, package, version)
         record["checked"] = True
         save_state(host, state)
+    progress["step"] = "tag"
+    ensure_tag(host, version, release_sha)
+    record["tagged"] = True
+    save_state(host, state)
     if not record["published"]:
         progress["step"] = "publish"
-        publish(host, record, version)
-        record["published"] = True
-        save_state(host, state)
+        if already_published:
+            record["published"] = True
+            save_state(host, state)
+        else:
+            publish(host, record, version)
+            record["published"] = True
+            save_state(host, state)
     progress["step"] = "verify"
     verify_public(host, record, version)
     return f"{version} is released: signed, checked in Firefox, published, public download matches"

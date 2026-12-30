@@ -17,7 +17,7 @@ DAY_S = 24 * 3600
 RETRY_AFTER_S = 30 * 60
 REPORT_AGAIN_AFTER_S = 6 * 3600
 
-STEPS = ("checkout", "build", "sign", "live_check", "publish", "verify")
+STEPS = ("checkout", "build", "sign", "live_check", "tag", "publish", "verify")
 
 
 class Kind:
@@ -36,6 +36,7 @@ class Facts:
     served_version: str | None
     hold: bool = False
     signed_version: str | None = None
+    tagged_version: str | None = None
     sign_blocked: bool = False
     sign_tries: tuple[float, ...] = ()
     last_failure_at: float | None = None
@@ -71,6 +72,8 @@ def next_action(facts: Facts) -> Decision:
     if version_key(version) in FORBIDDEN_VERSIONS:
         return Decision(Kind.REFUSE, f"{version} is never signed")
     if version_key(version) <= version_key(facts.served_version):
+        if facts.tagged_version != version and facts.signed_version == version:
+            return Decision(Kind.RUN, f"{version} is published but its tag does not point at {facts.main_sha[:8]}: move the tag")
         return Decision(Kind.IDLE, f"main has {version}, the server serves {facts.served_version}: nothing to do")
     if facts.gate != GATE_PASSED:
         state = facts.gate or "no result"

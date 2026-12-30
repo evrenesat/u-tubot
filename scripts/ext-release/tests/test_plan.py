@@ -25,6 +25,19 @@ class NextActionTests(unittest.TestCase):
         self.assertEqual(plan.next_action(facts(main_version="0.0.10")).kind, plan.Kind.IDLE)
         self.assertEqual(plan.next_action(facts(main_version="0.0.9")).kind, plan.Kind.IDLE)
 
+    def test_a_published_version_with_a_missing_or_stale_tag_is_moved(self):
+        decision = plan.next_action(facts(main_version="0.0.11", served_version="0.0.11", signed_version="0.0.11"))
+        self.assertEqual(decision.kind, plan.Kind.RUN)
+        self.assertIn("tag", decision.line)
+        self.assertEqual(
+            plan.next_action(facts(main_version="0.0.11", served_version="0.0.11", signed_version="0.0.11", tagged_version="0.0.11")).kind,
+            plan.Kind.IDLE,
+        )
+        self.assertEqual(
+            plan.next_action(facts(main_version="0.0.11", served_version="0.0.11")).kind,
+            plan.Kind.IDLE,
+        )
+
     def test_versions_compare_as_numbers(self):
         self.assertEqual(plan.next_action(facts(main_version="0.0.10", served_version="0.0.9")).kind, plan.Kind.RUN)
         self.assertEqual(plan.next_action(facts(main_version="0.0.9", served_version="0.0.10")).kind, plan.Kind.IDLE)

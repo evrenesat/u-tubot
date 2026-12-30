@@ -9,6 +9,7 @@ import tarfile
 import tempfile
 import unittest
 import unittest.mock
+import urllib.error
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,6 +68,7 @@ class FakeHost(driver.Host):
         self.now = lambda: self.t
         self.version, self.served, self.gate = version, served, gate
         self.calls, self.svc_scripts, self.swarm, self.revoked = [], [], [], []
+        self.tags, self.http_calls = {}, []
         self.fail_on = {}
         self.devices = ["old1"]
         self.in_window = ["new1"]
@@ -100,7 +102,26 @@ class FakeHost(driver.Host):
             out = "FAIL summarize: the panel stayed 120px high after Summarize"
         return SimpleNamespace(returncode=code, stdout=out, stderr="" if code == 0 else f"{program} broke")
 
-    def http(self, url, *, auth=False, binary=False):
+    def http(self, url, *, auth=False, binary=False, method="GET", payload=None):
+        self.http_calls.append((method, url, payload))
+        tag_path = "https://forge.example.com/api/v1/repos/evrenesat/u-tubot/tags"
+        if url == tag_path and method == "POST":
+            name = payload["tag_name"]
+            if name in self.tags:
+                raise urllib.error.HTTPError(url, 409, "tag exists", {}, None)
+            self.tags[name] = payload["target"]
+            return {"name": name, "commit": {"sha": payload["target"]}}
+        if url.startswith(tag_path + "/"):
+            name = url[len(tag_path) + 1:]
+            if method == "GET":
+                if name in self.tags:
+                    return {"name": name, "commit": {"sha": self.tags[name]}}
+                raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+            if method == "DELETE":
+                if name not in self.tags:
+                    raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+                del self.tags[name]
+                return None
         if url.endswith("/branches/main"):
             return {"commit": {"id": SHA}}
         if "/contents/extension/version" in url:
@@ -170,8 +191,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertLess(script.index("put u-tubot-0.0.11.xpi"), script.index("put updates.json"))
         self.assertEqual(self.host.revoked, ["new1"])
         self.assertEqual(self.host.swarm, ["ext-release: 0.0.11 is released: signed, checked in Firefox, published, public download matches"])
+        self.assertEqual(self.host.tags, {"utubot-ext-v0.0.11": SHA})
         state = json.loads((self.host.dir / "state.json").read_text())
         self.assertTrue(state["signed"]["published"])
+        self.assertTrue(state["signed"]["tagged"])
         self.assertEqual([row[2] for row in driver.ledger_read(self.host)], ["started", "signed"])
 
     def test_signing_gets_the_version_guard_and_no_secret_on_the_command_line(self):
@@ -179,6 +202,57 @@ class ReleaseTests(unittest.TestCase):
         sign_call = next(call for call in self.host.calls if call[0] == "vault-run")
         self.assertEqual(sign_call[1:3], [driver.AMO_KEY_ITEM, "--"])
         self.assertIn("0.0.11", sign_call)
+
+    def test_an_existing_tag_on_the_release_commit_is_kept(self):
+        self.host.tags["utubot-ext-v0.0.11"] = SHA
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.host.tags["utubot-ext-v0.0.11"], SHA)
+        writes = [call for call in self.host.http_calls if call[0] in ("POST", "DELETE") and "/tags" in call[1]]
+        self.assertEqual(writes, [])
+
+    def test_a_stale_tag_is_moved_to_the_release_commit(self):
+        self.host.tags["utubot-ext-v0.0.11"] = "c" * 40
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.host.tags["utubot-ext-v0.0.11"], SHA)
+        writes = [(call[0], call[1]) for call in self.host.http_calls if "/tags" in call[1] and call[0] != "GET"]
+        self.assertEqual([method for method, _ in writes], ["DELETE", "POST"])
+
+    def test_a_tag_failure_keeps_the_signed_package_and_is_retried_without_signing_or_checking_again(self):
+        original = self.host.http
+
+        def no_tag(url, **kwargs):
+            if kwargs.get("method") == "POST" and url.endswith("/tags"):
+                raise urllib.error.HTTPError(url, 500, "tag failed", {}, None)
+            return original(url, **kwargs)
+
+        self.host.http = no_tag
+        code, lines = tick(self.host)
+        self.assertEqual(code, 1)
+        self.assertIn("failed at tag", lines[-1])
+        self.assertEqual(self.host.tags, {})
+        self.assertEqual(self.host.published, {})
+        self.assertTrue((self.host.dir / "signed" / "0.0.11" / "u-tubot-0.0.11.xpi").exists())
+        self.host.http = original
+        self.host.t += plan.RETRY_AFTER_S + 1
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.programs().count("vault-run"), 1)
+        self.assertEqual(self.programs().count("uv"), 1)
+        self.assertEqual(self.host.tags, {"utubot-ext-v0.0.11": SHA})
+        self.assertIn("put updates.json", self.host.published["script"])
+
+    def test_a_stale_tag_of_a_published_version_is_moved_without_signing_checking_or_publishing_again(self):
+        tick(self.host)
+        self.host.tags["utubot-ext-v0.0.11"] = "c" * 40
+        self.host.calls.clear()
+        self.host.svc_scripts.clear()
+        code, lines = tick(self.host)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.host.tags["utubot-ext-v0.0.11"], SHA)
+        self.assertEqual(self.programs(), ["conduktor-swarm"])
+        self.assertEqual(self.host.svc_scripts, [])
 
     def test_a_published_version_is_idle_at_the_next_tick(self):
         tick(self.host)

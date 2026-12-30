@@ -1,5 +1,21 @@
 # u·tubot browser extension devlog
 
+## 2026-12-29 (extension release: the timer tags the released main commit)
+
+- Cause of the stuck s07 card: the release pipeline signed, live-checked and published a higher version, but never made the
+  `utubot-ext-v<version>` tag. That tag was a coordinator-only hand step; the Conduktor flow worker could not do it, so
+  acceptance failed on `git tag -l utubot-ext-v0.1.2`, and a later fix round placed the tag on an unreleased branch commit
+  instead of the released main commit.
+- Fix: `scripts/ext-release/driver.py` gains a `tag` step after the live check and before publish. It creates
+  `utubot-ext-v<version>` on the release commit through the forge tags API, keeps an existing tag that already points
+  there, and moves a stale tag to that commit; a failed tag keeps the signed package and is retried on the next tick.
+  A tick also moves the tag of an already served version when it points at another commit, without signing, checking or
+  publishing again. `plan.py` lists `tag` in the steps and decides that correction; `docs/development.md` ("Extension
+  release") names the new step.
+- Tests: `python3 -m unittest discover -s scripts/ext-release/tests` (59 pass; new cases for the created tag, an existing
+  correct tag, a stale tag moved, a tag failure retried without signing or live-checking again, and a stale tag of a
+  published version moved without signing, checking or publishing). No test contacted YouTube or any other service.
+
 ## 2026-12-25 (checkpoint s07: the first full release, 0.1.1)
 
 - `version`: 0.1.1, the first full release. 0.1.0 is used up at Mozilla and is never signed again (`sign.sh` refuses

@@ -539,7 +539,8 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
 `tick.lock`). State: `/var/lib/utubot-ext-release` (root only: `state.json`, `status.json`, `signed-versions.log`, `signed/<version>/`, the pinned Firefox in `tools/`, `logs/`).
 `touch /var/lib/utubot-ext-release/hold` pauses it.
 
-- A tick runs when the version on main is higher than the served one and that commit has `conduktor/gate` = `success`. Steps, in this order:
+- A tick runs when the version on main is higher than the served one and that commit has `conduktor/gate` = `success`, or when that
+  version is already served but its forge tag does not point at the release commit (with its signed package kept). Steps, in this order:
   1. `checkout`: the forge's archive of exactly that commit (not a branch name), `extension/version` in it must be the version read.
   2. `build`: `npm ci`, then `node scripts/release.mjs --dry-run` (esbuild build and web-ext lint, nothing signed).
   3. `sign`: `sign.sh` under `vault-run "addons.mozilla.org api key"` and the inner `vault-run "addons.mozilla.org api user"`; the keys reach
@@ -550,9 +551,11 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
      (a video with a stored transcript and cached summaries; `UTUBOT_LIVE_VIDEO` is preferred when it qualifies). It passes when the panel grows, the
      server log shows an answered `GET /v1/videos/<id>/summary`, and the stored transcript of that video is unchanged (no new request to YouTube beyond
      the page). The test device is revoked afterwards (only the one device that appeared). One video, once: never a loop against YouTube.
-  5. `publish`: the package is copied to `/var/lib/utubot/app/ext` on svc first and `updates.json` last, each through a temporary name, a hash check and
+  5. `tag`: the forge tag `utubot-ext-v<version>` is created on the release commit (the main commit the package was built from); a tag that already
+     exists on another commit is moved there. A failed tag is retried on the next tick before publishing, with the signed package kept.
+  6. `publish`: the package is copied to `/var/lib/utubot/app/ext` on svc first and `updates.json` last, each through a temporary name, a hash check and
      a rename; the newest five packages stay.
-  6. `verify`: the public download `https://utubot.evren.io/ext/u-tubot-<version>.xpi` is fetched and compared by sha256, and `updates.json` must serve
+  7. `verify`: the public download `https://utubot.evren.io/ext/u-tubot-<version>.xpi` is fetched and compared by sha256, and `updates.json` must serve
      the version.
 - A version is signed once. Before Mozilla is called the line `started` goes into `signed-versions.log` in the state directory (append-only, fsynced,
   never pruned; it also carries the commit and, when signing worked, `signed`). The package is written straight into `signed/<version>/` and reused
@@ -561,7 +564,7 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
   `utubot-ext-release allow-resign VERSION`. Only a failure that provably came before the upload (exit 2 or 3 of `sign.sh`: no keys, wrong version) is
   written as `aborted` and may be tried again. The tries of the last 24 h are counted from the ledger (at most 3). Before signing the tool reads the
   gate status of the commit again, checks that `release.mjs` of that tree names the `unlisted` channel and no other, and refuses `0.1.0` in any
-  spelling. A failure after signing (live check, publish, verify) is retried after 30 minutes with the same file; the live check, which opens a
+  spelling. A failure after signing (live check, tag, publish, verify) is retried after 30 minutes with the same file; the live check, which opens a
   YouTube page, runs at most 3 times in 24 h. A version is built from the commit that was green when it first appeared; later commits on main with
   the same version are not shipped (raise the version). When Mozilla holds a version whose package was lost, bump the version; `allow-resign` is only
   for a version Mozilla does not hold.
