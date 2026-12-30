@@ -20294,6 +20294,18 @@
       ]
     },
     {
+      "title": "Film buffer",
+      "help": "How far ahead a film reads before and during playback. Auto sizes it from the film's bitrate; High and Highest wait longer before starting and read further ahead, within the byte cap.",
+      "path": "Films",
+      "dialog": "Films",
+      "steps": [
+        [
+          9,
+          12
+        ]
+      ]
+    },
+    {
       "title": "Stream addon address",
       "help": "Not set",
       "path": "Films",

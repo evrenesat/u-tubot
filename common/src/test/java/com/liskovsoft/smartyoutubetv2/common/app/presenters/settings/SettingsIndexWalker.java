@@ -206,6 +206,9 @@ final class SettingsIndexWalker {
                 if (rowTitle.equals(mContext.getString(R.string.utubot_film_cache)) && !help.isEmpty()) {
                     help = mContext.getString(R.string.utubot_film_cache_desc);
                 }
+                if (rowTitle.equals(mContext.getString(R.string.utubot_films_buffer)) && !help.isEmpty()) {
+                    help = mContext.getString(R.string.utubot_films_buffer_desc);
+                }
                 mEntries.add(new SettingsIndex.Entry(rowTitle, help, path, title, new ArrayList<>(mSteps)));
             }
         }

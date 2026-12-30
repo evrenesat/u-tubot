@@ -895,6 +895,7 @@ public class ExoPlayerController implements Player.EventListener {
         UtubotAudioState.log(mContext, UtubotAudioState.MOMENT_PLAYER_OPEN);
 
         FilmBufferPlan.setFilmBitsPerS(filmBitsPerS(getVideo()));
+        FilmBufferPlan.setLevel(UtubotSettings.instance(mContext).getFilmBuffer());
         mFrameStepper.reset();
         mRangeMuter.reset();
         resetPlayerState(); // fixes occasional video artifacts and problems with quality switching

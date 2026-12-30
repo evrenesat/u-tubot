@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 
 import com.liskovsoft.smartyoutubetv2.common.BuildConfig;
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.FilmBufferPlan;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -84,6 +85,7 @@ public class UtubotSettings {
     private static final String KEY_FILMS_CATALOG = "films_catalog_url";
     private static final String KEY_FILM_CACHE = "film_cache";
     private static final String KEY_FILM_CACHE_GB = "film_cache_gb";
+    private static final String KEY_FILM_BUFFER = "film_buffer";
     private static final String KEY_PENDING_PROMPT_SETS = "pending_prompt_sets";
     private static final String LIST_SEPARATOR = "\n";
     @SuppressLint("StaticFieldLeak")
@@ -901,6 +903,17 @@ public class UtubotSettings {
 
     public void setFilmCacheGb(int gb) {
         mPrefs.edit().putInt(KEY_FILM_CACHE_GB, Math.max(0, gb)).apply();
+    }
+
+    /** The Film buffer setting: {@code auto} (the default), {@code high} or {@code highest}; kept on this TV, not synced */
+    public String getFilmBuffer() {
+        String value = mPrefs.getString(KEY_FILM_BUFFER, FilmBufferPlan.Level.AUTO.wire());
+
+        return FilmBufferPlan.Level.fromWire(value).wire();
+    }
+
+    public void setFilmBuffer(String value) {
+        mPrefs.edit().putString(KEY_FILM_BUFFER, FilmBufferPlan.Level.fromWire(value).wire()).apply();
     }
 
     /** Fewer cached streams than this make the films list also ask for the uncached ones (kept on this TV, not synced) */

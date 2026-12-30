@@ -71,6 +71,11 @@
     <string name="utubot_films_few_streams">Few-streams fallback</string>
     <string name="utubot_films_few_streams_desc">When the addon returns fewer cached streams than this, the films list also asks for the uncached ones.</string>
     <string name="utubot_films_few_streams_value">%1$d streams</string>
+    <string name="utubot_films_buffer">Film buffer</string>
+    <string name="utubot_films_buffer_desc">How far ahead a film reads before and during playback. Auto sizes it from the film\'s bitrate; High and Highest wait longer before starting and read further ahead, within the byte cap.</string>
+    <string name="utubot_films_buffer_auto">Auto</string>
+    <string name="utubot_films_buffer_high">High</string>
+    <string name="utubot_films_buffer_highest">Highest</string>
     <string name="utubot_films_stremio_sync">Stremio sync</string>
     <string name="utubot_films_progress_conflict">When progress differs</string>
     <string name="utubot_films_progress_conflict_ask">Ask me</string>

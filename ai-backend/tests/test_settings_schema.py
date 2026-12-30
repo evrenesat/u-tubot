@@ -41,6 +41,7 @@ DEVICE_ONLY = {
     "films_show_disliked",
     "film_cache",
     "film_cache_gb",
+    "film_buffer",
     "context_menu_keys",  # which colour keys open the menu, a choice of this remote like cut_indicator
     "films_stream_prefs",  # the stream that worked per series on this TV, device only
     "cut_indicator",  # the "Cut: name" chip with the player controls, a choice of this TV like films_clock

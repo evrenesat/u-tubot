@@ -122,6 +122,21 @@ public class SettingsIndexWalkTest {
     }
 
     @Test
+    public void filmBufferEntryExplainsTheSetting() {
+        SettingsIndex index = SettingsIndexWalker.walk(mContext);
+        boolean found = false;
+
+        for (SettingsIndex.Entry entry : index.getEntries()) {
+            if (entry.title.equals(mContext.getString(R.string.utubot_films_buffer))) {
+                assertEquals(mContext.getString(R.string.utubot_films_buffer_desc), entry.help);
+                found = true;
+            }
+        }
+
+        assertTrue("No Film buffer entry in the index", found);
+    }
+
+    @Test
     public void searchHistoryIsClearedOnlyOutsideTheWalk() {
         assertFalse(SearchSettingsPresenter.shouldClearSearchHistory(true, true));
         assertTrue(SearchSettingsPresenter.shouldClearSearchHistory(false, true));

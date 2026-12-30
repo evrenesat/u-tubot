@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
+import com.liskovsoft.smartyoutubetv2.common.exoplayer.other.FilmBufferPlan;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +23,8 @@ import io.reactivex.schedulers.Schedulers;
 
 /**
  * Settings -> Films: the films options, no longer behind the "Films developer entry" switch that used to gate them in Updates (issue 373).
- * Show disliked titles, the clock over a film, the few-streams fallback threshold, the stream add-on note and the Stremio sync status.
+ * Show disliked titles, the clock over a film, the progress rule, the few-streams fallback threshold, the film buffer, the stream add-on
+ * note and the Stremio sync status.
  */
 public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
     /** The few-streams fallback threshold the list offers, smallest first */
@@ -52,7 +54,8 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
     }
 
     /**
-     * The Films options, always in this order: show disliked titles, clock on films, few-streams fallback, stream add-on, Stremio sync
+     * The Films options, always in this order: show disliked titles, clock on films, when progress differs, few-streams fallback,
+     * film buffer, stream add-on, Stremio sync
      */
     List<OptionCategory> buildCategories() {
         Context context = getContext();
@@ -69,6 +72,8 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_few_streams),
                 context.getString(R.string.utubot_films_few_streams_value, mSettings.getFilmsFewStreams()),
                 option -> showFewStreams())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_buffer),
+                filmBufferLabel(context), option -> showFilmBuffer())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_addon), addonNote(context),
                 option -> UtubotFilmsDeveloperPresenter.instance(context).show())));
         categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_films_stremio_sync),
@@ -142,6 +147,36 @@ public class UtubotFilmsSettingsPresenter extends BasePresenter<Void> {
 
         dialog.appendRadioCategory(context.getString(R.string.utubot_films_few_streams), options);
         dialog.showDialog(context.getString(R.string.utubot_films_few_streams));
+    }
+
+    /** The three Film buffer choices: Auto (the default), High and Highest. Kept on this TV, not synced. */
+    private void showFilmBuffer() {
+        Context context = getContext();
+        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        List<OptionItem> options = new ArrayList<>();
+        FilmBufferPlan.Level[] levels = {FilmBufferPlan.Level.AUTO, FilmBufferPlan.Level.HIGH, FilmBufferPlan.Level.HIGHEST};
+        int[] labels = {R.string.utubot_films_buffer_auto, R.string.utubot_films_buffer_high, R.string.utubot_films_buffer_highest};
+
+        for (int i = 0; i < levels.length; i++) {
+            String value = levels[i].wire();
+            options.add(UiOptionItem.from(context.getString(labels[i]),
+                    context.getString(R.string.utubot_films_buffer_desc),
+                    option -> mSettings.setFilmBuffer(value), value.equals(mSettings.getFilmBuffer())));
+        }
+
+        dialog.appendRadioCategory(context.getString(R.string.utubot_films_buffer), options);
+        dialog.showDialog(context.getString(R.string.utubot_films_buffer));
+    }
+
+    private String filmBufferLabel(Context context) {
+        switch (FilmBufferPlan.Level.fromWire(mSettings.getFilmBuffer())) {
+            case HIGH:
+                return context.getString(R.string.utubot_films_buffer_high);
+            case HIGHEST:
+                return context.getString(R.string.utubot_films_buffer_highest);
+            default:
+                return context.getString(R.string.utubot_films_buffer_auto);
+        }
     }
 
     /**
