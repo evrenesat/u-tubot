@@ -32,6 +32,13 @@
   matches, so the feature is no longer absent and no code change is in scope.
 - This entry gives the branch a real diff instead of an empty marker commit.
 - Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step).
+## 2026-12-30 (UTB-3441 / UTB-1228-2: the server film-fetch proxy checkpoint is already on main)
+
+- Why: UTB-3441 is the server-side checkpoint UTB-1228-2 of the Real-Debrid proxy ("every server fetch of a film goes through the home proxy"). Its runs failed twice; the last finished without a result because the branch stood at origin/main with no diff. Verified fresh on this branch against origin/main (`ab315f7f7`): the checkpoint is already delivered on main via PR #717 (`874c8832e`).
+- Callers: `download_film` passes `proxy_url=watched.rd_proxy_url()` (`src/utubot/watch/film.py:137`) and maps `RdProxyUnreachable` / `RdProxyInvalid` to `FilmDownloadError` with `RD_PROXY_UNREACHABLE` / `RD_PROXY_INVALID` (`:160-165`); `FilmSeekProxy.read_range` (`src/utubot/screens.py:1115`) and `_forward` (`:1167`) pass `proxy_url=watched.rd_proxy_url()` and catch both errors before the generic clause, recording `rd_proxy_unreachable` / `rd_proxy_invalid` and answering `b""` / 404 (`:1132-1136`, `:1203-1207`).
+- Proof and tests: `tests/test_rd_proxy_audit.py` classifies every outgoing HTTP call in `src/utubot` (RD_CAPABLE callers pass the proxy, NOT_REAL_DEBRID gives reasons, stale entries fail); `tests/test_rd_proxy_callers.py` proves unreachable/malformed fail plainly with no direct send; `tests/test_subsync_audio.py:164` supplies `rd_proxy_url=lambda: None`; `ai/CONTRACT.md` names both refusal reasons.
+- Runs: `uv run pytest -q tests/test_rd_proxy.py tests/test_rd_proxy_callers.py tests/test_rd_proxy_audit.py tests/test_cuts_film_watched.py tests/test_screen_film_frames.py tests/test_subsync_audio.py tests/test_film_subtitle_fallbacks.py tests/test_research_transcribe_tool.py` (179 passed); `uv run ruff check` and `uv run ruff format --check` clean; `sh scripts/check.sh --base origin/main` pass (docs only).
+- Conclusion: no code change warranted; the checkpoint is delivered and green. This entry gives the task branch a diff of its own so the run delivers.
 
 ## 2026-12-30 (UTB-3352 / issue 264: offline replay of every YouTube answer, emulator demo from recorded files)
 
