@@ -24,6 +24,7 @@ from typing import Any
 
 from .config import Config, IntentConfig
 from .llm import INTERACTIVE, LLMTask
+from .llm_routes import ROUTE_INTENT
 
 log = logging.getLogger("utubot.intent")
 
@@ -283,7 +284,9 @@ class IntentGate:
                 ),
             },
         ]
-        task = LLMTask(model=conf.judge_tier, reasoning_effort="none", max_tokens=200)
+        task = self.cfg.llm.route_task(
+            ROUTE_INTENT, LLMTask(model=conf.judge_tier, reasoning_effort="none", max_tokens=200)
+        )
         try:
             data = await asyncio.wait_for(
                 self.llm.chat_json(

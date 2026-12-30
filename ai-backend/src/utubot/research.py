@@ -43,6 +43,7 @@ from .llm import (
     LLMError,
     extract_json,
 )
+from .llm_routes import ROUTE_PLAN, ROUTE_QUICK_WRITE, ROUTE_RESOLVE, ROUTE_SCENE
 from .processed import EPISODE_SUFFIX_RE
 from .research_context import (
     BUDGET_NOTE,
@@ -3363,7 +3364,7 @@ class ResearchService:
         ]
         try:
             reply = await self.llm.chat(
-                self.cfg.llm.summary,
+                self.cfg.llm.route_task(ROUTE_RESOLVE, self.cfg.llm.summary),
                 messages,
                 model=rc.resolve_model or None,
                 max_tokens=rc.resolve_max_tokens,
@@ -3475,7 +3476,7 @@ class ResearchService:
         no_future: bool = False,
     ) -> str | None:
         rc = self.cfg.research
-        task = self.cfg.llm.summary
+        task = self.cfg.llm.route_task(ROUTE_SCENE, self.cfg.llm.summary)
         state = state or {}
         parts = [f"Question: {question}"]
         if screen_text:
@@ -3987,7 +3988,7 @@ class ResearchService:
         queries: list[str] = []
         try:
             raw = await self.llm.chat(
-                self.cfg.llm.summary,
+                self.cfg.llm.route_task(ROUTE_PLAN, self.cfg.llm.summary),
                 messages,
                 model=rc.plan_model or None,
                 max_tokens=rc.plan_max_tokens,
@@ -4268,6 +4269,8 @@ class ResearchService:
         task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
             update={"max_tokens": rc.write_max_tokens}
         )
+        if quick:
+            task = self.cfg.llm.route_task(ROUTE_QUICK_WRITE, task)
         model = (rc.quick_model if quick else rc.accurate_model) or None
         chain = self.llm.chain(task, model, task.feature)
         taste_part = self._taste_part(user, taste_question, chain) if taste_question else ""

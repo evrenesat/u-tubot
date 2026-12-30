@@ -105,6 +105,7 @@ upstream_reserved_interactive = 1 # slots kept free for interactive calls (cappe
 # Aliases a cloud endpoint serves, written `provider:model` or as a bare model on the default
 # provider. The server refuses to start when a route below breaks the privacy rule with one.
 cloud_aliases = []
+# cloud_aliases = ["fast_cloud:fast"]   # example: the fast cloud alias below; enable with its route tables
 
 # ---- LLM routes (per call site) -------------------------------------------------------------
 # A route names the alias a call site runs on, so token-heavy work can stay on a local alias on
@@ -130,15 +131,68 @@ cloud_aliases = []
 # of an off-network provider, naming the route and the alias.
 # Precedence is unchanged: a model the caller names (a prompt's or the viewer's own choice) and
 # the admin's per-feature override both beat the route alias.
-# [llm.tasks.heavy-local]
-# alias = "llama3.1:8b"          # a local alias on your own hardware
-# fallback = ["fast"]
-# priority = "background"
-#
-# [llm.tasks.fast-interactive]
-# alias = "cloud-provider:fast-model"   # a fast cloud alias, only for interactive calls
+# Interactive and short calls: the answer is on screen while the viewer waits. The alias names below are
+# examples the owner changes in his own config.toml.
+# [llm.tasks.intent]              # intent gate: is this spoken line a command? short JSON
+# alias = "fast_cloud:fast"       # a fast cloud alias
+# cloud_ok = true
 # priority = "interactive"
-# cloud_ok = true                            # required once the provider is off your network
+# timeout_s = 3.0
+# max_prompt_tokens = 800
+#
+# [llm.tasks.preset]              # preset expansion and the "skip this scene" pick (short JSON)
+# alias = "fast_cloud:fast"
+# cloud_ok = true
+# priority = "interactive"
+# timeout_s = 10.0
+# max_prompt_tokens = 26000
+# fallback = ["heavy"]            # a local alias on your own hardware
+#
+# [llm.tasks.question]            # a quick question about the video
+# alias = "fast_cloud:fast"
+# cloud_ok = true
+# priority = "interactive"
+# timeout_s = 30.0
+# max_prompt_tokens = 26000
+# fallback = ["heavy"]
+#
+# [llm.tasks.plan]                # the research search plan (short, public text)
+# alias = "fast_cloud:fast"
+# cloud_ok = true
+# priority = "interactive"
+# timeout_s = 20.0
+# max_prompt_tokens = 4000
+# fallback = ["heavy"]
+#
+# Personal calls carry the screen state, signed-in page text or the viewer's own words, so they stay on
+# a local alias on your own hardware.
+# [llm.tasks.screen_question]     # a question about the screen the TV shows
+# alias = "heavy"
+# priority = "interactive"
+# personal = true
+# timeout_s = 60.0
+# max_prompt_tokens = 8000
+#
+# [llm.tasks.resolve]             # the spoken question read against the screen
+# alias = "heavy"
+# priority = "interactive"
+# personal = true
+# timeout_s = 20.0
+# max_prompt_tokens = 4000
+#
+# [llm.tasks.scene]               # the scene brief before the search
+# alias = "heavy"
+# priority = "interactive"
+# personal = true
+# timeout_s = 20.0
+# max_prompt_tokens = 4000
+#
+# [llm.tasks.quick_write]         # the quick research answer
+# alias = "heavy"
+# priority = "interactive"
+# personal = true
+# timeout_s = 30.0
+# max_prompt_tokens = 8000
 
 # First provider: a local OpenAI-compatible server (Ollama, llama.cpp, vLLM, LM Studio ...).
 # Omit api_key_env for servers that need no key.
@@ -163,6 +217,13 @@ json_mode = false                 # true: send response_format json_object for t
 # [llm.providers.router]
 # base_url = "http://router.internal:8787/v1"
 # api_key_env = "UTUBOT_ROUTER_API_KEY"
+
+# A fast cloud endpoint for the interactive route tables below (a fast cloud alias). Placeholder host: point it at
+# your own endpoint, and keep the key in the env var named here (never the key itself).
+# [llm.providers.fast_cloud]
+# base_url = "https://cloud.example.com/v1"
+# api_key_env = "UTUBOT_FAST_CLOUD_API_KEY"
+# max_concurrent = 2
 
 # Busy-prone local endpoint with a cloud fallback: see the `fallback` lines below.
 # [llm.providers.openrouter] is the cloud side; give it its own max_concurrent (default 2).

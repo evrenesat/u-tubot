@@ -35,6 +35,7 @@ from .config import SCREEN_AGO_MAX_MS, Config, UserConfig
 from .db import Database
 from .films import parse_source_key
 from .llm import BACKGROUND, INTERACTIVE
+from .llm_routes import ROUTE_SCREEN_QUESTION
 from .prompts import TASK_SUMMARY
 from .screen_next import next_episode
 from .secretstore import SecretsUnavailable
@@ -1554,7 +1555,7 @@ class ScreenAsks:
             text = await self._video_answer(user, row["question"], state)
         else:
             text = await self.llm.chat(
-                self.cfg.llm.summary,
+                self.cfg.llm.route_task(ROUTE_SCREEN_QUESTION, self.cfg.llm.summary),
                 [
                     {"role": "system", "content": ASK_SCREEN_SYSTEM},
                     {

@@ -20,6 +20,25 @@ log = logging.getLogger("utubot.llm_routes")
 WINDOW_S = 86400
 ROUTE_KEEP_DAYS = 7
 
+ROUTE_INTENT = "intent"
+ROUTE_PRESET = "preset"
+ROUTE_QUESTION = "question"
+ROUTE_SCREEN_QUESTION = "screen_question"
+ROUTE_RESOLVE = "resolve"
+ROUTE_SCENE = "scene"
+ROUTE_PLAN = "plan"
+ROUTE_QUICK_WRITE = "quick_write"
+ROUTE_NAMES: tuple[str, ...] = (
+    ROUTE_INTENT,
+    ROUTE_PRESET,
+    ROUTE_QUESTION,
+    ROUTE_SCREEN_QUESTION,
+    ROUTE_RESOLVE,
+    ROUTE_SCENE,
+    ROUTE_PLAN,
+    ROUTE_QUICK_WRITE,
+)
+
 
 class RouteUsage:
     def __init__(self, db: Database | None):

@@ -15,6 +15,7 @@ from typing import Any, Protocol
 from ..config import Config, PlaybackConfig
 from ..cuts import Unit
 from ..llm import INTERACTIVE, LLMError
+from ..llm_routes import ROUTE_PRESET
 from ..transcripts import fmt_ts
 from .candidates import Candidate, build_candidates, transcript_window
 from .prompts import Answer, build_messages, parse_answer, repair_message
@@ -266,7 +267,7 @@ async def _ask(
 ) -> Answer | None:
     """One model call and at most one repair round naming the fault; None when still unparsed."""
     cfg = deps.cfg.playback
-    task = deps.cfg.llm.playback_boundary
+    task = deps.cfg.llm.route_task(ROUTE_PRESET, deps.cfg.llm.playback_boundary)
     messages = build_messages(
         text=req.text,
         hint=req.hint,

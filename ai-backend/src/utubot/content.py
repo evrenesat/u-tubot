@@ -11,6 +11,7 @@ from .config import TASK_ANALYSIS, TASK_ANSWER, Config, UserPolicy
 from .db import Database
 from .errors import public_error
 from .llm import BACKGROUND, CUT_MARK, INTERACTIVE, ChatResult, LLMClient
+from .llm_routes import ROUTE_PRESET, ROUTE_QUESTION
 from .prompts import (
     DEFAULT_SYSTEM,
     TASK_CUTS,
@@ -256,7 +257,10 @@ class ContentService:
         system = render(prompt.system or DEFAULT_SYSTEM, values)
         user = render(prompt.template, values)
         llm = self.cfg.llm
-        task = llm.glance_task() if prompt.task == TASK_GLANCE else llm.summary
+        if prompt.task == TASK_GLANCE:
+            task = llm.route_task(ROUTE_PRESET, llm.glance_task())
+        else:
+            task = llm.summary
         result = await self.llm.chat_result(
             task,
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -595,7 +599,7 @@ class ContentService:
             if len(results) >= ASK_CACHE_MAX:
                 results.clear()
             answer = await self.llm.chat_result(
-                self.cfg.llm.answer,
+                self.cfg.llm.route_task(ROUTE_QUESTION, self.cfg.llm.answer),
                 [
                     {"role": "system", "content": render(ASK_SYSTEM, values)},
                     {"role": "user", "content": ask_user},
