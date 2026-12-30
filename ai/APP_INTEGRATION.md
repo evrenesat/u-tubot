@@ -314,7 +314,7 @@ so the other flavors behave as before.
   `AudioCapture`: `AudioRecord` on the voice-recognition source until the cap (50 s for search, 120 s for a described cut) or the Stop tap; it ends after 1.5 s of silence following speech (search) or 4 s (a described cut), and reports the level of every chunk for the meter; the describe sheet (`UtubotCutSpeechView`) is a dialog window of its own so the player underneath never takes the D-pad focus; a silent recording
   (`UtubotSpeechProbe.isUsable`) reports "no speech", and a recorder that cannot start (no microphone) falls back to the platform
   `SpeechRecognizer` (text only). The recorded 16 kHz mono 16-bit PCM is muxed to WAV on the device (`UtubotWav`) and uploaded
-  (`UtubotClient.speech`, `POST /v1/speech`: multipart `audio` plus an optional `language` hint). The backend transcribes through modelgate
+  (`UtubotClient.speech`, `POST /v1/speech`: multipart `audio` plus an optional `language` hint). The backend transcribes through the gateway
   and returns the text; an empty recording or an upload the backend rejects (`ai/CONTRACT.md`, Voice prompts) is reported back for a re-record.
   "Use this" builds the cut with the spoken text as the prompt (`POST {prompt}`), the same path as a typed description, and follows it like
   the others. Without a backend the menu row is not shown.

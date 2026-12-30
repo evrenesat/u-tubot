@@ -426,7 +426,7 @@ in between. Never inward, never across speech.
   `docs/privacy.md` gains this, the stored video copy, and the TDT.
 - No cloud switch (owner decision 3). `fallback` entries of `[llm.cuts_vision]` must be on the same provider (config
   validation error otherwise), and the docs tell the admin to give that provider a gateway key that is not allowed to
-  reach cloud engines (modelgate: a client without `allow_cloud`), so a re-routed alias is refused by the gateway and the
+  reach cloud engines (the gateway: a client without `allow_cloud`), so a re-routed alias is refused by the gateway and the
   watched build fails over to the Quick offer instead of sending pictures out. The backend cannot see where an alias is
   routed; the guarantee is the gateway key, and the docs say so.
 - The admin TDT route returns on-screen text of a video to admins only; `docs/privacy.md` names it.
@@ -774,7 +774,7 @@ Decisions (each with the recommendation):
   priority; cut builds run as their own tasks with a per-user cap. Nothing distinguishes users.
 - Providers: every task table names a model and optionally a provider and fallbacks; a provider has one key
   (`api_key_env`). The route cannot depend on the caller today.
-- The gateway (modelgate) decides per client key whether cloud engines may be reached (`allow_cloud`) and refuses
+- The gateway decides per client key whether cloud engines may be reached (`allow_cloud`) and refuses
   otherwise with `403 cloud_not_allowed`. It has no claim or hold feature.
 - The owner's infrastructure already has a mode switch that repoints the gateway's coding aliases to a cloud model while
   the big local engine does other work, and back. It is driven by hand today. The engine has a memory guard that refuses
@@ -934,8 +934,8 @@ below is the plan's view, not a second contract.
 
 ## P.4 Checkpoints
 
-Repositories: **u-tubot** (this one), **modelgate** (the gateway), and the owner's private **conduktor** and
-**evreniops**; the steps in the last three are specified in the companion plan and only named here.
+Repositories: **u-tubot** (this one) and **the gateway** (a separate private project); the steps in the gateway and the
+companion projects are specified in the companion plan and only named here.
 
 | # | Repo | Scope | Done when (tests never contact YouTube or a real engine unless marked "drill") | Tier |
 |---|---|---|---|---|
@@ -943,7 +943,7 @@ Repositories: **u-tubot** (this one), **modelgate** (the gateway), and the owner
 | P1 | u-tubot | Classes: `prime` flag, CLI, API, web UI checkbox, `klass` columns, ordering in queue, limiter, gate and cut cap, normal demanding work waits and yields, shared-build rule | unit: a normal job queued first starts after a prime one queued later; with a prime watched build active a normal one stays `in_line` with reason `priority`; a running normal build stops after its current grid and finishes later with the same TDT; a build's class rises when a prime request joins and never through a normal one; every route is called as a normal user with `prime`, `class` and `klass` in headers, query and body and the class stays normal (the route list is enumerated as in `test_webui.py`); `GET /v1/me` reports the stored class only; a job made with an extension-style token has its user's class; migrations additive | Heavy |
 | P2 | u-tubot | Routes: `route` on providers, `by_route`, `[classes.*.routes]`, startup validation and the repeated cloud check, next-route rules, status | startup fails for each of: any two of the three routes sharing a key env or a key value, a local provider whose cloud check is answered, a `claimed` alias with a fallback, a normal class with a cloud route; mock gateway with two keys: no request of a normal user carries the cloud key (asserted on every recorded request); a "cloud not allowed" answer makes a normal request wait and retry, not fail; prime text moves to cloud after `cloud_after_s` measured to the first streamed byte, the local call is cancelled, and a local answer arriving at 5.1 s is not used twice; a non-success on `claimed` is never retried on another route; servers without classes behave as before (replayed requests) | Heavy |
 | P3 | evreniops | The mode switch gains `claim` and `release` with its own cap and expiry timer; the claim map covers every alias that targets the big engine | companion plan; tests against a fake gateway admin API | Fast |
-| P4 | modelgate | The usual big model as bake-off entry 4; in-flight counts per alias and client readable by the claim service; the fallback-free picture alias; two no-cloud client keys (one for `local`, one for `claimed`) | companion plan; production-config test | Fast |
+| P4 | the gateway | The usual big model as bake-off entry 4; in-flight counts per alias and client readable by the claim service; the fallback-free picture alias; two no-cloud client keys (one for `local`, one for `claimed`) | companion plan; production-config test | Fast |
 | P5 | conduktor | Claim API per the frozen contract, scoped token, limits and budget, new agent work pinned to the replacement, moving runs already on the engine and marking them, the bounded idle check and model change, expiry, audit, the page control | companion plan; pytest with a stub actuator | Heavy |
 | P6 | u-tubot | Claim client: `[engine_claim]`, wait limit, timer renewal, lost claim, restart lookup, job-report stage, the Quick offer | `tests/mock_claims.py`: a prime watched build claims before its first grid and renews on the timer while one grid takes longer than `renew_every_s`; two prime builds in a row share one claim and it is released `release_idle_s` after the second; each `409` reason and each failed-claim reason gives its sentence (`held` by the owner reads as in use, not as a fault) and the request ends with `fallback` to Quick; the remaining minutes shown come from `ready_by`; a `DELETE` is sent on every way of giving up (failed claim, guard, dismissed request, cancelled job); a claim that expires on the service's clock while the backend's clock runs slow is treated as lost; a guard-style error on the claimed alias releases, asks once more, then ends with the Quick offer and keeps the described grids; the backend is killed while holding a claim, the mock expires it, the restarted backend finds nothing by `client_ref` and asks again; restarted while the claim is alive, it continues it; no claim call is made for a normal user on any route | Heavy |
 | P7 | u-tubot | Effort: settings, contract, cache rule, class limits, mock backend, the three clients | synthetic clip: `keyframes` yields one grid per 60 s, `dense` more grids than `standard`; a 90-minute generated chunk list gives 90 grids at `keyframes`; a stored `standard` TDT serves a `keyframes` request without a vision call; a normal user asking for `standard` gets the `403`; TV and web UI tests for the notch; emulator recipe with the mock | Fast |

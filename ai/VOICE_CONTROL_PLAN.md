@@ -654,7 +654,7 @@ the median and about 150 h with two or three long ones. 2, 3 and 6 are the likel
   is in `GET /v1/models`; the speech-in route is there and takes the model name `stt`, which is not in that list either).
   A private KittenTTS exists on the XTX at its own address and key (`infra/services/kitten-tts` in the operations
   repository), but the u·tubot backend has no access to it. Who acts: the owner decides between adding a speech-out route
-  to modelgate and giving the backend the XTX address and
+  to the gateway and giving the backend the XTX address and
   a key; either way the gateway or the ACL change is the owner's pipeline, not this repository's. Without it, replies are
   text only; checkpoint 7 waits for it.
 - The live backend's configuration has no `[speech]` section, so `POST /v1/speech` answers "not configured" today.

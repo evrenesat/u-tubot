@@ -143,7 +143,7 @@ recommended and changed later in the config.
   u·tubot backend is not one of them.
 - The model gateway serves aliases with a declared contract (context window, tools, vision), refuses a client over its
   cloud budget with `429 budget_exhausted` and `Retry-After`, and aggregates usage per job for requests that carry an
-  `X-Modelgate-Job` header, readable by the client that sent them.
+  `X-Gateway-Job` header, readable by the client that sent them.
 
 ## 2. Decisions (all made, owner decisions of Part 1 assumed as recommended)
 
@@ -217,7 +217,7 @@ backend's own key and records the three names, their context windows and that th
 Per-run measurement, built in checkpoint 3 and used by checkpoint 4:
 
 - `llm.py` gains an optional `job_tag` on `complete` and its callers; when set and the provider has
-  `job_header = "X-Modelgate-Job"` (new optional `ProviderConfig` field, unset by default), the header is sent with the
+  `job_header = "X-Gateway-Job"` (new optional `ProviderConfig` field, unset by default), the header is sent with the
   value `research-<request id>`. Each call also returns its `usage` (prompt and completion tokens) and wall time to the
   caller instead of only the daily counter.
 - The pipeline sums calls, tokens and seconds per stage and per task into the result's `stats`. Cost: when the provider

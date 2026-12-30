@@ -1040,8 +1040,8 @@ any cut (building, ready, failed). Limits in `[cuts.auto]` (`enabled`, `max_age_
 
 ## Voice prompts (addendum, 2026-11-21)## Voice prompts (addendum, 2026-11-21)
 
-The phone's spoken cut description becomes text through modelgate only: this backend posts the
-audio to modelgate `POST /v1/audio/transcriptions` (`[speech] alias`, EVR-464). The audio is not
+The phone's spoken cut description becomes text through the gateway only: this backend posts the
+audio to the gateway `POST /v1/audio/transcriptions` (`[speech] alias`). The audio is not
 stored: no file, no transcript row, and the server log records only the client, alias, bytes and
 duration. The multipart form is closed after the read, so a spooled temp file is unlinked before
 the response leaves. Without `[speech] alias` (or without the named provider in `[llm.providers]`)
@@ -1060,14 +1060,14 @@ and `GET /v1/me` features carries `"speech": false`.
 - `200 -> {"text":"<transcribed text>"}`. The text is returned as it came; the phone puts it in
   the description box and keeps it editable, never sending it itself.
 - Plain errors: `"Speech service is busy, try again or type it."` (`429`/`503`/`504` upstream,
-  timeouts, and transport failures such as modelgate being unreachable), `"Speech could not be
+  timeouts, and transport failures such as the gateway being unreachable), `"Speech could not be
   transcribed, try again or type it."` (other upstream refusals), `"The recording was empty; try
   again or type it."` (empty upload, `400`), `"The recording is too long or too large; try again
   or type it."` (upstream `413`).
 - The forwarded file part keeps a decoder-friendly extension: the phone sends `recording.webm` or
   `recording.m4a`, the TV `recording.wav` (16 kHz mono PCM muxed on the device), and a bare client filename gets an extension from the content type.
 - `GET /v1/me` features adds `"speech":bool` and `"speech_max_s":int` (default 50) and `"speech_long_s":int` (default 120, the TV's describe-a-cut recording; a WAV over `[speech] chunk_s` is cut at quiet points and transcribed in pieces), the phone's
-  recording limit. The modelgate route's engine refuses a chunk over about 55 s (EVR-524), so the
+  recording limit. The gateway route's engine refuses a chunk over about 55 s, so the
   default stays below it; a longer description takes several Speak taps, each appended to the
   box.
 
@@ -2927,11 +2927,11 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
 
 Each feature a pipeline runs through (`FEATURE_KEYS`: `glance`, `summary`, `answer`, `triage`, `analysis`, `captions`,
 `cuts`, `cuts_vision`; a feature with no `[llm.<task>]` table — `cuts`, `cuts_vision` — is listed once configured) runs on a
-modelgate alias. A call resolves the model as an explicit one (a per-user `models` entry or a prompt's `model`) first, else the
+gateway alias. A call resolves the model as an explicit one (a per-user `models` entry or a prompt's `model`) first, else the
 admin's per-feature override, else the `[llm.<task>]` default in `config.toml`; the override only replaces the default, so a call
 that names a model is routed exactly as before. The choice is server-wide, stored in a `feature_models` row and effective on the
-next call (no restart); it is logged in `feature_audit`. Cost is not billed by this server — modelgate reports a real per-alias cost
-(EVR-560, modelgate#18/#20) and, without that gateway, cost is estimated from the call's tokens and an optional per-alias price
+next call (no restart); it is logged in `feature_audit`. Cost is not billed by this server — the gateway reports a real per-alias cost;
+without a gateway the cost is estimated from tokens and an optional per-alias price
 (`[usage] price_usd_per_million`, dollars per 1M prompt+completion tokens; an alias with no price reports an unknown cost, never a
 guessed one). Every model call records its feature, alias, wall time and tokens in `feature_calls`.
 
