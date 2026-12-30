@@ -1,3 +1,8 @@
+## 2026-12-30 (extension files answer HEAD requests)
+
+- The proof of the extension's update step asks `/ext/u-tubot-<version>.xpi` with HEAD; the server answered 405, so the step could never end.
+- `/ext/updates.json` and `/ext/{filename}` answer HEAD with the same status and headers as GET.
+
 ## 2026-12-29 (UTB-979: step 9 of the happy path waits for PR 556, which has not landed on main)
 
 - Why: UTB-979 adds step 9 (the film's Subtitles picker UI check) on top of PR 556 (`origin/conduktor/UTB-851`), whose step 8 owns

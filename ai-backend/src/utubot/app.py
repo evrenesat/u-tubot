@@ -1588,6 +1588,7 @@ def create_app(
         return FileResponse(path, media_type=APK_MIME)
 
     @app.get("/ext/updates.json")
+    @app.head("/ext/updates.json", include_in_schema=False)
     async def ext_updates():
         """The Firefox update manifest of the extension; a missing file is "no update published"."""
         path = cfg.app_dir / "ext" / "updates.json"
@@ -1598,6 +1599,7 @@ def create_app(
         )
 
     @app.get("/ext/{filename}")
+    @app.head("/ext/{filename}", include_in_schema=False)
     async def ext_file(filename: str):
         if not EXT_XPI_RE.match(filename):
             raise HTTPException(404, "not found")
