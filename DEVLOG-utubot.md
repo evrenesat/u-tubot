@@ -1,3 +1,21 @@
+## 2026-12-29 (UTB-979: step 9 of the happy path waits for PR 556, which has not landed on main)
+
+- Why: UTB-979 adds step 9 (the film's Subtitles picker UI check) on top of PR 556 (`origin/conduktor/UTB-851`), whose step 8 owns
+  `subs_stream`, `open_film_player` with `SUBS_FILM_TITLE`, `make_subs.py` and the mock's `--subs-media`. Change 1 says to start only
+  after PR 556 has landed, and to stop and say so without copying its files if it has not.
+- Measured on `origin/main` (`c400b7bd9`, this branch's base): `scripts/happy_path/run.py` has seven steps in `STEPS` (`:364`), no
+  `step_8_embedded_subtitles`, no `subs_stream`, no `SUBS_FILM_TITLE` and no `open_film_player`; `scripts/happy_path/make_subs.py` does
+  not exist; `scripts/emulator_mock_films.py` has no `--subs-media` (`:306` only `--media`); `scripts/happy_path/droid.py` has `selected`
+  (`:38`) but no `checked`. `git merge-base --is-ancestor origin/conduktor/UTB-851 origin/main` fails: the branch head is `a49ad5812`
+  ("step 8 checks the log line and the drawn cue, not the picker") and its merge base with main is `771688291` (an older main).
+- No rebased version exists: the only branches containing `a49ad5812` are `conduktor/UTB-851` and `conduktor/UTB-978`, both at that head
+  on `771688291`; `refs/pull/556/head` is also `a49ad5812` and `refs/pull/556/merge` (`ea7b85d5e`) merges it into `771688291`, not main.
+- What: no code, no step 9, no dump and no copy of PR 556's files; this entry only. The work starts once PR 556 lands on main or a rebased
+  version is merged.
+- Not run: the emulator step, the suite and an Android build; `sh scripts/check.sh --base origin/main` (docs only).
+- Assumption: the dependency gate is a rule that already answers whether to proceed, so no owner card was raised; the conductor handles
+  the wait for PR 556.
+
 ## 2026-12-29 (UTB-3249: the stuck subtitle-sync walk was stray emulator frames and a missing allowlist line on main)
 
 - Why: UTB-3249 is a find-and-fix on flow-630, checkpoint b4 of plan run 15 (`subsync-autosync`, "the emulator walks the button: the happy path
