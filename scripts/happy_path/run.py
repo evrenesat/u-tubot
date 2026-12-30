@@ -421,25 +421,96 @@ def sync_row(starts_with):
     move_to_row(texts, row)
 
 
+def touch_player_button(label, what):
+    """Tap the middle of the player to show its controls, then tap the Subtitles button by its place in the modern controls row."""
+    if label != "Subtitles":
+        raise StepFailed("%s is not a player button this touch helper knows" % what)
+
+    width, height = screen_size()
+    # The film player opens with a ready-cut offer dialog over it (the cut is offered for 8 s when the film has one ready):
+    # wait until it is gone so the tap below reaches the player.
+    deadline = time.time() + 15
+    while droid.top_activity() != "ModernPlaybackActivity" and time.time() < deadline:
+        time.sleep(0.5)
+
+    if droid.top_activity() != "ModernPlaybackActivity":
+        raise StepFailed("%s: the player screen is not clear (top: %s)" % (what, droid.top_activity()))
+
+    tap(width // 2, height // 2, pause=1.2)  # show the controls overlay
+    # Modern control bar: the end pill holds ten compact 30 dp buttons (streams, subtitles, ...) from 48 dp margins; Subtitles is
+    # the second from the pill's left. The tablet profile's density is 2 (48 dp = 96 px, 30 dp = 60 px), and the dock's center
+    # is 789 px from the row top (448.5 dp row, 30 dp bottom padding, 48 dp dock).
+    tap(width - 606, 789, pause=1.5)
+
+
+def touch_open_subtitles():
+    touch_player_button("Subtitles", "the Subtitles button")
+    nodes, took = wait_for("the Subtitles dialog", lambda n: n if (
+        has_text(n, "Request subtitles", exact=True)
+        or [x for x in n if x.text.startswith("Sync this subtitle") or x.text.startswith("Undo sync")]) else None, timeout=25)
+    log("the Subtitles dialog opened by touch after %.1f s" % took)
+    return nodes
+
+
+def touch_subtitles_row(starts_with):
+    """Tap the dialog's sync button. A film that started with no internet subtitle first takes its best one."""
+    nodes = touch_open_subtitles()
+    row = next((n for n in nodes if n.text.startswith(starts_with)), None)
+    if row is None:
+        internet = [n for n in nodes if n.text.startswith("From the internet")]
+        if not internet:
+            raise StepFailed("the Subtitles dialog has no %r button or internet subtitle: %s"
+                             % (starts_with, sorted({n.text for n in nodes if n.text})))
+        tap_node(internet[0], pause=2)
+        touch_back(pause=1.5)  # the picker stays open after a pick; close it before opening it again
+        nodes = touch_open_subtitles()
+        row = next((n for n in nodes if n.text.startswith(starts_with)), None)
+    if row is None:
+        raise StepFailed("the Subtitles dialog has no %r button: %s" % (starts_with, sorted({n.text for n in nodes if n.text})))
+    return row
+
+
 def sync_step():
     """Play a film, sync its best internet subtitle while it plays, and take the sync back off."""
-    focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == SYNC_FILM_TITLE][:1], "the %s card" % SYNC_FILM_TITLE)
-    key("DPAD_CENTER", pause=0)
+    card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == SYNC_FILM_TITLE][:1]
+    if TOUCH:
+        go_to_films()
+        touch_activate(card_match, "the %s card" % SYNC_FILM_TITLE)
+    else:
+        focus_node(card_match, "the %s card" % SYNC_FILM_TITLE)
+        key("DPAD_CENTER", pause=0)
     wait_for("the details page", lambda n: has_text(n, "Streams", exact=True), timeout=15)
-    key("DPAD_CENTER", pause=0)  # the details page opens on its Play button: one press starts the film (as step 3 does)
+    if TOUCH:
+        touch_activate(lambda ns: [n for n in ns if n.text.startswith("\u25b6")][:1], "the Play button")
+    else:
+        key("DPAD_CENTER", pause=0)  # the details page opens on its Play button: one press starts the film (as step 3 does)
     player_up("film for the sync")
-    sync_row("Sync this subtitle")
-    took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_MOVE_LINE, timeout=180)
-    log("the sync landed after %.1f s" % took)
-    key("KEYCODE_BACK", pause=1.5)  # out of the dialog; the message is gone, so only the film can change the picture
-    droid.wait_playing("the film after the sync")
-    if not droid.frames_advance(3.0, "frames-after-the-sync"):
-        raise StepFailed("the picture stood still after the sync")
-    log("the film kept playing")
-    sync_row("Undo sync")
-    droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_UNDO_LINE, timeout=30)
-    log("the sync is undone")
-    key("BACK", pause=1.5)
+    if TOUCH:
+        row = touch_subtitles_row("Sync this subtitle")
+        took = droid.toast_after(lambda: tap_node(row, pause=0), SYNC_MOVE_LINE, timeout=180)
+        log("the sync landed after %.1f s" % took)
+        touch_back(pause=1.5)  # out of the dialog; the message is gone, so only the film can change the picture
+        droid.wait_playing("the film after the sync")
+        if not droid.frames_advance(3.0, "frames-after-the-sync"):
+            raise StepFailed("the picture stood still after the sync")
+        log("the film kept playing")
+        row = touch_subtitles_row("Undo sync")
+        droid.toast_after(lambda: tap_node(row, pause=0), SYNC_UNDO_LINE, timeout=30)
+        log("the sync is undone")
+        touch_back(pause=1.5)
+    else:
+        sync_row("Sync this subtitle")
+        took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_MOVE_LINE, timeout=180)
+        log("the sync landed after %.1f s" % took)
+        key("KEYCODE_BACK", pause=1.5)  # out of the dialog; the message is gone, so only the film can change the picture
+        droid.wait_playing("the film after the sync")
+        if not droid.frames_advance(3.0, "frames-after-the-sync"):
+            raise StepFailed("the picture stood still after the sync")
+        log("the film kept playing")
+        sync_row("Undo sync")
+        droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_UNDO_LINE, timeout=30)
+        log("the sync is undone")
+        key("BACK", pause=1.5)
     back_to("FilmDetailsActivity")
     back_once("ModernBrowseActivity", "the film details page")
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
