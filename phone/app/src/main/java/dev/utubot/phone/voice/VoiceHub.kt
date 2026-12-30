@@ -1,9 +1,9 @@
 package dev.utubot.phone.voice
 
 import dev.utubot.phone.net.Spoken
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.onSubscription
@@ -15,6 +15,9 @@ const val TRANSCRIPT_KEEP_MS = 10_000L
 
 /** One voice error shown to the owner; every error is a new event with its own id, so a repeated message shows again. */
 data class VoiceError(val id: Long, val message: String)
+
+/** A finished question, the language it was heard in, and when its turn started. */
+data class SpokenText(val text: String, val onset: Onset?, val language: String? = null)
 
 /** The pauses the setting "release the microphone when another app records" controls (calls and the screen-off release included). */
 private val SETTING_PAUSES = setOf(PAUSE_REASON_PAGE, PAUSE_REASON_OTHER_APP, PAUSE_REASON_COURTESY)
@@ -29,8 +32,8 @@ object VoiceHub {
     private val errorFlow = MutableStateFlow<VoiceError?>(null)
     private var errorCount = 0L
     private val pauseReasonsFlow = MutableStateFlow<Set<String>>(emptySet())
-    private val transcriptFlow = MutableSharedFlow<Spoken>(extraBufferCapacity = ASK_BUFFER)
-    private var pendingTranscript: Spoken? = null
+    private val transcriptFlow = MutableSharedFlow<SpokenText>(extraBufferCapacity = ASK_BUFFER)
+    private var pendingTranscript: SpokenText? = null
     private var pendingTranscriptAtMs = 0L
     private val pauseReasons = linkedSetOf<String>()
     private val pausedFlow = MutableStateFlow(false)
@@ -184,8 +187,11 @@ object VoiceHub {
 
     /** The pause reasons that hold the microphone now; the service decides on each change whether to stay up. */
     val pausesHeld: StateFlow<Set<String>> = pauseReasonsFlow.asStateFlow()
+    /** The onset shared by the voice loop and the transcripts it emits. */
+    val onset = OnsetMark()
+
     /** The finished questions, with the one kept while no page was collecting handed over as soon as a page starts collecting. */
-    val transcripts: Flow<Spoken> = transcriptFlow.onSubscription {
+    val transcripts: SharedFlow<SpokenText> = transcriptFlow.onSubscription {
         takePending(System.currentTimeMillis())?.let { emit(it) }
     }
 
@@ -197,21 +203,27 @@ object VoiceHub {
         errorFlow.value = message?.let { VoiceError(++errorCount, it) }
     }
 
-    /** A finished question, with the language the recogniser heard it in: to the page at once when one is collecting,
-     * kept for [TRANSCRIPT_KEEP_MS] when none is. */
+    /** A finished question, with the onset marked for its turn and the language the recogniser heard it in: to the page
+     * at once when one is collecting, kept for [TRANSCRIPT_KEEP_MS] when none is. */
     @Synchronized
     fun transcribed(spoken: Spoken) {
+        val item = SpokenText(spoken.text, onset.take(), spoken.language)
         if (pageAttached && transcriptFlow.subscriptionCount.value > 0) {
-            transcriptFlow.tryEmit(spoken)
+            transcriptFlow.tryEmit(item)
             return
         }
-        pendingTranscript = spoken
+        pendingTranscript = item
         pendingTranscriptAtMs = System.currentTimeMillis()
+    }
+
+    @Synchronized
+    fun transcribed(text: String) {
+        transcribed(Spoken(text))
     }
 
     /** The question kept while no page was collecting, once, while it is not older than [TRANSCRIPT_KEEP_MS]; null when none or too old. */
     @Synchronized
-    fun takePending(nowMs: Long): Spoken? {
+    fun takePending(nowMs: Long): SpokenText? {
         val spoken = pendingTranscript ?: return null
         pendingTranscript = null
         if (nowMs - pendingTranscriptAtMs > TRANSCRIPT_KEEP_MS) return null

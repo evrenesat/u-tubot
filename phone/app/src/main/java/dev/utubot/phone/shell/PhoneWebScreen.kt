@@ -42,7 +42,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.utubot.phone.BuildConfig
 import dev.utubot.phone.data.Pairing
-import dev.utubot.phone.net.Spoken
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.state.errorLine
 import dev.utubot.phone.ui.ThemeMode
@@ -56,6 +55,7 @@ import dev.utubot.phone.voice.MicStatus
 import dev.utubot.phone.voice.VoiceError
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.SpokenDetail
+import dev.utubot.phone.voice.SpokenText
 import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
@@ -139,8 +139,8 @@ fun PhoneWebScreen(
         if (holder.webView == null) generation += 1 else signIn()
     }
 
-    fun deliver(spoken: Spoken) {
-        holder.port.transcript(spoken.text, spoken.language)
+    fun deliver(spoken: SpokenText) {
+        holder.port.transcript(spoken.text, spoken.onset, spoken.language)
         onTranscript()
     }
 

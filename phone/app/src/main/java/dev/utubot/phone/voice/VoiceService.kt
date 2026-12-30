@@ -267,7 +267,7 @@ class VoiceService : Service() {
             maxRecordS = { settings.maxRecordS },
             promptTimeoutS = { settings.promptTimeoutS },
             language = Locale.getDefault().language,
-            onTranscript = VoiceHub::transcribed,
+            onTranscript = { VoiceHub.transcribed(it) },
             onError = { message -> VoiceHub.fail(message); notifyMessage(message) },
             onStopPlayback = { VoiceHub.stopPage?.invoke() },
             onPlaybackStuck = { VoiceHub.playback.reset() },
@@ -279,6 +279,7 @@ class VoiceService : Service() {
             pausedText = { VoiceHub.pausedText() },
             onRefused = { idle.tapRefused() },
             canAnswer = { VoiceHub.pageAttached },
+            onsetMark = VoiceHub.onset,
         )
         loop = voice
         VoiceHub.loop = voice

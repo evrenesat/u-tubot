@@ -141,6 +141,7 @@ class VoiceLoop(
     private val onRefused: () -> Unit = {},
     private val wakeSpeechMs: Long = WAKE_SPEECH_MIN_MS,
     private val canAnswer: () -> Boolean = { true },
+    private val onsetMark: OnsetMark = OnsetMark(),
 ) {
     private val status = MutableStateFlow(VoiceStatus(wakeActive = wake != null, wakePhrase = if (wake != null) wakePhrase else ""))
 
@@ -429,6 +430,9 @@ class VoiceLoop(
         speaker.stop()
         cue.heard()
         val rec = PromptRecorder(maxRecordS(), promptTimeoutS())
+        val now = onsetMark.nowMs()
+        if (trigger == null) onsetMark.mark(now, "tap")
+        else onsetMark.mark(now - WAKE_PHRASE_TRIM_MS, "wake")
         log("capture start trigger=${triggerName(trigger)} app=${if (appPlaying) "playing" else "quiet"} state=${status.value.state}")
         if (wakePrompt != null) rec.preroll(preTrigger.snapshot(dropTailMs = WAKE_PHRASE_TRIM_MS))
         preTrigger.clear()
@@ -449,6 +453,7 @@ class VoiceLoop(
         wakePrompt = null
         if (result.reason == EndReason.USER_CANCEL) {
             logEnd(result, "dropped:cancelled")
+            onsetMark.clear()
             fromWake?.let(::falseTrigger)
             rest()
             return
@@ -477,12 +482,14 @@ class VoiceLoop(
         if (fromWake != null && result.voicedMs < wakeSpeechMs) {
             logEnd(result, "dropped:no-speech")
             log("capture discarded: no speech, trigger=${triggerName(fromWake)}, voicedMs=${result.voicedMs}")
+            onsetMark.clear()
             falseTrigger(fromWake)
             rest()
             return
         }
         if (result.voicedMs < MIN_VOICED_MS) {
             logEnd(result, "dropped:no-voice")
+            onsetMark.clear()
             fromWake?.let(::falseTrigger)
             onError(nothingHeard(result.rms, result.threshold))
             rest()
@@ -496,9 +503,11 @@ class VoiceLoop(
                 val spoken = api.speech(result.wav, language)
                 log("speech: ${spoken.text.length} chars in ${System.currentTimeMillis() - started} ms")
                 if (fromWake != null && echo.isEcho(spoken.text)) {
+                    onsetMark.clear()
                     falseTrigger(fromWake)
                     onError(ECHO_HINT)
                 } else if (spoken.text.isBlank()) {
+                    onsetMark.clear()
                     if (fromWake != null) falseTrigger(fromWake)
                     onError(NO_WORDS)
                 } else {
@@ -507,6 +516,7 @@ class VoiceLoop(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                onsetMark.clear()
                 if (fromWake != null && isNoSpeech(e)) falseTrigger(fromWake)
                 log("speech error: ${errorLine(e)}")
                 onError(if (e is ApiException && e.status == HTTP_TOO_LARGE) TOO_LONG_TEXT else errorLine(e))

@@ -829,6 +829,69 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aTapCaptureMarksItsOnsetAsTap() = runTest {
+        var clock = 1_000L
+        val mark = OnsetMark { clock }
+        val transcripts = mutableListOf<Spoken>()
+        val onsets = mutableListOf<Onset?>()
+        val loop = VoiceLoop(
+            this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null,
+            { transcripts += it; onsets += mark.take() }, { error(it) },
+            onsetMark = mark,
+        )
+        loop.tap()
+        clock = 2_000L
+        repeat(20) { loop.onFrame(ROOM) }
+        repeat(10) { loop.onFrame(LOUD) }
+        loop.tap()
+        advanceUntilIdle()
+        assertEquals(listOf(Spoken("what is this")), transcripts)
+        assertEquals(Onset(1_000L, "tap"), onsets.single())
+        loop.stop()
+    }
+
+    @Test
+    fun aWakeCaptureMarksItsOnsetBeforeThePhraseStarted() = runTest {
+        var clock = 10_000L
+        val wakeMark = OnsetMark { clock }
+        val tapMark = OnsetMark { clock }
+        val wakeOnsets = mutableListOf<Onset?>()
+        val tapOnsets = mutableListOf<Onset?>()
+        val wake = FakeWake()
+        val wakeLoop = VoiceLoop(
+            this, FakeApi(), wake, FakeSpeaker(), FakeCue(), { 15 }, "en",
+            { wakeOnsets += wakeMark.take() }, { error(it) },
+            onsetMark = wakeMark,
+        )
+        wakeLoop.start()
+        wake.fire = true
+        wakeLoop.onFrame(QUIET)
+        repeat(20) { wakeLoop.onFrame(ROOM) }
+        repeat(16_000 * 2 / TEST_FRAME_SAMPLES + 1) { wakeLoop.onFrame(LOUD) }
+        wakeLoop.tap()
+        advanceUntilIdle()
+        wakeLoop.stop()
+        assertEquals("wake", wakeOnsets.single()!!.source)
+
+        val tapLoop = VoiceLoop(
+            this, FakeApi(), null, FakeSpeaker(), FakeCue(), { 15 }, null,
+            { tapOnsets += tapMark.take() }, { error(it) },
+            onsetMark = tapMark,
+        )
+        tapLoop.tap()
+        repeat(20) { tapLoop.onFrame(ROOM) }
+        repeat(10) { tapLoop.onFrame(LOUD) }
+        tapLoop.tap()
+        advanceUntilIdle()
+        tapLoop.stop()
+        assertEquals("tap", tapOnsets.single()!!.source)
+        assertTrue(
+            "a wake onset is the phrase length earlier than a tap at the same moment",
+            wakeOnsets.single()!!.agoMs >= tapOnsets.single()!!.agoMs + WAKE_PHRASE_TRIM_MS,
+        )
+    }
+
+    @Test
     fun aCaptureStartLogsItsTriggerSource() = runTest {
         val logs = mutableListOf<String>()
         val wake = FakeWake()

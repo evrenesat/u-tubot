@@ -2,6 +2,7 @@ package dev.utubot.phone.shell
 
 import dev.utubot.phone.ui.ThemeMode
 import dev.utubot.phone.voice.LEVEL_STEPS
+import dev.utubot.phone.voice.Onset
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.SpokenDetail
@@ -51,18 +52,27 @@ fun jsString(text: String): String =
     JsonPrimitive(text).toString().replace(LINE_SEPARATOR, "\\u2028").replace(PARAGRAPH_SEPARATOR, "\\u2029")
 
 /**
- * The page's ask. [language] is the language the recogniser heard the question in, when the server said one: it goes
- * as the turn's `meta`, and the page sends it as the question's `question_language`, so the answer comes in that
- * language (`ai/CONTRACT.md`, "Voice prompts"). An older page ignores the third argument; a turn with no language
- * keeps the two-argument call.
+ * The page's ask. [onset] is when the user started talking, with what started the turn; [language] is the language the
+ * recogniser heard the question in, when the server said one. Both go as the turn's `meta`, so the page sends the
+ * onset with the question and answers in that language (`ai/CONTRACT.md`, "Voice prompts"). An older page ignores the
+ * third argument; a turn with neither keeps the two-argument call.
  */
-fun askScript(text: String, mode: String = "auto", language: String? = null): String {
-    val meta = language?.trim()?.takeIf { it.isNotEmpty() }
-        ?.let { Json.encodeToString(buildJsonObject { put("language", JsonPrimitive(it)) }) }
+fun askScript(text: String, mode: String = "auto", onset: Onset? = null, language: String? = null): String {
+    val meta = buildJsonObject {
+        onset?.let {
+            put("onset_ago_ms", JsonPrimitive(it.agoMs))
+            put("source", JsonPrimitive(it.source))
+        }
+        language?.trim()?.takeIf { it.isNotEmpty() }?.let { put("language", JsonPrimitive(it)) }
+    }
+    val metaJson = if (meta.isEmpty()) null else Json.encodeToString(meta)
     return "window.utubotPhone && window.utubotPhone.ask(${jsString(text)}, ${jsString(mode)}" +
-        (meta?.let { ", $it" } ?: "") +
+        (metaJson?.let { ", $it" } ?: "") +
         ")"
 }
+
+fun askScript(text: String, mode: String = "auto", language: String): String =
+    askScript(text, mode, onset = null, language = language)
 
 /** Tells the page the spoken-answer level (off, short, medium, full) it sends with every question and speaks by. */
 fun spokenDetailScript(level: SpokenDetail): String =
@@ -96,10 +106,13 @@ class PagePort(private val run: (String) -> Unit) {
     private var lastLevel = -1 to -1
     private var lastStand: Boolean? = null
 
-    /** A finished question and the language it was heard in; the page asks with both. */
-    fun transcript(text: String, language: String? = null) {
-        if (text.isNotBlank()) run(askScript(text.trim(), language = language))
+    /** A finished question, when its turn started and the language it was heard in; the page asks with all three. */
+    fun transcript(text: String, onset: Onset? = null, language: String? = null) {
+        if (text.isNotBlank()) run(askScript(text.trim(), onset = onset, language = language))
     }
+
+    fun transcript(text: String, language: String) =
+        transcript(text, onset = null, language = language)
 
     fun voiceState(state: VoiceState) {
         val name = voiceStateName(state)

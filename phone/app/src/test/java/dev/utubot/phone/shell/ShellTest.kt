@@ -2,6 +2,7 @@ package dev.utubot.phone.shell
 
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.net.ApiException
+import dev.utubot.phone.voice.Onset
 import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PlaybackGate
@@ -324,6 +325,21 @@ class PageHandOffTest {
         assertEquals(
             "window.utubotPhone && window.utubotPhone.ask(\"who?\", \"auto\", {\"language\":" + jsString(evil) + "})",
             askScript("who?", "auto", evil),
+        )
+    }
+
+    @Test
+    fun theOnsetRidesWithTheQuestionToThePage() {
+        val scripts = mutableListOf<String>()
+        val port = PagePort { scripts += it }
+        port.transcript("hi", Onset(2_400L, "wake"))
+        assertEquals(
+            listOf("window.utubotPhone && window.utubotPhone.ask(\"hi\", \"auto\", {\"onset_ago_ms\":2400,\"source\":\"wake\"})"),
+            scripts,
+        )
+        assertEquals(
+            "window.utubotPhone && window.utubotPhone.ask(\"hi\", \"auto\", {\"onset_ago_ms\":2400,\"source\":\"wake\"})",
+            askScript("hi", "auto", Onset(2_400L, "wake")),
         )
     }
 
