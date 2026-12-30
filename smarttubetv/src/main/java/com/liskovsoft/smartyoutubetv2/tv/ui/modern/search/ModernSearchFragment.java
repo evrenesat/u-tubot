@@ -70,6 +70,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
     private LinearLayout mSuggestions;
     /** The category chips above the results (#392), shown once a search has started */
     private LinearLayout mChips;
+    private View mChipsScroll;
     /** The one-line hint under the query box: what the search covers; gone once the chips show */
     private TextView mScope;
     /**
@@ -121,6 +122,7 @@ public class ModernSearchFragment extends Fragment implements SearchView {
         mField.setLayoutParams(fieldParams);
         mSuggestions = root.findViewById(R.id.modern_search_suggestions);
         mChips = root.findViewById(R.id.modern_search_chips);
+        mChipsScroll = root.findViewById(R.id.modern_search_chips_scroll);
         mScope = root.findViewById(R.id.modern_search_scope);
         mProgress = root.findViewById(R.id.modern_search_progress);
         ModernSpinner.apply((ProgressBar) mProgress);
@@ -672,8 +674,9 @@ public class ModernSearchFragment extends Fragment implements SearchView {
             // The suggestions make room for the results
             mSuggestions.animate().alpha(target == 0 ? 1f : 0f).setDuration(ModernTheme.ANIM_FAST_MS);
 
-            // The box and the chips are held at their place against the move of the page
-            for (View view : new View[] {(View) mField.getParent(), mChips}) {
+            // The box and the chips are held at their place against the move of the page; the scroll view is held, not the
+            // chips inside it, so its bounds stay on the screen and its children stay in the accessibility tree
+            for (View view : new View[] {(View) mField.getParent(), mChipsScroll}) {
                 view.animate().translationY(-target).setDuration(ModernTheme.ANIM_SCROLL_MS).setInterpolator(ModernTheme.scrollInterpolator());
             }
         }
