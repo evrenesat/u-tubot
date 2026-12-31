@@ -12,15 +12,19 @@ PKG = "dev.utubot.tv"
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 KEYS = {"up": "KEYCODE_DPAD_UP", "down": "KEYCODE_DPAD_DOWN", "left": "KEYCODE_DPAD_LEFT", "right": "KEYCODE_DPAD_RIGHT"}
 TOAST_LISTEN_S = 4  # `uiautomator events` needs this long to start on a loaded emulator
+TOAST_QUIET_S = 6  # a long message stays 3.5 s; this long after the last one no message window is closing any more
 
 
 class StepFailed(Exception):
     pass
 
 
+def adb_env():
+    return dict(os.environ, HOME=os.environ.get("HP_ADB_HOME") or os.path.expanduser("~"))
+
+
 def adb(*args, timeout=30, check=False):
-    env = dict(os.environ, HOME=os.environ.get("HP_ADB_HOME", os.environ.get("HOME", "/root")))
-    r = subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, timeout=timeout, env=env)
+    r = subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, timeout=timeout, env=adb_env())
     if check and r.returncode:
         raise StepFailed("adb %s failed: %s" % (" ".join(args), r.stderr.decode(errors="replace")[:300]))
     return r.stdout
@@ -56,6 +60,9 @@ class Node:
         return "<%s %r f=%s @%d,%d>" % (self.cls.rsplit(".", 1)[-1], self.label()[:40], self.focused, self.cx, self.cy)
 
 
+dump_error = ""  # what uiautomator said the last time it could not read the screen
+
+
 def dump(retries=5):
     """All nodes of the screen; uiautomator fails while the screen is busy, so it is tried again. The file is removed first and the
     dump's own success gates the cat: a dump that fails must never be answered with the previous screen's file, which reads as the
@@ -63,14 +70,16 @@ def dump(retries=5):
 
     The dump is the plain one, not `--compressed`: on the emulator of the sync walk the compressed dump never answered on the
     player screen, playing or paused, while the plain one did (and every other screen answers both)."""
+    global dump_error
     for _ in range(retries):
-        out = shell("rm -f /sdcard/hp.xml; uiautomator dump /sdcard/hp.xml >/dev/null 2>&1 && cat /sdcard/hp.xml", timeout=40)
+        out = shell("rm -f /sdcard/hp.xml; uiautomator dump /sdcard/hp.xml >/sdcard/hp.out 2>&1 && cat /sdcard/hp.xml || cat /sdcard/hp.out", timeout=40)
         i = out.find("<?xml")
         if i >= 0:
             try:
                 return [Node(e) for e in ET.fromstring(out[i:]).iter("node")]
             except ET.ParseError:
                 pass
+        dump_error = " ".join(out.split())[:160] or "no answer"
         time.sleep(0.7)
     return []
 
@@ -88,37 +97,58 @@ def key(*names, pause=0.5):
         time.sleep(pause)
 
 
-def toast_after(press, text, timeout):
-    """Calls `press` and waits for a toast that holds `text`; returns the seconds it took.
+class ToastListener:
+    """The toasts the device announces, read from `uiautomator events` while it runs."""
+
+    def __init__(self):
+        self.events = subprocess.Popen(["adb", "-s", SERIAL, "shell", "uiautomator", "events"], stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, errors="replace", env=adb_env())
+        self.toasts, self.last, self.news = [], 0.0, threading.Condition()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.events.stdout:
+            if "TYPE_NOTIFICATION_STATE_CHANGED" in line:
+                said = re.search(r"Text: \[(.*?)\]; ", line)
+                with self.news:
+                    self.toasts.append(said.group(1) if said else line.strip())
+                    self.last = time.time()
+                    self.news.notify_all()
+
+    def wait(self, text, timeout):
+        with self.news:
+            return self.news.wait_for(lambda: any(text.lower() in toast.lower() for toast in self.toasts), timeout)
+
+    def stop(self):
+        """Ends the listener once no toast is on the screen, and before anything else is pressed: Android crashes the owner of
+        a window that is closing at that moment (a null view in ViewRootImpl.getAccessibilityFocusedRect). A toast takes
+        SystemUI with it, which leaves the screen black; a page takes the app."""
+        while (left := self.last + TOAST_QUIET_S - time.time()) > 0:
+            time.sleep(left)
+        self.events.kill()
+        shell("pkill -f '[u]iautomator events'")
+
+
+def toast_after(press, text, timeout, while_shown=None):
+    """Calls `press` and waits for a toast that holds `text`; returns the seconds it took, once the screen is quiet again.
 
     A toast is in no `uiautomator dump`, and over a playing film a dump takes many seconds or never answers. The device
     announces every toast with its text as an accessibility event, so those events are read instead. They are on before
-    the press: a job that ends at once is not missed."""
-    env = dict(os.environ, HOME=os.environ.get("HP_ADB_HOME", os.environ.get("HOME", "/root")))
-    events = subprocess.Popen(["adb", "-s", SERIAL, "shell", "uiautomator", "events"], stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True, errors="replace", env=env)
-    toasts, found = [], threading.Event()
+    the press: a job that ends at once is not missed. `while_shown` is called with the toast on the screen."""
+    listener = ToastListener()
 
-    def read():
-        for line in events.stdout:
-            if "TYPE_NOTIFICATION_STATE_CHANGED" in line:
-                said = re.search(r"Text: \[(.*?)\]; ", line)
-                toasts.append(said.group(1) if said else line.strip())
-                if text.lower() in toasts[-1].lower():
-                    found.set()
-                    return
-
-    threading.Thread(target=read, daemon=True).start()
     try:
         time.sleep(TOAST_LISTEN_S)
         start = time.time()
         press()
-        if not found.wait(timeout):
-            raise StepFailed("no message %r within %d s; the messages shown: %s" % (text, timeout, toasts))
-        return time.time() - start
+        if not listener.wait(text, timeout):
+            raise StepFailed("no message %r within %d s; the messages shown: %s" % (text, timeout, listener.toasts))
+        took = time.time() - start
+        if while_shown:
+            while_shown()
+        return took
     finally:
-        events.kill()
-        shell("pkill -f '[u]iautomator events'")
+        listener.stop()
 
 
 def has_text(nodes, text, exact=False):

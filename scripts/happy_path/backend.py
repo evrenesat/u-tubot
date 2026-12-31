@@ -86,6 +86,9 @@ def serve(config, port, audio=None, video=None):
     # the films of this suite are served from loopback by the mock add-on, and the sync job reads its windows through the
     # guarded proxy, whose host rule (`[cuts] film_stream_hosts`) is empty by default
     cfg.cuts.watched.film_stream_hosts = ["127.0.0.1"]
+    # The mock says its five-minute film is 11 GB, so the default byte cap would cut the windows to 40 s and leave too few lines
+    # for a sure answer; the windows of a real film are long, and nothing is read here (the listener is the suite's own).
+    cfg.films.sync.max_bytes = fixtures.SYNC_MAX_BYTES
     # the mode file of the suite may lower the sync's own limits (a short job timeout for the `timeout` mode, no job at all for `busy`)
     for name, value in fixtures.mode_of()["sync"].items():
         setattr(cfg.films.sync, name, value)

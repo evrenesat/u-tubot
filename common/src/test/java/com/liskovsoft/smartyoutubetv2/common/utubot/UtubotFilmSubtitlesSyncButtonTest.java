@@ -318,6 +318,78 @@ public class UtubotFilmSubtitlesSyncButtonTest {
         }
     }
 
+    /** A shift the server is not sure of: the TV asks, nothing changes before the answer, and Apply does what a sure answer does */
+    @Test
+    public void anUnsureShiftIsAskedForAndAppliedOnlyAfterYes() throws Exception {
+        TestController controller = pressSyncWithAnUnsureShift();
+
+        try {
+            assertEquals(0, new UtubotFilmSubtitles.Store(mContext).get(SERIES).syncMs); // nothing changed yet
+            assertTrue(mFilmSubtitles.isEmpty());
+            assertNotNull(button("It looks like the subtitles come 2.4 s too early")); // the server's line above the answers
+            assertTrue(logged("subtitle.sync.ask 2400 ms"));
+            assertEquals("Apply +2.4 s", mDialog.focused.getTitle().toString()); // a remote can answer at once
+
+            button("Apply +2.4 s").onSelect(true);
+            awaitFilmSubtitles(1);
+            assertEquals(2_400, new UtubotFilmSubtitles.Store(mContext).get(SERIES).syncMs);
+            assertEquals(2_400, mTimings.get(0)[0], 0.0);
+            assertEquals(mContext.getString(R.string.utubot_films_subtitles_sync_applied), ShadowToast.getTextOfLatestToast());
+            mDialog.reset();
+            openDialog(controller);
+            assertNotNull(button("Undo sync (+2.4 s)"));
+        } finally {
+            stopServer();
+        }
+    }
+
+    /** "Keep as it is", and an Apply that comes after another pick, change nothing */
+    @Test
+    public void anUnsureShiftChangesNothingAfterNoOrAfterAnotherPick() throws Exception {
+        TestController controller = pressSyncWithAnUnsureShift();
+
+        try {
+            button("Keep as it is").onSelect(true);
+            assertEquals(0, new UtubotFilmSubtitles.Store(mContext).get(SERIES).syncMs);
+            assertTrue(mFilmSubtitles.isEmpty());
+
+            controller.choose(mVideo, new Entry(Choice.EXTERNAL, "sub-eng", "eng", "English", false, false, null),
+                    new UtubotFilmSubtitles.Store(mContext).get(SERIES));
+            awaitFilmSubtitles(1);
+            button("Apply +2.4 s").onSelect(true);
+            Choice chosen = new UtubotFilmSubtitles.Store(mContext).get(SERIES);
+            assertEquals("sub-eng", chosen.id);
+            assertFalse(chosen.hasSync());
+        } finally {
+            stopServer();
+        }
+    }
+
+    /** The film plays, Sync is pressed and the server answers a shift with medium confidence: returns with the question shown */
+    private TestController pressSyncWithAnUnsureShift() throws Exception {
+        stub();
+        syncRoutes(null, null, request -> "POST".equals(request.method)
+                ? new TinyHttpServer.Response(200, "{\"state\":\"waiting\"}")
+                : new TinyHttpServer.Response(200, "{\"state\":\"done\",\"verdict\":\"shift\",\"offset_ms\":2400,\"scale\":1,"
+                        + "\"confidence\":\"medium\",\"message\":\"It looks like the subtitles come 2.4 s too early, but this is not certain.\"}"));
+        new UtubotFilmSubtitles.Store(mContext).set(SERIES, new Choice(Choice.EXTERNAL, SUB, "tur", 0));
+        playFilm();
+        TestController controller = new TestController();
+        openDialog(controller);
+        OptionItem sync = button("Sync this subtitle");
+        mDialog.reset();
+        sync.onSelect(true);
+        long deadline = System.currentTimeMillis() + 15_000;
+
+        while (button("Apply") == null && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(10);
+        }
+
+        assertNotNull("The question never came", button("Apply +2.4 s"));
+        return controller;
+    }
+
     /** Any other answer: the server's message as written and nothing changes */
     @Test
     public void anUnsureAnswerShowsTheServersLineAndChangesNothing() throws Exception {
@@ -772,6 +844,7 @@ public class UtubotFilmSubtitlesSyncButtonTest {
     private static final class TestDialog extends AppDialogPresenter {
         final List<OptionCategory> categories = new ArrayList<>();
         boolean shown;
+        OptionItem focused;
 
         TestDialog(Context context) {
             super(context);
@@ -795,6 +868,11 @@ public class UtubotFilmSubtitlesSyncButtonTest {
         @Override
         public void showDialog(CharSequence dialogTitle, Runnable onFinish) {
             shown = true;
+        }
+
+        @Override
+        public void setFocusedItem(OptionItem item) {
+            focused = item;
         }
 
         @Override

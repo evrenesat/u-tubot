@@ -152,7 +152,7 @@ class FakeSync:
         self._jobs = {"rel:tt0000003:1": RunningJob(cues)}
 
 
-def verdict_of(tmp_path, mode, happy, cfg=None):
+def verdict_of(tmp_path, mode, happy, cfg=None, windows=WINDOWS):
     """The verdict the real chain answers for one mode: the fixture's windows, then `SubtitleSync._verdict` (fit and language)."""
     from types import SimpleNamespace
 
@@ -165,7 +165,7 @@ def verdict_of(tmp_path, mode, happy, cfg=None):
 
     async def listen():
         listener = happy.sync_listener(sync, cfg, path)
-        return [await listener(None, None, window) for window in WINDOWS]
+        return [await listener(None, None, window) for window in windows]
 
     job = sync._jobs["rel:tt0000003:1"]
     heard = asyncio.run(listen())
@@ -230,6 +230,20 @@ def test_the_shift_mode_makes_the_listed_subtitle_measure_2_4_s_early(tmp_path):
     assert (result.verdict, result.confidence) == (SHIFT, CONF_HIGH)
     assert result.offset_ms == 2_400  # the TV moves every cue 2.4 s later
     assert result.scale == 1.0
+
+
+def test_the_suites_film_is_heard_in_enough_windows_for_a_sure_answer(tmp_path):
+    """The windows the job plans itself for the film of the walk, under the suite's byte cap: 11 GB in five minutes."""
+    from utubot.subsync_audio import plan_windows
+
+    happy = load_happy()
+    film_bytes = 11_000_000_000
+    long = plan_windows(DURATION_S, film_bytes, budget_bytes=happy.SYNC_MAX_BYTES)
+    result = verdict_of(tmp_path, "shift", happy, windows=long)
+    assert (result.verdict, result.confidence, result.offset_ms) == (SHIFT, CONF_HIGH, 2_400)
+
+    short = plan_windows(DURATION_S, film_bytes, budget_bytes=Config().films.sync.max_bytes)
+    assert verdict_of(tmp_path, "shift", happy, windows=short).confidence == "medium"
 
 
 def test_the_other_verdict_modes_answer_their_own_line_and_never_shift(tmp_path):

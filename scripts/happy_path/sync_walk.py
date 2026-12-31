@@ -56,12 +56,23 @@ LINES = {
     "timeout": "Checking the subtitles against the film took too long; nothing was changed.",
     "busy": "Subtitle sync could not start. Try again later.",
 }
-# The two modes that need a setting of their own: a job that must outlast a short timeout, and a server that takes no job at all
-MODE_FILES = {"timeout": {"mode": "timeout", "sync": {"job_timeout_s": 15}}, "busy": {"mode": "busy", "sync": {"max_jobs": 0}}}
+# The modes that need a setting of their own: a job that must outlast a short timeout, and a server that takes no job at all
+# and one that calls no answer sure: the TV asks before it moves the subtitles
+MODE_FILES = {"unsure_shift": {"mode": "shift", "sync": {"high_anchors": 10000}}, "timeout": {"mode": "timeout", "sync": {"job_timeout_s": 15}}, "busy": {"mode": "busy", "sync": {"max_jobs": 0}}}
 SHOTS = {"shift": "moved-later", "in_sync": "in-sync", "uncertain": "not-sure", "other_language": "other-language",
-         "film_unreadable": "film-unreadable", "asr_unavailable": "asr-unavailable", "timeout": "timed-out", "busy": "busy"}
+         "film_unreadable": "film-unreadable", "asr_unavailable": "asr-unavailable", "timeout": "timed-out", "busy": "busy",
+         "unsure_shift": "asks-first"}
 # The failures: the subtitle on the TV must be the one it was before the sync
 UNSAFE = ("film_unreadable", "asr_unavailable", "timeout", "busy")
+
+
+# The answer the server is not sure of: a question on the TV instead of a line
+MODES = fixtures.MODES + ("unsure_shift",)
+QUESTION = "Move the subtitles?"
+APPLY = "Apply +2.4 s"
+KEEP = "Keep as it is"
+CLEARED_S = 3  # Android removes the old windows' task up to a second after a clear and kills an app that starts in that time
+APPLIED = "Subtitles synced."
 
 
 def log(msg):
@@ -145,6 +156,7 @@ def point_app_at(port):
     walk's dumps take seconds on a loaded host); the clear also drops the settings of the previous mode."""
     droid.shell("pkill uiautomator")  # a screen read the last mode left behind makes every later one fail
     droid.shell("pm clear " + PKG)
+    time.sleep(CLEARED_S)
     prefs = hp.PREFS % {"backend": port, "films": os.environ["HP_FILMS"]}
     done = subprocess.run(
         ["adb", "-s", droid.SERIAL, "shell",
@@ -177,23 +189,41 @@ def walk(mode):
     hp.player_up("film of the %s walk" % mode)
     before = subtitle_files()
     hp.sync_row("Sync this subtitle")
-    took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), LINES[mode], timeout=200)
+    if mode == "unsure_shift":
+        return ask_walk(mode)
+    took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), LINES[mode], timeout=200,
+                             while_shown=lambda: shot(mode))
     log("%s: the line after %.1f s" % (mode, took))
-    path = shot(mode)
 
     if mode in UNSAFE and subtitle_files() != before:
         raise StepFailed("the %s mode changed the subtitle file on the TV" % mode)
 
     log("%s: done%s" % (mode, "; the subtitle file on the TV did not change" if mode in UNSAFE else ""))
+
+
+def ask_walk(mode):
+    """The TV asks, and moves the subtitles only after the viewer said yes; the dialog then offers the way back."""
+    key("DPAD_CENTER", pause=0)
+    wait_for("the question", lambda n: has_text(n, QUESTION) and has_text(n, APPLY, exact=True), timeout=200)
+    path = shot(mode)
+    nodes = droid.dump()
+    row, other = ([n for n in nodes if n.text == text][0] for text in (APPLY, KEEP))
+    # the row itself, not the list around both rows: the list reports the focus too when no row of it has it
+    if not [n for n in nodes if n.focused and n.t <= row.cy <= n.b and not n.t <= other.cy <= n.b]:
+        raise StepFailed("the question opened without the focus on Apply; focused: %s" % [(n, n.t, n.b) for n in nodes if n.focused])
+    droid.toast_after(lambda: key("DPAD_CENTER", pause=0), APPLIED, timeout=30)
+    droid.wait_playing("the film after the question")
+    hp.sync_row("Undo sync")
+    log("%s: asked, applied, and Undo sync is offered" % mode)
     return path
 
 
 def main():
-    modes = sys.argv[1:] or list(fixtures.MODES)
-    unknown = [mode for mode in modes if mode not in fixtures.MODES]
+    modes = sys.argv[1:] or list(MODES)
+    unknown = [mode for mode in modes if mode not in MODES]
 
     if unknown:
-        print("unknown mode(s): %s (the modes are %s)" % (unknown, ", ".join(fixtures.MODES)))
+        print("unknown mode(s): %s (the modes are %s)" % (unknown, ", ".join(MODES)))
         return 2
 
     os.makedirs(SHOT_DIR, exist_ok=True)
@@ -216,6 +246,8 @@ def main():
         except Exception as exc:  # noqa: BLE001 - every mode is walked whatever the others did
             failed.append(mode)
             droid.screenshot("FAIL-sync-" + mode)
+            with open(os.path.join(RUN, "logcat-sync-%s.txt" % mode), "w") as f:
+                f.write(droid.shell("logcat -d -t 4000 | grep -v AccessibilityNodeInfoDumper"))
             print("mode %s FAIL: %s" % (mode, exc), flush=True)
         finally:
             process.send_signal(signal.SIGTERM)

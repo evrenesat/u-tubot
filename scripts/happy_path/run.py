@@ -256,12 +256,12 @@ def step_3_play():
 # disk, so the TV's own toast is what is waited for here (a4 names it "Subtitles synced." after the server's line).
 SYNC_MOVE_LINE = "2.4 s later"
 SYNC_UNDO_LINE = "Sync undone."
-TOAST_GONE_S = 4
 
 
 # The bar's keys that open the Subtitles dialog, in the order the modern skin holds its buttons (INFO shows the bar, two
 # rights reach Subtitles); the rest are the other orders a skin may use. The bar itself is never read (open_subtitles).
 SUBTITLE_REQUEST_ROW = "Request subtitles"
+DIALOG_READS = 6
 SUBTITLE_DIALOG_KEYS = (("right", "right"), ("right",), ("down", "right"), ("right", "down"),
                         ("down", "down", "right"), ("up", "right"), ("left", "right"), ())
 
@@ -278,9 +278,15 @@ def open_subtitles():
             key(move, pause=0.5)
         key("DPAD_CENTER", pause=2.5)
         texts = [n.text for n in dump(retries=2) if n.text]
+        in_dialog = droid.top_activity() == "ModernDialogActivity"
+        if in_dialog and SUBTITLE_REQUEST_ROW not in texts:
+            # A dialog is open and the reader gave nothing or half of it (a busy machine). Closing it here would throw away the
+            # right one, and the bar's INFO key toggles, so the next tries would start from another state: read once more instead.
+            texts = [n.text for n in dump(retries=DIALOG_READS) if n.text]
         if SUBTITLE_REQUEST_ROW in texts:
             return texts
-        if droid.top_activity() == "ModernDialogActivity":
+        log("keys %s: %s" % ("+".join(moves) or "none", "a dialog with %s" % (texts[:4] or "no readable text (%s)" % droid.dump_error) if in_dialog else "no dialog"))
+        if in_dialog:
             key("KEYCODE_BACK", pause=1.2)
     raise StepFailed("the player's Subtitles dialog did not open (the bar's keys tried: %s)" % (SUBTITLE_DIALOG_KEYS,))
 
@@ -298,7 +304,9 @@ def sync_row(starts_with):
     internet is in use; the film starts with the best one, and the picker's first one is taken when it did not."""
     texts = open_subtitles()
     row = next((text for text in texts if text.startswith(starts_with)), None)
+    log("the Subtitles dialog, looking for %r: %s" % (starts_with, texts))
     if row is None:
+        droid.screenshot("no-%s-row" % starts_with.lower().replace(" ", "-"))
         focus_node(lambda ns: [x for x in ns if x.text.startswith("From the internet")][:1], "the best internet subtitle")
         key("DPAD_CENTER", pause=2)
         texts = open_subtitles()
@@ -318,7 +326,7 @@ def sync_step():
     sync_row("Sync this subtitle")
     took = droid.toast_after(lambda: key("DPAD_CENTER", pause=0), SYNC_MOVE_LINE, timeout=180)
     log("the sync landed after %.1f s" % took)
-    key("KEYCODE_BACK", pause=TOAST_GONE_S)  # out of the dialog, and past the message, so only the film can change the picture
+    key("KEYCODE_BACK", pause=1.5)  # out of the dialog; the message is gone, so only the film can change the picture
     droid.wait_playing("the film after the sync")
     if not droid.frames_advance(3.0, "frames-after-the-sync"):
         raise StepFailed("the picture stood still after the sync")
@@ -516,6 +524,8 @@ def main():
             shot = droid.screenshot("FAIL-step-" + sid)
             with open(os.path.join(RUN, "logcat-step-%s.txt" % sid), "w") as f:
                 f.write(shell("logcat -d -t 4000 | grep -v AccessibilityNodeInfoDumper"))
+            with open(os.path.join(RUN, "player-log-step-%s.txt" % sid), "w") as f:
+                f.write(shell("run-as %s cat files/utubot_player_log/events.log" % PKG))  # what the player says it did
             print("  focus: %s" % shell("dumpsys window | grep -m2 -E 'mCurrentFocus|mFocusedApp'").strip().replace("\n", " | "))
             texts = sorted({n.label() for n in dump() if n.label()})
             detail = str(exc) if isinstance(exc, StepFailed) else "".join(traceback.format_exception_only(type(exc), exc)).strip()

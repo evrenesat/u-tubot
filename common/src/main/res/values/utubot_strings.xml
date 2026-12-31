@@ -162,6 +162,9 @@
     <string name="utubot_films_subtitles_sync_unsupported">This server cannot sync subtitles.</string>
     <string name="utubot_films_subtitles_sync_no_change">Subtitle sync changed nothing.</string>
     <string name="utubot_films_subtitles_sync_applied">Subtitles synced.</string>
+    <string name="utubot_films_subtitles_sync_ask">Move the subtitles?</string>
+    <string name="utubot_films_subtitles_sync_apply">Apply %s</string>
+    <string name="utubot_films_subtitles_sync_keep">Keep as it is</string>
     <string name="utubot_films_subtitles_sync_undone">Sync undone.</string>
     <string name="utubot_films_subtitles_image">image subtitles (not supported)</string>
     <string name="utubot_films_subtitles_embedded_group">In the stream</string>

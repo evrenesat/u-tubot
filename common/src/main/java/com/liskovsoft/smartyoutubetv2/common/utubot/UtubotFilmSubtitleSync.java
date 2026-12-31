@@ -19,6 +19,8 @@ public final class UtubotFilmSubtitleSync {
     public static final String VERDICT_SHIFT = "shift";
     /** The server is sure of the shift */
     public static final String CONFIDENCE_HIGH = "high";
+    /** The server found a shift and is not sure enough of it: the viewer is asked */
+    public static final String CONFIDENCE_MEDIUM = "medium";
 
     /** The job never finished in time on the TV: not a server answer, the client's own give-up */
     public static final String STATE_TIMEOUT = "timeout";
@@ -35,7 +37,7 @@ public final class UtubotFilmSubtitleSync {
     public final long offsetMs;
     /** The scale of the shift (a frame-rate ratio), 1 when there is none */
     public final double scale;
-    /** How sure the server is: {@code high} or {@code low}; "" while it runs */
+    /** How sure the server is: {@code high}, {@code medium} or {@code low}; "" while it runs */
     @Nullable
     public final String confidence;
 
@@ -68,7 +70,12 @@ public final class UtubotFilmSubtitleSync {
         return STATE_DONE.equals(state) || STATE_FAILED.equals(state);
     }
 
-    /** Whether the TV may apply the answer: done, a shift, high confidence */
+    /** Whether the TV asks the viewer before it applies the answer: done, a shift, medium confidence */
+    public boolean asks() {
+        return STATE_DONE.equals(state) && VERDICT_SHIFT.equals(verdict) && CONFIDENCE_MEDIUM.equals(confidence);
+    }
+
+    /** Whether the TV may apply the answer at once: done, a shift, high confidence */
     public boolean applies() {
         return STATE_DONE.equals(state) && VERDICT_SHIFT.equals(verdict) && CONFIDENCE_HIGH.equals(confidence);
     }
