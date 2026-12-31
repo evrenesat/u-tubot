@@ -1,6 +1,7 @@
 # Custom director's cut by voice (plan)
 
-Status: draft 2, 2026-12-31. Step 1 findings from code; emulator run is checkpoint 1.
+Status: draft 3, 2026-12-31. Step 1 findings from code; emulator baseline deferred to checkpoint 1 (owner
+acceptance requested).
 Scope: one-press custom cut description by voice on the TV (TV microphone; the remote's own mic key belongs to
 Google assistant and is not relied on, `ai/VOICE_CONTROL_PLAN.md:102-104`) or phone, coordinated
 by a stronger engine, follow-up versions, inbox naming, and extension parity.
@@ -24,25 +25,37 @@ Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Dire
   with the coordinator's stated default assumption, recorded in the cut. Dismissing cancels the build.
 - The coordinator engine has its own setting on the server's model page, separate from the presets,
   named by role (a tier alias). Its default is chosen by measuring the usual `[llm.cuts]` engine and the
-  stronger engine on described requests in `cutbench.py`, reporting quality and time.
+  named stronger local aliases (`glm-5.3-flash`, `vision`/`utubot-vision`, and `deepseek-v4.1-flash` where
+  time allows; earlier `heavy`/`heavy-alt`/`light` if still served) on described requests in
+  `scripts/cut_bench.py`, reporting quality and time; the measured default is recorded in
+  `config.example.toml`, `docs/server.md` and `ai-backend/fixtures/cuts/CHOICE-<date>-director.md`.
 - A finished cut can be followed up ("shorter", "keep the interview part") from its ready cut on the TV,
-  phone or extension; each follow-up is a new version linked to its parent and every version is kept.
-- The ready result goes to the Inbox as something you asked for on purpose, with the owner's description
-  (truncated as today's cut label) or the own-cut name once renamed as its name.
+  phone or extension; each follow-up is a new version (`cut_version`) linked to its parent and every
+  version is kept.
+- The ready result goes to the Inbox as something you asked for on purpose (`intentional` true), with the
+  owner's description (truncated as today's cut label) or the own-cut name once renamed as its `label`; its
+  `title` stays the video title, its `prompt_key` is the cut's root key, and a rename updates existing
+  Inbox rows of that cut.
 
 ## Assumptions made (reviewer/owner can change)
 
 - Setting: `[llm.cuts_director]` task (feature `cuts_director`, role label "Director (described cuts)") on
-  the existing model page/feature override plumbing; presets keep `[llm.cuts]`.
-- Default engine is selected from a measured `cutbench.py` run, not guessed; until measured, the configured
-  `[llm.cuts]` engine is the safe fallback.
+  the existing model page/feature override plumbing; presets keep `[llm.cuts]`. The task defaults are
+  `reasoning_effort = "medium"` and `max_tokens = 4000`; `model` is the measured default alias (or the
+  configured `[llm.cuts]` alias until measured).
+- Default engine is selected from a measured `scripts/cut_bench.py` run over described requests, not
+  guessed; until measured, the configured `[llm.cuts]` engine is the safe fallback.
 - At most one question is part of the coordinator response; no question when the brief is unambiguous. The
   question and its default assumption ride on the cut request card/document, are answered with
-  `PUT /v1/cut-requests/{id} {"answer"}` while `state="asking"`, and a timeout proceeds with the default.
-- Each follow-up is a new request with `parent_request_id`, `root_key` and `version`, so every version stays
-  stored and replayable under its own cut cache key.
-- The Inbox item's `label` already carries the described cut's prompt truncated to 80 chars (or the own-cut
-  name once renamed); its `title` stays the video title unless changed for intentional described cuts.
+  `PUT /v1/cut-requests/{id} {"answer"}` while `state="asking"`, and a timeout proceeds with the default
+  after `cuts.question_wait_s` (tunable in `config.py` and `config.example.toml`, default 60 s).
+- Each follow-up is a new request with `parent_request_id`, `root_key` and `cut_version`, so every version
+  stays stored and replayable under its own cut cache key. The cut document's existing `version` stays
+  `CUT_DOC_VERSION` (schema version); the chain version is a distinct key `cut_version`.
+- The Inbox item for an intentional described cut carries the additive field `intentional: true` and the
+  existing `prompt_key` field set to its `root_key` (null for preset/background cuts and other kinds; the
+  contract is updated at checkpoint 6); `title` stays the video title, `label` is the renamed own-cut name
+  if set else the prompt truncated to 80 chars, and a rename updates existing Inbox rows for that root.
 
 ---
 
@@ -64,8 +77,10 @@ but no cut-request UI/routes, so today its microphone is not wired to cuts.
 There is no one-press entry from the player/video menu directly to voice: it is a row inside the cuts menu
 ("Describe by voice…"), and on TV "Describe on phone…" only opens a QR waiting sheet; phone voice lives on
 the browser sheet. Emulator check: `adb` and AVDs `tv`, `tablet` exist on this host, but no emulator instance
-was running at write time; checkpoint 1 runs these paths on the emulator with
-`scripts/emulator_mock_backend.py`, including the failure cases, and records the result.
+was running at write time; the emulator baseline is deferred to checkpoint 1 (owner acceptance requested)
+and checkpoint 1 runs these paths on the emulator with `scripts/emulator_mock_backend.py`, including the
+failure cases (speech busy, no captions, no picture), extending the mock backend for `/v1/speech` if needed,
+and records the result.
 
 ### 1.2 Current described-cut build
 
@@ -74,11 +89,15 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
   `cut_document` stores it as `label[:80]` (`cuts.py:1411`). `cuts_model` uses `[llm.cuts]` (`cuts.py:107`).
 - Quick path: one transcript-only model pass with `[llm.cuts]` (`CUT_SYSTEM`, no reasoning effort by
   default), `parse_cut_answer`, optional target from `parse_length_intent`, `finalize_parts`. There is no
-  coordinator/brief, no tool choice, no check against the owner's words, and no semantic repair round
-  (only format retry / length retry in watched path).
+  coordinator/brief, no tool choice, no check against the owner's words, and no semantic result-vs-brief
+  repair. Both Quick and Watched have a format repair round and a target-length retry; Quick also has a
+  rank retry (`choose_problem`), Watched does not.
 - Watched path (`watch/service.py`) does have scene descriptions via `[llm.cuts_vision]` and an editor
   pass on `[llm.cuts]`, but still no brief/coordinator, no result-vs-brief check, and picture is chosen by
-  mode rather than by what the words need.
+  mode rather than by what the words need. Its `_ask_watched` (`watch/service.py:610-735`) has the same
+  format repair round and target-length retry as Quick; Quick's `_ask_parsed`/`_ask_parts`
+  (`cuts.py:4067-4118,4124-4165`) perform one format repair and one target-length retry (plus Quick's
+  rank retry); neither path checks the result semantically against the owner's brief.
 - "Your cuts" (`cuts.py` `own_cuts`, `rename_own_cut`) keys described cuts by `prompt_key` and keeps a
   name from the first words; it does not keep versions or follow-ups. A follow-up prompt today creates a
   separate description, not a version of the finished cut.
@@ -94,9 +113,10 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
 - Inbox today (`cuts.py:_finish` -> `inbox.add`) uses `KIND_CUT` with `title` = the video title and
   `label` = `doc["label"]`; for described cuts `_label` returns the prompt (`cuts.py:3802`) and
   `cut_document` truncates it to 80 chars (`cuts.py:1411`), so the label already carries the owner's
-  description (truncated). Only the renamed own-cut name (`cut_names`) is unused and `title` is the video
-  title; described cuts are not marked as "asked for on purpose" differently from presets.
-- No coordinator engine setting, no measured default in `cutbench.py`, no follow-up versions.
+  description (truncated). Only the renamed own-cut name (`cut_names`) is unused, `prompt_key` is null for
+  cuts (`inbox.py:149`, `ai/CONTRACT.md:1174-1183`), `title` is the video title, and described cuts are not
+  marked as "asked for on purpose" differently from presets.
+- No coordinator engine setting, no measured default in `scripts/cut_bench.py`, no follow-up versions.
 
 ### 1.4 Question wire, client surfaces and waiting/default behavior
 
@@ -114,9 +134,10 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
   dismisses and cancels an asking request. Clients poll `GET /v1/cuts/{id}` while `asking`; the answer
   does not create a new request or re-queue the job.
 - Waiting/default behavior: the build waits in `asking` for the owner's answer, bounded by
-  `cuts.question_wait_s` (a tunable in `config.py`, not a magic number). On timeout the coordinator
-  proceeds with `question.default`, marks `answered_by="default"` and writes that assumption into the
-  cut's summary; dismissing cancels without a cut. No build proceeds silently before the wait limit.
+  `cuts.question_wait_s` (a tunable in `config.py` `CutsConfig`, default 60 s, with its comment and
+  example in `config.example.toml`, not a magic number). On timeout the coordinator proceeds with
+  `question.default`, marks `answered_by="default"` and writes that assumption into the cut's summary;
+  dismissing cancels without a cut. No build proceeds silently before the wait limit.
 - Client surfaces: TV cut sheet (`UtubotCutSpeechView` / cut follower sheet) shows the question and an
   editable answer box (text plus TV microphone voice), phone web cut sheet (`cuts.js`) shows the question
   and answer box with its mic, the native phone app cut sheet shows the question and answer box, and the
@@ -127,39 +148,108 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
   timeout default recorded in the summary, dismiss cancellation and second-question refusal; Java unit
   and web/extension JS tests for showing the question, sending the answer and the asking state.
 
-### 1.5 Follow-up version wire, DB identity, routes and client entry points
+### 1.5 Follow-up version wire, parent context, DB identity, routes and client entry points
 
 - DB identity (additive columns on `cut_requests`, nullable/defaulted): `parent_request_id TEXT`,
-  `root_key TEXT`, `version INTEGER NOT NULL DEFAULT 1`. A standalone described cut has
-  `root_key = prompt_key(prompt)` and `version = 1` (so existing prompt-key behavior stays compatible);
-  a preset root uses `root_key = "preset:<preset_id>"`. A follow-up names a ready parent request with
-  `parent_request_id`; the server sets `root_key` to the parent's `root_key` (falling back to the
-  parent's `prompt_key` or preset root for old rows), `version = parent.version + 1`, and never creates a
-  separate root description. `cut_names` renaming is keyed by `root_key` (same value as `prompt_key` for
-  standalone descriptions), so a rename covers every version of that cut group.
+  `root_key TEXT`, `cut_version INTEGER NOT NULL DEFAULT 1`, and `brief TEXT` (the coordinator brief as
+  JSON, nullable). A standalone described cut has `root_key = prompt_key(prompt)` and `cut_version = 1`
+  (so existing prompt-key behavior stays compatible); a preset root uses `root_key = "preset:<preset_id>"`.
+  A follow-up names a ready parent request with `parent_request_id`; the server sets `root_key` to the
+  parent's `root_key` (falling back to the parent's `prompt_key` or preset root for old rows),
+  `cut_version = parent.cut_version + 1`, and never creates a separate root description. `cut_names`
+  renaming is keyed by `root_key` (same value as `prompt_key` for standalone descriptions), so a rename
+  covers every version of that cut group.
+- Parent lookup and refusal (`POST /v1/videos/{id}/cuts` with `parent_request_id`): the server loads the
+  parent `cut_requests` row by id for the caller's user. A missing/unknown parent or another user's parent
+  answers `404 {"error":"No such cut request."}` (no other user's existence leaked); a parent whose
+  `video_id` differs from the target video answers `400 {"error":"The parent cut belongs to another video."}`;
+  a parent whose `state != "ready"` answers `400 {"error":"The parent cut is not ready yet."}`. The parent
+  must have its ready cut document.
+- Coordinator parent context: the follow-up passes the parent's prompt, parent brief (from `cut_requests.brief`
+  or the cut document's additive `brief`; for old rows derived from the parent prompt and the ready cut's
+  `parts`, `kept_ms`, `target_s`, `label` and `summary`) and the parent's ready cut parts into the
+  coordinator, so "shorter" or "keep the interview part" modifies that cut (e.g. tightening the target or
+  restoring parent dropped transcript ranges when the transcript still holds them). A standalone
+  description has no parent context and builds a fresh brief.
 - Wire shape: `POST /v1/videos/{id}/cuts` accepts optional `parent_request_id` alongside `prompt` (and
   `mode`); the request card from `GET /v1/cuts/{id}` / `GET /v1/cut-requests` and the cut document add
-  `parent_request_id`, `root_key`, `version` (plus `parent_cut_key` on the document). `GET /v1/own-cuts`
-  groups entries by `root_key`: each entry carries `key` (= `root_key`), `name`, the root `prompt`, and
-  `versions` newest-first `[{request_id, version, parent_request_id, prompt, state, cut}]`; with
-  `video_id`, the same grouping applies to `cuts` and `elsewhere`. `PUT /v1/own-cuts/{key}` renames the
-  root group. `POST /v1/videos/{id}/own-cuts` keeps building the root description as version 1.
+  `parent_request_id`, `root_key`, `cut_version` (plus `parent_cut_key` on the document, and the additive
+  cut document `brief`). The cut document's existing `"version": CUT_DOC_VERSION` stays the document schema
+  version (`cuts.py:139,1407`, `ai/CONTRACT.md:816`); the chain version is `cut_version`, never `version`.
+  `GET /v1/own-cuts` groups entries by `root_key` and stays additive: each entry keeps the old top-level
+  fields (`key` = `root_key`, `name`, `prompt`, `state`, `request_id`, `video_id`, `titles`, `updated_at`,
+  and `title`/`duration_s`/`stage`/`progress`/`ahead`/`error`/`mode`/`kept_s`/`parts`/`cut` when present)
+  for the newest version so `UtubotOwnCutsMenu.java` and `web/ui/js/pages/cuts.js` keep working before
+  their update, and adds `versions` newest-first `[{request_id, cut_version, parent_request_id, prompt,
+  state, cut}]`; with `video_id`, the same grouping applies to `cuts` and `elsewhere`. `PUT
+  /v1/own-cuts/{key}` renames the root group. `POST /v1/videos/{id}/own-cuts` keeps building the root
+  description as `cut_version = 1`.
 - Cache/identity rules: the prompt cache key stays `(video, prompt key, sha256 of prompt content,
   language)` per `ai-backend/AGENTS.md`. The cut cache key for a described version includes `root_key`,
-  `version`, the prompt content hash, model and source/transcript identity, so every version has its own
-  `cuts.cache_key` row and `cut_requests.cut_key`; a follow-up never joins or overwrites the parent's cut
-  or its cache key (the `_active_same` join must include the version identity), and older versions stay
-  stored and replayable. The Inbox result uses the root group's own-cut name once renamed, else the
-  description, and marks an intentional described request.
+  `cut_version`, the prompt content hash, model and source/transcript identity, so every version has its
+  own `cuts.cache_key` row and `cut_requests.cut_key`; a follow-up never joins or overwrites the parent's
+  cut or its cache key (the `_active_same` join must include the version identity), and older versions stay
+  stored and replayable.
+- Inbox marking, naming and rename propagation: an intentional described cut (standalone or follow-up
+  requested by the owner's prompt) writes an Inbox row with additive `intentional: true` and `prompt_key`
+  = its `root_key` (existing field; preset/background cuts and other kinds keep null; the contract's
+  Inbox `prompt_key` rule is updated at checkpoint 6 to say summary prompt key or described-cut root_key,
+  null otherwise, and old clients ignore the additive `intentional`). Its `title` stays the video title
+  (never renamed); its `label` is the name: the root group's renamed own-cut name (`cut_names`) if set,
+  else the prompt truncated to 80 chars. `PUT /v1/own-cuts/{key}` updates `cut_names` for the root and
+  also updates existing Inbox rows of that user with `kind=cut` and `prompt_key=key` (`label` becomes the
+  new name, or returns to the truncated prompt when cleared); future ready versions use the name. Each
+  ready version writes its own Inbox row (`result_id` = its request id).
 - Client entry points: TV ready cut sheet / player cut controls and film cut sheet add "Follow up…" which
   opens the same voice/text description flow carrying `parent_request_id` and lists versions; phone web
   cut sheet ready result and "Your cuts" list add "Follow up…" with `parent_request_id` and a version
   list; native phone app cut sheet adds the same; extension Cut tab ready cut and version list adds a
   text "Follow up…" sending `parent_request_id`.
-- Tests: backend tests for parent/version columns and chain (`version` increments, `root_key` inherited),
-  distinct cut cache keys and no overwrite, `own_cuts` grouped versions, rename across versions, and
-  intentional Inbox naming; Java unit, web JS and extension tests for the "Follow up…" entry sending
-  `parent_request_id` and rendering the version list; emulator happy-path follow-up in checkpoint 6.
+- Tests: backend tests for parent/version columns and chain (`cut_version` increments, `root_key`
+  inherited, parent `404` missing/another user, `400` another video/not ready), parent context passed
+  into the coordinator, distinct cut cache keys and no overwrite, `own_cuts` additive top-level fields
+  and grouped versions, rename across versions and Inbox rename propagation, and intentional Inbox naming
+  (`intentional`, `prompt_key`, title vs label); Java unit, web JS and extension tests for the "Follow
+  up…" entry sending `parent_request_id` and rendering the version list; emulator happy-path follow-up in
+  checkpoint 6.
+
+### 1.6 Coordinator engine setting, model page and measured default
+
+- Config and plumbing: `LLMConfig.cuts_director: LLMTask | None = None` (task defaults
+  `reasoning_effort = "medium"`, `max_tokens = 4000`, `model` = the measured default alias or the
+  configured `[llm.cuts]` alias until measured); `FEATURE_KEYS` gains `"cuts_director"`; `_tag_features`
+  tags a configured `cuts_director` task with feature `"cuts_director"`; `feature_model` /
+  `feature_fallback` / `feature_configured` cover it through `FEATURE_KEYS`. `admin.js` adds
+  `FEATURE_LABELS["cuts_director"] = "Director (described cuts)"` and
+  `FEATURE_HINTS["cuts_director"] = "Coordinating described cuts: brief, tools, build, check and repair."`.
+  `config.example.toml` adds a commented `[llm.cuts_director]` table with the measured default alias note,
+  `reasoning_effort = "medium"`, `max_tokens = 4000` and the measurement source, plus
+  `[cuts] question_wait_s = 60`. `docs/server.md` adds `[llm.cuts_director]` to the `[llm]` task list and
+  Director's cuts "Choosing the model", adds `question_wait_s` to the `[cuts]` paragraph, and names the
+  feature on the model page. `ai/CONTRACT.md` adds `cuts_director` to the feature list (`FEATURE_KEYS`
+  paragraph; listed only once configured, like `cuts`/`cuts_vision`) and to feature model resolution at
+  checkpoint 6.
+- Measured default: run `ai-backend/scripts/cut_bench.py` (the actual runner behind `utubot/cutbench.py`)
+  against the usual `[llm.cuts]` alias (today `utubot-local`: Bonsai on XTX, Ornith on Mac fallback) and
+  the named stronger local candidate aliases from `ai-backend/fixtures/cuts/CHOICE-2026-11-29.md`:
+  `glm-5.3-flash` (GLM 5.3 Flash, Mac oMLX; best hand-marked score +0.801 but ~2.5x slower and heavy
+  memory), `vision` / `utubot-vision` (Ornith-1.5 35B, Mac oMLX; fast, already loaded, score +0.658) and
+  `deepseek-v4.1-flash` (DeepSeek V4.1 Flash, Mac oMLX; thinking cannot be switched off, so measure only
+  if the time is acceptable), plus earlier `heavy` / `heavy-alt` / `light` if the gateway still serves
+  them. The cloud `utubot` (Lithos) alias is reference only with `--allow-cloud`, never a default (owner
+  local rule). The bench measures described requests with the coordinator task defaults (`medium` reasoning,
+  `max_tokens` 4000) and reports quality and time; the pick is recorded in
+  `ai-backend/fixtures/cuts/CHOICE-<date>-director.md`, `config.example.toml` and `docs/server.md`. Until
+  the run, `[llm.cuts_director]` falls back to the configured `[llm.cuts]` alias.
+- Script/report update: `ai-backend/src/utubot/cutbench.py` adds described-request fixtures (prompt
+  descriptions with hand-marked must-keep/must-skip spans and brief expectations) and a scorer for the
+  coordinator brief/build/check/repair path; `ai-backend/scripts/cut_bench.py` gains a described-request
+  mode (e.g. `--described`) and task options for the coordinator task (alias, reasoning, max_tokens) so it
+  can run described requests, compares usual vs stronger engines, and writes the quality/time JSON report.
+- Tests: `ai-backend/tests/test_feature.py` covers `cuts_director` listed once configured, feature override
+  and reset, unknown feature refusal, alias validation; `ai-backend/tests/test_config.py` covers
+  `cuts_director` feature tagging and `question_wait_s` validation; `ai-backend/tests/test_cutbench.py`
+  covers described fixtures/scorer/report.
 
 ## 2. Library survey (reuse, no new runtime dependency expected)
 
@@ -167,12 +257,14 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
 |---|---|---|
 | `llm.py` (`LLMTask`, `LLMClient`, `effective_model`, `chain`, `features.override_for`, `STUDIO_RECORDER`, session affinity, cost/time) | Per-task alias/provider/reasoning/max_tokens/fallback; feature override on model page; measured calls and studio recorder plumbing | New `[llm.cuts_director]` task/feature, coordinator calls with own model and reasoning; record quality/time |
 | `studio.py` (`Studio`, `step`; `cuts.py:57` imports `Studio, step`) | Studio steps, call recording, run/cost/time attribution | Coordinator steps and measured coordinator calls |
-| `config.py` (`FEATURE_KEYS`, `CutsConfig`, `LLMConfig._tag_features`, model settings catalog) | Role/tier task config, feature tagging, validation, settings page metadata | Add director role alias, default selection/report, validation |
-| `cuts.py` (`CutEngine`, `build_units`, `serialize_units`, `parse_cut_answer`, `finalize_parts`, `cut_document`, `CutService`, cache keys, `_finish`, inbox) | Transcript units, cut document, cache, jobs, inbox | Brief/tool/build/check/repair pipeline, follow-up request chain, own-cut naming |
-| `cutbench.py` (`BenchTranscript`, `BenchRequest`, scorer over `build_units`->model->`finalize_parts`) | Offline fixtures and quality/time measurement | Add described requests/fixtures and measure usual vs stronger engine; report quality and time |
-| `watch/describe.py`, `watch/join.py`, `watch/service.py` | Scene descriptions/TDT, watched serialization, vision task | Picture tool and scene evidence for coordinator when picture needed |
+| `config.py` (`FEATURE_KEYS`, `CutsConfig`, `LLMConfig._tag_features`, model settings catalog) | Role/tier task config, feature tagging, validation, settings page metadata | Add `cuts_director` role alias/task, `FEATURE_KEYS` and tagging, `cuts.question_wait_s`, default selection/report, validation |
+| `admin.js` (`FEATURE_LABELS`, `FEATURE_HINTS`) | Model page feature cards and role labels | Add "Director (described cuts)" label/hint for `cuts_director` |
+| `cuts.py` (`CutEngine`, `build_units`, `serialize_units`, `parse_cut_answer`, `finalize_parts`, `cut_document`, `CutService`, cache keys, `_finish`, inbox) | Transcript units, cut document, cache, jobs, inbox | Brief/tool/build/check/repair pipeline, parent context, follow-up request chain, own-cut naming |
+| `utubot/cutbench.py` (`BenchTranscript`, `BenchRequest`, scorer over `build_units`->model->`finalize_parts`) | Offline fixtures and quality/time measurement | Add described requests/fixtures and coordinator scorer; measure usual vs stronger engine; report quality and time |
+| `scripts/cut_bench.py` (runner over `utubot/cutbench.py`; CLI options, gateway calls, JSON report) | Actual offline bench runner, `--model`, max_tokens/reasoning flags, real-db option | Add `--described` described-request mode, coordinator task options, quality/time report |
+| `watch/describe.py`, `watch/join.py`, `watch/service.py` | Scene descriptions/TDT, watched serialization, vision task, editor retries | Picture tool and scene evidence for coordinator when picture needed |
 | `speech.py`, `UtubotSpeechInput`, `AudioCapture`, `UtubotSilenceGate`, `UtubotCutSpeechView`, `UtubotCutQrView`, `cuts.js` mic | Speech upload, TV/phone recording, editable transcript, silence gate | One-press voice entry, correction by speaking more, phone/TV parity |
-| `inbox.py` (`KIND_CUT`, `InboxService.add`) | Inbox result rows with `prompt_key`, `title`, `label` | Inbox item named by owner words / own-cut name |
+| `inbox.py` (`KIND_CUT`, `InboxService.add`) | Inbox result rows with `prompt_key`, `title`, `label` | Inbox item marked intentional, named by owner words / own-cut name, rename propagation |
 | `phone/.../voice/PromptRecorder.kt`, `UtubotApi.speech`, `phone` app shell | Phone native microphone and `/v1/speech` | Phone app microphone path (parity with web/TV) |
 | `prompts.py` (`PromptStore`, `own_cut_presets`) | Saved presets and own-cut presets | Keep presets separate from director role; version names |
 | Pydantic/JSON/httpx already in backend | Validation and HTTP | Brief/question schemas; no new library needed unless a schema validator proves useful |
@@ -181,28 +273,42 @@ Extension parity: add a parity row in `ai/BROWSER_EXTENSION_PLAN.md` section 3 (
 coordinator); until the Cut tab lands (R2 of `plans/extension-later.md`, old plan checkpoint 16; not
 checkpoint 18, which is the Android pass/parity audit) the extension side is the row, and the extension
 uses text description, the question answer box and the version list in its Cut tab when it lands (it has
-no microphone UI per the existing `cut-speech` row).
+no microphone UI per the existing `cut-speech` row). The existing `cut-model` row is updated to the same
+Cut tab timing (checkpoint 16 / R2) and the `custom-cut-voice` row names the Inbox `intentional` and
+`prompt_key` root-key fields that the contract updates at checkpoint 6.
 
 ## 3. Build checkpoints
 
 1. **Emulator + baseline check**: run the three Describe paths on emulator with mock backend and record
-   what works/fails (nothing heard, speech busy, no captions, no picture). Commit findings to DEVLOG/plan.
+   what works/fails (nothing heard, speech busy, no captions, no picture), extending the mock backend for
+   `/v1/speech` if needed. Commit findings to DEVLOG/plan. Deferred from Step 1 until owner acceptance
+   (owner card in fix r2); if accepted, this is the first build checkpoint.
 2. **Coordinator engine + brief/tools/build/check/repair** in `cuts.py`: add `[llm.cuts_director]` role
-   config and model-page feature; described requests only run coordinator (presets unchanged); brief has
-   keep/drop/target/order/picture_needed; tool choice transcript/scene; build via existing cut engine;
-   check against brief and repair once; at most one optional question with the 1.4 wire fields, answer
-   route, `asking` wait/timeout-default/dismiss behavior and client surfaces; failures plain. Add tests.
-3. **Measured default in `cutbench.py`**: add described-request fixtures, run usual vs stronger engine,
-   report quality/time, set documented default; tests for scorer/report.
-4. **Follow-up versions + inbox naming**: implement the 1.5 parent/version columns, routes, cache/identity
-   rules and client entry points, "shorter"/"keep the interview part" paths, keep every version; Inbox
-   item uses the described label/own-cut name and marks intentional request; tests.
+   config (task defaults `medium`/4000), `FEATURE_KEYS`/`_tag_features`, `admin.js` labels/hints,
+   `config.example.toml` table, `docs/server.md` feature/model docs, contract feature list; add
+   `cuts.question_wait_s` in `config.py` and `config.example.toml`; described requests only run coordinator
+   (presets unchanged); brief has keep/drop/target/order/picture_needed; tool choice transcript/scene;
+   build via existing cut engine; check against brief and repair once; at most one optional question with
+   the 1.4 wire fields, answer route, `asking` wait/timeout-default/dismiss behavior and client surfaces;
+   failures plain. Add feature override/validation tests and coordinator tests.
+3. **Measured default in `scripts/cut_bench.py`**: add described-request fixtures/scorer in `cutbench.py`
+   and `--described`/coordinator task options in `scripts/cut_bench.py`, run usual vs stronger candidate
+   aliases, report quality/time in JSON and `fixtures/cuts/CHOICE-<date>-director.md`, set the documented
+   default in `config.example.toml` and `docs/server.md`; tests for scorer/report.
+4. **Follow-up versions + inbox naming**: implement the 1.5 parent/version columns (`parent_request_id`,
+   `root_key`, `cut_version`, `brief`), parent lookup with `404`/`400` refusals, coordinator parent context,
+   routes, additive `own-cuts` top-level fields + `versions` groups, cache/identity rules and client entry
+   points, "shorter"/"keep the interview part" paths, keep every version; Inbox item uses `intentional`,
+   `prompt_key` root_key, `title` video title and `label` described name/own-cut name, rename updates
+   existing Inbox rows; tests.
 5. **One-press voice from player and video menu + phone mic**: add direct player/menu entry, TV mic and
    phone (web + native app) recording, recognised text shown and corrected by saying more, plus the
    question answer and follow-up entry surfaces; failures surfaced; tests (Java unit + backend tests).
 6. **Contract/docs + parity + verification**: update `ai/CONTRACT.md` endpoints/fields (question, answer,
-   parent/version), extension parity row, DEVLOG; run `cd ai-backend && uv run pytest -q` and
-   `sh scripts/check.sh --base origin/main --heavy`; emulator happy-path/failure checks.
+   parent/`cut_version`, brief, Inbox `intentional` and `prompt_key` for described cuts, feature
+   `cuts_director`), extension parity rows (`custom-cut-voice`, `cut-model` at checkpoint 16/R2), DEVLOG;
+   run `cd ai-backend && uv run pytest -q` and `sh scripts/check.sh --base origin/main --heavy`; emulator
+   happy-path/failure checks.
 
 ## 4. Risks
 
@@ -210,5 +316,7 @@ no microphone UI per the existing `cut-speech` row).
 - Picture tool needs `[llm.cuts_vision]` and watched extra; absent picture must be handled without
   pretending to see it.
 - Bench fixtures are invented; measurement must report both quality and time and be repeatable offline.
-- Version chain must not overwrite older cuts; cache keys need version/parent identity.
+- Version chain must not overwrite older cuts; cache keys need `root_key`/`cut_version` identity and the
+  cut document's schema `version` stays untouched.
 - Voice correction flow must preserve the transcript box on TV/phone and never send before confirmation.
+- Emulator baseline deferred to checkpoint 1 needs owner acceptance before build starts.
