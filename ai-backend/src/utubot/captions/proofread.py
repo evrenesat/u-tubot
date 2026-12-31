@@ -26,6 +26,7 @@ from dataclasses import replace
 
 from ..config import CaptionsConfig, LLMTask
 from ..llm import LLMClient
+from ..llm_routes import ROUTE_PROOFREAD
 from ..userproviders import server_default_calls
 from . import events
 from .segment import SplitStats, retime_split, split_cue, tokens_match, wrap_lines
@@ -159,7 +160,7 @@ class Proofreader:
     ) -> list[str] | None:
         with server_default_calls():
             data = await self.llm.chat_json(
-                self.task,
+                self.llm.cfg.llm.route_task(ROUTE_PROOFREAD, self.task),
                 [
                     {"role": "system", "content": PROOFREAD_SYSTEM.format(lang=lang)},
                     {

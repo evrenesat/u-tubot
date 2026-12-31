@@ -1002,7 +1002,10 @@ class LLMClient:
     ) -> ChatResult:
         klass = normalize_class(klass if klass is not None else current_class())
         answer_budget = max_tokens or task.max_tokens
-        deadline_at = asyncio.get_running_loop().time() + self.deadline_for(priority, deadline_s)
+        priority = self.route_priority(task, priority)
+        deadline_at = asyncio.get_running_loop().time() + self.deadline_for(
+            priority, self._route_deadline(task, deadline_s)
+        )
         done = await self.complete(
             task,
             messages,
@@ -1090,6 +1093,7 @@ class LLMClient:
         convo = list(messages)
         max_tokens: int | None = None
         last = "unknown"
+        priority = self.route_priority(task, priority)
         deadline_at = asyncio.get_running_loop().time() + self.deadline_for(
             priority, self._route_deadline(task, deadline_s)
         )

@@ -11,7 +11,7 @@ from .config import TASK_ANALYSIS, TASK_ANSWER, Config, UserPolicy
 from .db import Database
 from .errors import public_error
 from .llm import BACKGROUND, CUT_MARK, INTERACTIVE, ChatResult, LLMClient
-from .llm_routes import ROUTE_PRESET, ROUTE_QUESTION
+from .llm_routes import ROUTE_CONDENSE, ROUTE_INSIGHT, ROUTE_PRESET, ROUTE_QUESTION, ROUTE_SUMMARY
 from .prompts import (
     DEFAULT_SYSTEM,
     TASK_CUTS,
@@ -183,10 +183,11 @@ class ContentService:
                 return row["text"]
         chunks = split_chunks(text, s.chunk_tokens * s.chars_per_token)
         focus = self._focus(transcript)
+        condense_task = self.cfg.llm.route_task(ROUTE_CONDENSE, self.cfg.llm.analysis)
         notes = await asyncio.gather(
             *(
                 self.llm.chat_result(
-                    self.cfg.llm.analysis,
+                    condense_task,
                     [
                         {"role": "system", "content": MAP_SYSTEM},
                         {
@@ -260,7 +261,7 @@ class ContentService:
         if prompt.task == TASK_GLANCE:
             task = llm.route_task(ROUTE_PRESET, llm.glance_task())
         else:
-            task = llm.summary
+            task = llm.route_task(ROUTE_SUMMARY, llm.summary)
         result = await self.llm.chat_result(
             task,
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -499,7 +500,7 @@ class ContentService:
                 f"Description: {values['description']}\n\nTranscript:\n{values['transcript']}"
             )
             data = await self.llm.chat_json(
-                self.cfg.llm.analysis,
+                self.cfg.llm.route_task(ROUTE_INSIGHT, self.cfg.llm.analysis),
                 [
                     {"role": "system", "content": render(INSIGHT_SYSTEM, values)},
                     {"role": "user", "content": user},

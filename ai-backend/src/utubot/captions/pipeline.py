@@ -16,7 +16,8 @@ import yt_dlp
 from ..classes import NORMAL
 from ..config import CaptionsConfig, Config
 from ..db import Database
-from ..llm import BACKGROUND, LLMBadJSONError, LLMClient
+from ..llm import BACKGROUND, LLMBadJSONError, LLMClient, LLMError
+from ..llm_routes import ROUTE_TRANSLATE
 from ..media_archive import (
     KIND_AUDIO,
     SHA_PREFIX,
@@ -1347,7 +1348,7 @@ class CaptionPipeline:
         try:
             with server_default_calls():
                 data = await self.llm.chat_json(
-                    self.cfg.llm.captions,
+                    self.cfg.llm.route_task(ROUTE_TRANSLATE, self.cfg.llm.captions),
                     [{"role": "system", "content": system}, {"role": "user", "content": user}],
                     feature=self.cfg.llm.captions.feature,
                 )
@@ -1410,7 +1411,13 @@ class CaptionPipeline:
                 prefixes.append(joined[:SPEAKER_PREFIX_LEN] if has else "")
                 texts.append(joined[SPEAKER_PREFIX_LEN:] if has else joined)
             tstats.batches += 1
-            data = await self._translate_texts(texts, target, tstats, limit)
+            try:
+                data = await self._translate_texts(texts, target, tstats, limit)
+            except LLMError as exc:
+                if "max_prompt_tokens" not in str(exc):
+                    raise
+                tstats.untranslated += len(texts)
+                data = [None] * len(texts)
             for offset, (cue, prefix, text) in enumerate(zip(part, prefixes, data, strict=True)):
                 if text is None:
                     out.append(cue)

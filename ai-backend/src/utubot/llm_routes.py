@@ -28,6 +28,13 @@ ROUTE_RESOLVE = "resolve"
 ROUTE_SCENE = "scene"
 ROUTE_PLAN = "plan"
 ROUTE_QUICK_WRITE = "quick_write"
+ROUTE_TRIAGE = "triage"
+ROUTE_DEEP_CHECK = "deep_check"
+ROUTE_TRANSLATE = "translate"
+ROUTE_PROOFREAD = "proofread"
+ROUTE_CONDENSE = "condense"
+ROUTE_SUMMARY = "summary"
+ROUTE_INSIGHT = "insight"
 ROUTE_NAMES: tuple[str, ...] = (
     ROUTE_INTENT,
     ROUTE_PRESET,
@@ -37,6 +44,13 @@ ROUTE_NAMES: tuple[str, ...] = (
     ROUTE_SCENE,
     ROUTE_PLAN,
     ROUTE_QUICK_WRITE,
+    ROUTE_TRIAGE,
+    ROUTE_DEEP_CHECK,
+    ROUTE_TRANSLATE,
+    ROUTE_PROOFREAD,
+    ROUTE_CONDENSE,
+    ROUTE_SUMMARY,
+    ROUTE_INSIGHT,
 )
 
 

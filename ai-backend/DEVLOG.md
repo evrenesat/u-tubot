@@ -1,3 +1,48 @@
+## 2026-12-31 (UTB-3653: review r1 of the background routes — routed chat calls honour the route timeout)
+
+- `src/utubot/llm.py`: `chat_result` and `chat_json` now compute the deadline with `route_priority` and
+  `_route_deadline(task, deadline_s)` (as `complete` and `stream_complete` do), so a routed `chat_result` uses the
+  route's `timeout_s` instead of the priority default; a caller `deadline_s` still beats the route timeout.
+- `config.example.toml`: the route-table comments no longer say priority, `timeout_s` and `max_prompt_tokens` are
+  inert; they describe priority promotion, route deadlines and prompt-cap refusals.
+- `ai/CONTRACT.md`: the deadline bullet names `chat_result` too and the promoted priority.
+- Tests: `tests/test_llm_routes.py` — `test_chat_result_uses_the_route_timeout` (route 300 s, caller 5 s wins);
+  `tests/test_llm_route_sites.py` — `test_summary_chat_result_honours_the_route_timeout` (summary endpoint at 300 s).
+- Checks: `uv run pytest -q tests/test_llm_routes.py tests/test_llm_route_sites.py tests/test_backpressure.py`
+  (108 passed), `uv run ruff check`, `uv run ruff format --check`, `sh scripts/check.sh --base origin/main`
+  (`check: pass`, backend-tests 225 files).
+
+## 2026-12-31 (UTB-1099-7: the background text jobs run under their own named routes)
+
+- Port of slice 7 of `conduktor/UTB-1099` onto current main (`08e0db8d` baseline; the branch hunks were re-applied by name).
+  `src/utubot/llm_routes.py` gains `ROUTE_TRIAGE`, `ROUTE_DEEP_CHECK`, `ROUTE_TRANSLATE`, `ROUTE_PROOFREAD`,
+  `ROUTE_CONDENSE`, `ROUTE_SUMMARY`, `ROUTE_INSIGHT`, appended to `ROUTE_NAMES`.
+- Call sites: `assess.py` triage and tier-2 deep check, `captions/pipeline.py` translation, `captions/proofread.py`
+  proofreading (`self.llm.cfg.llm.route_task(ROUTE_PROOFREAD, self.task)`), `content.py` condense map, non-glance
+  summary and insight; only the `task` argument changes and `feature=` stays the unrouted feature. The glance stays
+  on `preset`; interactive routes (slice 6) and heavy local routes (slice 8) are out of scope.
+- Failure paths: triage and deep check still reach `assess.py`'s `(LLMError, ValueError)` handler (pending, one attempt);
+  proofreading keeps the original cue lines and warns; translation catches the prompt-cap refusal (`LLMError` naming
+  `max_prompt_tokens`) per batch and keeps the source cue lines (counted as untranslated) without retrying the unchanged
+  prompt, while other LLM failures still fail the job and stay retryable.
+- `config.example.toml`: seven commented example `[llm.tasks.<name>]` tables on local `heavy` at `background`
+  priority. `triage` and `insight` are `personal = true`; the public-caption routes (`summary`, `condense`,
+  `deep_check`, `proofread`, `translate`) allow the placeholder `fast_cloud:fast` fallback with `cloud_ok = true`.
+  Caps are examples: `summary` 30000, `insight` 26000, `condense` 24000, `proofread`/`translate` 12000,
+  `deep_check` 26000 (the branch's 24000 equals the 24000-token condensed transcript before the header, so it is
+  raised), `triage` 20000 (25 videos at the config caps and a topic list reach about 15k tokens; the branch's 8000
+  would refuse a working batch). The placeholder cloud provider and `cloud_aliases` stay slice 6's.
+- Tests (`tests/test_llm_route_sites.py`): one route test per site (triage, deep check, translate, proofread,
+  condense, summary, insight); the deep-check prompt carries no topic list; the example's personal routes have no
+  cloud alias and load as a config; one refused prompt gives one attempt for triage, proofread and translate, with
+  triage pending, proofread original lines and translation source lines; `test_no_route_table_changes_nothing` is
+  extended to the seven background sites. The slice-6 name-coverage tests pass with the new names.
+- Parity: backend only; the TV, phone and Firefox extension call these through the server endpoints, not directly.
+- Verified: `uv run pytest -q tests/test_llm_route_sites.py tests/test_assess.py tests/test_assess_context.py
+  tests/test_captions.py tests/test_proofread.py` (97 passed), `uv run ruff check`, `uv run ruff format --check`.
+- Assumption: the example aliases, timeouts, prompt caps and fallbacks are examples the owner changes in his own
+  `config.toml`; `triage` and `insight` stay personal and the public-caption routes allow a cloud fallback.
+
 ## 2026-12-30 (UTB-1032 rebase: reader safety already on main)
 
 - Rebase onto `origin/main` found checkpoint B3 (URL pre-check, final-URL check, foreign snapshot retry, registrable domain, snapshot size cap, `research_browser` owner gate) already in `web_reader.py` and `tests/test_web_reader_safety.py`, merged from UTB-1032 into `read_page` in UTB-1046 (PR 587).

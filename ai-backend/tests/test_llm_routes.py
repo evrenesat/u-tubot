@@ -312,6 +312,31 @@ def test_chain_left_empty_raises_before_send(cfg, mock_llm):
     assert mock_llm.calls == []
 
 
+async def test_chat_result_uses_the_route_timeout(cfg, mock_llm):
+    _route(cfg, "summary", alias="heavy", timeout_s=300.0)
+    task = cfg.llm.route_task("summary", LLMTask(model="heavy"))
+    client = _client(cfg, mock_llm)
+    seen = []
+    real = client.complete
+
+    async def spy(*args, **kw):
+        seen.append(kw["deadline_at"])
+        return await real(*args, **kw)
+
+    client.complete = spy
+    loop = asyncio.get_running_loop()
+    before = loop.time()
+    await client.chat_result(task, MSGS)
+    after = loop.time()
+    assert len(seen) == 1 and before + 300.0 <= seen[0] <= after + 300.0
+
+    seen.clear()
+    before = loop.time()
+    await client.chat_result(task, MSGS, deadline_s=5.0)
+    after = loop.time()
+    assert len(seen) == 1 and before + 5.0 <= seen[0] <= after + 5.0
+
+
 async def test_prompt_over_max_prompt_tokens_is_refused_before_send(cfg, mock_llm):
     _route(cfg, "condense", alias="heavy", max_prompt_tokens=10)
     task = cfg.llm.route_task("condense", LLMTask(model="heavy"))

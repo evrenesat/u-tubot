@@ -7,6 +7,7 @@ The eight route names are constants in `llm_routes.py`, each has an example tabl
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import tomllib
@@ -18,18 +19,26 @@ from tests.test_research import ask, finished, with_tv
 from tests.test_research_resolve import QUESTION, RESOLVED, SG1, SG_ANSWER, ResolveWorld
 from tests.test_screens import tv, wait_for_status
 from utubot import llm_routes
-from utubot.config import Config, LLMRoute, LLMTask
+from utubot.captions.types import Cue
+from utubot.config import Config, LLMConfig, LLMRoute, LLMTask
 from utubot.intentgate import CLEAR, R_JUDGE_ERROR, Verdict
 from utubot.llm_routes import (
+    ROUTE_CONDENSE,
+    ROUTE_DEEP_CHECK,
+    ROUTE_INSIGHT,
     ROUTE_INTENT,
     ROUTE_NAMES,
     ROUTE_PLAN,
     ROUTE_PRESET,
+    ROUTE_PROOFREAD,
     ROUTE_QUESTION,
     ROUTE_QUICK_WRITE,
     ROUTE_RESOLVE,
     ROUTE_SCENE,
     ROUTE_SCREEN_QUESTION,
+    ROUTE_SUMMARY,
+    ROUTE_TRANSLATE,
+    ROUTE_TRIAGE,
 )
 from utubot.playback.resolver import REASON_MODEL_DOWN, Deps, resolve
 
@@ -274,11 +283,327 @@ async def test_refused_prompt_still_reaches_each_sites_error_handler(env):
     assert len(env.llm.calls) == before
 
 
+def _commented_tables(text: str, prefix: str) -> dict[str, dict[str, Any]]:
+    """The example tables written as comments in `config.example.toml`, parsed as if enabled."""
+    blocks: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        header = re.match(rf"^\s*#\s*\[{prefix}\.([A-Za-z0-9_-]+)\]", line)
+        if header:
+            current = header.group(1)
+            blocks[current] = [f"[{prefix}.{current}]"]
+            continue
+        if current is not None:
+            if re.match(r"^\s*#\s*[A-Za-z0-9_-]+\s*=", line):
+                blocks[current].append(re.sub(r"^\s*#\s?", "", line, count=1))
+            else:
+                current = None
+    out: dict[str, dict[str, Any]] = {}
+    for name, lines in blocks.items():
+        parsed = tomllib.loads("\n".join(lines))
+        node: Any = parsed
+        for key in prefix.split("."):
+            node = node[key]
+        out[name] = node[name]
+    return out
+
+
+def _example_live_llm() -> dict[str, Any]:
+    text = (ROOT / "config.example.toml").read_text()
+    llm = tomllib.loads(text)["llm"]
+    llm["tasks"] = _commented_tables(text, "llm.tasks")
+    llm["providers"].update(_commented_tables(text, "llm.providers"))
+    alias_line = re.search(r"^\s*#\s*cloud_aliases\s*=\s*(.+)$", text, re.M)
+    assert alias_line is not None
+    llm["cloud_aliases"] = tomllib.loads("cloud_aliases = " + alias_line.group(1))["cloud_aliases"]
+    return llm
+
+
+def test_personal_routes_in_the_example_have_no_cloud_alias():
+    cfg = LLMConfig.model_validate(_example_live_llm())
+    for name in (ROUTE_TRIAGE, ROUTE_INSIGHT):
+        route = cfg.tasks[name]
+        assert route.personal is True
+        assert route.fallback == []
+        for alias in (route.alias, *route.fallback):
+            assert not cfg.is_cloud(*cfg.split_alias(alias)), name
+
+
+async def test_triage_uses_the_triage_route(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_TRIAGE] = LLMRoute(
+        alias="triage-alias",
+        priority="background",
+        timeout_s=120.0,
+        max_prompt_tokens=20000,
+        personal=True,
+    )
+    seen: list[LLMTask] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    res = await env.client.post(
+        "/v1/assess",
+        json={"videos": [{"video_id": VID, "title": "A plain tutorial"}], "wait_ms": 2000},
+    )
+    assert res.status_code == 200
+    assert seen and seen[0].route == ROUTE_TRIAGE
+    assert seen[0].model == "triage-alias"
+    assert seen[0].feature == env.cfg.llm.triage.feature
+    assert env.llm.calls[-1]["model"] == "triage-alias"
+
+
+async def test_deep_check_uses_the_deep_check_route_and_sends_no_topic_list(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_DEEP_CHECK] = LLMRoute(
+        alias="deep-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=26000,
+        cloud_ok=True,
+    )
+    seen: list[tuple[LLMTask, list[dict[str, Any]]]] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append((task, messages))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    res = await env.client.post(
+        "/v1/assess",
+        json={
+            "videos": [{"video_id": VID, "title": "Does it work?", "duration_s": 900}],
+            "wait_ms": 2000,
+        },
+    )
+    assert res.status_code == 200
+    await env.svc.assessor.drain()
+    deep = [
+        (task, messages)
+        for task, messages in seen
+        if "analyse a YouTube video from its transcript" in messages[0]["content"]
+    ]
+    assert deep
+    task, messages = deep[-1]
+    assert task.route == ROUTE_DEEP_CHECK
+    assert task.model == "deep-alias"
+    assert task.feature == env.cfg.llm.analysis.feature
+    prompt = "\n".join(message["content"] for message in messages)
+    assert "User topic list" not in prompt
+    for topic in (
+        *env.cfg.users[0].policy.hide_topics,
+        *env.cfg.users[0].policy.mark_topics,
+    ):
+        assert topic not in prompt
+
+
+async def test_translate_uses_the_translate_route(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_TRANSLATE] = LLMRoute(
+        alias="translate-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=12000,
+        cloud_ok=True,
+    )
+    seen: list[LLMTask] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    cues = [Cue(0.0, 2.0, ["hello world"], None)]
+    out = await env.svc.jobs.pipeline.translate(cues, "tr")
+    assert out[0].lines == ["T:hello world"]
+    assert seen and seen[0].route == ROUTE_TRANSLATE
+    assert seen[0].model == "translate-alias"
+    assert seen[0].feature == env.cfg.llm.captions.feature
+
+
+async def test_proofread_uses_the_proofread_route(env, monkeypatch):
+    from tests.test_proofread import respond_with_cues
+
+    env.cfg.llm.tasks[ROUTE_PROOFREAD] = LLMRoute(
+        alias="proofread-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=12000,
+        cloud_ok=True,
+    )
+    respond_with_cues(env.llm, ["Hello there."])
+    seen: list[LLMTask] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    out = await env.svc.jobs.pipeline.proofreader.polish(
+        VID, [Cue(0.0, 2.0, ["hello there"], None)], "English", {"title": "A title"}
+    )
+    assert [cue.lines for cue in out] == [["Hello there."]]
+    assert seen and seen[0].route == ROUTE_PROOFREAD
+    assert seen[0].model == "proofread-alias"
+    assert seen[0].feature == env.cfg.llm.captions.feature
+
+
+async def test_condense_uses_the_condense_route(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_CONDENSE] = LLMRoute(
+        alias="condense-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=24000,
+        cloud_ok=True,
+    )
+    env.cfg.summary.token_budget = 200
+    env.cfg.summary.chunk_tokens = 100
+    env.fetcher.text = "\n".join(f"[00:{i:02d}] line {i} " + "word " * 20 for i in range(40))
+    seen: list[tuple[LLMTask, list[dict[str, Any]]]] = []
+    original = env.svc.llm.chat_result
+
+    async def spy(task, messages, **kwargs):
+        seen.append((task, messages))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_result", spy)
+    res = await env.client.get(f"/v1/videos/{VID}/summary", params={"wait_ms": 10000})
+    assert res.json()["status"] == "ready"
+    condense = [task for task, messages in seen if "condense one part" in messages[0]["content"]]
+    assert condense
+    for task in condense:
+        assert task.route == ROUTE_CONDENSE
+        assert task.model == "condense-alias"
+        assert task.feature == env.cfg.llm.analysis.feature
+
+
+async def test_summary_chat_result_honours_the_route_timeout(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_SUMMARY] = LLMRoute(
+        alias="summary-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=30000,
+        cloud_ok=True,
+    )
+    seen: list[float] = []
+    original = env.svc.llm.complete
+
+    async def spy(task, messages, **kwargs):
+        seen.append(kwargs["deadline_at"])
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "complete", spy)
+    loop = asyncio.get_running_loop()
+    before = loop.time()
+    res = await env.client.get(f"/v1/videos/{VID}/summary", params={"wait_ms": 5000})
+    after = loop.time()
+    assert res.json()["status"] == "ready"
+    assert seen and all(before + 300.0 <= deadline <= after + 300.0 for deadline in seen)
+
+
+async def test_summary_uses_the_summary_route(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_SUMMARY] = LLMRoute(
+        alias="summary-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=30000,
+        cloud_ok=True,
+    )
+    seen: list[LLMTask] = []
+    original = env.svc.llm.chat_result
+
+    async def spy(task, messages, **kwargs):
+        seen.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_result", spy)
+    res = await env.client.get(f"/v1/videos/{VID}/summary", params={"wait_ms": 5000})
+    assert res.json()["status"] == "ready"
+    assert seen and seen[-1].route == ROUTE_SUMMARY
+    assert seen[-1].model == "summary-alias"
+    assert seen[-1].feature == env.cfg.llm.summary.feature
+
+
+async def test_insight_uses_the_insight_route(env, monkeypatch):
+    env.cfg.llm.tasks[ROUTE_INSIGHT] = LLMRoute(
+        alias="insight-alias",
+        priority="background",
+        timeout_s=300.0,
+        max_prompt_tokens=26000,
+        personal=True,
+    )
+    seen: list[tuple[LLMTask, list[dict[str, Any]]]] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append((task, messages))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    res = await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert res.json()["status"] == "ready"
+    insight = [
+        task
+        for task, messages in seen
+        if "analyse a YouTube video for a TV viewer" in messages[0]["content"]
+    ]
+    assert insight
+    assert insight[-1].route == ROUTE_INSIGHT
+    assert insight[-1].model == "insight-alias"
+    assert insight[-1].feature == env.cfg.llm.analysis.feature
+
+
+async def test_refused_prompt_is_one_attempt_for_triage_proofread_and_translate(env, monkeypatch):
+    for name in (ROUTE_TRIAGE, ROUTE_PROOFREAD, ROUTE_TRANSLATE):
+        env.cfg.llm.tasks[name] = LLMRoute(alias="fast", priority="background", max_prompt_tokens=1)
+    attempts: list[LLMTask] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        attempts.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    before = len(env.llm.calls)
+
+    res = await env.client.post(
+        "/v1/assess",
+        json={"videos": [{"video_id": VID, "title": "A plain tutorial"}], "wait_ms": 2000},
+    )
+    await env.svc.assessor.drain()
+    assert res.json()["results"][0]["status"] == "pending"
+    assert len(attempts) == 1
+    assert attempts[0].route == ROUTE_TRIAGE
+    assert len(env.llm.calls) == before
+
+    attempts.clear()
+    out = await env.svc.jobs.pipeline.proofreader.polish(
+        VID, [Cue(0.0, 2.0, ["hello"], None)], "English", {"title": "A title"}
+    )
+    assert [cue.lines for cue in out] == [["hello"]]
+    assert len(attempts) == 1
+    assert attempts[0].route == ROUTE_PROOFREAD
+    assert len(env.llm.calls) == before
+
+    attempts.clear()
+    cues = [Cue(0.0, 2.0, ["hello world"], None)]
+    out = await env.svc.jobs.pipeline.translate(cues, "tr")
+    assert [cue.lines for cue in out] == [["hello world"]]
+    assert len(attempts) == 1
+    assert attempts[0].route == ROUTE_TRANSLATE
+    assert len(env.llm.calls) == before
+
+
 async def test_no_route_table_changes_nothing(env, monkeypatch):
     cfg = env.cfg
     assert cfg.llm.tasks == {}
 
     intent_seen = []
+    original_chat_json = env.svc.llm.chat_json
 
     async def intent_chat_json(task, messages, **kwargs):
         intent_seen.append(task)
@@ -288,6 +613,7 @@ async def test_no_route_table_changes_nothing(env, monkeypatch):
     await env.svc.intent.judge("my friend and")
     expected_intent = LLMTask(model=cfg.intent.judge_tier, reasoning_effort="none", max_tokens=200)
     assert intent_seen[0].model_dump() == expected_intent.model_dump()
+    monkeypatch.setattr(env.svc.intent.llm, "chat_json", original_chat_json)
 
     req = make_request()
     chosen = candidate_times(req).index(81.0) + 1
@@ -295,11 +621,13 @@ async def test_no_route_table_changes_nothing(env, monkeypatch):
     await resolve(req, deps_for(llm, cfg))
     assert llm.calls[0]["task"].model_dump() == cfg.llm.playback_boundary.model_dump()
 
-    content_seen = []
+    content_seen: list[LLMTask] = []
+    content_systems: list[str] = []
     original_result = env.svc.llm.chat_result
 
     async def content_spy(task, messages, **kwargs):
         content_seen.append(task)
+        content_systems.append(messages[0]["content"])
         return await original_result(task, messages, **kwargs)
 
     monkeypatch.setattr(env.svc.llm, "chat_result", content_spy)
@@ -311,6 +639,40 @@ async def test_no_route_table_changes_nothing(env, monkeypatch):
     )
     assert res.json()["status"] == "ready"
     assert content_seen[-1].model_dump() == cfg.llm.glance_task().model_dump()
+    res = await env.client.get(f"/v1/videos/{VID}/summary", params={"wait_ms": 5000})
+    assert res.json()["status"] == "ready"
+    summary_tasks = [
+        task
+        for task, system in zip(content_seen, content_systems, strict=True)
+        if task.feature == "summary"
+    ]
+    assert summary_tasks and summary_tasks[-1].model_dump() == cfg.llm.summary.model_dump()
+
+    old_budget, old_chunks, old_text = (
+        cfg.summary.token_budget,
+        cfg.summary.chunk_tokens,
+        env.fetcher.text,
+    )
+    cfg.summary.token_budget = 200
+    cfg.summary.chunk_tokens = 100
+    env.fetcher.text = "\n".join(f"[00:{i:02d}] line {i} " + "word " * 20 for i in range(40))
+    long_vid = "klmnopqrstu"
+    res = await env.client.get(
+        f"/v1/videos/{long_vid}/summary",
+        params={"prompt": "builtin/worth-it", "wait_ms": 10000},
+    )
+    assert res.json()["status"] == "ready"
+    condense_tasks = [
+        task
+        for task, system in zip(content_seen, content_systems, strict=True)
+        if "condense one part" in system
+    ]
+    assert condense_tasks
+    for task in condense_tasks:
+        assert task.model_dump() == cfg.llm.analysis.model_dump()
+    cfg.summary.token_budget = old_budget
+    cfg.summary.chunk_tokens = old_chunks
+    env.fetcher.text = old_text
 
     _, client = await tv(env)
     await client.post("/v1/device/screen", json={"screen": "search", "query": "jazz"})
@@ -354,3 +716,57 @@ async def test_no_route_table_changes_nothing(env, monkeypatch):
     writes = research_tasks["write"]
     assert any(task.model_dump() == accurate_write.model_dump() for task in writes)
     assert any(task.model_dump() == quick_write.model_dump() for task in writes)
+
+    json_seen: list[tuple[LLMTask, list[dict[str, Any]]]] = []
+    original_json = env.svc.llm.chat_json
+
+    async def json_spy(task, messages, **kwargs):
+        json_seen.append((task, messages))
+        return await original_json(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", json_spy)
+    res = await env.client.post(
+        "/v1/assess",
+        json={
+            "videos": [{"video_id": VID, "title": "Does it work?", "duration_s": 900}],
+            "wait_ms": 2000,
+        },
+    )
+    assert res.status_code == 200
+    await env.svc.assessor.drain()
+    triage_tasks = [
+        task for task, messages in json_seen if "triage YouTube videos" in messages[0]["content"]
+    ]
+    assert triage_tasks and triage_tasks[-1].model_dump() == cfg.llm.triage.model_dump()
+    deep_tasks = [
+        task
+        for task, messages in json_seen
+        if "analyse a YouTube video from its transcript" in messages[0]["content"]
+    ]
+    assert deep_tasks and deep_tasks[-1].model_dump() == cfg.llm.analysis.model_dump()
+
+    res = await env.client.get(f"/v1/videos/{VID}/insight", params={"wait_ms": 5000})
+    assert res.json()["status"] == "ready"
+    insight_tasks = [
+        task
+        for task, messages in json_seen
+        if "analyse a YouTube video for a TV viewer" in messages[0]["content"]
+    ]
+    assert insight_tasks and insight_tasks[-1].model_dump() == cfg.llm.analysis.model_dump()
+
+    out = await env.svc.jobs.pipeline.proofreader.polish(
+        VID, [Cue(0.0, 2.0, ["hello"], None)], "English", {"title": "A title"}
+    )
+    assert [cue.lines for cue in out] == [["hello"]]
+    proofread_tasks = [
+        task for task, messages in json_seen if "proofread subtitle cues" in messages[0]["content"]
+    ]
+    assert proofread_tasks and proofread_tasks[-1].model_dump() == cfg.llm.captions.model_dump()
+
+    cues = [Cue(0.0, 2.0, ["hello world"], None)]
+    out = await env.svc.jobs.pipeline.translate(cues, "tr")
+    assert out[0].lines == ["T:hello world"]
+    translate_tasks = [
+        task for task, messages in json_seen if "Translate each subtitle" in messages[0]["content"]
+    ]
+    assert translate_tasks and translate_tasks[-1].model_dump() == cfg.llm.captions.model_dump()

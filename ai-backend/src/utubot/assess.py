@@ -11,6 +11,7 @@ from .bg import TaskRegistry
 from .config import TASK_ANALYSIS, TASK_TRIAGE, Config, UserPolicy
 from .db import Database
 from .llm import BACKGROUND, LLMClient, LLMError
+from .llm_routes import ROUTE_DEEP_CHECK, ROUTE_TRIAGE
 from .models import Flag, Verdict, VideoMeta
 from .transcripts import NoCaptions, TranscriptService
 from .userproviders import cache_scope, own_upstream_active
@@ -429,7 +430,7 @@ class Assessor:
             f"Videos: {json.dumps(payload, ensure_ascii=False)}"
         )
         data = await self.llm.chat_json(
-            self.cfg.llm.triage,
+            self.cfg.llm.route_task(ROUTE_TRIAGE, self.cfg.llm.triage),
             [{"role": "system", "content": TRIAGE_SYSTEM}, {"role": "user", "content": user_msg}],
             model=model,
             feature=self.cfg.llm.triage.feature,
@@ -558,7 +559,7 @@ class Assessor:
                 f"Transcript:\n{text}"
             )
             data = await self.llm.chat_json(
-                self.cfg.llm.analysis,
+                self.cfg.llm.route_task(ROUTE_DEEP_CHECK, self.cfg.llm.analysis),
                 [{"role": "system", "content": DEEP_SYSTEM}, {"role": "user", "content": user_msg}],
                 model=model,
                 feature=self.cfg.llm.analysis.feature,
