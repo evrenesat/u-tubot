@@ -400,3 +400,41 @@ test("filmsSearch rejects an empty query before any request", async () => {
   await assert.rejects(() => client.filmsSearch("   "), /Empty search/);
   assert.equal(calls.length, 0);
 });
+
+test("uploadCaptions posts the page's track to captions/client with only the contract's fields", async () => {
+  const track = {
+    lang: "tr",
+    kind: "manual",
+    name: "Turkish",
+    format: "json3",
+    body: "{\"events\":[]}",
+    original: true,
+    cookie: "secret",
+  };
+  const meta = { title: "Title", channel: "Channel", durationSec: 240, isLive: true };
+  const call = await one(
+    (client) => client.uploadCaptions(VIDEO, [track], meta),
+    { stored: true, reason: "stored", lang: "tr", kind: "manual", tracks: 1 },
+  );
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.url.pathname, `/v1/videos/${VIDEO}/captions/client`);
+  assert.equal(call.url.searchParams.get("title"), "Title");
+  assert.equal(call.url.searchParams.get("channel"), "Channel");
+  assert.equal(call.url.searchParams.get("duration_s"), "240");
+  assert.equal(call.url.searchParams.get("is_live"), "true");
+  assert.deepEqual(bodyOf(call), {
+    tracks: [{ lang: "tr", kind: "manual", name: "Turkish", format: "json3", body: "{\"events\":[]}", original: true }],
+  });
+  assert.equal(authOf(call), `Bearer ${TOKEN}`);
+});
+
+test("uploadCaptions carries none only when the caller asked for it", async () => {
+  const call = await one((client) => client.uploadCaptions(VIDEO, [], null, true), { stored: false, reason: "no_captions" });
+  assert.deepEqual(bodyOf(call), { tracks: [], none: true });
+});
+
+test("uploadCaptions needs a token like every backend call", async () => {
+  const { calls, fetchImpl } = fake({});
+  await assert.rejects(() => createClient(BASE, "", fetchImpl).uploadCaptions(VIDEO, [{ lang: "tr", body: "x" }], null), /No token/);
+  assert.equal(calls.length, 0);
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createSite, videoId } from "../../src/content/site.js";
+import { CAPTIONS_READ_TIMEOUT_MS, MAX_CAPTION_TRACK_BYTES, createSite, pickCaptionTrack, readPageCaptions, videoId } from "../../src/content/site.js";
 
 const ID_A = "abcdefghijk";
 const ID_B = "bbbbbbbbbbb";
@@ -816,4 +816,266 @@ test("an error thrown while waiting for the anchor turns the panel off and resol
   assert.deepEqual(disabled, ["the page shape broke"]);
   assert.equal(ctx.document.body.childNodes.length, 0, "no box was added to the page");
   assert.equal(ctx.clock.pending(), 0);
+});
+
+function captionResponse(tracks = [], originalLanguage = "tr", videoId = ID_A) {
+  return {
+    videoDetails: { videoId, defaultAudioLanguage: originalLanguage },
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks, defaultAudioLanguage: originalLanguage } },
+  };
+}
+
+function captionTrack(lang, options = {}) {
+  return {
+    baseUrl: options.baseUrl ?? `https://www.youtube.com/api/timedtext?v=${ID_A}&lang=${lang}`,
+    languageCode: lang,
+    name: { simpleText: options.name ?? lang },
+    ...(options.kind === "auto" ? { kind: "asr", vssId: `a.${lang}` } : { vssId: `.${lang}` }),
+  };
+}
+
+function captionFetch(body = '{"events":[]}', calls = []) {
+  return async (url, options) => {
+    calls.push({ url: new URL(url), options });
+    return { ok: true, text: async () => body };
+  };
+}
+
+test("pickCaptionTrack prefers the original language, then manual before auto, and skips translated or dubbed tracks", () => {
+  const tracks = [
+    captionTrack("en"),
+    captionTrack("tr", { kind: "auto", name: "Turkish (auto)" }),
+    captionTrack("tr", { name: "Turkish" }),
+    captionTrack("de", { baseUrl: "https://www.youtube.com/api/timedtext?v=x&tlang=de" }),
+    captionTrack("fr", { baseUrl: "https://www.youtube.com/api/timedtext?v=x&variant=timing-optimized" }),
+  ];
+  assert.equal(pickCaptionTrack(tracks, "tr").languageCode, "tr");
+  assert.equal(pickCaptionTrack(tracks, "tr").name.simpleText, "Turkish");
+  assert.equal(pickCaptionTrack(tracks, "en").name.simpleText, "en");
+
+  assert.equal(pickCaptionTrack([captionTrack("tr", { kind: "auto" }), captionTrack("en")], "tr").languageCode, "tr", "original auto beats another language's manual");
+  assert.equal(pickCaptionTrack([captionTrack("tr", { baseUrl: "x&tlang=tr" })], "tr"), null);
+  assert.equal(pickCaptionTrack([{ baseUrl: "https://www.youtube.com/api/timedtext", languageCode: "bad lang!" }], "tr"), null);
+});
+
+test("readCaptionTrack reads the page's own Turkish track through the page's session and returns only text and language", async () => {
+  const calls = [];
+  const ctx = setup({
+    fetch: captionFetch('{"events":[{"segs":[{"utf8":"Merhaba"}]}]}', calls),
+    AbortController: globalThis.AbortController,
+  });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_A}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.ytInitialPlayerResponse = captionResponse([
+    captionTrack("en"),
+    captionTrack("tr", { kind: "auto" }),
+    captionTrack("tr", { name: "Turkish" }),
+  ]);
+
+  const found = await ctx.site.readCaptionTrack(ID_A);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.pathname, "/api/timedtext");
+  assert.equal(calls[0].url.searchParams.get("lang"), "tr");
+  assert.equal(calls[0].url.searchParams.get("fmt"), "json3");
+  assert.equal(calls[0].options.credentials, "include");
+  assert.equal(calls[0].options.cache, "no-store");
+  assert.deepEqual(found, {
+    tracks: [{ lang: "tr", kind: "manual", name: "Turkish", format: "json3", body: '{"events":[{"segs":[{"utf8":"Merhaba"}]}]}', original: true }],
+  });
+  assert.equal(Object.hasOwn(found.tracks[0], "cookie"), false);
+});
+
+test("readCaptionTrack reads the page world's response through wrappedJSObject", async () => {
+  const calls = [];
+  const ctx = setup({
+    fetch: captionFetch('{"events":[]}', calls),
+    AbortController: globalThis.AbortController,
+  });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_A}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.wrappedJSObject = { ytInitialPlayerResponse: captionResponse([captionTrack("tr")]) };
+
+  const found = await ctx.site.readCaptionTrack(ID_A);
+  assert.equal(found.tracks[0].lang, "tr");
+  assert.equal(calls.length, 1);
+});
+
+test("readCaptionTrack copies page-world tracks whose array methods are denied before picking", async () => {
+  const calls = [];
+  const ctx = setup({
+    fetch: captionFetch('{"events":[]}', calls),
+    AbortController: globalThis.AbortController,
+  });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_A}`;
+  ctx.location.origin = "https://www.youtube.com";
+  const denied = () => {
+    throw new Error("Permission denied to access object");
+  };
+  const runs = [{ text: "Turkish" }];
+  runs.map = denied;
+  const raw = [
+    {
+      baseUrl: `https://www.youtube.com/api/timedtext?v=${ID_A}&lang=tr`,
+      languageCode: "tr",
+      name: { runs },
+      vssId: ".tr",
+    },
+  ];
+  raw.filter = denied;
+  raw.map = denied;
+  raw.sort = denied;
+  ctx.window.wrappedJSObject = { ytInitialPlayerResponse: captionResponse(raw) };
+
+  const found = await ctx.site.readCaptionTrack(ID_A);
+  assert.equal(found.tracks[0].lang, "tr");
+  assert.equal(found.tracks[0].name, "Turkish");
+  assert.equal(calls.length, 1);
+});
+
+test("readCaptionTrack returns null when the page lists no track, the fetch fails or the track is too large", async () => {
+  const ctx = setup({ fetch: captionFetch("WEBVTT"), AbortController: globalThis.AbortController });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_A}`;
+  ctx.location.origin = "https://www.youtube.com";
+
+  ctx.window.ytInitialPlayerResponse = captionResponse([]);
+  assert.equal(await ctx.site.readCaptionTrack(ID_A), null);
+
+  ctx.window.ytInitialPlayerResponse = captionResponse([captionTrack("tr")]);
+  const failing = setup({ fetch: async () => ({ ok: false, text: async () => "" }), AbortController: globalThis.AbortController });
+  failing.location.pathname = "/watch";
+  failing.location.search = `?v=${ID_A}`;
+  failing.location.origin = "https://www.youtube.com";
+  failing.window.ytInitialPlayerResponse = captionResponse([captionTrack("tr")]);
+  assert.equal(await failing.site.readCaptionTrack(ID_A), null);
+
+  const huge = "x".repeat(MAX_CAPTION_TRACK_BYTES + 1);
+  const big = setup({ fetch: captionFetch(huge), AbortController: globalThis.AbortController });
+  big.location.pathname = "/watch";
+  big.location.search = `?v=${ID_A}`;
+  big.location.origin = "https://www.youtube.com";
+  big.window.ytInitialPlayerResponse = captionResponse([captionTrack("tr")]);
+  assert.equal(await big.site.readCaptionTrack(ID_A), null);
+});
+
+test("readCaptionTrack gives up at the few-second limit and leaves no timer behind", async () => {
+  const ctx = setup({
+    fetch: (url, options) =>
+      new Promise((resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      }),
+    AbortController: globalThis.AbortController,
+  });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_A}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.ytInitialPlayerResponse = captionResponse([captionTrack("tr")]);
+
+  const pending = ctx.site.readCaptionTrack(ID_A);
+  ctx.clock.advance(CAPTIONS_READ_TIMEOUT_MS - 1);
+  assert.equal(ctx.clock.pending(), 1, "the fetch timer is still armed");
+
+  ctx.clock.advance(1);
+  assert.equal(await pending, null);
+  assert.equal(ctx.clock.pending(), 0);
+});
+
+test("readCaptionTrack refuses a base URL outside YouTube's caption origins", async () => {
+  const calls = [];
+  const ctx = setup({ fetch: captionFetch("WEBVTT", calls), AbortController: globalThis.AbortController });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_A}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.ytInitialPlayerResponse = captionResponse([captionTrack("tr", { baseUrl: "https://evil.example/api/timedtext" })]);
+
+  assert.equal(await ctx.site.readCaptionTrack(ID_A), null);
+  assert.equal(calls.length, 0);
+});
+
+test("readCaptionTrack rejects a stale page response of another video before fetching", async () => {
+  const calls = [];
+  const ctx = setup({ fetch: captionFetch('{"events":[]}', calls), AbortController: globalThis.AbortController });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_B}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.ytInitialPlayerResponse = captionResponse(
+    [captionTrack("tr", { baseUrl: `https://www.youtube.com/api/timedtext?v=${ID_B}&lang=tr` })],
+    "tr",
+    ID_A,
+  );
+
+  assert.equal(await ctx.site.readCaptionTrack(ID_B), null);
+  assert.equal(calls.length, 0, "another video's response is never fetched");
+});
+
+test("readCaptionTrack reads the current video's tracks from a wrappedJSObject player when the initial response is stale", async () => {
+  const calls = [];
+  const ctx = setup({ fetch: captionFetch('{"events":[]}', calls), AbortController: globalThis.AbortController });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_B}`;
+  ctx.location.origin = "https://www.youtube.com";
+
+  const xrayPlayer = new FakeElement("div");
+  const pagePlayer = {
+    getPlayerResponse: () => captionResponse(
+      [captionTrack("tr", { baseUrl: `https://www.youtube.com/api/timedtext?v=${ID_B}&lang=tr` })],
+      "tr",
+      ID_B,
+    ),
+  };
+  xrayPlayer.wrappedJSObject = pagePlayer;
+  ctx.document.player = xrayPlayer;
+  ctx.window.wrappedJSObject = {
+    document: ctx.document,
+    ytInitialPlayerResponse: captionResponse(
+      [captionTrack("tr", { baseUrl: `https://www.youtube.com/api/timedtext?v=${ID_B}&lang=tr` })],
+      "tr",
+      ID_A,
+    ),
+  };
+
+  const found = await ctx.site.readCaptionTrack(ID_B);
+  assert.equal(found.tracks[0].lang, "tr");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.searchParams.get("v"), ID_B);
+});
+
+test("readCaptionTrack rejects a timedtext URL whose v parameter belongs to another video", async () => {
+  const calls = [];
+  const ctx = setup({ fetch: captionFetch('{"events":[]}', calls), AbortController: globalThis.AbortController });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_B}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.ytInitialPlayerResponse = captionResponse([captionTrack("tr")], "tr", ID_B);
+
+  assert.equal(await ctx.site.readCaptionTrack(ID_B), null);
+  assert.equal(calls.length, 0, "the stale track URL is never fetched");
+});
+
+test("readCaptionTrack accepts a response without a video id when the timedtext URL names the expected video", async () => {
+  const calls = [];
+  const ctx = setup({ fetch: captionFetch('{"events":[]}', calls), AbortController: globalThis.AbortController });
+  ctx.location.pathname = "/watch";
+  ctx.location.search = `?v=${ID_B}`;
+  ctx.location.origin = "https://www.youtube.com";
+  ctx.window.ytInitialPlayerResponse = {
+    videoDetails: { defaultAudioLanguage: "tr" },
+    captions: {
+      playerCaptionsTracklistRenderer: {
+        captionTracks: [captionTrack("tr", { baseUrl: `https://www.youtube.com/api/timedtext?v=${ID_B}&lang=tr` })],
+        defaultAudioLanguage: "tr",
+      },
+    },
+  };
+
+  const found = await ctx.site.readCaptionTrack(ID_B);
+  assert.equal(found.tracks[0].lang, "tr");
+  assert.equal(calls.length, 1);
+});
+
+test("the module's readPageCaptions answers null without an extension context", async () => {
+  assert.equal(await readPageCaptions(ID_A), null);
 });

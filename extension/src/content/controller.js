@@ -16,6 +16,7 @@
  */
 import { Phase, Slot, createPanelModel } from "../shared/panelmodel.js";
 import { t } from "../shared/strings.js";
+import { readPageCaptions } from "./site.js";
 
 /** How long a request must be up before its working indicator is drawn: a fast answer never flashes it */
 export const WORKING_DELAY_MS = 300;
@@ -46,6 +47,7 @@ function flatPrompts(list) {
 export function createController(deps) {
   const { send, draw } = deps;
   const meta = typeof deps.meta === "function" ? deps.meta : () => ({});
+  const readCaptions = typeof deps.captions === "function" ? deps.captions : (video) => readPageCaptions(video);
   const injected = deps.timer ?? {};
   const now = injected.now ?? (() => Date.now());
   const setTimer = injected.setTimer ?? ((task, ms) => setTimeout(task, ms));
@@ -61,10 +63,12 @@ export function createController(deps) {
   let defaultKey = null;
   let keptKey = null;
   let cacheRead = null;
+  let initializing = null;
   let transcribing = false;
   let workingHandle = null;
   let panelOpened = false;
   let loadingSince = { short: 0, long: 0 };
+  let captionsTried = false;
 
   function mapMeta() {
     const facts = meta() ?? {};
@@ -222,6 +226,38 @@ export function createController(deps) {
   }
 
   /**
+   * On the first Summarize of a video, the caption track the watch page holds is read through the page's session and
+   * uploaded BEFORE any summary is asked. A page with no track, or a read that fails or runs out its few seconds,
+   * sends nothing and today's path stays. Only the track text and its language are sent; a failed upload is ignored.
+   */
+  async function uploadCaptions(token) {
+    if (captionsTried || !videoId) {
+      return;
+    }
+
+    captionsTried = true;
+
+    try {
+      const found = await readCaptions(videoId);
+
+      if (token !== generation || !started) {
+        return;
+      }
+
+      if (!found || !Array.isArray(found.tracks) || found.tracks.length === 0) {
+        return;
+      }
+
+      await send({
+        type: "captions.client",
+        payload: { video_id: videoId, tracks: found.tracks, meta: mapMeta() },
+      });
+    } catch {
+      // The page lists no readable track or the upload was refused: the server fetches as it did before
+    }
+  }
+
+  /**
    * The page opened for this video: the kept key is read with `prompt.kept.read` alone — no backend call, no prompt
    * list — and both models read the session's cache only. A cached summary shows by itself; with nothing cached the
    * idle hint stays and nothing is asked until the viewer clicks Summarize.
@@ -261,27 +297,44 @@ export function createController(deps) {
       started = true;
 
       const token = generation;
+      initializing = (async () => {
+        const captions = uploadCaptions(token);
 
-      await Promise.all([cacheRead, ensurePrompts().catch(() => {})]);
+        await Promise.all([cacheRead, ensurePrompts().catch(() => {}), captions]);
+
+        if (token !== generation || !started) {
+          return;
+        }
+
+        // A kept prompt the server does not list any more is dropped; the default stands in
+        if (keptKey != null && !promptList.some((prompt) => prompt.key === keptKey)) {
+          keptKey = null;
+        }
+
+        // Only the blocks that have no answer are asked: a cached summary that already shows stays
+        for (const slot of ["short", "long"]) {
+          if (states[slot].phase !== Phase.READY) {
+            startSlot(slot);
+          }
+        }
+
+        redraw();
+      })();
+
+      await initializing;
+      return;
+    }
+
+    const token = generation;
+
+    // A second Summarize while the caption read or upload is still pending waits for it: no summary is asked before
+    // the caption attempt settles, so the server always uses the page's captions when it has them
+    if (initializing) {
+      await initializing;
 
       if (token !== generation || !started) {
         return;
       }
-
-      // A kept prompt the server does not list any more is dropped; the default stands in
-      if (keptKey != null && !promptList.some((prompt) => prompt.key === keptKey)) {
-        keptKey = null;
-      }
-
-      // Only the blocks that have no answer are asked: a cached summary that already shows stays
-      for (const slot of ["short", "long"]) {
-        if (states[slot].phase !== Phase.READY) {
-          startSlot(slot);
-        }
-      }
-
-      redraw();
-      return;
     }
 
     for (const slot of ["short", "long"]) {
@@ -393,8 +446,10 @@ export function createController(deps) {
     models = { short: null, long: null };
     states = { short: { phase: Phase.IDLE }, long: { phase: Phase.IDLE } };
     started = false;
+    initializing = null;
     transcribing = false;
     panelOpened = false;
+    captionsTried = false;
     promptList = [];
     defaultKey = null;
     promptsPromise = null;

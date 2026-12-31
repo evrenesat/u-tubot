@@ -342,3 +342,45 @@ def test_the_footer_of_the_popup_reaches_the_settings_page(suite):
     WebDriverWait(driver, 10).until(lambda d: d.execute_script("return !!document.querySelector('.utubot-options')"))
 
     assert text(driver, "h1") == "u·tubot"
+
+
+def test_the_popup_uploads_the_watched_page_captions_before_summarizing(suite):
+    driver = suite.driver
+    set_up_and_pair(suite)
+    allow_youtube(suite)
+    mock_call(suite, "/__mock/set?mode=auto_transcribe&delay=0")
+    mock_call(suite, "/__mock/client-captions?clear=1")
+    mock_call(suite, "/__mock/requests?clear=1")
+
+    driver.get(suite.fixture("watch?v=fixturecapt&captions=tr"))
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script(f"return !!document.querySelector('{HOST}')"))
+    driver.execute_script("document.activeElement.blur()")
+    tab_id = watch_tab(suite)
+
+    state = open_popup(driver, suite, tab_id)
+    state = wait_popup(driver, lambda drawn: drawn.get("kind") == "video" and drawn.get("report"))
+    time.sleep(0.5)
+    assert state["hint"] == IDLE, "nothing is held, so the idle hint stays"
+
+    press(driver, "Summarize", POPUP_FOCUS)
+    state = wait_popup(driver, lambda drawn: drawn.get("blocks") and all((block["text"] or block["lead"]) for block in drawn["blocks"]))
+
+    entries = requests_of(suite)
+    uploads = [entry for entry in entries if entry["path"].endswith("/captions/client")]
+    assert len(uploads) == 1, entries
+    assert uploads[0]["method"] == "POST"
+    assert uploads[0]["path"] == "/v1/videos/fixturecapt/captions/client"
+    upload_at = next(i for i, entry in enumerate(entries) if entry["path"].endswith("/captions/client"))
+    first_summary_at = next(i for i, entry in enumerate(entries) if entry["path"].endswith("/summary"))
+    assert upload_at < first_summary_at, "the popup uploads the page's captions before the summary request"
+    assert [entry for entry in entries if entry["path"].endswith("/transcribe")] == []
+
+    stored = mock_call(suite, "/__mock/client-captions?video=fixturecapt")["upload"]
+    assert stored is not None
+    track = stored["tracks"][0]
+    assert track["lang"] == "tr"
+    assert track["kind"] == "manual"
+    assert track["original"] is True
+    assert "Merhaba dünya" in track["body"]
+    assert blocks(state)["long"]["text"]
+    mock_call(suite, "/__mock/client-captions?clear=1")

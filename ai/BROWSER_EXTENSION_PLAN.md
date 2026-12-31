@@ -146,7 +146,7 @@ Repository (commit `58b421ec`, `main`):
 | The backend sends no CORS headers (no CORS middleware; CSP `connect-src 'self'`, `frame-ancestors 'none'`) | `ai-backend/src/utubot/app.py` `CSP`, `SECURITY_HEADERS` |
 | Caption files accept the header or `?token=`; the TV uses the header only, scoped to the backend's scheme, host, port and path | `ai/CONTRACT.md` (`captions/{lang}.vtt`), `UtubotClient.authorizationFor`, `captionFile` |
 | Endpoints the TV client calls: `health`, `pair`, `setup.json`, `me`, `assess`, `insight`, `summary`, `transcribe`, `transcript`, `prompts`, `prompts/import`, `prompts/refresh`, `prompts/default`, `captions` (GET, POST), `captions/{lang}.vtt`, `videos/{id}/cuts` (GET, POST), `cuts/{request_id}`, `processed` | `common/.../utubot/UtubotClient.java` |
-| Client caption upload (`POST /v1/videos/{id}/captions/client`): the TV sends the original-language and user-language tracks its player got, once per video per session; the extension does not read YouTube's own caption tracks yet, so it sends none until it does (then the same body, `format` as the page's timed text gives it) | `ai/CONTRACT.md`, `UtubotClientCaptions` |
+| Client caption upload (`POST /v1/videos/{id}/captions/client`): the TV sends the original-language and user-language tracks its player got, once per video per session; the Firefox extension reads the watch page's own caption track on the first Summarize (original language first, manual before auto, through the page's session, within a few seconds) and uploads it before the summary is asked, the same body with `format: json3`; no usable track or a failed read sends nothing | `ai/CONTRACT.md`, `UtubotClientCaptions`, `extension/src/content/site.js` |
 | The TV does not call `ask`, `feedback`, `jobs`, `speech`, `cut-presets`, `me/settings` | same file (no such call) |
 | Settings list and order | `UtubotSettingsPresenter.buildCategories`; keys in `UtubotSettings` (`assess`, `mark_only`, `answer_in_menu`, `summary_panel`, `auto_captions`, `auto_cuts`, `cut_jump`, `wait_ms`, `panel_delay_ms`, `browse_refresh_minutes`) |
 | Video menu items: AI answer, u·tubot summary, Summary panel on/off, Prepare HQ captions, Director's cut… | `UtubotMenu.append` |
@@ -203,22 +203,26 @@ Existing extensions read for technique: section 15. Not verifiable from here: se
    `true`, which both browsers support), and an eslint rule forbids `browser.` and `chrome.` anywhere else and `window` and
    `document` under `src/background/`.
 6. **Network only in the background.** Content scripts and pages never hold the token and never call the backend; they send
-   named messages and the background performs the fixed request. There is no generic "fetch this URL" message. The router has
+   named messages and the background performs the fixed request. The one request a content script makes itself is reading the
+   watch page's own caption timed text on Summarize, same-origin through the page's session, and only its text and language go
+   to the backend with `captions.client`. There is no generic "fetch this URL" message. The router has
    two message sets:
    - from **extension pages only** (sender URL under this extension's own base address, taken from `runtime.getURL("")` in
      `api.js`, so it is `moz-extension://…` on Firefox and `chrome-extension://…` on Chromium): `setup.fetch`,
      `setup.apply`, `pair`, `backend.set`, `token.set`, `health`, `me`, `prompts.list`, `prompts.import`, `prompts.refresh`,
      `prompts.default`, `settings.*`, `processed`, `open.set`, `diagnostics.read`;
    - from **content scripts on the two YouTube origins** (and extension pages): `assess`, `summary`, `summary.cached`, `insight`,
-     `transcribe`, `transcript`, `prompts.list`, `captions.status`, `captions.prepare`, `captions.file`, `cuts.list`, `cuts.request`,
-     `cuts.follow`, `settings.read`, `options.open`, `open.take`, `diagnostics.report`.
+     `transcribe`, `transcript`, `prompts.list`, `captions.status`, `captions.prepare`, `captions.file`, `captions.client`,
+     `cuts.list`, `cuts.request`, `cuts.follow`, `settings.read`, `options.open`, `open.take`, `diagnostics.report`.
    Content scripts cannot read `storage.session` themselves on either browser, so the one-shot open requests (captions for a
    Processed tile, a carried cut) are written by a page with `open.set` and fetched once by the watch page's content script
    with `open.take`, which removes them.
    The toolbar popup talks to the tab it summarizes without the router: over `tabs.sendMessage` it sends `page.video`
-   (the video id, the video's facts and the diagnostics text) and `page.refresh` (a block of the popup became ready, so
-   the page reads the session's cache once more). These are not router messages and are in neither set: only the
-   extension can call `tabs.sendMessage`, and the content script answers only a sender whose `id` is this extension.
+   (the video id, the video's facts and the diagnostics text), `page.refresh` (a block of the popup became ready, so
+   the page reads the session's cache once more), and `page.captions` (the watched page's own caption track for the
+   popup's first Summarize upload, only when the asked video id is still the page's video). These are not router messages
+   and are in neither set: only the extension can call `tabs.sendMessage`, and the content script answers only a sender
+   whose `id` is this extension.
    The answer carries nothing of the server's — no backend address, no token, no user name — and its diagnostics text
    holds no title either (decision 15). What it does carry is the video's own facts (decision 16): `title`, `channel`
    and `duration_s`, which every summary request must carry (checkpoint 6). A tab that does not answer leaves the
@@ -410,6 +414,7 @@ is the toolbar button's popup (on Android: the extension's entry in the extensio
 | summary-panel-toggle | Summary panel on/off toggle (quick toggle, menu item, setting) and the panel delay (1, 1.8, 3, 5 s) | none (local; setup default) | Toggle in the popup, in the chip menu and in the options page; delay choice in the options page | Toggle in the popup, chip menu and options page; the delay has no effect (tap) and is hidden |
 | summary-view `R1` | Summary view: prompt list, long summary, session prompt, Retry (`UtubotSummaryOverlay`) | `GET /v1/prompts`, `GET /v1/videos/{id}/summary?prompt=<key>`, `POST /v1/videos/{id}/retry` | "Summary" tab of the panel and "Summary options" on the glance card: prompt list left, text right, source line, Retry. Retry calls `POST /v1/videos/{id}/retry` first, whatever it answers, then asks again; when the text is longer than the panel, it crawls slowly and smoothly at the reading pace from the options page, pauses on any key and resumes; up/down still scroll manually, and waiting long enough shows the whole text | Bottom sheet with the prompt list as a selector above the text; Retry works the same and the text crawls by itself at the reading pace when it is longer than the sheet |
 | card-summary-touch | The card's Summary touch entry on a tablet: a u·tubot symbol at the top-end of the thumb opens the Summary view directly, and a long press of the card opens the u·tubot menu (cut picker, AI answer); the symbol is visible only while the screen is touch (`Helpers.isTouchSupported`), hidden on a D-pad screen, and a tap reuses the menu's request (`UtubotUiHost.request(SUMMARY, video)`) | none | The browser has no D-pad, so there is no tablet/key split: the card chip opens the glance card first and the Summary view is the panel's "Summary" tab or the glance card's "Summary options" (row `summary-view`), one tap further. No direct Summary symbol on the card | Same; the card chip opens the glance sheet on tap, the Summary view one tap further |
+| client-captions | Client caption upload: the TV player is handed YouTube's caption tracks with the stream and sends the original-language and user-language tracks once per video per session (`UtubotClientCaptions`) | `POST /v1/videos/{id}/captions/client` | On the first Summarize of a video, in the page panel or the toolbar popup, the content script reads the watch page's own caption track from the page's player response (`window.wrappedJSObject`) after checking it belongs to the current video, picks the original language first and manual before auto, reads the timed text through the page's own session within 4 s and uploads it before any summary is asked (`site.js`, `controller.js`, the popup's `page.captions` tab handoff); only the text and language leave the page, no cookie or account data. No usable track, or a read that fails or runs out its 4 s, sends nothing and today's path stays. Captions stored are reused for every later summary and question. Chromium reads nothing until its page-world bridge lands (checkpoint 19) | Same on `m.youtube.com` |
 | transcript-states `R1` | Transcript states with the server's words, countdown, Transcribe in background, follow-up polling, at most 6 long polls per request (`UtubotPanelModel`, `UtubotStateText`, `UtubotCountdown`, `UtubotManager.MAX_POLLS`) | `transcript_status` fields, `POST /v1/videos/{id}/transcribe`, `GET /v1/videos/{id}/transcript` | Same states, same intervals (4 s view, 20 s glance) and the same poll cap, in the panel, the glance card and the answer | Same |
 | metadata `R1` | Metadata on every insight, summary, transcribe call; `is_live` too on cut calls (`UtubotMeta`, `UtubotClient.addMeta`, `cutUrl`) | query `title`, `channel`, `duration_s` (`is_live` for cuts) | From the card or the watch page (decision 16) | Same |
 | prompts | Prompts: list, choose default, Import from URL, Refresh all (`UtubotSettingsPresenter.showPrompts`) | `GET /v1/prompts`, `PUT /v1/prompts/default`, `POST /v1/prompts/import`, `POST /v1/prompts/refresh` | Options page, Prompts section | Same |
@@ -582,6 +587,11 @@ extension/
   list of card container names, the field lookups) and `layout.js` (panel docked right against bottom sheet, hover against
   chip). Both sites are single-page apps that reuse, move and replace their video element: every per-video object is torn down on a
   video id change and on a change of the main video element.
+- **Client captions**: on the first Summarize, `controller.js` calls `site.js` (or, in the popup, asks the tab through
+  `page.captions`) to read the watch page's own caption track (the page world's player response through `wrappedJSObject`,
+  checked to belong to the current video, original language then manual before auto, timed text fetched through the page's
+  session within 4 s) and uploads it with `captions.client` before the summaries are asked; no usable track or a failed read
+  sends nothing. Only the caption text and its language leave the page; no cookie or account data reaches the backend.
 - **Captions hook**: `captions.js` owns one text track per language label on the video element; on a ready answer it parses the
   WebVTT (`vtt.js`: header, timings, cue text, `[S1]` prefixes kept as text) and adds cues; on a video change it removes the cues
   and sets the track to `disabled`; while an ad plays the track is `hidden`.
@@ -598,8 +608,11 @@ extension/
 `docs/privacy.md` gains a "Browser extension" section (checkpoint 9):
 
 - What leaves the browser, to the user's backend only: the same fields as the TV (card metadata for assess, the video id with
-  title, channel and duration, the pairing code and device name, the token).
-- YouTube cookies, account and history are never read or sent; backend requests carry no cookies either.
+  title, channel and duration, the pairing code and device name, the token), and on Summarize the caption track the watch page
+  lists (its text and language) when it can be read.
+- The caption track is read through the page's own session in the browser, without changing what the page shows; YouTube cookies
+  and account data stay in the browser and never reach the backend (backend requests carry no cookies either), and the extension
+  adds no other YouTube request of its own.
 - "YouTube's own scripts run in the same page. They can see what the extension adds there: the mark labels, which cards are
   hidden, and the text of the HQ captions while they are shown. They cannot see your server's address, your token or your user
   name: those never enter the page."

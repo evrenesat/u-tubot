@@ -24,6 +24,7 @@ import {
   isAlive,
   stop,
   clearFallback,
+  readPageCaptions,
 } from "./site.js";
 
 export const ready = true;
@@ -222,6 +223,8 @@ onDiagnostics(reportDiagnostics);
 // extension, never a script of the page — and the answer holds the video id, the video's facts and the diagnostics
 // text: nothing of the server's. `page.refresh` is the popup saying that a block of it became ready: the page reads
 // the session's cache once more for the blocks that are not ready, as it does when the tab becomes visible.
+// `page.captions` is the popup asking for the watched page's own caption track to upload before its summary, only
+// when the asked video id is still the page's video; the answer holds only the track text and language.
 onMessage((message, sender) => {
   if (sender?.id !== api.runtime.id) {
     return null;
@@ -234,6 +237,16 @@ onMessage((message, sender) => {
 
   if (message?.type === "page.video") {
     return { videoId: videoId(window.location), meta: videoMeta(), diagnostics: diagnostics() };
+  }
+
+  if (message?.type === "page.captions") {
+    const wanted = typeof message.payload?.video_id === "string" ? message.payload.video_id : null;
+
+    if (!wanted || videoId(window.location) !== wanted) {
+      return null;
+    }
+
+    return readPageCaptions(wanted);
   }
 
   return null;

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="utubot-fixture-site" content="www">
+  <title>Fixture Turkish captions: a stand-in watch page - YouTube</title>
+</head>
+<body>
+  <ytd-watch-flexy>
+    <div id="primary">
+      <div id="movie_player" class="html5-video-player">
+        <div class="html5-video-container">
+          <video id="fixture-video" muted playsinline></video>
+        </div>
+      </div>
+      <ytd-watch-metadata>
+        <h1 id="video-title">Fixture Turkish captions: a stand-in watch page</h1>
+        <div id="owner">
+          <a class="channel" href="/@fixturechannel">Fixture Channel</a>
+        </div>
+      </ytd-watch-metadata>
+    </div>
+    <div id="secondary">
+      <div id="secondary-inner"></div>
+    </div>
+  </ytd-watch-flexy>
+  <script>
+    /* A hand-written stand-in watch page that carries the shape of the player response: a Turkish original-language
+       manual track (and its automatic sibling), plus an English manual track. The switches choose the caption case:
+       ?captions=tr (default), none (no tracks), fail (a 404 timed text), slow (a held timed text), player (a stale
+       initial response while only the player's getPlayerResponse names the current video). No YouTube page,
+       script or asset is copied. */
+    const fixtureParams = new URLSearchParams(location.search);
+    const fixtureCaptionMode = fixtureParams.get("captions") || "tr";
+    const fixtureVideo = document.getElementById("fixture-video");
+
+    if (fixtureVideo) {
+      const source = new MediaSource();
+      fixtureVideo.src = URL.createObjectURL(source);
+      source.addEventListener("sourceopen", () => {
+        try {
+          source.duration = 240;
+        } catch (error) {
+          // The stand-in only needs the duration property; a browser refusing the setter leaves it unloaded.
+        }
+      });
+    }
+
+    const fixtureOrigin = location.origin;
+    const fixtureCaptionTracks = [];
+
+    if (fixtureCaptionMode !== "none") {
+      fixtureCaptionTracks.push({
+        baseUrl: fixtureOrigin + "/api/timedtext-en?v=fixturecapt&lang=en",
+        languageCode: "en",
+        name: { simpleText: "English" },
+        vssId: ".en",
+      });
+      fixtureCaptionTracks.push({
+        baseUrl: fixtureOrigin + "/api/timedtext-auto?v=fixturecapt&lang=tr&kind=asr",
+        languageCode: "tr",
+        kind: "asr",
+        vssId: "a.tr",
+        name: { simpleText: "Turkish (auto-generated)" },
+      });
+      const manualBase = fixtureCaptionMode === "slow"
+        ? fixtureOrigin + "/api/timedtext-slow?v=fixturecapt&lang=tr"
+        : fixtureCaptionMode === "fail"
+          ? fixtureOrigin + "/api/timedtext-missing?v=fixturecapt&lang=tr"
+          : fixtureOrigin + "/api/timedtext?v=fixturecapt&lang=tr";
+      fixtureCaptionTracks.push({
+        baseUrl: manualBase,
+        languageCode: "tr",
+        name: { simpleText: "Turkish" },
+        vssId: ".tr",
+      });
+    }
+
+    const fixturePlayerResponse = {
+      videoDetails: {
+        videoId: "fixturecapt",
+        title: "Fixture Turkish captions: a stand-in watch page",
+        defaultAudioLanguage: "tr",
+      },
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: fixtureCaptionTracks,
+          defaultAudioLanguage: "tr",
+        },
+      },
+    };
+
+    if (fixtureCaptionMode === "player") {
+      window.ytInitialPlayerResponse = {
+        videoDetails: { videoId: "stalefixture" },
+        captions: fixturePlayerResponse.captions,
+      };
+      const fixturePlayer = document.getElementById("movie_player");
+
+      if (fixturePlayer) {
+        fixturePlayer.getPlayerResponse = () => fixturePlayerResponse;
+      }
+    } else {
+      window.ytInitialPlayerResponse = fixturePlayerResponse;
+    }
+  </script>
+</body>
+</html>

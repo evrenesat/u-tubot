@@ -14,6 +14,119 @@ const POLL_MS = 500;
 const ANCHOR_WAIT_MS = 5000;
 const ANCHOR_POLL_MS = 100;
 const FALLBACK_ID = "utubot-fallback-anchor";
+/** How long the page's own caption track may take to come before today's path is kept (a few seconds) */
+export const CAPTIONS_READ_TIMEOUT_MS = 4000;
+/** The backend refuses a track over this (its `[transcripts] client_max_track_bytes` default) */
+export const MAX_CAPTION_TRACK_BYTES = 2 * 1024 * 1024;
+const CAPTION_LANG_RE = /^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8}){0,3}$/;
+const CAPTION_NAME_MAX_CHARS = 100;
+const YOUTUBE_CAPTION_HOSTS = new Set(["www.youtube.com", "m.youtube.com"]);
+
+function captionBaseOf(language) {
+  if (typeof language !== "string") {
+    return "";
+  }
+
+  const lower = language.toLowerCase().replace("_", "-");
+  const dash = lower.indexOf("-");
+  return dash < 0 ? lower : lower.slice(0, dash);
+}
+
+function captionTrackName(track) {
+  const name = track?.name;
+
+  if (typeof name === "string") {
+    return name;
+  }
+
+  if (typeof name?.simpleText === "string") {
+    return name.simpleText;
+  }
+
+  if (Array.isArray(name?.runs)) {
+    const runs = name.runs;
+    let text = "";
+
+    for (let index = 0; index < runs.length; index += 1) {
+      const run = runs[index];
+      text += typeof run?.text === "string" ? run.text : "";
+    }
+
+    return text;
+  }
+
+  return "";
+}
+
+function captionTrackIsAuto(track) {
+  return track?.kind === "asr" || String(track?.vssId ?? "").startsWith("a.");
+}
+
+function captionTrackRank(track, originalLanguage) {
+  const base = captionBaseOf(track?.languageCode);
+  const own = (originalLanguage && base === captionBaseOf(originalLanguage))
+    || String(track?.languageCode ?? "").toLowerCase().endsWith("-orig");
+  const manual = !captionTrackIsAuto(track);
+  // Original language first, manual before auto
+  return (own ? 0 : 2) + (manual ? 0 : 1);
+}
+
+export function pickCaptionTrack(tracks, originalLanguage) {
+  if (!Array.isArray(tracks)) {
+    return null;
+  }
+
+  const usable = tracks.filter((track) => {
+    const url = typeof track?.baseUrl === "string" ? track.baseUrl : "";
+    const lang = typeof track?.languageCode === "string" ? track.languageCode : "";
+
+    if (!url || !CAPTION_LANG_RE.test(lang)) {
+      return false;
+    }
+
+    if (url.includes("tlang=") || url.includes("variant=timing-optimized")) {
+      return false;
+    }
+
+    return true;
+  });
+
+  if (usable.length === 0) {
+    return null;
+  }
+
+  return usable
+    .map((track, index) => ({ track, index, rank: captionTrackRank(track, originalLanguage) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)[0].track;
+}
+
+function pageOrigin(location) {
+  if (typeof location?.origin === "string" && location.origin) {
+    return location.origin;
+  }
+
+  if (typeof location?.href === "string") {
+    try {
+      return new URL(location.href).origin;
+    } catch {
+      return "";
+    }
+  }
+
+  if (typeof location?.hostname === "string" && location.hostname) {
+    return `https://${location.hostname}`;
+  }
+
+  return "";
+}
+
+function allowedCaptionOrigin(url, origin) {
+  if (origin && url.origin === origin) {
+    return true;
+  }
+
+  return url.protocol === "https:" && YOUTUBE_CAPTION_HOSTS.has(url.hostname);
+}
 
 function isTestBuild() {
   return typeof __UTUBOT_TEST__ !== "undefined" && __UTUBOT_TEST__;
@@ -76,6 +189,8 @@ export function createSite(environment = {}) {
     clearTimeout: environment.clearTimeout ?? ((handle) => globalThis.clearTimeout(handle)),
     now: environment.now ?? (() => Date.now()),
     getComputedStyle: environment.getComputedStyle ?? globalThis.getComputedStyle,
+    fetch: environment.fetch ?? ((...args) => globalThis.fetch(...args)),
+    AbortController: environment.AbortController ?? globalThis.AbortController,
     test: environment.test ?? isTestBuild(),
   };
 
@@ -767,6 +882,240 @@ export function createSite(environment = {}) {
     lastAnchorKind = null;
   }
 
+  /**
+   * A page response belongs to the expected video when it names that video in `videoDetails.videoId`; a response
+   * without the field is left to the timedtext URL's own `v` check.
+   */
+  function captionResponseMatches(response, expectedId) {
+    if (!expectedId) {
+      return true;
+    }
+
+    const id = response?.videoDetails?.videoId;
+    return typeof id !== "string" || id === expectedId;
+  }
+
+  /**
+   * The watch page's own caption track, as the page's player response lists it. The content script reads the page
+   * world's response (Firefox `window.wrappedJSObject`); a browser that does not expose it reads nothing and today's
+   * path stays. Never throws and never changes what the page shows. A stale response of another video is never picked.
+   */
+  function captionResponseNow(expectedId = null) {
+    try {
+      const win = env.window;
+      const page = win?.wrappedJSObject ?? win;
+
+      if (!page) {
+        return null;
+      }
+
+      const players = [];
+
+      const addPlayer = (node) => {
+        if (!node) {
+          return;
+        }
+
+        try {
+          const unwrapped = node.wrappedJSObject;
+
+          if (unwrapped && unwrapped !== node) {
+            players.push(unwrapped);
+          }
+        } catch {
+          // An unwrappable node that refuses its page object still leaves the node itself to try
+        }
+
+        players.push(node);
+      };
+
+      for (const document of [page.document, env.document]) {
+        try {
+          addPlayer(document?.querySelector?.("#movie_player"));
+        } catch {
+          // The page shape is not always there: the initial response stands in
+        }
+      }
+
+      for (const player of players) {
+        let answer = null;
+
+        try {
+          answer = typeof player?.getPlayerResponse === "function" ? player.getPlayerResponse() : null;
+        } catch {
+          answer = null;
+        }
+
+        if (answer?.captions && captionResponseMatches(answer, expectedId)) {
+          return answer;
+        }
+      }
+
+      const initial = page.ytInitialPlayerResponse;
+      return initial?.captions && captionResponseMatches(initial, expectedId) ? initial : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Copies the page world's track list into plain content-script objects field by field: Firefox Xray wrappers deny
+   * calling array methods on page arrays, while reading each element directly works. The copied objects carry only the
+   * fields the picker and the upload need.
+   */
+  function captionTrackInfo(response) {
+    const renderer = response?.captions?.playerCaptionsTracklistRenderer ?? {};
+    const rawTracks = renderer.captionTracks;
+    const tracks = [];
+
+    if (Array.isArray(rawTracks)) {
+      for (let index = 0; index < rawTracks.length; index += 1) {
+        const track = rawTracks[index];
+
+        if (!track) {
+          continue;
+        }
+
+        tracks.push({
+          baseUrl: typeof track.baseUrl === "string" ? track.baseUrl : "",
+          languageCode: typeof track.languageCode === "string" ? track.languageCode : "",
+          name: captionTrackName(track),
+          kind: typeof track.kind === "string" ? track.kind : "",
+          vssId: typeof track.vssId === "string" ? track.vssId : "",
+        });
+      }
+    }
+
+    const originalLanguage = renderer.defaultAudioLanguage ?? response?.videoDetails?.defaultAudioLanguage ?? null;
+    return { tracks, originalLanguage };
+  }
+
+  async function readTrackBody(baseUrl, deadline, expectedId) {
+    const origin = pageOrigin(env.location);
+    let url;
+
+    try {
+      url = new URL(baseUrl, origin ? origin + "/" : undefined);
+    } catch {
+      return null;
+    }
+
+    if (!allowedCaptionOrigin(url, origin)) {
+      return null;
+    }
+
+    if (expectedId && url.searchParams.get("v") !== expectedId) {
+      return null;
+    }
+
+    url.searchParams.set("fmt", "json3");
+    const remaining = deadline - env.now();
+
+    if (remaining <= 0) {
+      return null;
+    }
+
+    const controller = typeof env.AbortController === "function" ? new env.AbortController() : null;
+    const timer = env.setTimeout(() => {
+      try {
+        controller?.abort();
+      } catch {
+        // Aborting is best effort: a fetch that never settles still runs out at the deadline
+      }
+    }, remaining);
+
+    try {
+      const response = await env.fetch(url.href, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        signal: controller?.signal,
+      });
+
+      if (!response?.ok) {
+        return null;
+      }
+
+      const body = await response.text();
+
+      if (typeof body !== "string" || !body.trim()) {
+        return null;
+      }
+
+      if (new TextEncoder().encode(body).byteLength > MAX_CAPTION_TRACK_BYTES) {
+        return null;
+      }
+
+      if (expectedId && videoId(env.location) !== expectedId) {
+        return null;
+      }
+
+      return body;
+    } catch {
+      return null;
+    } finally {
+      env.clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Reads the page's own caption track through the page's session (the timed text URL the player lists, cookies kept
+   * inside the browser) and returns the upload body, or null when the page lists no usable track or it cannot be read
+   * within CAPTIONS_READ_TIMEOUT_MS. Only the text and its language leave the page, to the backend.
+   */
+  async function readCaptionTrack(expectedId = null) {
+    try {
+      if (!alive()) {
+        return null;
+      }
+
+      if (expectedId && videoId(env.location) !== expectedId) {
+        return null;
+      }
+
+      const response = captionResponseNow(expectedId);
+
+      if (!response) {
+        return null;
+      }
+
+      const { tracks, originalLanguage } = captionTrackInfo(response);
+      const picked = pickCaptionTrack(tracks, originalLanguage);
+
+      if (!picked) {
+        return null;
+      }
+
+      const deadline = env.now() + CAPTIONS_READ_TIMEOUT_MS;
+      const body = await readTrackBody(picked.baseUrl, deadline, expectedId);
+
+      if (!body) {
+        return null;
+      }
+
+      const lang = String(picked.languageCode);
+      const auto = captionTrackIsAuto(picked);
+      const base = captionBaseOf(lang);
+      const original = (originalLanguage && base === captionBaseOf(originalLanguage))
+        || lang.toLowerCase().endsWith("-orig");
+
+      return {
+        tracks: [
+          {
+            lang,
+            kind: auto ? "auto" : "manual",
+            name: captionTrackName(picked).slice(0, CAPTION_NAME_MAX_CHARS),
+            format: "json3",
+            body,
+            original,
+          },
+        ],
+      };
+    } catch {
+      return null;
+    }
+  }
+
   return {
     siteKind,
     videoId,
@@ -780,6 +1129,7 @@ export function createSite(environment = {}) {
     isAlive: alive,
     stop: stopWatchers,
     clearFallback,
+    readCaptionTrack,
   };
 }
 
@@ -835,4 +1185,8 @@ export function stop() {
 
 export function clearFallback() {
   getSite().clearFallback();
+}
+
+export function readPageCaptions(video = null) {
+  return getSite().readCaptionTrack(video);
 }

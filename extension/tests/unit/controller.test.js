@@ -52,6 +52,7 @@ function harness(table = {}, stored = { key: null }, options = {}) {
     },
     reload: () => {},
     timer: options.timer,
+    captions: options.captions,
   });
 
   return { controller, sent, drawn, last: () => drawn.at(-1).state, opened: () => opened };
@@ -573,4 +574,138 @@ test("with a transcription running for a video, navigating to another makes no t
   await settle();
 
   assert.equal(h.sent.filter((message) => message.type === "transcript").length, before, "the video left is not asked for again");
+});
+
+const TURKISH_TRACKS = {
+  tracks: [{ lang: "tr", kind: "manual", name: "Turkish", format: "json3", body: "{\"events\":[]}", original: true }],
+};
+
+test("Summarize uploads the page's caption track before asking either summary", async () => {
+  const order = [];
+  const h = harness(
+    {
+      "captions.client": () => {
+        order.push("captions");
+        return { stored: true, reason: "stored", lang: "tr", kind: "manual", tracks: 1 };
+      },
+      summary: (payload) => {
+        order.push("summary");
+        return ready(`text of ${payload.video_id} for ${payload.prompt}`, payload.prompt);
+      },
+    },
+    { key: null },
+    { captions: async () => TURKISH_TRACKS },
+  );
+  h.controller.show(A);
+  await settle();
+  h.controller.summarize();
+  await settle();
+
+  assert.equal(order[0], "captions", "the upload goes before the first summary request");
+  assert.equal(order.filter((item) => item === "captions").length, 1);
+  assert.equal(order.filter((item) => item === "summary").length, 2);
+
+  const upload = h.sent.find((message) => message.type === "captions.client");
+  assert.deepEqual(upload.payload, {
+    video_id: A,
+    tracks: TURKISH_TRACKS.tracks,
+    meta: { title: "A film", channel: "A channel", durationSec: 125, isLive: false },
+  });
+});
+
+test("a page with no caption track sends no upload and asks the summaries as before", async () => {
+  const h = harness({}, { key: null }, { captions: async () => null });
+  h.controller.show(A);
+  await settle();
+  h.controller.summarize();
+  await settle();
+
+  assert.equal(h.sent.filter((message) => message.type === "captions.client").length, 0);
+  assert.equal(h.sent.filter((message) => message.type === "summary").length, 2);
+  assert.equal(h.last().long.phase, "ready");
+});
+
+test("a refused caption upload does not stop the summaries", async () => {
+  const h = harness(
+    { "captions.client": () => failure("timeout") },
+    { key: null },
+    { captions: async () => TURKISH_TRACKS },
+  );
+  h.controller.show(A);
+  await settle();
+  h.controller.summarize();
+  await settle();
+
+  assert.equal(h.sent.filter((message) => message.type === "captions.client").length, 1);
+  assert.equal(h.sent.filter((message) => message.type === "summary").length, 2);
+  assert.equal(h.last().long.phase, "ready");
+});
+
+test("a second Summarize during the caption read waits for the upload before asking summaries", async () => {
+  const order = [];
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = harness(
+    {
+      "captions.client": () => {
+        order.push("captions");
+        return { stored: true, reason: "stored", lang: "tr", kind: "manual", tracks: 1 };
+      },
+      summary: (payload) => {
+        order.push("summary");
+        return ready(`text of ${payload.video_id} for ${payload.prompt}`, payload.prompt);
+      },
+    },
+    { key: null },
+    {
+      captions: async () => {
+        await gate;
+        return TURKISH_TRACKS;
+      },
+    },
+  );
+  h.controller.show(A);
+  await settle();
+
+  const first = h.controller.summarize();
+  await settle();
+  assert.equal(h.sent.filter((message) => message.type === "summary").length, 0, "no summary while the caption read is pending");
+
+  const second = h.controller.summarize();
+  await settle();
+  assert.equal(h.sent.filter((message) => message.type === "summary").length, 0, "the second click also waits");
+
+  release();
+  await Promise.all([first, second]);
+  await settle();
+
+  assert.equal(order[0], "captions", "the upload goes before any summary request");
+  assert.equal(order.filter((item) => item === "captions").length, 1);
+  assert.equal(order.filter((item) => item === "summary").length, 2);
+  assert.equal(h.sent.filter((message) => message.type === "summary").length, 2);
+});
+
+test("a later Summarize of the same video does not upload the captions again", async () => {
+  let reads = 0;
+  const h = harness(
+    {},
+    { key: null },
+    {
+      captions: async () => {
+        reads += 1;
+        return TURKISH_TRACKS;
+      },
+    },
+  );
+  h.controller.show(A);
+  await settle();
+  h.controller.summarize();
+  await settle();
+  h.controller.summarize();
+  await settle();
+
+  assert.equal(reads, 1);
+  assert.equal(h.sent.filter((message) => message.type === "captions.client").length, 1);
 });

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 
 def serve(root: Path, host: str, port: int) -> ThreadingHTTPServer:
@@ -13,12 +14,20 @@ def serve(root: Path, host: str, port: int) -> ThreadingHTTPServer:
         server_version = "fixture"
 
         def do_GET(self) -> None:
-            path = unquote(urlparse(self.path).path).lstrip("/")
+            parsed = urlparse(self.path)
+            path = unquote(parsed.path).lstrip("/")
+            query = parse_qs(parsed.query)
             candidate = (root / path).resolve()
 
             # The watch fixture is served at the watch path, so the page URL has the shape site.js recognises.
             if path == "watch" and not candidate.is_file():
-                candidate = (root / "www" / "watch-live.html").resolve()
+                page = "watch-captions.html" if "captions" in query else "watch-live.html"
+                candidate = (root / "www" / page).resolve()
+
+            # A held caption read: the page's own timedtext request waits longer than the extension's few-second limit.
+            if path == "api/timedtext-slow":
+                time.sleep(6.0)
+                candidate = (root / "api" / "timedtext").resolve()
 
             if not candidate.is_file() or root.resolve() not in candidate.parents:
                 self.send_error(404)

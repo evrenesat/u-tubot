@@ -14,7 +14,9 @@ root `AGENTS.md`.
 - `src/shared/api.js` is the only module that touches `browser`/`chrome`. The background is written for a service worker: no DOM,
   no `window`, no state in its memory, no timer that must outlive one request.
 - Network only in the background. Content scripts and pages never hold the token and never call the backend; they send named
-  messages from the two sets in the plan's decision 6. There is no generic "fetch this URL" message.
+  messages from the two sets in the plan's decision 6. There is no generic "fetch this URL" message. The one request a
+  content script makes itself is reading the watch page's own caption timed text on Summarize, same-origin through the page's
+  session, and only its text and language go to the backend with `captions.client`.
 - DOM is built with `textContent` only; never `innerHTML`, `outerHTML` or `insertAdjacentHTML`. The backend address, token and
   user name never enter a page-visible node, attribute or `data-*` value. Page knowledge lives in `src/content/site.js` only, and a
   failure degrades to "nothing shown", never a broken page.

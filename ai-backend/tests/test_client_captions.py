@@ -120,6 +120,15 @@ async def test_a_summary_uses_the_upload_without_the_fetcher(env):
     assert env.fetcher.calls == []
 
 
+async def test_a_question_uses_the_upload_without_the_fetcher(env):
+    await upload(env, track("manual"))
+    r = await env.client.post(f"/v1/videos/{VID}/ask", json={"question": "Why?", "wait_ms": 5000})
+    body = r.json()
+    assert body["status"] == "ready", r.text
+    assert body["answer"] == "ANSWER: forty-two"
+    assert env.fetcher.calls == []
+
+
 async def test_a_cut_uses_the_upload_without_the_fetcher(cuts_env):
     cuts_env.fetcher.meta_extra = {"duration_s": 60}
     cuts_env.llm.cut_answer = {

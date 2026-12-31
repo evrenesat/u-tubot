@@ -13,7 +13,7 @@ test("the two sets keep the page messages apart from the content ones", () => {
     assert.equal(PAGE_ONLY.has(type), true, type);
   }
   for (const type of ["assess", "summary", "summary.cached", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
-    "captions.prepare", "captions.file", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "prompt.kept.read", "prompt.kept.write", "options.open", "open.take", "diagnostics.report"]) {
+    "captions.prepare", "captions.file", "captions.client", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "prompt.kept.read", "prompt.kept.write", "options.open", "open.take", "diagnostics.report"]) {
     assert.equal(CONTENT.has(type), true, type);
   }
 });
@@ -43,7 +43,7 @@ test("a content script may call the names both sets share", () => {
 });
 
 test("the popup's tab channel is no router message and stays out of both sets", () => {
-  for (const type of ["page.video", "page.refresh"]) {
+  for (const type of ["page.video", "page.refresh", "page.captions"]) {
     assert.equal(PAGE_ONLY.has(type), false, type);
     assert.equal(CONTENT.has(type), false, type);
     assert.throws(() => checkMessage({ type, payload: {} }, PAGE, BASE, false), /Unknown message/);
@@ -57,4 +57,12 @@ test("the test variant accepts the fixture page and nothing else", () => {
   assert.throws(() => checkMessage({ type: "summary", payload: { video_id: "abcdefghijk" } }, { url: "http://127.0.0.2:8790/" }, BASE, true), /not allowed/);
   assert.throws(() => checkMessage({ type: "summary", payload: { video_id: "abcdefghijk" } }, { url: "http://127.0.0.10:8123/watch" }, BASE, true), /not allowed/);
   assert.throws(() => checkMessage({ type: "summary", payload: { video_id: "abcdefghijk" } }, { url: "http://127.0.0.1.evil:8123/watch" }, BASE, true), /not allowed/);
+});
+
+test("a caption upload from a content script needs a tracks array", () => {
+  assert.deepEqual(checkMessage({ type: "captions.client", payload: { video_id: "abcdefghijk", tracks: [] } }, YOUTUBE, BASE, false), {
+    page: false,
+    payload: { video_id: "abcdefghijk", tracks: [] },
+  });
+  assert.throws(() => checkMessage({ type: "captions.client", payload: { video_id: "abcdefghijk" } }, YOUTUBE, BASE, false), /Bad message/);
 });

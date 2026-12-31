@@ -481,6 +481,9 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "captions.file":
         return { text: await (await clientFor(await connection())).captionFile(payload.track_url) };
 
+      case "captions.client":
+        return (await clientFor(await connection())).uploadCaptions(payload.video_id, payload.tracks, payload.meta ?? null, payload.none === true);
+
       case "cuts.list":
         return (await clientFor(await connection())).cuts(payload.video_id);
 

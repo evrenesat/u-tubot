@@ -92,6 +92,7 @@ STATE = {"mode": "ready", "delay": 1.0, "delayed_left": 2, "progress": {}, "tran
          "estimate": DEFAULT_ESTIMATE_S, "retry_after": DEFAULT_RETRY_AFTER_S, "start_progress": 0.0}
 LOCK = threading.Lock()
 CAPTIONS = {}
+CLIENT_CAPTIONS = {}
 CAPTIONS_CONFIG = {"delay": 20.0, "lang": "tr", "label": "Turkish (u\u00b7tubot)", "vtt": Path("temp/captions.vtt"), "latency": 0.0}
 CUT_PRESETS = [
     ("cut-no-filler", "No filler"),
@@ -230,11 +231,12 @@ def summary(video_id, prompt, hints):
     if mode == "pending":
         # A summary the backend keeps computing: a bare pending, the state a client's poll cap is walked against
         return {**base, "status": "pending"}
-    if mode == "auto_transcribe" and video_id not in STATE["transcribing"]:
+    uploaded = bool((CLIENT_CAPTIONS.get(video_id) or {}).get("tracks"))
+    if mode == "auto_transcribe" and video_id not in STATE["transcribing"] and not uploaded:
         with LOCK:
             STATE["transcribing"].add(video_id)
             STATE["progress"][video_id] = STATE["start_progress"]
-    if mode == "needs_transcript" and video_id not in STATE["transcribing"]:
+    if mode == "needs_transcript" and video_id not in STATE["transcribing"] and not uploaded:
         can = STATE["can_transcribe"]
         return {**base, "status": "needs_transcript", "transcript_status": "none", "can_transcribe": can,
                 "message": STATE["message"] or DEFAULT_MESSAGE, "estimate_s": STATE["estimate"] if can else None}
@@ -810,6 +812,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(import_prompt_set(json.loads(body or b"{}").get("url", "")))
         if url.path == "/v1/prompts/refresh":
             return self.send_json({"ok": True})
+        m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/captions/client$", url.path)
+        if m:
+            vid = m.group(1)
+            payload = json.loads(body or b"{}")
+            tracks = payload.get("tracks") or []
+            if payload.get("none") and not tracks:
+                with LOCK:
+                    existing = bool((CLIENT_CAPTIONS.get(vid) or {}).get("tracks"))
+                    if not existing:
+                        CLIENT_CAPTIONS[vid] = {"tracks": [], "none": True}
+                return self.send_json({"stored": False, "reason": "kept_existing" if existing else "no_captions",
+                                       "lang": None, "kind": None, "tracks": 0})
+            if not tracks:
+                return self.send_json({"error": "no caption tracks"}, 400)
+            with LOCK:
+                CLIENT_CAPTIONS[vid] = {"tracks": tracks, "none": False}
+            first = tracks[0]
+            return self.send_json({"stored": True, "reason": "stored", "lang": first.get("lang"),
+                                   "kind": first.get("kind"), "tracks": len(tracks)})
         m = re.match(r"/v1/videos/([A-Za-z0-9_-]{11})/captions$", url.path)
         if m:
             vid = m.group(1)
@@ -1051,6 +1072,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["delayed_left"] = int(q.get("delayed", ["2"])[0])
                     STATE["transcribing"].clear()
                     STATE["progress"].clear()
+                    CLIENT_CAPTIONS.clear()
                 if "delay" in q:
                     STATE["delay"] = float(q["delay"][0])
                 STATE["message"] = q["message"][0] if "message" in q else None
@@ -1062,6 +1084,15 @@ class Handler(BaseHTTPRequestHandler):
                 if "panel" in q:
                     STATE["panel_status"] = None if q["panel"][0] == "ok" else int(q["panel"][0])
             return self.send_json({k: (list(v) if isinstance(v, set) else v) for k, v in STATE.items()})
+        if path == "/__mock/client-captions":
+            vid = (q.get("video") or [None])[0]
+            with LOCK:
+                if q.get("clear", ["0"])[0] == "1":
+                    CLIENT_CAPTIONS.clear()
+                    return self.send_json({"client_captions": {}})
+                if vid:
+                    return self.send_json({"video": vid, "upload": CLIENT_CAPTIONS.get(vid)})
+                return self.send_json({"client_captions": dict(CLIENT_CAPTIONS)})
         if path == "/__mock/captions":
             if "latency" in q:
                 CAPTIONS_CONFIG["latency"] = float(q["latency"][0])

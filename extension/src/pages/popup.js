@@ -4,7 +4,9 @@
  * content script for the video id, the video's facts and the diagnostics text (`page.video`), and falls back to the
  * video id in the tab's address when the page does not answer (still loading, or orphaned). `controller.show(id)`
  * then shows what the session already holds and the Summarize button asks the rest; the background makes the
- * requests and caches them, so a request still running when the popup closes ends in the cache.
+ * requests and caches them, so a request still running when the popup closes ends in the cache. On the first
+ * Summarize the controller asks that tab's content script for the watched page's own caption track (`page.captions`)
+ * and uploads it before any summary is asked, the same order as the page's own panel.
  *
  * A toolbar popup does not hide the tab, so the page never sees a `visibilitychange`: every block that becomes ready
  * here answers with `page.refresh` to the tab, and the page reads the session's cache once more for the blocks it
@@ -101,6 +103,20 @@ export function createPopup(deps) {
     send,
     meta: () => facts?.meta ?? {},
     draw: onDraw,
+    captions: async (video) => {
+      if (tabId === null) {
+        return null;
+      }
+
+      try {
+        const answer = await sendToTab(tabId, { type: "page.captions", payload: { video_id: video } });
+
+        return answer && typeof answer === "object" ? answer : null;
+      } catch {
+        // The page did not answer: today's server path stays
+        return null;
+      }
+    },
   });
 
   function onDraw(viewState, handlers) {

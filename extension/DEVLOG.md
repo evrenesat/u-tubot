@@ -46,6 +46,58 @@
 - The branch is synced to main, keeping main's controller, view, panel model, options page and release wiring; no version
   bump and no package change. The only open item from the release record is the owner's Firefox showing 0.1.1 update
   itself to 0.1.2, which is an owner check.
+## 2026-12-31 (UTB-3552 review r1: stale responses, repeated Summarize, popup captions)
+
+- `site.js` checks a page caption response belongs to the current video: `videoDetails.videoId` must match the expected id
+  when present, and the timedtext URL's `v` must match it before any fetch, so a stale `ytInitialPlayerResponse` of video
+  A on SPA-navigated video B is never picked or uploaded as B's track.
+- `controller.js` keeps the first Summarize's whole preparation promise (`initializing`) and awaits it on every later click
+  until the caption read and upload settle, so a second click during the caption read cannot ask summaries before the
+  upload; a disposed video drops the promise with the generation.
+- The toolbar popup supplies the controller's `captions` dependency through the tab channel: it sends `page.captions`
+  with the video id to the tab's content script, which answers the watched page's own track only when that id is still the
+  page's video, and uploads it before the popup's first summary. `page.captions` stays out of both router message sets,
+  as the other tab-channel names do.
+- `extension/AGENTS.md` names the one same-origin timedtext fetch a content script makes on Summarize, matching the
+  plan's decision 6. Tests: unit site cases for a stale response and stale timedtext URL, a controller case for a second
+  Summarize during a held caption read, popup handoff cases and the messages set check; e2e `test_popup.py` uploads the
+  fixture's Turkish track from the popup before its summary.
+- Evidence: `npm test` (340 pass), `npm run lint`, `sh extension/scripts/e2e.sh test_captions.py` (4 pass) and
+  `test_popup.py -k uploads_the_watched_page_captions` (1 pass), `sh scripts/check.sh --base origin/main` (`check: pass`,
+  28 changed files, 11 steps, backend tests ran 79 of 254 files, no heavy step needed). No test contacted YouTube or any
+  other service.
+- Review r2: `captionResponseNow` now tries the page node's `wrappedJSObject` player (and both page and content-script
+  player nodes in order), so Firefox's Xray wrapper on `#movie_player` no longer hides `getPlayerResponse` when the
+  initial response is stale after SPA navigation. A unit case and the e2e fixture mode `?captions=player` (stale initial
+  response, current tracks only on the player) cover it; the PR body uses the task's `Changelog: New:` line.
+- Evidence r2: `npm test` (341 pass), `npm run lint`, `sh extension/scripts/e2e.sh test_captions.py -q` (5 pass,
+  `e2e: ok`), `sh scripts/check.sh --base origin/main` (`check: pass`, 28 changed files, 11 steps, no heavy step needed).
+  No test contacted YouTube or any other service.
+
+
+## 2026-12-31 (UTB-3552: the watch page's own captions before summarizing)
+
+- `version`: 0.1.3. It carries the caption read and upload from the watch page's own track. On the first Summarize of a
+  video the content script reads the page world's player response (Firefox `window.wrappedJSObject`, copying the track
+  fields because Xray denies array methods on page arrays), picks the original language first and manual before auto,
+  fetches the timed text through the page's own session within 4 s, and uploads it with
+  `POST /v1/videos/{id}/captions/client` before either summary is asked; only the track text and its language leave the
+  browser. No usable track, or a read that fails or runs out its 4 s, sends nothing and today's path stays; the
+  extension does not send the `none` form.
+- Captions stored are reused for every later summary and question (the backend test pins the question path too). The
+  e2e fixture (`watch-captions.html`) carries a Turkish manual track and its automatic sibling plus English, with
+  `none`, `fail` and `slow` cases; the mock backend stores uploaded tracks and skips transcribing or `needs_transcript`
+  when one is stored.
+- Evidence: `sh extension/scripts/check.sh` (`npm test` 334 pass, lint clean, three builds and `web-ext lint` 0/0/0,
+  `check: ok`); `sh extension/scripts/e2e.sh` (88 passed, 24 skipped, `e2e: ok`, including 4 `test_captions.py` cases:
+  Turkish upload before summary with no transcribe, no caption-limited message while the page has captions, the
+  no-track today's path, and the 4 s failed-read fallback); `sh scripts/check.sh --base origin/main` (`check: pass`, 22
+  changed files, 11 steps; backend tests include the new question reuse test). No test contacted YouTube or any other
+  service.
+- Assumptions: Chromium content scripts have no page-world response access yet, so the parity row notes its bridge is
+  checkpoint 19; the `none` form stays TV-only, as the task keeps today's path for a page without tracks. The release
+  timer publishes 0.1.3 from main after this merge; the signed hash and the owner's update proof are not this pull
+  request's.
 
 ## 2026-12-30 (checkpoint s07: the update proof, 0.1.2)
 

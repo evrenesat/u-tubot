@@ -27,6 +27,8 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const LONG_POLL_SLACK_MS = 10000;
 const IMPORT_TIMEOUT_MS = 30000;
 const MAX_ERROR_CHARS = 120;
+const CAPTION_FORMATS = new Set(["json3", "srv3", "vtt"]);
+const CAPTION_NAME_MAX_CHARS = 100;
 const LEDGER_PATH = "/ledger";
 const VIDEO_ID_LENGTH = 11;
 const REQUEST_ID_LENGTH = 12;
@@ -72,6 +74,21 @@ function retryAfterSeconds(response) {
 
 function abbreviate(value) {
   return value.length > MAX_ERROR_CHARS ? value.slice(0, MAX_ERROR_CHARS) : value;
+}
+
+/** One uploaded track, with only the fields the contract takes: the text and its language, never page data. */
+function captionTrackToJson(track) {
+  const format = CAPTION_FORMATS.has(track?.format) ? track.format : "json3";
+  const name = typeof track?.name === "string" ? track.name.slice(0, CAPTION_NAME_MAX_CHARS) : "";
+
+  return {
+    lang: String(track?.lang ?? ""),
+    kind: track?.kind === "manual" ? "manual" : "auto",
+    name,
+    format,
+    body: String(track?.body ?? ""),
+    original: Boolean(track?.original),
+  };
 }
 
 function backendUrl(baseUrl, path) {
@@ -352,6 +369,21 @@ export function createClient(baseUrl, token, fetchImpl = globalThis.fetch, { rep
         body: { lang: "auto", translate_to: null },
       });
       return answer.status ?? "queued";
+    },
+
+    /** The caption tracks the page already holds, stored like a fetch so the server skips its YouTube request. */
+    async uploadCaptions(videoId, tracks, meta, none = false) {
+      const url = backendUrl(base, `/videos/${videoId}/captions/client`);
+      addMeta(url.searchParams, meta);
+      addLiveFlag(url.searchParams, meta);
+      const list = (Array.isArray(tracks) ? tracks : []).map(captionTrackToJson);
+      const body = { tracks: list };
+
+      if (none === true) {
+        body.none = true;
+      }
+
+      return json(url, { method: "POST", body });
     },
 
     async captionFile(trackUrl) {

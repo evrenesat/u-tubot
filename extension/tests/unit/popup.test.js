@@ -44,6 +44,7 @@ function fakeController() {
       return controller;
     },
     meta: () => made?.meta?.(),
+    captions: (video) => made?.captions?.(video),
     drawWith: (state) => draw(state, { onOpenSettings: () => {} }),
   };
 }
@@ -204,6 +205,45 @@ test("the Summarize button and the settings link spend the controller", async ()
   popup.openSettings();
 
   assert.deepEqual(controller.calls, [["show", PAGE_FACTS.videoId], ["summarize"], ["settings"]]);
+});
+
+test("the popup's controller reads the watched tab's caption track through the tab channel", async () => {
+  const tracks = {
+    tracks: [{ lang: "tr", kind: "manual", name: "Turkish", format: "json3", body: "{\"events\":[]}", original: true }],
+  };
+  const { popup, controller, sent } = harness({
+    sendToTab: async (tabId, message) => {
+      sent.push([tabId, message]);
+
+      if (message.type === "page.captions") {
+        return tracks;
+      }
+
+      return PAGE_FACTS;
+    },
+  });
+
+  await popup.open();
+  assert.deepEqual(await controller.captions(PAGE_FACTS.videoId), tracks);
+  assert.deepEqual(
+    sent.filter((entry) => entry[1].type === "page.captions"),
+    [[7, { type: "page.captions", payload: { video_id: PAGE_FACTS.videoId } }]],
+  );
+});
+
+test("a caption read the tab does not answer falls back to no track", async () => {
+  const { popup, controller } = harness({
+    sendToTab: async (tabId, message) => {
+      if (message.type === "page.captions") {
+        throw new Error("the receiver does not exist");
+      }
+
+      return PAGE_FACTS;
+    },
+  });
+
+  await popup.open();
+  assert.equal(await controller.captions(PAGE_FACTS.videoId), null);
 });
 
 test("the dark attribute follows the preference of the browser", async () => {

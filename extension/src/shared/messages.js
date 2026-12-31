@@ -37,6 +37,7 @@ export const CONTENT = new Set([
   "captions.status",
   "captions.prepare",
   "captions.file",
+  "captions.client",
   "cuts.list",
   "cuts.request",
   "cuts.follow",
@@ -98,6 +99,10 @@ export function checkMessage(message, sender, extensionBase, isTest) {
 
   if (payload.video_id !== undefined && !VIDEO_ID.test(payload.video_id)) {
     throw new Error("Bad video id");
+  }
+
+  if (message.type === "captions.client" && !Array.isArray(payload.tracks)) {
+    throw new Error("Bad message");
   }
 
   return { page, payload };

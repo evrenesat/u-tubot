@@ -27,14 +27,17 @@ fetches `setup.json` once when you import it). With no setup imported it contact
 
 The Firefox extension talks to **your backend** only, over the address in its Import setup:
 
-- For the video you summarize: the video id, its title, channel and duration.
+- For the video you summarize: the video id, its title, channel and duration, and the caption track the watch page lists (its
+  text and its language) when it can be read on Summarize; the server stores it and reuses it for later summaries and questions.
 - Pairing: the 6-digit code and the device name `Firefox (desktop)`.
 - The access token, in an `Authorization` header, only to the backend host; every request carries no cookies.
 
-YouTube cookies, your YouTube account and your watch history are never read and never sent. The extension adds no request
-to YouTube of its own: the page loads as it always did, and the summary comes from your server. The summary text is drawn
-inside a closed shadow root of the extension's own element on the page, so YouTube's own scripts cannot read it, and the
-backend address, the token and your user name never enter the page at all. Nothing goes to the authors.
+The caption track is read through the page's own session in the browser, without changing what the page shows. YouTube cookies,
+your YouTube account and your watch history stay in the browser: they are never sent to the backend and the extension never
+reads them as data. The extension adds no YouTube request of its own except that caption read: the page loads as it always did,
+and the summary comes from your server. The summary text is drawn inside a closed shadow root of the extension's own element
+on the page, so YouTube's own scripts cannot read it, and the backend address, the token and your user name never enter the page
+at all. Nothing goes to the authors.
 
 ## What the server stores
 

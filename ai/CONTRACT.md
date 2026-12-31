@@ -575,9 +575,13 @@ contract is built for both. Exceptions, each with its reason:
   when the title is not empty; a cached row is taken by one new row only, so rows sharing a title keep their own cards.
 - The 3-day disk cache of ready verdicts and summaries: TV only. It is scoped to the backend version; the extension
   keeps its caches in `storage.session`, which ends with the browser session, and does not keep failures either.
-- Caption upload (`POST /v1/videos/{id}/captions/client`, and its `none` form for a video with no track): TV only for now. The TV
-  player is handed YouTube's caption tracks with the stream; the extension only draws HQ captions and reads no caption track of
-  YouTube's page yet. Its row is in the plan's parity matrix; the extension sends the same body when it reads the page's own tracks.
+- Caption upload (`POST /v1/videos/{id}/captions/client`): TV and Firefox extension. The TV player is handed YouTube's caption
+  tracks with the stream and sends the original-language and user-language tracks once per video per session. On the first
+  Summarize of a video, the Firefox extension reads the watch page's own caption track (original language first, manual before
+  auto) through the page's own session within a few seconds and uploads it before the summary is asked; only the caption text
+  and its language leave the browser, no cookie or account data. A page with no usable track, or a read that fails or runs out
+  its few seconds, sends nothing and today's path stays. The `none` form for a video with no track stays TV only; Chromium reads
+  nothing until its page-world bridge lands. Its row `client-captions` is in the plan's parity matrix.
 - The film subtitle sync (`POST`/`GET /v1/films/subtitles/{id}/sync`): TV only. The extension has no film player and no film subtitle
   picker; its row `film-subtitle-sync` is in the plan's parity matrix.
 - The feed snapshot (`POST /v1/batch`, `GET /v1/batch`): the visible rows' video ids with the summary/answer/assess tasks to preload,
@@ -775,8 +779,8 @@ unavailable still reports its rule but runs `quick`.
   The server derives the `x-session-id` of the model calls itself (a short hash of the user, the video and the resolved model) so every call for one video and model shares it; a client `x-session-id` header is ignored. Optional `"force":true` rebuilds the cut even when one is stored; it reuses the stored transcript
   (captions the server fetched, the TV uploaded, or speech-to-text). Optional `"adjust_from":"<video id>"` (a film release) names another release of the same title with a ready cut of the same preset: its kept ranges are carried to this release by subtitle alignment (no model call; a bad fit builds the cut as usual), and the cut document says `adjusted_from`. A preset with no cut here but one on another release lists `adjust_from: {video_id, release}`. Optional `"rebuild":true` (a film release only) ignores the stored cut of the release and builds it again for the length the request states; the new cut replaces it and cuts of other releases stay. Optional `"refetch":true` also drops the stored
   captions and builds the transcript from the audio, as `force` does for transcribe and captions. Neither is echoed in the
-  request document, and a forced or refetching request never joins a request of another kind. Transcripts the TV uploaded
-  (`captions/client`) and speech-to-text ones never expire. When YouTube refuses the download (HTTP 403, "Requested
+  request document, and a forced or refetching request never joins a request of another kind. Transcripts a client uploaded
+  (`captions/client`, the TV or the Firefox extension) and speech-to-text ones never expire. When YouTube refuses the download (HTTP 403, "Requested
   format is not available", "try again later") the server tries the next player client, then the cut waits for the TV's captions and says so
   in `error`; removed, private or members-only videos fail at once.
   Duplicate active requests (same video + preset/prompt/waiting) return the existing row; a
@@ -2937,7 +2941,7 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
 - Tables (additive): `personas`, `persona_versions`, `room_sessions`, `context_items`, `prewatch_jobs`, `utterances`, `role_calls`, `alias_probes`,
   `watch_settings`, `transcript_requests`; `research_tasks` gains `no_future` and `background`.
 - **Transcript resolver** (`transcript_source.py`, UTB-698). When a session meets a video without timed lines, the resolver runs once per
-  `caption_retry_s` in the background: (1) the cache, (2) while a TV plays the video, the TV's own caption upload, waited for
+  `caption_retry_s` in the background: (1) the cache, (2) while a client plays the video, its own caption upload, waited for
   `[watchalong] client_captions_wait_s` (120) before YouTube is asked, (3) YouTube captions, one request per video and only while the metadata
   class is healthy and the captions class is neither open nor probing (no server caption request while blocked), (4) speech to text of the audio,
   queued at background priority with trigger `{"kind": "watchalong"}`

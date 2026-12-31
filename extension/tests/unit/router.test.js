@@ -853,3 +853,40 @@ test("films.search from the content sender throws extension page only", async ()
     /extension page only/,
   );
 });
+
+test("captions.client sends the page's track to the backend and returns its answer", async () => {
+  const storage = memory();
+  prepared(storage);
+  const fake = fakeFetch({ stored: true, reason: "stored", lang: "tr", kind: "manual", tracks: 1 });
+  const router = createRouter({ storage, fetchImpl: fake.fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  const answer = await router.handleMessage(
+    {
+      type: "captions.client",
+      payload: {
+        video_id: VIDEO,
+        tracks: [{ lang: "tr", kind: "manual", name: "Turkish", format: "json3", body: "{\"events\":[]}", original: true }],
+        meta: { title: "T", channel: "C", durationSec: 120 },
+      },
+    },
+    CONTENT,
+  );
+  assert.equal(answer.stored, true);
+  const call = fake.calls.find((entry) => entry.url.pathname === `/v1/videos/${VIDEO}/captions/client`);
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.url.searchParams.get("title"), "T");
+  assert.equal(call.url.searchParams.get("duration_s"), "120");
+  assert.deepEqual(JSON.parse(call.options.body), {
+    tracks: [{ lang: "tr", kind: "manual", name: "Turkish", format: "json3", body: "{\"events\":[]}", original: true }],
+  });
+});
+
+test("a caption upload that is refused is answered with the typed failure", async () => {
+  const storage = memory();
+  prepared(storage);
+  const { fetchImpl } = statusFetch(413);
+  const router = createRouter({ storage, fetchImpl, extensionBase: "moz-extension://test/", isTest: false });
+  await assert.rejects(
+    () => router.handleMessage({ type: "captions.client", payload: { video_id: VIDEO, tracks: [{ lang: "tr", body: "x" }] } }, CONTENT),
+    (error) => error.code === "http" && error.status === 413,
+  );
+});
