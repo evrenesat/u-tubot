@@ -130,7 +130,27 @@ class LLMConfig(BaseModel):
         provider is configured (as `LLMClient.resolve` does), so a tagged model like `llama3.1:8b` is
         a model name on the default provider, not a provider pair; a prefix that is not configured is
         part of the model name."""
+        from .llm_routes import PICTURE_ROUTES
+
+        vision_provider = (
+            self.cuts_vision.provider or self.default_provider
+            if self.cuts_vision is not None
+            else self.default_provider
+        )
         for name, route in self.tasks.items():
+            if name in PICTURE_ROUTES:
+                if not route.personal:
+                    raise ValueError(
+                        f"llm.tasks.{name} alias {route.alias!r} must be personal; "
+                        "pictures never leave the server"
+                    )
+                for alias in (route.alias, *route.fallback):
+                    provider, _model = self.split_alias(alias)
+                    if provider != vision_provider:
+                        raise ValueError(
+                            f"llm.tasks.{name} alias {alias!r} must use the same provider as "
+                            "cuts_vision; pictures never go to another provider"
+                        )
             stays_local = route.personal or not route.cloud_ok
             for alias in (route.alias, *route.fallback):
                 provider, model = self.split_alias(alias)

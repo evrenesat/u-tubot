@@ -10,6 +10,8 @@ import pytest
 from PIL import Image
 
 from tests.test_research import ask, finished, with_tv, world  # noqa: F401  (the `world` fixture)
+from utubot.config import LLMRoute
+from utubot.llm_routes import ROUTE_ACCURATE_WRITE, ROUTE_VISION
 from utubot.research import FILM_NO_PICTURE
 from utubot.screens import FRAME_FAILED, FrameUnavailable, validate_state
 from utubot.vision_strip import contact_sheet, offset_label, strip_times
@@ -426,3 +428,96 @@ async def test_subtitles_outside_the_vision_window_are_left_out_of_the_context(
     prompt = world.last_messages[1]["content"]
     assert "Inside." in prompt
     assert "Far before." not in prompt and "Far after." not in prompt
+
+
+async def test_vision_uses_the_vision_route(env, world, monkeypatch):  # noqa: F811
+    env.cfg.llm.tasks[ROUTE_VISION] = LLMRoute(
+        alias="vision-alias",
+        priority="background",
+        timeout_s=240.0,
+        max_prompt_tokens=16000,
+        personal=True,
+    )
+    seen: list[tuple] = []
+    original = env.svc.research.llm.chat
+
+    async def spy(task, messages, **kwargs):
+        if messages[0]["content"].startswith(VISION_START):
+            seen.append((task, kwargs.get("model")))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", spy)
+    await with_tv(env, PLAYER)
+    view = await finished(env, (await ask(env, QUESTION))["id"])
+    assert view["status"] == "done"
+    assert seen and seen[0][0].route == ROUTE_VISION
+    assert seen[0][0].model == "vision-alias"
+    assert seen[0][0].feature == env.cfg.llm.summary.feature
+    assert seen[0][1] is None
+
+
+async def test_explicit_vision_model_beats_the_vision_route(env, world, monkeypatch):  # noqa: F811
+    env.cfg.llm.tasks[ROUTE_VISION] = LLMRoute(alias="vision-alias", personal=True)
+    env.cfg.research.vision_model = "eyes"
+    seen: list[tuple] = []
+    original = env.svc.research.llm.chat
+
+    async def spy(task, messages, **kwargs):
+        if messages[0]["content"].startswith(VISION_START):
+            seen.append((task, kwargs.get("model")))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", spy)
+    await with_tv(env, PLAYER)
+    await finished(env, (await ask(env, QUESTION))["id"])
+    assert seen and seen[0][0].route == ROUTE_VISION
+    assert seen[0][0].model == "vision-alias"
+    assert seen[0][1] == "eyes"
+    vision_models = [json.loads(m) for k, m in world.calls if k == "vision"]
+    assert vision_models == ["eyes"]
+
+
+async def test_accurate_write_route(env, world, monkeypatch):  # noqa: F811
+    env.cfg.llm.tasks[ROUTE_ACCURATE_WRITE] = LLMRoute(
+        alias="accurate-alias",
+        priority="background",
+        timeout_s=600.0,
+        max_prompt_tokens=60000,
+        personal=True,
+    )
+    seen: list[tuple] = []
+    original = env.svc.research.llm.chat
+
+    async def spy(task, messages, **kwargs):
+        if task.route == ROUTE_ACCURATE_WRITE:
+            seen.append((task, kwargs.get("model")))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", spy)
+    await with_tv(env, PLAYER)
+    view = await finished(env, (await ask(env, QUESTION))["id"])
+    assert view["status"] == "done"
+    assert seen and seen[0][0].model == "accurate-alias"
+    assert seen[0][0].feature == env.cfg.llm.answer.feature
+    assert seen[0][1] is None
+
+
+async def test_explicit_accurate_model_beats_the_accurate_write_route(env, world, monkeypatch):  # noqa: F811
+    env.cfg.llm.tasks[ROUTE_ACCURATE_WRITE] = LLMRoute(alias="accurate-alias", personal=True)
+    env.cfg.research.accurate_model = "smart-alias"
+    seen: list[tuple] = []
+    original = env.svc.research.llm.chat
+
+    async def spy(task, messages, **kwargs):
+        if task.route == ROUTE_ACCURATE_WRITE:
+            seen.append((task, kwargs.get("model")))
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.research.llm, "chat", spy)
+    await with_tv(env, PLAYER)
+    await finished(env, (await ask(env, QUESTION))["id"])
+    assert seen and seen[0][0].route == ROUTE_ACCURATE_WRITE
+    assert seen[0][0].model == "accurate-alias"
+    assert seen[0][1] == "smart-alias"
+    write_models = [json.loads(m) for k, m in world.calls if k == "write"]
+    assert write_models and all(model == "smart-alias" for model in write_models)

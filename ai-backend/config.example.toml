@@ -249,6 +249,44 @@ cloud_aliases = []
 # timeout_s = 300.0
 # max_prompt_tokens = 26000
 
+# Heavy local work: token-heavy and slow-tolerant, on the local `heavy` alias. Pictures never leave
+# the server: `frames` and `vision` must be `personal` and stay on the provider of [llm.cuts_vision]
+# (or the default provider when it is unset); a picture route on another provider refuses the config
+# at load. The aliases, timeouts and caps below are examples the owner changes in his own config.toml.
+# [llm.tasks.accurate_write]      # accurate research answer over the whole captions and pages
+# alias = "heavy"
+# priority = "background"
+# personal = true                 # signed-in page text can reach the writer
+# timeout_s = 600.0
+# max_prompt_tokens = 60000
+#
+# [llm.tasks.vision]              # research frame descriptions: pictures never leave the server
+# alias = "heavy"
+# priority = "background"
+# personal = true
+# timeout_s = 240.0
+# max_prompt_tokens = 16000
+#
+# [llm.tasks.frames]              # watched cuts: one grid per scene, pictures stay local
+# alias = "heavy"
+# priority = "background"
+# personal = true
+# timeout_s = 240.0
+# max_prompt_tokens = 16000
+#
+# [llm.tasks.watched_cut]         # the picture-aware cut's model call over the whole transcript
+# alias = "heavy"
+# priority = "background"
+# personal = true                 # the viewer's own transcript and watch state
+# timeout_s = 900.0
+# max_prompt_tokens = 60000
+#
+# [llm.tasks.cuts]                # quick director's cut over the transcript (map and reduce included)
+# alias = "heavy"
+# priority = "background"
+# timeout_s = 900.0
+# max_prompt_tokens = 80000        # at or above [cuts] max_input_tokens (80000); public transcript
+
 # First provider: a local OpenAI-compatible server (Ollama, llama.cpp, vLLM, LM Studio ...).
 # Omit api_key_env for servers that need no key.
 [llm.providers.local]

@@ -21,6 +21,7 @@ from typing import Any
 
 from ..config import Config
 from ..llm import INTERACTIVE, LLMClient, LLMError
+from ..llm_routes import ROUTE_FRAMES
 from ..studio import step
 from ..transcripts import Transcript, fmt_ts
 from .grids import GRIDS_DIRNAME, GridPlan, ManifestRow, settings_key
@@ -127,6 +128,7 @@ async def _ask(
     task = cfg.llm.cuts_vision
     if task is None:
         raise LLMError("watched cuts have no vision model")
+    task = cfg.llm.route_task(ROUTE_FRAMES, task)
     result = await asyncio.wait_for(
         llm.chat_result(
             task,

@@ -35,6 +35,13 @@ ROUTE_PROOFREAD = "proofread"
 ROUTE_CONDENSE = "condense"
 ROUTE_SUMMARY = "summary"
 ROUTE_INSIGHT = "insight"
+ROUTE_CUTS = "cuts"
+ROUTE_WATCHED_CUT = "watched_cut"
+ROUTE_FRAMES = "frames"
+ROUTE_VISION = "vision"
+ROUTE_ACCURATE_WRITE = "accurate_write"
+# Routes whose prompts carry pictures: they must be personal and stay on one provider.
+PICTURE_ROUTES = (ROUTE_FRAMES, ROUTE_VISION)
 ROUTE_NAMES: tuple[str, ...] = (
     ROUTE_INTENT,
     ROUTE_PRESET,
@@ -51,6 +58,11 @@ ROUTE_NAMES: tuple[str, ...] = (
     ROUTE_CONDENSE,
     ROUTE_SUMMARY,
     ROUTE_INSIGHT,
+    ROUTE_CUTS,
+    ROUTE_WATCHED_CUT,
+    ROUTE_FRAMES,
+    ROUTE_VISION,
+    ROUTE_ACCURATE_WRITE,
 )
 
 

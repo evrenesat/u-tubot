@@ -50,6 +50,7 @@ from .films import (
 from .inbox import KIND_CUT, InboxService, thumbnail_for
 from .ledger import CATEGORY_YOUTUBE_REFUSED, LedgerService
 from .llm import BACKGROUND, INTERACTIVE, LLMBusyError, LLMClient, LLMError
+from .llm_routes import ROUTE_CUTS
 from .media_archive import MediaArchive
 from .prompts import CUT_PRESET_INSTRUCTIONS, Prompt, PromptStore
 from .screens import FilmSeekProxy
@@ -108,6 +109,19 @@ def cuts_model(cfg: Config) -> str:
     """The model a cut is built with and cached under: the request's alias, else `[llm.cuts]`."""
     task = cuts_task(cfg)
     return task.model if task else ""
+
+
+def routed_cuts_task(cfg: Config, task: LLMTask, route: str) -> LLMTask:
+    """The cut call's task on its named route, unless the request named its own alias.
+
+    A request that named another alias than `[llm.cuts].model` keeps its own choice, with no fallback
+    and no route; every other cut runs on the route's alias. `cuts_task` and `cuts_model` stay
+    unrouted: the cache key and the local-alias checks keep reading `[llm.cuts].model`."""
+    model = CUT_MODEL.get()
+    cuts = cfg.llm.cuts
+    if model and cuts is not None and model != cuts.model:
+        return task
+    return cfg.llm.route_task(route, task)
 
 
 STAGE_MODEL = "model"
@@ -1471,7 +1485,7 @@ class CutService:
         # The stream address a TV handed over for a Watch it film job (it can carry a key): in
         # memory only, dropped when the build ends, never stored or logged.
         self._film_streams: dict[str, str] = {}
-        self.engine = CutEngine(cfg.cuts, lambda: cuts_task(cfg), llm)
+        self.engine = CutEngine(cfg.cuts, lambda: cuts_task(cfg), llm, cfg)
         self.studio = Studio(cfg, db, self._meta)
         self._tasks: dict[str, asyncio.Task] = {}
         # One build in flight per cache key: a second request with the same key waits on the
@@ -4019,8 +4033,10 @@ class CutEngine:
         cfg: CutsConfig,
         task: Callable[[], LLMTask | None],
         llm: Any,
+        config: Config | None = None,
     ):
         self.cfg, self.task, self.llm = cfg, task, llm
+        self.config = config
 
     async def pick_parts(
         self,
@@ -4168,6 +4184,18 @@ class CutEngine:
                 raise CutRefused(
                     f"The model's answer stayed unusable ({exc2.problem}), so no cut was built."
                 ) from exc2
+
+    def _viewer_model(self, config: Config | None) -> str | None:
+        """The alias a request named on purpose, or None when it runs on the configured cuts model."""
+        model = CUT_MODEL.get()
+        if (
+            config is not None
+            and model
+            and config.llm.cuts is not None
+            and model != config.llm.cuts.model
+        ):
+            return model
+        return None
 
     def _tokens(self, message: str) -> int:
         return len(message) // self.cfg.chars_per_token
@@ -4538,6 +4566,8 @@ class CutEngine:
         task = self.task()
         if task is None:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
+        if self.config is not None:
+            task = routed_cuts_task(self.config, task, ROUTE_CUTS)
         message = serialize_units(
             units,
             chapters,
@@ -4584,7 +4614,7 @@ class CutEngine:
                     return await self.llm.chat_json(
                         task,
                         messages,
-                        model=CUT_MODEL.get(),
+                        model=self._viewer_model(self.config),
                         session_id=CUT_SESSION_ID.get(),
                         priority=BACKGROUND if pause is not None else INTERACTIVE,
                         deadline_s=cfg.model_deadline_s,

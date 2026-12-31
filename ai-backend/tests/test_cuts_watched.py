@@ -9,7 +9,8 @@ import yt_dlp
 
 from tests.synth_video import ffmpeg_available, make_video
 from tests.test_job_report import event
-from utubot.config import LLMTask
+from utubot.config import LLMRoute, LLMTask
+from utubot.llm_routes import ROUTE_FRAMES, ROUTE_WATCHED_CUT
 from utubot.watch import video as video_mod
 from utubot.watch import watched_deps_installed
 from utubot.youtube import (
@@ -617,3 +618,65 @@ class TestRefusedVideoDownload:
         # is walked, so nothing is retried.
         assert fake_video_ydl.asked == []
         assert watched_env.svc.archive.lookup(VID, "video") is None
+
+
+async def test_watched_cut_and_frames_run_under_their_routes(watched_env, tmp_path, monkeypatch):
+    await store_video(watched_env, tmp_path)
+    set_transcript(watched_env.fetcher)
+    watched_env.cfg.llm.tasks[ROUTE_FRAMES] = LLMRoute(
+        alias="frames-alias",
+        fallback=["vision-small"],
+        priority="background",
+        timeout_s=240.0,
+        max_prompt_tokens=16000,
+        personal=True,
+    )
+    watched_env.cfg.llm.tasks[ROUTE_WATCHED_CUT] = LLMRoute(
+        alias="watched-alias",
+        fallback=["heavy-small"],
+        priority="background",
+        timeout_s=900.0,
+        max_prompt_tokens=60000,
+        personal=True,
+    )
+    watched_env.llm.cut_answers = [
+        {"parts": [{"from": 99, "to": 100}]},
+        {
+            "parts": [{"from": 1, "to": 4, "label": "The demo"}],
+            "summary": "The demo.",
+            "kept_s": 20,
+        },
+    ]
+    frames_seen: list[LLMTask] = []
+    cut_seen: list[LLMTask] = []
+    original_result = watched_env.svc.llm.chat_result
+    original_json = watched_env.svc.llm.chat_json
+
+    async def result_spy(task, messages, **kwargs):
+        frames_seen.append(task)
+        return await original_result(task, messages, **kwargs)
+
+    async def json_spy(task, messages, **kwargs):
+        cut_seen.append(task)
+        return await original_json(task, messages, **kwargs)
+
+    monkeypatch.setattr(watched_env.svc.llm, "chat_result", result_spy)
+    monkeypatch.setattr(watched_env.svc.llm, "chat_json", json_spy)
+    r = await post_watched(watched_env)
+    doc = await wait_ready(watched_env, r.json()["request_id"])
+    assert doc["state"] == "ready", doc.get("error")
+    assert frames_seen and all(
+        task.route == ROUTE_FRAMES
+        and task.model == "frames-alias"
+        and task.fallback == ["vision-small"]
+        for task in frames_seen
+    )
+    assert len(cut_seen) == 2
+    assert all(
+        task.route == ROUTE_WATCHED_CUT
+        and task.model == "watched-alias"
+        and task.fallback == ["heavy-small"]
+        for task in cut_seen
+    )
+    assert {c["model"] for c in watched_env.llm.calls} == {"frames-alias", "watched-alias"}
+    assert doc["cut"]["watched"]["model"] == "visionmodel"

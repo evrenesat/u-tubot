@@ -1,3 +1,45 @@
+## 2026-12-31 (UTB-1099-8: cuts, watched cuts, picture descriptions and the accurate writer run under named routes)
+
+- `src/utubot/llm_routes.py`: `ROUTE_CUTS`, `ROUTE_WATCHED_CUT`, `ROUTE_FRAMES`, `ROUTE_VISION`,
+  `ROUTE_ACCURATE_WRITE`, `PICTURE_ROUTES = (ROUTE_FRAMES, ROUTE_VISION)`, appended to `ROUTE_NAMES`.
+- `src/utubot/cuts.py`: `routed_cuts_task(cfg, task, route)` routes the call only when the request did not
+  name another alias than `[llm.cuts].model`; a viewer's own choice stays unrouted with no fallback.
+  `cuts_task` and `cuts_model` remain unrouted so the cut cache key and local-alias checks still read
+  `[llm.cuts].model`. `CutEngine` receives the config and routes the `chat_json` call with `ROUTE_CUTS`,
+  passing an explicit `model=` only for the viewer's own choice so the route alias answers the default.
+- `src/utubot/watch/service.py`: both the watched editor call and its repair round use
+  `routed_cuts_task(self.cfg, task, ROUTE_WATCHED_CUT)` (same viewer-choice rule); `src/utubot/watch/describe.py`
+  passes `route_task(ROUTE_FRAMES, task)` for frame grids while the stored TDT model stays the vision task's.
+- `src/utubot/research.py`: the vision task is routed with `ROUTE_VISION`; the accurate writer with
+  `ROUTE_ACCURATE_WRITE` when not `quick` (the quick branch stays `ROUTE_QUICK_WRITE`). Explicit
+  `rc.vision_model` and `rc.accurate_model` keep winning.
+- `src/utubot/config.py`: `_routes_privacy` refuses a `PICTURE_ROUTES` route that is not `personal`, or whose
+  alias/fallback resolves off the provider of `[llm.cuts_vision]` (or `default_provider` when unset), naming
+  the route and alias; pictures never go to another provider. `_vision_fallback_same_provider` stays.
+- `config.example.toml`: five commented example tables on `heavy` at `background` priority: `accurate_write`
+  600 s/60000 personal, `vision` 240 s/16000 personal, `frames` 240 s/16000 personal, `watched_cut`
+  900 s/60000 personal, `cuts` 900 s/80000 not personal (the transcript is public and `serialize_units` carries
+  only video facts, chapters, task and transcript units, no viewer watch state).
+- `ai/CONTRACT.md`: the addendum lists all 20 routed call-site names (slices 6–8), the picture-route rule,
+  `cuts_task`/`cuts_model` staying unrouted and `routed_cuts_task`'s viewer-choice rule; `watchalong` and
+  `changelog.py` polish stay unrouted (watchalong passes an explicit per-role alias and needs its own busy and
+  budget rules).
+- Tests: `tests/test_llm_route_sites.py` — cuts route call and actual alias, viewer choice wins unrouted, cut
+  cache key stays `[llm.cuts].model`, `routed_cuts_task`, frames route, example numbers/personal routes,
+  accurate write route, extended `test_no_route_table_changes_nothing`; `tests/test_llm_routes.py` — picture
+  route not personal, alias/fallback on another provider refused, picture routes on the vision provider load;
+  `tests/test_cuts_watched.py` — watched cut and frames routes through both editor calls including repair;
+  `tests/test_research_vision_strip.py` — vision route, explicit vision model beats it, accurate write route,
+  explicit accurate model beats it.
+- Parity: backend only; the TV, phone page and Firefox extension reach these paths through unchanged endpoints.
+- Verified: `uv run pytest -q tests/test_llm_route_sites.py tests/test_llm_routes.py tests/test_cuts.py
+  tests/test_cuts_watched.py tests/test_watch_grids.py tests/test_research_vision_strip.py tests/test_config.py`
+  (219 passed), `uv run ruff check`, `uv run ruff format --check`, `sh scripts/check.sh --base origin/main`
+  (`check: pass`, backend-tests 237 files).
+- Assumption: `cuts` is not personal because `serialize_units` carries no watch state; the example aliases,
+  timeouts and caps are examples the owner changes in his own `config.toml`; the viewer's own cut model wins
+  over the route.
+
 ## 2026-12-31 (UTB-3653: review r1 of the background routes — routed chat calls honour the route timeout)
 
 - `src/utubot/llm.py`: `chat_result` and `chat_json` now compute the deadline with `route_priority` and

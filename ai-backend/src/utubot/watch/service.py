@@ -35,6 +35,7 @@ from ..cuts import (
     keep_guards,
     parse_chapters,
     parse_cut_answer,
+    routed_cuts_task,
     select_for_target,
     source_document,
     source_ref,
@@ -43,6 +44,7 @@ from ..cuts import (
 )
 from ..db import Database
 from ..llm import INTERACTIVE, LLMClient, LLMError
+from ..llm_routes import ROUTE_WATCHED_CUT
 from ..media_archive import MediaArchive
 from ..prompts import PromptStore
 from ..studio import step
@@ -627,6 +629,10 @@ class WatchedBuilder:
         task = cuts_task(self.cfg)
         if task is None:
             raise CutRefused("Cuts are not configured on this server (no [llm.cuts] model).")
+        task = routed_cuts_task(self.cfg, task, ROUTE_WATCHED_CUT)
+        model = CUT_MODEL.get()
+        if not model or model == self.cfg.llm.cuts.model:
+            model = None
         watched = self.cfg.cuts.watched
         cfg = self.cfg.cuts
 
@@ -676,7 +682,7 @@ class WatchedBuilder:
                 data = await self.llm.chat_json(
                     task,
                     messages_for(problem),
-                    model=CUT_MODEL.get(),
+                    model=model,
                     priority=INTERACTIVE,
                     feature=task.feature,
                 )
@@ -688,7 +694,7 @@ class WatchedBuilder:
                     data = await self.llm.chat_json(
                         task,
                         messages_for(exc.problem),
-                        model=CUT_MODEL.get(),
+                        model=model,
                         priority=INTERACTIVE,
                         feature=task.feature,
                     )

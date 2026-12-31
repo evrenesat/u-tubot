@@ -10,8 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from tests.test_playback_resolver import FakeLLM, answer, candidate_times, deps_for, make_request
@@ -20,11 +22,15 @@ from tests.test_research_resolve import QUESTION, RESOLVED, SG1, SG_ANSWER, Reso
 from tests.test_screens import tv, wait_for_status
 from utubot import llm_routes
 from utubot.captions.types import Cue
-from utubot.config import Config, LLMConfig, LLMRoute, LLMTask
+from utubot.config import Config, CutsConfig, LLMConfig, LLMRoute, LLMTask
+from utubot.cuts import CUT_MODEL, cuts_model, cuts_task, routed_cuts_task
 from utubot.intentgate import CLEAR, R_JUDGE_ERROR, Verdict
 from utubot.llm_routes import (
+    ROUTE_ACCURATE_WRITE,
     ROUTE_CONDENSE,
+    ROUTE_CUTS,
     ROUTE_DEEP_CHECK,
+    ROUTE_FRAMES,
     ROUTE_INSIGHT,
     ROUTE_INTENT,
     ROUTE_NAMES,
@@ -39,6 +45,8 @@ from utubot.llm_routes import (
     ROUTE_SUMMARY,
     ROUTE_TRANSLATE,
     ROUTE_TRIAGE,
+    ROUTE_VISION,
+    ROUTE_WATCHED_CUT,
 )
 from utubot.playback.resolver import REASON_MODEL_DOWN, Deps, resolve
 
@@ -75,7 +83,10 @@ def test_every_route_name_is_used_in_code():
     }
     for route_name in ROUTE_NAMES:
         constant = constants[route_name]
-        assert any(re.search(rf"route_task\(\s*{constant}\b", text) for text in sources), route_name
+        assert any(
+            re.search(rf"(?:route_task|routed_cuts_task)\([^)]*\b{constant}\b", text, re.S)
+            for text in sources
+        ), route_name
 
 
 async def test_intent_gate_calls_the_intent_route(env, monkeypatch):
@@ -253,7 +264,9 @@ async def test_research_plan_scene_resolve_and_quick_write_use_their_routes(env,
 
     writes = tasks_by_kind["write"]
     assert any(
-        task.route is None and task.model == env.cfg.llm.answer.model and task.feature == "answer"
+        task.route == ROUTE_ACCURATE_WRITE
+        and task.model == "accurate-alias"
+        and task.feature == "answer"
         for task in writes
     )
     assert any(
@@ -321,12 +334,40 @@ def _example_live_llm() -> dict[str, Any]:
 
 def test_personal_routes_in_the_example_have_no_cloud_alias():
     cfg = LLMConfig.model_validate(_example_live_llm())
-    for name in (ROUTE_TRIAGE, ROUTE_INSIGHT):
+    for name in (
+        ROUTE_TRIAGE,
+        ROUTE_INSIGHT,
+        ROUTE_WATCHED_CUT,
+        ROUTE_FRAMES,
+        ROUTE_VISION,
+        ROUTE_ACCURATE_WRITE,
+    ):
         route = cfg.tasks[name]
         assert route.personal is True
         assert route.fallback == []
         for alias in (route.alias, *route.fallback):
             assert not cfg.is_cloud(*cfg.split_alias(alias)), name
+
+
+def test_heavy_routes_in_the_example_use_the_local_alias_and_the_branch_numbers():
+    cfg = LLMConfig.model_validate(_example_live_llm())
+    expected = {
+        ROUTE_CUTS: (900.0, 80000),
+        ROUTE_WATCHED_CUT: (900.0, 60000),
+        ROUTE_FRAMES: (240.0, 16000),
+        ROUTE_VISION: (240.0, 16000),
+        ROUTE_ACCURATE_WRITE: (600.0, 60000),
+    }
+    for name, (timeout_s, cap) in expected.items():
+        route = cfg.tasks[name]
+        assert route.alias == "heavy"
+        assert route.priority == "background"
+        assert route.timeout_s == timeout_s
+        assert route.max_prompt_tokens == cap
+    assert cfg.tasks[ROUTE_CUTS].personal is False
+    assert cfg.tasks[ROUTE_CUTS].max_prompt_tokens >= CutsConfig().max_input_tokens
+    for name in (ROUTE_WATCHED_CUT, ROUTE_FRAMES, ROUTE_VISION, ROUTE_ACCURATE_WRITE):
+        assert cfg.tasks[name].personal is True
 
 
 async def test_triage_uses_the_triage_route(env, monkeypatch):
@@ -770,3 +811,168 @@ async def test_no_route_table_changes_nothing(env, monkeypatch):
         task for task, messages in json_seen if "Translate each subtitle" in messages[0]["content"]
     ]
     assert translate_tasks and translate_tasks[-1].model_dump() == cfg.llm.captions.model_dump()
+
+    # Slice 8 sites with no table: the fixed tasks stay unchanged, unrouted.
+    base = LLMTask(model="worker", feature="cuts")
+    assert routed_cuts_task(cfg, base, ROUTE_CUTS) is base
+    assert routed_cuts_task(cfg, base, ROUTE_WATCHED_CUT) is base
+    for name in (ROUTE_FRAMES, ROUTE_VISION, ROUTE_ACCURATE_WRITE):
+        assert cfg.llm.route_task(name, base) is base
+
+
+def _cut_segments() -> list[tuple[float, float, str]]:
+    segs = []
+    at = 0.0
+    for i in range(12):
+        segs.append((at, at + 2.5, f"Fragment {i} first part"))
+        segs.append((at + 2.5, at + 5.0, f"Fragment {i} second part."))
+        at += 5.0
+    return segs
+
+
+async def _build_cut(env, *, preset="cut-demo", model=None):
+    env.cfg.cuts.poll_s = 0.02
+    env.cfg.cuts.transcript_wait_s = 60.0
+    env.cfg.cuts.wait_ms_cap = 3000
+    env.cfg.cuts.default_wait_ms = 0
+    env.cfg.captions.job_poll_s = 0.02
+    env.fetcher.segments = _cut_segments()
+    env.fetcher.meta_extra = {"duration_s": 60}
+    env.llm.cut_answer = {
+        "parts": [{"from": 1, "to": 2, "label": "The demo"}],
+        "summary": "The demo.",
+        "kept_s": 10,
+    }
+    payload = {"preset": preset}
+    if model is not None:
+        payload["model"] = model
+    res = await env.client.post(f"/v1/videos/{VID}/cuts", json=payload)
+    assert res.status_code == 200, res.text
+    request_id = res.json()["request_id"]
+    deadline = time.monotonic() + 15.0
+    doc: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        doc = (await env.client.get(f"/v1/cuts/{request_id}", params={"wait_ms": 500})).json()
+        if doc.get("state") in ("ready", "failed"):
+            return doc
+        await asyncio.sleep(0.02)
+    return doc
+
+
+async def test_cut_model_call_uses_the_cuts_route(env, monkeypatch):
+    env.cfg.llm.cuts = LLMTask(model="cutmodel", feature="cuts")
+    env.cfg.llm.tasks[ROUTE_CUTS] = LLMRoute(
+        alias="cuts-alias",
+        fallback=["backup"],
+        priority="background",
+        timeout_s=900.0,
+        max_prompt_tokens=80000,
+    )
+    seen: list[LLMTask] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    doc = await _build_cut(env)
+    assert doc["state"] == "ready"
+    assert seen and seen[0].route == ROUTE_CUTS
+    assert seen[0].model == "cuts-alias" and seen[0].fallback == ["backup"]
+    assert seen[0].feature == "cuts"
+    assert env.llm.calls[-1]["model"] == "cuts-alias"
+    # The cut document and cache key still say the configured [llm.cuts] model.
+    assert doc["cut"]["model"] == "cutmodel"
+
+
+async def test_viewer_model_choice_wins_over_the_cuts_route(env, monkeypatch):
+    env.cfg.llm.cuts = LLMTask(model="cutmodel", fallback=["backup"], feature="cuts")
+    env.cfg.cuts.choosable_models = ["cloudmodel"]
+    env.cfg.llm.tasks[ROUTE_CUTS] = LLMRoute(alias="cuts-alias", fallback=["backup"])
+    seen: list[LLMTask] = []
+    original = env.svc.llm.chat_json
+
+    async def spy(task, messages, **kwargs):
+        seen.append(task)
+        return await original(task, messages, **kwargs)
+
+    monkeypatch.setattr(env.svc.llm, "chat_json", spy)
+    doc = await _build_cut(env, model="cloudmodel")
+    assert doc["state"] == "ready"
+    assert seen[0].route is None
+    assert seen[0].model == "cloudmodel" and seen[0].fallback == []
+    assert {c["model"] for c in env.llm.calls} == {"cloudmodel"}
+    assert doc["cut"]["model"] == "cloudmodel"
+
+
+def test_cuts_model_stays_the_configured_model_with_a_cuts_route(cfg):
+    cfg.llm.cuts = LLMTask(model="cutmodel", fallback=["backup"])
+    cfg.llm.tasks[ROUTE_CUTS] = LLMRoute(alias="heavy", fallback=["fast"])
+    assert cuts_model(cfg) == "cutmodel"
+    assert cuts_task(cfg).model == "cutmodel"
+    assert cuts_task(cfg).route is None
+
+
+def test_routed_cuts_task_routes_the_default_and_keeps_a_choice_unrouted(cfg):
+    cfg.llm.cuts = LLMTask(model="cutmodel", fallback=["backup"])
+    cfg.llm.tasks[ROUTE_CUTS] = LLMRoute(alias="heavy", fallback=["fast"])
+    cfg.llm.tasks[ROUTE_WATCHED_CUT] = LLMRoute(alias="watched-heavy", personal=True)
+    token = CUT_MODEL.set("cutmodel")
+    try:
+        task = cuts_task(cfg)
+        routed = routed_cuts_task(cfg, task, ROUTE_CUTS)
+        assert routed.route == ROUTE_CUTS
+        assert routed.model == "heavy" and routed.fallback == ["fast"]
+        watched = routed_cuts_task(cfg, task, ROUTE_WATCHED_CUT)
+        assert watched.route == ROUTE_WATCHED_CUT
+        assert watched.model == "watched-heavy"
+    finally:
+        CUT_MODEL.reset(token)
+    token = CUT_MODEL.set("cloudmodel")
+    try:
+        task = cuts_task(cfg)
+        assert task.model == "cloudmodel" and task.fallback == []
+        assert routed_cuts_task(cfg, task, ROUTE_CUTS).route is None
+        assert routed_cuts_task(cfg, task, ROUTE_WATCHED_CUT).route is None
+    finally:
+        CUT_MODEL.reset(token)
+
+
+async def test_frame_description_uses_the_frames_route(cfg):
+    cfg.llm.cuts_vision = LLMTask(model="visionmodel", feature="cuts_vision")
+    cfg.llm.tasks[ROUTE_FRAMES] = LLMRoute(
+        alias="frames-alias",
+        fallback=["vision-small"],
+        priority="background",
+        timeout_s=240.0,
+        max_prompt_tokens=16000,
+        personal=True,
+    )
+    seen: list[LLMTask] = []
+
+    class FakeVisionLLM:
+        async def chat_result(self, task, messages, **kwargs):
+            seen.append(task)
+            return SimpleNamespace(text='{"visual_summary": "x"}')
+
+    from utubot.watch.describe import _ask
+
+    await _ask(
+        FakeVisionLLM(),
+        cfg,
+        [{"role": "system", "content": "You describe one moment of a video"}],
+        timeout_s=20.0,
+    )
+    assert seen and seen[0].route == ROUTE_FRAMES
+    assert seen[0].model == "frames-alias" and seen[0].fallback == ["vision-small"]
+    assert seen[0].feature == "cuts_vision"
+
+
+def test_picture_routes_in_the_example_are_personal_on_the_default_provider():
+    cfg = LLMConfig.model_validate(_example_live_llm())
+    for name in (ROUTE_FRAMES, ROUTE_VISION):
+        route = cfg.tasks[name]
+        assert route.personal is True
+        provider, _model = cfg.split_alias(route.alias)
+        assert provider == cfg.default_provider

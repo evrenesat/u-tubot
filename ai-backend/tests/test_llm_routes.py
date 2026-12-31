@@ -18,7 +18,12 @@ from utubot.config import Config, LLMConfig, LLMRoute, LLMTask, ProviderConfig
 from utubot.db import Database
 from utubot.feature import SWEEP_INTERVAL_S
 from utubot.llm import BACKGROUND, INTERACTIVE, PROMPT_CHARS_PER_TOKEN, LLMClient, LLMError
-from utubot.llm_routes import ROUTE_KEEP_DAYS, RouteUsage
+from utubot.llm_routes import (
+    ROUTE_FRAMES,
+    ROUTE_KEEP_DAYS,
+    ROUTE_VISION,
+    RouteUsage,
+)
 
 
 def test_route_resolves_its_alias_and_fallback(cfg):
@@ -758,3 +763,82 @@ async def test_route_table_admin_endpoint_lists_every_route_sorted_and_measured(
         assert "prompt" not in row and "answer" not in row
     assert "http://mock/v1" not in res.text
     assert "api_key" not in res.text and "Bearer" not in res.text
+
+
+# --- slice 8: picture routes stay personal on the vision provider ---
+
+
+def test_picture_route_not_personal_refused():
+    with pytest.raises(ValidationError) as caught:
+        LLMConfig(
+            providers={"local": ProviderConfig(base_url="http://127.0.0.1:11434/v1")},
+            default_provider="local",
+            tasks={ROUTE_FRAMES: LLMRoute(alias="heavy")},
+        )
+    text = str(caught.value)
+    assert ROUTE_FRAMES in text and "heavy" in text and "personal" in text
+
+
+def test_picture_route_alias_on_another_provider_refused():
+    with pytest.raises(ValidationError) as caught:
+        LLMConfig(
+            providers={
+                "local": ProviderConfig(base_url="http://127.0.0.1:11434/v1"),
+                "other": ProviderConfig(base_url="http://192.168.1.50:11434/v1"),
+            },
+            default_provider="local",
+            cuts_vision=LLMTask(model="vision-worker", provider="local"),
+            tasks={ROUTE_VISION: LLMRoute(alias="other:heavy", personal=True)},
+        )
+    text = str(caught.value)
+    assert ROUTE_VISION in text and "other:heavy" in text
+    assert "pictures never go to another provider" in text
+
+
+def test_picture_route_fallback_on_another_provider_refused():
+    with pytest.raises(ValidationError) as caught:
+        LLMConfig(
+            providers={
+                "local": ProviderConfig(base_url="http://127.0.0.1:11434/v1"),
+                "other": ProviderConfig(base_url="http://192.168.1.50:11434/v1"),
+            },
+            default_provider="local",
+            cuts_vision=LLMTask(model="vision-worker", provider="local"),
+            tasks={
+                ROUTE_FRAMES: LLMRoute(alias="local:heavy", fallback=["other:heavy"], personal=True)
+            },
+        )
+    text = str(caught.value)
+    assert ROUTE_FRAMES in text and "other:heavy" in text
+    assert "pictures never go to another provider" in text
+
+
+def test_picture_route_on_the_vision_provider_loads():
+    cfg = LLMConfig(
+        providers={
+            "local": ProviderConfig(base_url="http://127.0.0.1:11434/v1"),
+            "vision": ProviderConfig(base_url="http://192.168.1.50:11434/v1"),
+        },
+        default_provider="local",
+        cuts_vision=LLMTask(model="vision-worker", provider="vision"),
+        tasks={
+            ROUTE_FRAMES: LLMRoute(alias="vision:heavy", fallback=["vision:small"], personal=True),
+            ROUTE_VISION: LLMRoute(alias="vision:heavy", personal=True),
+        },
+    )
+    assert cfg.tasks[ROUTE_FRAMES].alias == "vision:heavy"
+    assert cfg.tasks[ROUTE_FRAMES].fallback == ["vision:small"]
+    assert cfg.tasks[ROUTE_VISION].alias == "vision:heavy"
+
+
+def test_picture_route_bare_alias_needs_the_vision_providers_default(cfg):
+    # With cuts_vision on another provider, a bare alias resolves to default_provider and is refused.
+    cfg.llm.providers["vision"] = ProviderConfig(base_url="http://192.168.1.50:11434/v1")
+    cfg.llm.default_provider = "default"
+    with pytest.raises(ValidationError, match="llm.tasks.frames"):
+        LLMConfig(
+            providers=cfg.llm.providers,
+            default_provider="default",
+            cuts_vision=LLMTask(model="vision-worker", provider="vision"),
+            tasks={ROUTE_FRAMES: LLMRoute(alias="heavy", personal=True)},
+        )

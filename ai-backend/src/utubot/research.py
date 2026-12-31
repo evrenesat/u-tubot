@@ -43,7 +43,14 @@ from .llm import (
     LLMError,
     extract_json,
 )
-from .llm_routes import ROUTE_PLAN, ROUTE_QUICK_WRITE, ROUTE_RESOLVE, ROUTE_SCENE
+from .llm_routes import (
+    ROUTE_ACCURATE_WRITE,
+    ROUTE_PLAN,
+    ROUTE_QUICK_WRITE,
+    ROUTE_RESOLVE,
+    ROUTE_SCENE,
+    ROUTE_VISION,
+)
 from .processed import EPISODE_SUFFIX_RE
 from .research_context import (
     BUDGET_NOTE,
@@ -3893,7 +3900,9 @@ class ResearchService:
                 raise result
         self.db.execute("UPDATE research_tasks SET frame=? WHERE id=?", [moment, task_id])
         self.step(task_id, STEP_VISION, "Looking at the picture")
-        task = self.cfg.llm.cuts_vision or self.cfg.llm.summary
+        task = self.cfg.llm.route_task(
+            ROUTE_VISION, self.cfg.llm.cuts_vision or self.cfg.llm.summary
+        )
         words = f"Question: {question}\n{STRIP_NOTE}"
         position = float(state.get("position_s") or 0.0)
         around = self._transcript_near(
@@ -4271,6 +4280,8 @@ class ResearchService:
         )
         if quick:
             task = self.cfg.llm.route_task(ROUTE_QUICK_WRITE, task)
+        else:
+            task = self.cfg.llm.route_task(ROUTE_ACCURATE_WRITE, task)
         model = (rc.quick_model if quick else rc.accurate_model) or None
         chain = self.llm.chain(task, model, task.feature)
         taste_part = self._taste_part(user, taste_question, chain) if taste_question else ""
