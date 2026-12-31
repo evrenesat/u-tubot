@@ -5,14 +5,14 @@ import android.util.Log
 enum class ListenState { Stopped, Starting, Listening, Capturing, Paused }
 
 /** What a wake-word request does to a running service: only a Listening loop without a detector reopens. */
-enum class WakeAction { Nothing, Defer, Reopen }
+enum class WakeOnAction { Nothing, Defer, Reopen }
 
-fun wakeOnAction(state: ListenState, detectorLoaded: Boolean, captureRunning: Boolean): WakeAction = when {
-    detectorLoaded -> WakeAction.Nothing
-    state == ListenState.Starting -> WakeAction.Nothing
-    state == ListenState.Listening && captureRunning -> WakeAction.Defer
-    state == ListenState.Listening -> WakeAction.Reopen
-    else -> WakeAction.Nothing
+fun wakeOnAction(state: ListenState, detectorLoaded: Boolean, captureRunning: Boolean): WakeOnAction = when {
+    detectorLoaded -> WakeOnAction.Nothing
+    state == ListenState.Starting -> WakeOnAction.Nothing
+    state == ListenState.Listening && captureRunning -> WakeOnAction.Defer
+    state == ListenState.Listening -> WakeOnAction.Reopen
+    else -> WakeOnAction.Nothing
 }
 
 /**

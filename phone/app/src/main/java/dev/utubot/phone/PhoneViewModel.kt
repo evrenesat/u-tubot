@@ -46,12 +46,16 @@ import dev.utubot.phone.voice.microphoneGranted
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.VoiceSettingsStore
 import dev.utubot.phone.voice.VoiceStatus
+import dev.utubot.phone.voice.WakeMode
+import dev.utubot.phone.voice.remainingPauseMs
+import dev.utubot.phone.voice.wakeModeOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -59,6 +63,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -217,6 +222,32 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val voiceSettings: StateFlow<VoiceSettings> = voiceStore.settings
         .onEach { VoiceHub.setReleaseEnabled(it.releaseMicForOtherApps) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, VoiceSettings())
+
+    private val wakeModeFlow = MutableStateFlow(
+        wakeModeOf(voiceSettings.value.wakeWordEnabled, voiceSettings.value.wakePausedUntilMs, System.currentTimeMillis()),
+    )
+    /** The wake word state on the wall clock: re-evaluated when the stored pause changes and once when it ends. */
+    val wakeMode: StateFlow<WakeMode> = wakeModeFlow.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            voiceSettings
+                .map { it.wakeWordEnabled to it.wakePausedUntilMs }
+                .distinctUntilChanged()
+                .collectLatest { (enabled, pausedUntil) ->
+                    while (true) {
+                        val now = System.currentTimeMillis()
+                        val mode = wakeModeOf(enabled, pausedUntil, now)
+                        wakeModeFlow.value = mode
+                        if (mode !is WakeMode.PausedUntil) break
+                        val wait = remainingPauseMs(pausedUntil, now)
+                        if (wait <= 0) break
+                        delay(wait)
+                    }
+                }
+        }
+    }
+
     val voice: StateFlow<VoiceStatus> = VoiceHub.status
     val voiceError: StateFlow<VoiceError?> = VoiceHub.error
 
@@ -226,6 +257,18 @@ class PhoneViewModel(application: Application) : AndroidViewModel(application) {
             voiceStore.save(value)
             if (value.wakeWordEnabled != before) toggleListening(value.wakeWordEnabled)
         }
+    }
+
+    fun setWakeEnabled(on: Boolean) {
+        saveVoiceSettings(voiceSettings.value.copy(wakeWordEnabled = on))
+    }
+
+    fun pauseWake(minutes: Int) {
+        VoiceService.pauseFor(getApplication(), minutes)
+    }
+
+    fun resumeWake() {
+        VoiceService.resumeNow(getApplication())
     }
 
     val appSettings: StateFlow<AppSettings> = appStore.settings

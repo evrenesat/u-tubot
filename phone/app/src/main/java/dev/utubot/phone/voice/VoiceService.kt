@@ -514,9 +514,9 @@ class VoiceService : Service() {
             val stored = VoiceSettingsStore(this@VoiceService).settings.first()
             if (!effectiveWakeOn(stored.wakeWordEnabled, VoiceHub.standOn)) return@launch
             when (wakeOnAction(machine.current, detector != null, captureRunning())) {
-                WakeAction.Nothing -> Unit
-                WakeAction.Defer -> reopenWhenIdle = true
-                WakeAction.Reopen -> reopen()
+                WakeOnAction.Nothing -> Unit
+                WakeOnAction.Defer -> reopenWhenIdle = true
+                WakeOnAction.Reopen -> reopen()
             }
         }
     }

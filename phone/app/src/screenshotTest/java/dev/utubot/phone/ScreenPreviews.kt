@@ -30,6 +30,9 @@ import dev.utubot.phone.voice.MicStatus
 import dev.utubot.phone.voice.SLEEP_NEVER
 import dev.utubot.phone.voice.VoiceSettings
 import dev.utubot.phone.voice.VoiceState
+import dev.utubot.phone.voice.WakeMode
+import java.time.Instant
+import java.time.ZoneId
 
 private const val PREVIEW_WIDTH_DP = 360
 private const val PREVIEW_HEIGHT_DP = 800
@@ -124,10 +127,13 @@ private fun ShellChromeListeningPreview() {
     PreviewSurface {
         Box(Modifier.fillMaxSize()) {
             ShellChrome(
-                micLabel = MicStatus.Listening.label,
+                mic = MicStatus.Listening,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onWakeAction = {},
                 onStand = {},
             )
         }
@@ -142,10 +148,13 @@ private fun ShellChromeOffPreview() {
     PreviewSurface {
         Box(Modifier.fillMaxSize()) {
             ShellChrome(
-                micLabel = MicStatus.Off.label,
+                mic = MicStatus.Off,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onWakeAction = {},
                 onStand = {},
             )
         }
@@ -160,10 +169,13 @@ private fun ShellChromeReleasedPreview() {
     PreviewSurface {
         Box(Modifier.fillMaxSize()) {
             ShellChrome(
-                micLabel = MicStatus.Released.label,
+                mic = MicStatus.Released,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onWakeAction = {},
                 onStand = {},
             )
         }
@@ -178,10 +190,13 @@ private fun ShellChromeUserPausedPreview() {
     PreviewSurface {
         Box(Modifier.fillMaxSize()) {
             ShellChrome(
-                micLabel = MicStatus.UserPaused.label,
+                mic = MicStatus.UserPaused,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onWakeAction = {},
                 onStand = {},
             )
         }
@@ -196,11 +211,78 @@ private fun ShellChromeSilentPreview() {
     PreviewSurface {
         Box(Modifier.fillMaxSize()) {
             ShellChrome(
-                micLabel = MicStatus.Silent.label,
+                mic = MicStatus.Silent,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
                 errorText = null,
                 onSettings = {},
                 onDismissError = {},
+                onWakeAction = {},
                 onStand = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShellChromeWakePausedPreview() {
+    PreviewSurface {
+        Box(Modifier.fillMaxSize()) {
+            ShellChrome(
+                mic = MicStatus.Listening,
+                wakeMode = WakeMode.PausedUntil(Instant.parse("2026-12-31T14:35:00Z").toEpochMilli()),
+                zone = ZoneId.of("UTC"),
+                errorText = null,
+                onSettings = {},
+                onDismissError = {},
+                onWakeAction = {},
+                onStand = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShellChromeWakeOffPreview() {
+    PreviewSurface {
+        Box(Modifier.fillMaxSize()) {
+            ShellChrome(
+                mic = MicStatus.Listening,
+                wakeMode = WakeMode.Off,
+                zone = ZoneId.of("UTC"),
+                errorText = null,
+                onSettings = {},
+                onDismissError = {},
+                onWakeAction = {},
+                onStand = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShellChromeWakeMenuPreview() {
+    PreviewSurface {
+        Box(Modifier.fillMaxSize()) {
+            ShellChrome(
+                mic = MicStatus.Listening,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
+                errorText = null,
+                onSettings = {},
+                onDismissError = {},
+                onWakeAction = {},
+                onStand = {},
+                menuStartOpen = true,
             )
         }
     }
@@ -214,10 +296,13 @@ private fun ShellChromeErrorPreview() {
     PreviewSurface {
         Box(Modifier.fillMaxSize()) {
             ShellChrome(
-                micLabel = MicStatus.Listening.label,
+                mic = MicStatus.Listening,
+                wakeMode = WakeMode.On,
+                zone = ZoneId.of("UTC"),
                 errorText = CHROME_ERROR,
                 onSettings = {},
                 onDismissError = {},
+                onWakeAction = {},
                 onStand = {},
             )
         }

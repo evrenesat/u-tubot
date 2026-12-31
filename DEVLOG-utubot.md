@@ -1,3 +1,10 @@
+## 2026-12-31 (UTB-3660: the wake word switch on the phone main screen)
+
+- What: `voice/WakeMenu.kt` holds the menu entries (`WakeAction`: `Pause10`, `Pause60`, `Resume`, `TurnOff`, `TurnOn` per mode), their labels and the pill text (`Microphone: <label>` on, `Paused until HH:mm` in the local zone, `Wake word off` off); the existing `ListeningMachine` enum `WakeAction` is renamed `WakeOnAction` so the new menu enum owns the name. `PhoneViewModel` exposes `wakeMode` (re-evaluated from `voiceSettings` and the wall clock, and once when a pause ends), `setWakeEnabled`, `pauseWake` and `resumeWake`; `MainActivity` maps the actions to those calls. `ShellChrome`'s pill uses `wakePillText`, dismisses an error when one shows, otherwise opens a Material3 `DropdownMenu` with the mode's actions; the rest of the main screen (gear, Stand, update banner, error view) is unchanged.
+- Tests: `WakeMenuTest` pins the entries per mode, the labels, the On/Off pill texts and the paused end in UTC and Europe/Amsterdam; `cd phone && ./gradlew :app:testDebugUnitTest --tests 'dev.utubot.phone.voice.WakeMenuTest' :app:assembleDebug` green; `screenshotUpdate` and `screenshotCheck` green with the new paused, off and open-menu previews.
+- Screenshots: `docs/screenshots/phone-wake/{pill-on,pill-paused,pill-off,menu-open}.png` at 360 x 800 dp (light scheme, from the JVM previews); the phone app screens stay pinned without an emulator.
+- Assumption: the task's "desktop emulator" screenshot names no phone screen here; the phone app's screens are pinned by the JVM screenshot tests at phone width, as the repo's phone-screen rule states.
+
 ## 2026-12-30 (UTB-3540: the tablet task's stuck runs were the harness's model-loop guard on scratch screenshot edits, not a repo defect)
 
 - Why: UTB-3540 is a find-and-fix on the stuck task UTB-3353 ("u-tubot on a 10-inch tablet: find and close what is still missing for touch"). Its

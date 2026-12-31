@@ -64,6 +64,9 @@ import dev.utubot.phone.voice.TtsHolder
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
 import dev.utubot.phone.voice.VoiceStatus
+import dev.utubot.phone.voice.WakeAction
+import dev.utubot.phone.voice.WakeMode
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -94,6 +97,8 @@ fun PhoneWebScreen(
     standOn: Boolean = false,
     onStandExit: () -> Unit = { },
     onStand: () -> Unit = { },
+    wakeMode: WakeMode = WakeMode.On,
+    onWakeAction: (WakeAction) -> Unit = { },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -296,10 +301,13 @@ fun PhoneWebScreen(
         val mic by VoiceHub.mic.collectAsState()
         if (chromeVisible) {
             ShellChrome(
-                micLabel = mic.label,
+                mic = mic,
+                wakeMode = wakeMode,
+                zone = ZoneId.systemDefault(),
                 errorText = shownError,
                 onSettings = onSettings,
                 onDismissError = { dismissed = errorLine?.id },
+                onWakeAction = onWakeAction,
                 onStand = onStand,
             )
         }

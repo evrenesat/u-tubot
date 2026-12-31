@@ -65,6 +65,7 @@ import dev.utubot.phone.update.openNotificationSettings
 import dev.utubot.phone.update.tapShouldRun
 import dev.utubot.phone.voice.ListenScope
 import dev.utubot.phone.voice.VoiceHub
+import dev.utubot.phone.voice.WakeAction
 import dev.utubot.phone.voice.VoiceStatus
 import dev.utubot.phone.voice.effectiveScope
 import dev.utubot.phone.voice.effectiveWakeOn
@@ -171,6 +172,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val voice by vm.voice.collectAsState()
     val voiceError by vm.voiceError.collectAsState()
     val voiceSettings by vm.voiceSettings.collectAsState()
+    val wakeMode by vm.wakeMode.collectAsState()
     val appSettings by vm.appSettings.collectAsState()
     val settingsOpen by vm.settingsOpen.collectAsState()
     val standOn by vm.standOn.collectAsState()
@@ -251,6 +253,16 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                 standOn = standOn,
                 onStandExit = vm::standExit,
                 onStand = vm::standButton,
+                wakeMode = wakeMode,
+                onWakeAction = { action ->
+                    when (action) {
+                        WakeAction.Pause10 -> vm.pauseWake(10)
+                        WakeAction.Pause60 -> vm.pauseWake(60)
+                        WakeAction.Resume -> vm.resumeWake()
+                        WakeAction.TurnOff -> vm.setWakeEnabled(false)
+                        WakeAction.TurnOn -> vm.setWakeEnabled(true)
+                    }
+                },
             )
             if (chromeVisible(route)) banner?.let { text ->
                 UpdateBanner(

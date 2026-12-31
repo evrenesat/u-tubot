@@ -104,15 +104,15 @@ class ListeningMachineTest {
 
     @Test
     fun aWakeRequestWhileStartingDoesNothing() {
-        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Starting, detectorLoaded = false, captureRunning = false))
-        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Starting, detectorLoaded = false, captureRunning = true))
+        assertEquals(WakeOnAction.Nothing, wakeOnAction(ListenState.Starting, detectorLoaded = false, captureRunning = false))
+        assertEquals(WakeOnAction.Nothing, wakeOnAction(ListenState.Starting, detectorLoaded = false, captureRunning = true))
     }
 
     @Test
     fun aWakeRequestReopensOnlyAListeningLoopWithoutADetector() {
-        assertEquals(WakeAction.Reopen, wakeOnAction(ListenState.Listening, detectorLoaded = false, captureRunning = false))
-        assertEquals(WakeAction.Defer, wakeOnAction(ListenState.Listening, detectorLoaded = false, captureRunning = true))
-        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Listening, detectorLoaded = true, captureRunning = false))
-        assertEquals(WakeAction.Nothing, wakeOnAction(ListenState.Stopped, detectorLoaded = false, captureRunning = false))
+        assertEquals(WakeOnAction.Reopen, wakeOnAction(ListenState.Listening, detectorLoaded = false, captureRunning = false))
+        assertEquals(WakeOnAction.Defer, wakeOnAction(ListenState.Listening, detectorLoaded = false, captureRunning = true))
+        assertEquals(WakeOnAction.Nothing, wakeOnAction(ListenState.Listening, detectorLoaded = true, captureRunning = false))
+        assertEquals(WakeOnAction.Nothing, wakeOnAction(ListenState.Stopped, detectorLoaded = false, captureRunning = false))
     }
 }
