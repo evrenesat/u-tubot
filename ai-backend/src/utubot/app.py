@@ -44,6 +44,8 @@ from .auth import (
 )
 from .autocuts import AutoCuts
 from .batch import BatchQueue
+from .briefing import BriefingStore, install_briefing_routes
+from .briefing_writer import BriefingWriter, install_briefing_writer_routes
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
@@ -139,6 +141,9 @@ from .prompts import (
 from .rdproxy_status import rd_proxy_status
 from .research import ResearchService
 from .research_routes import install_research_routes
+from .researchmode.fetch import PageFetcher
+from .researchmode.search import SearchService
+from .researchmode.store import ResearchStore
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
 from .secretstore import NOT_SET_UP, InvalidSecret, SecretStore, SecretsUnavailable
 from .security import (
@@ -309,6 +314,8 @@ class Services:
     ledger: LedgerService
     user_providers: UserProviders
     device_reports: Any = None
+    briefings: Any = None
+    briefing_writer: Any = None
     device_settings: Any = None
     server_settings: Any = None
     screens: Any = None
@@ -441,6 +448,7 @@ def build_services(
         user_providers=user_providers,
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
+        briefings=BriefingStore(cfg.briefing, db),
         screens=ScreenStore(cfg, db),
         stremio_transport=stremio_transport,
         stremio_resolver=stremio_resolver,
@@ -2450,6 +2458,13 @@ def create_app(
         cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm, frames=svc.screen_frames
     )
     svc.intent = IntentGate(cfg, svc.db, svc.llm)
+    svc.briefing_writer = BriefingWriter(
+        cfg,
+        svc.llm,
+        svc.briefings,
+        SearchService(cfg, ResearchStore(svc.db)),
+        PageFetcher(cfg, ResearchStore(svc.db)),
+    )
     svc.research = ResearchService(
         cfg,
         svc.db,
@@ -2504,6 +2519,8 @@ def create_app(
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
+    install_briefing_routes(app, deps)
+    install_briefing_writer_routes(app, deps)
     install_watchalong_routes(app, deps)
     install_mcp_routes(app, deps)
     install_film_routes(app, deps)

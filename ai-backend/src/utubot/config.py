@@ -105,6 +105,7 @@ class LLMConfig(BaseModel):
     analysis: LLMTask = LLMTask(model="worker", max_tokens=900)
     captions: LLMTask = LLMTask(model="worker", reasoning_effort="none", max_tokens=2000)
     smart: LLMTask = LLMTask(model="smart", max_tokens=1500)
+    briefing: LLMTask = LLMTask(model="heavy", max_tokens=8000, feature="briefing")
     cuts: LLMTask | None = None
     cuts_vision: LLMTask | None = None
     playback_boundary: LLMTask = LLMTask(model="fast", reasoning_effort="none", max_tokens=300)
@@ -186,6 +187,8 @@ class LLMConfig(BaseModel):
             self.playback_boundary = self.playback_boundary.model_copy(
                 update={"feature": "playback_boundary"}
             )
+        if self.briefing.feature is None:
+            self.briefing = self.briefing.model_copy(update={"feature": "briefing"})
         return self
 
     def glance_task(self) -> LLMTask:
@@ -667,6 +670,19 @@ class ReportsConfig(BaseModel):
     max_bytes_per_user: int = Field(50 * 1024 * 1024, ge=1024)
     # A report is refused past this size, compressed and once unpacked.
     max_report_bytes: int = Field(2 * 1024 * 1024, ge=1024)
+
+
+class BriefingConfig(BaseModel):
+    """Briefings for the TV (`/v1/me/briefings`), kept per user for `keep_days`. The writer (`briefing_writer.py`)
+    searches the open web for `search_queries` queries, reads at most `max_pages` pages and gives the model
+    at most `source_chars` characters of each."""
+
+    keep_days: int = Field(30, ge=1)
+    default_mode: Literal["quick", "accurate", "deep"] = "accurate"
+    search_queries: int = Field(4, ge=1, le=10)
+    max_pages: int = Field(12, ge=1, le=40)
+    source_chars: int = Field(4000, ge=500, le=20000)
+    write_deadline_s: float = Field(300.0, gt=0)
 
 
 SCREEN_HISTORY_KEEP_S = 2 * 60 * 60
@@ -1933,6 +1949,7 @@ FEATURE_KEYS = (
     "cuts",
     "cuts_vision",
     "playback_boundary",
+    "briefing",
 )
 MAX_TOPICS = 50
 MAX_TOPIC_CHARS = 80
@@ -2358,6 +2375,7 @@ class Config(BaseModel):
     cut_eval: CutEvalConfig = Field(default_factory=CutEvalConfig)
     films: FilmsConfig = Field(default_factory=FilmsConfig)
     reports: ReportsConfig = Field(default_factory=ReportsConfig)
+    briefing: BriefingConfig = Field(default_factory=BriefingConfig)
     screens: ScreensConfig = Field(default_factory=ScreensConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
     cast: CastConfig = Field(default_factory=CastConfig)

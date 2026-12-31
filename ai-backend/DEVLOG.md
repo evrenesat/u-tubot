@@ -2919,6 +2919,19 @@
 - Tests: `tests/test_research_resolve.py` — the review's regression (SG-1 S05E10 "2001" paused at 848 s: accurate, planner has the film lines, every query names Stargate SG-1, one mentions 2010/sequel, writer has the screen lines, the answer cites the plot page and keeps the future in the spoiler block), the resolver bad-JSON fallback, the second round when the first found nothing, the give-up answer searched again and never cached, the episode fields, and no resolver call without a screen. The `World` fake answers the resolver with what the old regex gate answered, so the existing tests keep their behaviour; `test_research_general.py`'s cache test now pins the new keying.
 - Known, not from this change: the `test_research_language.py` failures here need the optional `lingua` extra (not installed in this worktree) and `test_research_tools.py::test_a_link_found_in_a_read_page_becomes_openable` fails on main too.
 - No wire change: the task view keeps its shape; the resolve step is a `context` step and only appears when the resolver changed something.
+## 2026-12-09 (UTB-1159: G3 briefing writer, one call over public pages)
+
+- Cause: G1 stored briefings but nothing wrote one; a briefing needs pages read and a model that writes the magazine document.
+- Now: `briefing_writer.py` plans up to `[briefing] search_queries` queries (`summary` task), reads public pages through the research mode's search and page reader (`[researchmode]` lists, caches and pacing), makes one call on `[llm.briefing]` (alias `heavy`, feature `briefing`, deadline `[briefing] write_deadline_s`), checks the document with the G1 validator (one repair call names the problems) and stores it. `POST /v1/me/briefings` `{subject, language?, mode?}` returns `201 {id, mode, page_count}`; a bad body is 400, a failed writer 502 with a plain reason.
+- Only open-web pages are read, so a briefing is never `private`; a model reply that claims private is stored as not private. No media is filled (G4); `assets` stays empty.
+- The server makes the id; a model id is ignored. Research mode off or no search URL refuses before any model call.
+- `GET /v1/me/briefings` now reports `page_count` (was `pages`, a count), as the G1 review asked.
+- Assumptions (no owner answer in this run): default mode `accurate` (10 pages); the route is `POST /v1/me/briefings` to match G1's prefix; the heavy alias is a new `[llm.briefing]` task rather than `[llm.smart]`; a cloud alias is allowed only because the writer reads public pages alone.
+- Tests: `tests/test_briefing_writer.py` (22: a stubbed model and the research mode's fake web; page count by mode, repair, refusals, server id, private, route auth and 400/502). Mutation check: no repair, the model's id trusted, and the research switch ignored each fail a test.
+- Fix round 1 (review of PR #695): the POST response returns `page_count` (was `pages`), `_tag_features` tags `briefing` so a loaded `[llm.briefing]` keeps its feature for overrides and telemetry, a non-string `mode` and a subject with markup are 400, and the fallback title is capped at 120 characters; tests cover the example config, non-string mode, markup subject and a long subject without a model title.
+- Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on `origin/main` too (UTB-1115 entry).
+- Live model: `scripts/briefing_live.py` is for the owner by hand; it was not run here (no model endpoint or search engine in this worktree).
+- Not in G3: the TV host, template, media fill, presence and the phone. The phone and TV do not read briefings yet.
 
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 
@@ -2929,6 +2942,15 @@
 - Self-review fix: a state with no known `screen` kind is no screen too (`SCREENS` check), tested with a state that has no screen key and with a 10-minute-old state on the onset path.
 - Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` already fails on main (the `tool_*` and `transcribe_*` fields have no schema entry).
 - Live proof on svc is not run here (no svc access from this worktree).
+## 2026-12-08 (UTB-1117: briefing schema, validator, store, fixture; G1)
+
+- `briefing.py`: the document (`Briefing`, pydantic, closed page types, closed animation list, `extra=forbid`). `problems(doc)` returns each error with its path; cross-field checks (page count by mode, asset ids, related video ids, sources page) run after the schema passes.
+- Store: table `briefings(user, id, json, created_at)`; `created_at` is stamped by the store's clock, so the 30-day TTL counts from storage (`[briefing] keep_days`). Pruned on every write and read. Routes `GET /v1/me/briefings` and `GET /v1/me/briefings/{id}`; another user's id is a 404.
+- CLI `utubot briefing-check <file>` (exit 0 valid, 1 with problems, 2 not JSON).
+- Fixture `fixtures/briefing/demo.json` (10 pages, every type) with five generated placeholder JPEGs in `fixtures/briefing/assets/` (drawn with Pillow for this repo, CC0, no real pictures). Its video ids are synthetic.
+- Survey (library first): pydantic (already a dependency) for the schema, its error paths and the JSON schema; no new packages.
+- Tests: `tests/test_briefing_schema.py` (every page type, budgets, counts, asset ids, TTL at 31 days, another user 404, CLI exit codes).
+- Not in G1: the TV host, template, writer, fill skills, presence. The phone and TV do not read briefings yet.
 
 ## 2026-12-07 (UTB-1090: server settings review fixes, PR 640)
 

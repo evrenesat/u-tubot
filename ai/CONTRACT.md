@@ -3526,3 +3526,28 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
   title's name and the key leave the server. No face is compared here: a model never names a person from a face,
   and the photo is shown beside the frame for the owner to recognise.
 - Clients: backend only — no wire change and no client shows a cast list yet (parity: not applicable until UTB-731-3).
+
+### Briefings: the document and its storage (addendum, UTB-1117, G1)
+
+- A briefing is a JSON document for the TV's magazine presentation: `{id, title, subject, language, mode, created_at, private, assets[], sources[], pages[]}`. `mode` is `quick` (5 pages), `accurate` (10) or `deep` (20); the page count must match. `created_at` is set by the server when the briefing is stored. `private` is true when the briefing used pages read with the viewer's sign-in (never auto-opened on a TV). `assets` lists the asset ids the slots may name; `sources` are `{title, url, site?}` (http or https only).
+- Page types (closed list): `cover`, `text`, `quote`, `image`, `gallery`, `numbers`, `timeline`, `video`, `related`, `sources`. Each page has `type`, `animation` (one of `ken-burns`, `parallax`, `count-up`, `timeline-reveal`, `fade`, `none`) and an optional `voice_text` (at most 600 characters, never the on-screen text).
+- Text budgets in characters: `cover.title` 80, `cover.subtitle` 160, `text.title` 120, `text.body` 700, `quote.quote` 300, `quote.attribution` 120, `image.caption` 200, `gallery.title` 120, `numbers.title` 120, `numbers.items` 6 at most (`value` 20, `label` 120), `timeline.title` 120, `timeline.items` 2 to 8 (`when` 30, `text` 160), `video.title` 120, `video.caption` 200, `related.title` 120, `related.items` 1 to 6, `sources.title` 120. Titles and text never contain HTML or markup.
+- Media slot: `{query, asset_id?, origin, credit, license?, alt}`; `origin` is `web`, `commons`, `poster`, `generated` or `youtube`. A slot's `asset_id` must be one of the briefing's `assets`. An `image` page has one slot, a `gallery` two to six, a `cover` at most one, a `video` one slot with origin `youtube`.
+- `video` page: `youtube_id` (11 characters) and `start_s` (whole seconds). A `related` item is `{kind: video|film, title, youtube_id?, note?}`; a `video` item needs `youtube_id`. A `sources` page needs at least one `sources` entry.
+- Validation: the first error is named by its path, for example `pages.2.image.slots.0.origin`. Unknown fields are refused. `utubot briefing-check <file>` prints each problem with its path and exits 0 (valid), 1 (invalid) or 2 (not JSON).
+- JSON schema: `ai/briefing.schema.json`, generated from `utubot.briefing.Briefing` (pydantic); a test fails when it drifts from the code. `briefing.problems(doc)` lists every problem. The fixture `ai-backend/fixtures/briefing/demo.json` (with its placeholder images under `fixtures/briefing/assets/`) has every page type and validates.
+- Storage: table `briefings(user, id, json, created_at)`, kept for `[briefing] keep_days` (default 30) from the time it was stored; older rows are pruned on each write and read. Another user's briefing is a 404.
+- Endpoints (bearer auth, the viewer's own briefings only):
+  - `GET /v1/me/briefings` -> `{"briefings": [{id, title, subject, mode, language, created_at, private, page_count}]}`, newest first, at most 50.
+  - `GET /v1/me/briefings/{id}` -> the document; 404 `{"error":"no such briefing"}` for an unknown id or another user's.
+- Clients: the TV app and the browser extension show no briefing yet. The TV presentation (G2 to G5) and the extension side come with their checkpoints; the parity row `briefing` in `ai/BROWSER_EXTENSION_PLAN.md` is the extension's side until then.
+- Config: `[briefing] keep_days` (default 30).
+
+### Briefings: the writer (addendum, UTB-1159, G3)
+
+- `POST /v1/me/briefings` (bearer auth) with `{subject, language?, mode?}` -> `201 {id, mode, page_count}`. `subject` is 1 to 200 characters; `language` is a language code (default `[research] answer_default_lang`); `mode` is `quick`, `accurate` or `deep` (default `[briefing] default_mode`, `accurate`). A bad body is `400` with the reason; a briefing the writer cannot make is `502` with a plain reason (for example "no pages could be read for this subject"). The stored document is read with `GET /v1/me/briefings/{id}`.
+- The writer (`briefing_writer.py`): (1) the `summary` task plans up to `[briefing] search_queries` web queries (default 4) from the subject; (2) the research mode's search and page reader fetch the pages (`[researchmode]` lists, caches and pacing apply; at most `[briefing] max_pages`, default 12, and `source_chars` characters of each); (3) one call on `[llm.briefing]` (model alias `heavy`, feature `briefing`, deadline `[briefing] write_deadline_s`, default 300 s) writes the document from the numbered sources; (4) the document is checked with the G1 validator, and one repair call names the problems; a document still invalid is refused and not stored.
+- Only open-web pages are read, so a briefing is never `private`: a reply that marks itself private is stored as not private. Pages read with the viewer's sign-in never reach the writer. No media is filled here: slots stay empty (G4 fills them), so `assets` is empty.
+- The server makes the `id` (16 hex characters) and sets `created_at`; a model's own `id` is ignored.
+- Refused without research mode: `[researchmode] enabled` must be true and a search URL configured, else `502` "briefings need web research: [researchmode] enabled and a search url", before any model call.
+- `GET /v1/me/briefings` lists each briefing with `page_count` (the number of pages), not a `pages` array.

@@ -1,0 +1,962 @@
+{
+  "$defs": {
+    "CoverPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "cover",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subtitle"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/Slot"
+          },
+          "maxItems": 1,
+          "title": "Slots",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "title"
+      ],
+      "title": "CoverPage",
+      "type": "object"
+    },
+    "GalleryPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "gallery",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/Slot"
+          },
+          "maxItems": 6,
+          "minItems": 2,
+          "title": "Slots",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "slots"
+      ],
+      "title": "GalleryPage",
+      "type": "object"
+    },
+    "ImagePage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "image",
+          "title": "Type",
+          "type": "string"
+        },
+        "caption": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Caption",
+          "type": "string"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/Slot"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Slots",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "caption",
+        "slots"
+      ],
+      "title": "ImagePage",
+      "type": "object"
+    },
+    "NumberItem": {
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "maxLength": 20,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "title": "NumberItem",
+      "type": "object"
+    },
+    "NumbersPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "numbers",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NumberItem"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "title",
+        "items"
+      ],
+      "title": "NumbersPage",
+      "type": "object"
+    },
+    "QuotePage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "quote",
+          "title": "Type",
+          "type": "string"
+        },
+        "quote": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Quote",
+          "type": "string"
+        },
+        "attribution": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "quote",
+        "attribution"
+      ],
+      "title": "QuotePage",
+      "type": "object"
+    },
+    "RelatedItem": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "video",
+            "film"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "youtube_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{11}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Youtube Id"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "RelatedItem",
+      "type": "object"
+    },
+    "RelatedPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "related",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/RelatedItem"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "title",
+        "items"
+      ],
+      "title": "RelatedPage",
+      "type": "object"
+    },
+    "Slot": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        },
+        "origin": {
+          "enum": [
+            "web",
+            "commons",
+            "poster",
+            "generated",
+            "youtube"
+          ],
+          "title": "Origin",
+          "type": "string"
+        },
+        "credit": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Credit",
+          "type": "string"
+        },
+        "license": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "License"
+        },
+        "alt": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Alt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "origin",
+        "credit",
+        "alt"
+      ],
+      "title": "Slot",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "maxLength": 2000,
+          "pattern": "^https?://\\S+$",
+          "title": "Url",
+          "type": "string"
+        },
+        "site": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Site"
+        }
+      },
+      "required": [
+        "title",
+        "url"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "SourcesPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "sources",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "title"
+      ],
+      "title": "SourcesPage",
+      "type": "object"
+    },
+    "TextPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "text",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "body": {
+          "maxLength": 700,
+          "minLength": 1,
+          "title": "Body",
+          "type": "string"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "body"
+      ],
+      "title": "TextPage",
+      "type": "object"
+    },
+    "TimelineItem": {
+      "additionalProperties": false,
+      "properties": {
+        "when": {
+          "maxLength": 30,
+          "minLength": 1,
+          "title": "When",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "when",
+        "text"
+      ],
+      "title": "TimelineItem",
+      "type": "object"
+    },
+    "TimelinePage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "timeline",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TimelineItem"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "title",
+        "items"
+      ],
+      "title": "TimelinePage",
+      "type": "object"
+    },
+    "VideoPage": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "enum": [
+            "ken-burns",
+            "parallax",
+            "count-up",
+            "timeline-reveal",
+            "fade",
+            "none"
+          ],
+          "title": "Animation",
+          "type": "string"
+        },
+        "voice_text": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Text"
+        },
+        "type": {
+          "const": "video",
+          "title": "Type",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        },
+        "youtube_id": {
+          "pattern": "^[A-Za-z0-9_-]{11}$",
+          "title": "Youtube Id",
+          "type": "string"
+        },
+        "start_s": {
+          "default": 0,
+          "maximum": 86400,
+          "minimum": 0,
+          "title": "Start S",
+          "type": "integer"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/Slot"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Slots",
+          "type": "array"
+        }
+      },
+      "required": [
+        "animation",
+        "type",
+        "title",
+        "youtube_id",
+        "slots"
+      ],
+      "title": "VideoPage",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "pattern": "^[A-Za-z0-9_-]{6,64}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "subject": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Subject",
+      "type": "string"
+    },
+    "language": {
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+      "title": "Language",
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "quick",
+        "accurate",
+        "deep"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "created_at": {
+      "minimum": 0,
+      "title": "Created At",
+      "type": "number"
+    },
+    "private": {
+      "default": false,
+      "title": "Private",
+      "type": "boolean"
+    },
+    "assets": {
+      "items": {
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "type": "string"
+      },
+      "maxItems": 60,
+      "title": "Assets",
+      "type": "array"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "maxItems": 40,
+      "title": "Sources",
+      "type": "array"
+    },
+    "pages": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "cover": "#/$defs/CoverPage",
+            "gallery": "#/$defs/GalleryPage",
+            "image": "#/$defs/ImagePage",
+            "numbers": "#/$defs/NumbersPage",
+            "quote": "#/$defs/QuotePage",
+            "related": "#/$defs/RelatedPage",
+            "sources": "#/$defs/SourcesPage",
+            "text": "#/$defs/TextPage",
+            "timeline": "#/$defs/TimelinePage",
+            "video": "#/$defs/VideoPage"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/CoverPage"
+          },
+          {
+            "$ref": "#/$defs/TextPage"
+          },
+          {
+            "$ref": "#/$defs/QuotePage"
+          },
+          {
+            "$ref": "#/$defs/ImagePage"
+          },
+          {
+            "$ref": "#/$defs/GalleryPage"
+          },
+          {
+            "$ref": "#/$defs/NumbersPage"
+          },
+          {
+            "$ref": "#/$defs/TimelinePage"
+          },
+          {
+            "$ref": "#/$defs/VideoPage"
+          },
+          {
+            "$ref": "#/$defs/RelatedPage"
+          },
+          {
+            "$ref": "#/$defs/SourcesPage"
+          }
+        ]
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Pages",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "subject",
+    "language",
+    "mode",
+    "created_at",
+    "pages"
+  ],
+  "title": "Briefing",
+  "type": "object"
+}
