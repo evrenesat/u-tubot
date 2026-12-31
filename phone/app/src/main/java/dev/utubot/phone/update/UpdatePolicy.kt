@@ -120,5 +120,16 @@ fun tapAction(wifiOnly: Boolean, unmeteredNow: Boolean, apkCached: Boolean, newe
 /** Every install asks the user through the system prompt; an update never goes through without a confirm. */
 fun sessionUserAction(): Int = PackageInstaller.SessionParams.USER_ACTION_REQUIRED
 
+/** A second install pass must not start while one is running or waiting for the user's confirm. */
+fun mayStartInstall(state: UpdateState): Boolean = state != UpdateState.Installing && state != UpdateState.AwaitingConfirm
+
+/**
+ * Whether one pass may install. The pass takes [stateAtStart] when it begins, before it writes Checking, Available,
+ * Downloading or Ready; the install step checks that start state, not the state the pass has since overwritten, so an
+ * install already running or awaiting confirm stays blocked for the whole pass.
+ */
+fun mayInstallInPass(stateAtStart: UpdateState, stateNow: UpdateState): Boolean =
+    mayStartInstall(stateAtStart) && mayStartInstall(stateNow)
+
 /** The held confirm and its notification are stale once the installer reports anything but a pending user action. */
 fun confirmIsStale(status: Int): Boolean = status != PackageInstaller.STATUS_PENDING_USER_ACTION

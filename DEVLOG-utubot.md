@@ -3661,3 +3661,8 @@
 - UTB-3563 itself touches only `BrowsePresenter` (Films rows on resume), its test and `ai/APP_INTEGRATION.md`; no sync path is changed there, and its own run passed all eight happy-path steps on a second run. The 0.3.285 install failure is not caused by the Films rows change, so no code change or new test is warranted here.
 - Verified: `git show 5a113c3a0` touches no backend or sync file; `sh scripts/check.sh --base origin/main` pass (docs only, no heavy step).
 - This entry gives the branch a real diff instead of an empty marker commit; the fix itself lands from `fix/sync-medium-confidence`.
+## 2026-12-31 (phone update fix round 1: a queued Install tap opens no second installer prompt)
+
+- A pass records the stored update state when it starts, before it writes Checking, Available, Downloading or Ready, and `mayInstallInPass(stateAtStart, stateNow)` consults that start state: an Installing or AwaitingConfirm state blocks the whole pass. A queued Install tap or two successive taps during an automatic install no longer re-runs the check and opens another installer prompt.
+- `UpdatePolicyTest.aPassStartingDuringAnInstallCannotInstallAfterItRewritesTheState` pins the ordering where the state is overwritten to Checking or Ready while an install is running or awaiting confirm.
+- Check: `sh scripts/check.sh --base origin/main --heavy` ends `check: pass` (`phone-unit-tests`).

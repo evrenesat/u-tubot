@@ -10,15 +10,25 @@ import dev.utubot.phone.data.PairingStore
 import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.voice.VoiceHub
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /** One update pass: check the feed, download the newer build, then install it or leave it for the user. */
 class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    companion object {
+        private val passLock = Mutex()
+    }
+
+    override suspend fun doWork(): Result = passLock.withLock { runPass() }
+
+    private suspend fun runPass(): Result {
         val now = System.currentTimeMillis()
         UpdateHub.attach(applicationContext)
+        val stateAtStart = UpdateHub.status.value.state
+        if (!mayInstallInPass(stateAtStart, UpdateHub.status.value.state)) return Result.success()
         val pairing = PairingStore(applicationContext).pairing.first() ?: return Result.success()
         val settings = AppSettingsStore(applicationContext).settings.first()
         val manual = inputData.getString(MODE_KEY) == MODE_INSTALL_NOW
@@ -89,6 +99,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             if (!manual) UpdateNotifier.announcePermission(applicationContext)
             return Result.success()
         }
+        if (!mayInstallInPass(stateAtStart, UpdateHub.status.value.state)) return Result.success()
         return try {
             UpdateHub.update { it.copy(state = UpdateState.Installing) }
             UpdateInstaller.install(applicationContext, apk)

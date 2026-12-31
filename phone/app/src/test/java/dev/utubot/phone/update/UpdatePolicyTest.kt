@@ -247,6 +247,41 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun aSecondInstallIsNotStartedWhileOneIsRunningOrWaitingForTheConfirm() {
+        assertFalse(mayStartInstall(UpdateState.Installing))
+        assertFalse(mayStartInstall(UpdateState.AwaitingConfirm))
+        assertTrue(mayStartInstall(UpdateState.Ready))
+        assertTrue(mayStartInstall(UpdateState.Available))
+        assertTrue(mayStartInstall(UpdateState.Idle))
+        assertTrue(mayStartInstall(UpdateState.UpToDate))
+        assertTrue(mayStartInstall(UpdateState.Failed("x")))
+        assertTrue(mayStartInstall(UpdateState.Checking))
+        assertTrue(mayStartInstall(UpdateState.Downloading(10)))
+    }
+
+    @Test
+    fun aPassStartingDuringAnInstallCannotInstallAfterItRewritesTheState() {
+        var stored: UpdateState = UpdateState.Installing
+        val installingAtStart = stored
+        stored = UpdateState.Checking
+        assertFalse(mayInstallInPass(installingAtStart, stored))
+        stored = UpdateState.Ready
+        assertFalse(mayInstallInPass(installingAtStart, stored))
+
+        stored = UpdateState.AwaitingConfirm
+        val awaitingAtStart = stored
+        stored = UpdateState.Checking
+        assertFalse(mayInstallInPass(awaitingAtStart, stored))
+        stored = UpdateState.Ready
+        assertFalse(mayInstallInPass(awaitingAtStart, stored))
+
+        stored = UpdateState.Ready
+        assertTrue(mayInstallInPass(stored, stored))
+        stored = UpdateState.Installing
+        assertFalse(mayInstallInPass(UpdateState.Ready, stored))
+    }
+
+    @Test
     fun permissionDialogIsAskedOncePerVersionInAnyMode() {
         assertTrue(shouldAskPermission(askedCode = 0, feed = feed))
         assertFalse(shouldAskPermission(askedCode = 12, feed = feed))
