@@ -37,6 +37,16 @@
   ticks all four boxes (parity n/a, no wire change, no YouTube or secret, `check: pass` in 46 s with no heavy step
   needed) and carries `Changelog: New: u·tubot summaries in Firefox on the computer.` as the plan names.
 
+## 2026-12-31 (task branch synced with main after R1 landed)
+
+- The R1 work is already on main: s01 to s08 of `plans/extension-r1.md` landed through their flow pull requests, up to the
+  0.1.2 update proof and the release note. This task branch still held the earlier 0.1.0 preview and the old
+  `utubot-extension-release.yml` workflow, so its pull request could not merge without bringing back the used-up 0.1.0
+  package and a release path main replaced with the timer and the server routes.
+- The branch is synced to main, keeping main's controller, view, panel model, options page and release wiring; no version
+  bump and no package change. The only open item from the release record is the owner's Firefox showing 0.1.1 update
+  itself to 0.1.2, which is an owner check.
+
 ## 2026-12-30 (checkpoint s07: the update proof, 0.1.2)
 
 - `version`: 0.1.2. It carries the background call for the films rows (#1065), the package's only change since 0.1.1.
