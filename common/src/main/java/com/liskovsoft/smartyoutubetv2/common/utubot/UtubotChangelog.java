@@ -151,6 +151,35 @@ public final class UtubotChangelog {
     }
 
     /**
+     * The lines the owner can read for an entry as [word, line] pairs: features under New, fixes under Fixed, the rest under
+     * Changed, in that order; labels removed, filler lines and repeated lines left out
+     */
+    public static List<String[]> visibleLines(Entry entry) {
+        List<String[]> lines = new ArrayList<>();
+        Set<String> written = new LinkedHashSet<>();
+        appendVisible(lines, written, entry.changes, GROUP_FEATURES, HEADING_NEW);
+        appendVisible(lines, written, entry.changes, GROUP_FIXES, HEADING_FIXED);
+        appendVisible(lines, written, entry.changes, null, HEADING_CHANGED);
+
+        return lines;
+    }
+
+    private static void appendVisible(List<String[]> lines, Set<String> written, List<String[]> changes, String group,
+                                      String heading) {
+        for (String[] change : changes) {
+            boolean isMine = group != null ? group.equals(change[0]) : !GROUP_FEATURES.equals(change[0]) && !GROUP_FIXES.equals(change[0]);
+
+            String line = LABEL.matcher(change[1]).replaceFirst("");
+
+            if (!isMine || NOT_A_CHANGE.matcher(line).matches() || !written.add(line)) {
+                continue;
+            }
+
+            lines.add(new String[]{heading, line});
+        }
+    }
+
+    /**
      * Everything that is new since the version last seen, in one text: the versions after {@code seen} up to and including
      * {@code installed}, under New, Fixed and Changed, a line that several versions share once. Null when the owner has nothing
      * to read (no version in between, or only empty ones): the caller shows no dialog then.
