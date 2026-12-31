@@ -634,6 +634,9 @@ class Database:
             "video_holds_unavailable_v1",
             "DELETE FROM video_holds WHERE kind='failed' AND reason='unavailable'",
         )
+        # Progress rows pulled from Stremio add-on error clips (a short clip played a few seconds) pinned a series
+        # nobody watches to the front of Continue watching. Remove them once.
+        self._migrate_film_progress_error_clips()
         # Rows written when a transcript could not be fetched: nothing may be built on a title alone.
         self._migrate_asr_cache_v4()
         self._conn.execute("DELETE FROM transcripts WHERE source=?", [METADATA_ONLY])
@@ -649,6 +652,18 @@ class Database:
         self._conn.execute(sql)
         self._conn.execute(
             "INSERT INTO migrations_done(name, done_at) VALUES(?, ?)", [name, time.time()]
+        )
+
+    def _migrate_film_progress_error_clips(self) -> None:
+        """Delete once the Stremio progress rows of add-on error clips: Stremio device, duration under two minutes and
+        position under the 30 s floor. They were pulled from a short clip and pinned an unwatched series first."""
+        from .film_continue import FLOOR_MS, MIN_FINISH_DURATION_MS
+        from .film_progress import STREMIO_DEVICE
+
+        self._once(
+            "film_progress_stremio_error_clips_v1",
+            f"DELETE FROM film_progress WHERE device='{STREMIO_DEVICE}' AND removed=0"
+            f" AND duration_ms < {MIN_FINISH_DURATION_MS} AND position_ms < {FLOOR_MS}",
         )
 
     def _migrate_asr_cache_v4(self) -> None:

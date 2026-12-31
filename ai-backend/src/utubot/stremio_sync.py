@@ -357,7 +357,7 @@ class StremioStateSync:
             if known is None or parsed.mtime_ms >= known[0].mtime_ms:
                 remote[parsed.id] = (parsed, raw)
 
-        pushes: dict[str, list[tuple[str, str, bool]]] = {}
+        pushes: dict[str, list[tuple[str, str, bool, int]]] = {}
         bases = self.base.rows(user)
         mode = self.conflict_prefs.conflict_mode(user)
 
@@ -395,9 +395,8 @@ class StremioStateSync:
             if action == "pull" and item is not None:
                 pull(title_id, "", WANT_TO_WATCH, want_on, at, item)
             elif action == "push":
-                pushes.setdefault(title_id, []).append(
-                    (WANT_TO_WATCH, "", ours[(title_id, "", WANT_TO_WATCH)][0])
-                )
+                want = ours[(title_id, "", WANT_TO_WATCH)]
+                pushes.setdefault(title_id, []).append((WANT_TO_WATCH, "", want[0], want[1]))
 
             if kind == MOVIE:
                 seen = bool(item and (item.times_watched > 0 or item.flagged_watched > 0))
@@ -406,9 +405,8 @@ class StremioStateSync:
                 if action == "pull" and item is not None:
                     pull(title_id, "", WATCHED, seen, at, item)
                 elif action == "push":
-                    pushes.setdefault(title_id, []).append(
-                        (WATCHED, "", ours[(title_id, "", WATCHED)][0])
-                    )
+                    row = ours[(title_id, "", WATCHED)]
+                    pushes.setdefault(title_id, []).append((WATCHED, "", row[0], row[1]))
 
                 continue
 
@@ -422,7 +420,7 @@ class StremioStateSync:
                 if action == "pull" and item is not None:
                     pull(title_id, video_id, WATCHED, True, at, item)
                 elif action == "push" and row is not None:
-                    pushes.setdefault(title_id, []).append((WATCHED, video_id, row[0]))
+                    pushes.setdefault(title_id, []).append((WATCHED, video_id, row[0], row[1]))
 
         ours = self._rows(user)
         parked = self.progress.open_conflicts(user)
@@ -712,40 +710,74 @@ class StremioStateSync:
         state["lastWatched"] = iso_from_ms(row["updated_ms"] or now_ms)
 
     @staticmethod
+    def _mark_time(state: dict[str, Any], changed_ms: int) -> str:
+        """The mark's own time, kept later than the item's own newer ``lastWatched`` but never moved to now."""
+        existing = iso_to_ms(state.get("lastWatched"))
+
+        return iso_from_ms(max(existing, changed_ms))
+
+    @staticmethod
+    def _watched_bits(raw: Any) -> bytes | None:
+        field = parse_watched_field(raw)
+
+        return field.bits if field is not None else None
+
+    @staticmethod
     def _apply_ops(
-        item: dict, title_id: str, ops: list[tuple[str, str, bool]], now_ms: int, result: SyncResult
+        item: dict,
+        title_id: str,
+        ops: list[tuple[str, str, bool, int]],
+        now_ms: int,
+        result: SyncResult,
     ) -> bool:
         state = item.setdefault("state", {})
         changed = False
+        applied = 0
 
-        for state_name, video_id, on in ops:
+        for state_name, video_id, on, changed_ms in ops:
             if state_name == WANT_TO_WATCH:
                 item["removed"] = not on
                 item["temp"] = False
                 changed = True
+                applied += 1
             elif not video_id:
                 if on:
                     state["timesWatched"] = int(state.get("timesWatched") or 0) + 1
-                    state["lastWatched"] = iso_from_ms(now_ms)
+                    state["lastWatched"] = StremioStateSync._mark_time(state, changed_ms)
                     state["timeOffset"] = 0
                 else:
                     state["timesWatched"] = 0
                     state["flaggedWatched"] = 0
                 changed = True
+                applied += 1
             else:
                 episode = parse_episode(video_id)
 
-                if episode is not None and place_episode(
-                    state, title_id, episode[1], episode[2], on
-                ):
-                    if on:
-                        state["lastWatched"] = iso_from_ms(now_ms)
-                    changed = True
-                else:
+                if episode is None:
                     result.skipped += 1
+                    continue
+
+                before_raw = state.get("watched")
+                before_bits = StremioStateSync._watched_bits(before_raw)
+                placed = place_episode(state, title_id, episode[1], episode[2], on)
+
+                if not placed:
+                    result.skipped += 1
+                    continue
+
+                after_bits = StremioStateSync._watched_bits(state.get("watched"))
+
+                if after_bits == before_bits:
+                    state["watched"] = before_raw
+                    continue
+
+                if on:
+                    state["lastWatched"] = StremioStateSync._mark_time(state, changed_ms)
+                changed = True
+                applied += 1
 
         if changed:
-            result.pushed += sum(1 for _ in ops)
+            result.pushed += applied
 
         return changed
 

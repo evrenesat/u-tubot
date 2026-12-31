@@ -10,6 +10,7 @@ from tests.conftest import OTHER_TOKEN, anon_client
 from tests.test_films import public
 from utubot.config import FilmsConfig
 from utubot.film_episodes import FilmEpisodes
+from utubot.film_states import WATCHED, FilmStates
 
 SHOW = "tt9100001"
 FILM = "tt9100002"
@@ -256,3 +257,46 @@ async def test_the_route_answers_without_the_list_when_the_meta_service_is_down(
     insert(env, "owner")
     got = await env.client.get("/v1/films/continue")
     assert got.status_code == 200 and got.json()["items"][0]["kind"] == "finished_unknown"
+
+
+async def test_a_stremio_error_clip_shorter_than_two_minutes_never_makes_a_card(env):
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:4:20",
+        season=4,
+        episode=20,
+        position_ms=5_500,
+        duration_ms=30_000,
+        device="Stremio",
+    )
+    body = (await env.client.get("/v1/films/continue")).json()
+    assert body["items"] == []
+    assert body["hidden"] == [{"title_id": SHOW, "name": "Synthetic Show", "reason": "below_floor"}]
+
+
+async def test_a_stremio_error_clip_with_a_watched_state_never_makes_a_card(env):
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:4:20",
+        season=4,
+        episode=20,
+        position_ms=5_500,
+        duration_ms=30_000,
+        device="Stremio",
+    )
+    FilmStates(env.svc.db).set(
+        "owner",
+        SHOW,
+        WATCHED,
+        True,
+        video_id=f"{SHOW}:4:20",
+        type="series",
+        name="Synthetic Show",
+        at_ms=NOW - MIN,
+        now_ms=NOW,
+    )
+    body = (await env.client.get("/v1/films/continue")).json()
+    assert body["items"] == []
+    assert body["hidden"] == [{"title_id": SHOW, "name": "Synthetic Show", "reason": "below_floor"}]

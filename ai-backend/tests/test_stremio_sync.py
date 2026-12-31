@@ -13,7 +13,13 @@ from tests.test_stremio_routes import KEY  # noqa: F401 - the secrets key fixtur
 from utubot import secretstore as ss
 from utubot.config import StremioConfig
 from utubot.film_states import LIKED, WANT_TO_WATCH, WATCHED, FilmStates
-from utubot.stremio import StremioClient, StremioError, parse_watched_field
+from utubot.stremio import (
+    LibraryItem,
+    StremioClient,
+    StremioError,
+    parse_watched_field,
+    watched_episodes,
+)
 from utubot.stremio_sync import (
     FilmPrefs,
     StremioStateSync,
@@ -295,6 +301,103 @@ class TestReconcile:
         )
         result, changes = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
         assert changes == [] and result.skipped == 1
+
+    async def test_a_watched_episode_stremio_cannot_prove_is_pushed_once_and_keeps_the_mark_time(
+        self, env
+    ):
+        user = env_user(env)
+        watched_at = NOW - 600_000
+        raw = item_at(
+            SHOW,
+            "series",
+            "Farscape",
+            EARLIER,
+            state={
+                "watched": watched_field(f"{SHOW}:4:20", 20, [19]),
+                "video_id": f"{SHOW}:4:20",
+                "timeOffset": 5_500,
+                "duration": 30_000,
+                "lastWatched": EARLIER,
+            },
+        )
+        states_of(env).set(
+            user,
+            SHOW,
+            WATCHED,
+            True,
+            video_id=f"{SHOW}:4:18",
+            type="series",
+            name="Farscape",
+            at_ms=watched_at,
+            now_ms=NOW,
+        )
+        await connect(env, [raw])
+        sync = StremioStateSync(env.svc)
+        first_result, first_changes = await sync.reconcile(user, [raw], NOW)
+        assert first_result.pushed == 1 and len(first_changes) == 1
+        pushed = first_changes[0]
+        field = parse_watched_field(pushed["state"]["watched"])
+        assert field.get(17) and field.get(19)
+        assert pushed["state"]["lastWatched"] == iso_from_ms(watched_at)
+        assert watched_episodes(LibraryItem.parse(pushed)) == {(4, 20)}
+        second_result, second_changes = await sync.reconcile(user, [pushed], NOW + 1_000)
+        assert second_result.pushed == 0 and second_changes == []
+        assert pushed["state"]["lastWatched"] == iso_from_ms(watched_at)
+        third_result, third_changes = await sync.reconcile(user, [pushed], NOW + 2_000)
+        assert third_result.pushed == 0 and third_changes == []
+        assert pushed["state"]["lastWatched"] == iso_from_ms(watched_at)
+
+    async def test_a_watched_episode_bit_already_in_stremio_is_not_pushed_again(self, env):
+        user = env_user(env)
+        raw = item_at(
+            SHOW,
+            "series",
+            "Farscape",
+            EARLIER,
+            state={"watched": watched_field(f"{SHOW}:4:20", 20, [17, 19])},
+        )
+        states_of(env).set(
+            user,
+            SHOW,
+            WATCHED,
+            True,
+            video_id=f"{SHOW}:4:18",
+            type="series",
+            name="Farscape",
+            at_ms=NOW - 600_000,
+            now_ms=NOW,
+        )
+        await connect(env, [raw])
+        result, changes = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert result.pushed == 0 and changes == []
+
+    async def test_pushing_a_watched_episode_never_moves_last_watched_to_now(self, env):
+        user = env_user(env)
+        newer = NOW - 60_000
+        raw = item_at(
+            SHOW,
+            "series",
+            "Farscape",
+            EARLIER,
+            state={
+                "watched": watched_field(f"{SHOW}:4:20", 20, [19]),
+                "lastWatched": iso_from_ms(newer),
+            },
+        )
+        states_of(env).set(
+            user,
+            SHOW,
+            WATCHED,
+            True,
+            video_id=f"{SHOW}:4:18",
+            type="series",
+            name="Farscape",
+            at_ms=NOW - 600_000,
+            now_ms=NOW,
+        )
+        await connect(env, [raw])
+        _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert item["state"]["lastWatched"] == iso_from_ms(newer)
 
     async def test_an_episode_of_the_anchor_season_is_pushed_into_the_bitfield(self, env):
         user = env_user(env)

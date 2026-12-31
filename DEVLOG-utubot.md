@@ -3559,3 +3559,9 @@
 - Tests: `UtubotRowMergeTest` (the merge rule and key order) and `VideoGroupObjectAdapterMergeTest` (items, notifications, the same shown object, one group, no repeat on `group.add`). No screen changes in this part.
 
 - Review round 1: `merge` returns 0 for a group with a null videos list by checking `getSize() < 0` before touching the videos; `VideoGroupObjectAdapterMergeTest` covers a null group and a null-videos group returning 0 without notifications, and pins that merging leaves other adapters untouched.
+## 2026-12-31 (UTB-3638: Continue watching ignores short Stremio error clips even with a watched state)
+
+- `derive_continue` applies the two-minute `MIN_FINISH_DURATION_MS` guard to non-mark rows in `_row_finished`, so a short Stremio error clip whose episode id is in the watched states no longer anchors a card or pulls a watched state into a Farscape card.
+- The one-time Stremio error-clip migration deletes only live rows (`removed=0`), keeping removal markers.
+- The `pushes` annotation in `stremio_sync.py` is corrected to four-tuples `(state, video_id, on, changed_ms)`.
+- Tests: `test_a_stremio_error_clip_with_a_watched_state_never_makes_a_card` exercises the route with a short episode row plus its watched state; the migration test keeps a matching removal row. Backend tests and ruff checks pass.

@@ -852,7 +852,7 @@ above cover them. Credits: TVmaze and IMDb in the app's About. Contract: [../ai/
 
 ## Continue watching
 
-`GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
+`GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. A live row of a video shorter than two minutes (an error clip pulled from Stremio) never anchors a card; a title with no other anchor is hidden `below_floor`. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
 
 ## Scores of a film or series
 

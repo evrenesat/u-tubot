@@ -51,16 +51,21 @@ def _is_mark(row: Mapping[str, Any]) -> bool:
 
 
 def _row_finished(row: Mapping[str, Any], watched: set[str]) -> bool:
-    if row["id"] in watched or _is_mark(row):
+    if _is_mark(row):
         return True
 
     duration = row["duration_ms"]
 
-    return duration >= MIN_FINISH_DURATION_MS and row["position_ms"] >= WATCHED_SHARE * duration
+    if duration < MIN_FINISH_DURATION_MS:
+        return False
+
+    return row["id"] in watched or row["position_ms"] >= WATCHED_SHARE * duration
 
 
 def _row_started(row: Mapping[str, Any], watched: set[str]) -> bool:
     if _row_finished(row, watched):
+        return False
+    if row["duration_ms"] < MIN_FINISH_DURATION_MS:
         return False
 
     floor = STREMIO_FLOOR_MS if row["device"] == STREMIO_DEVICE else FLOOR_MS

@@ -7,9 +7,11 @@ import asyncio
 import httpx
 import pytest
 
-from tests.test_stremio import item_at
+from tests.test_stremio import item_at, watched_field
 from tests.test_stremio_sync import EARLIER, NOW, connect, env_user, states_of
 from utubot import secretstore as ss
+from utubot.db import Database
+from utubot.film_continue import derive_continue
 from utubot.film_progress import FilmProgress, clean_item
 from utubot.film_states import WANT_TO_WATCH, WATCHED
 from utubot.secretstore import SecretsUnavailable
@@ -295,6 +297,132 @@ class TestPush:
         _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
         assert item["state"]["timeOffset"] == 0
 
+    async def test_a_really_watched_stremio_episode_still_moves_the_series_to_the_front(self, env):
+        user = env_user(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=5 * MIN,
+            duration=MOVIE_LEN,
+            updated=NOW - 3_600_000,
+            name="Film",
+        )
+        progress_row(
+            env,
+            item_id=f"{SHOW}:1:2",
+            title_id=SHOW,
+            kind="series",
+            position=10 * MIN,
+            duration=EP_LEN,
+            updated=NOW - 7_200_000,
+            name="Show",
+            season=1,
+            episode=2,
+        )
+        film_item = stremio_item(
+            FILM,
+            "movie",
+            "Film",
+            last=iso_from_ms(NOW - 3_600_000),
+            offset=5 * MIN,
+            duration=MOVIE_LEN,
+        )
+        item = stremio_item(
+            SHOW,
+            "series",
+            "Show",
+            last=iso_from_ms(NOW - 60_000),
+            offset=12 * MIN,
+            duration=EP_LEN,
+            video_id=f"{SHOW}:1:4",
+        )
+        await connect(env, [film_item, item])
+        result, _ = await StremioStateSync(env.svc).reconcile(user, [film_item, item], NOW)
+        assert result.progress_pulled == 1
+        rows = list(FilmProgress(env.svc.db).rows(user).values())
+        cards, _ = derive_continue(rows, [], {}, {}, NOW)
+        assert [card["title_id"] for card in cards][0] == SHOW
+
+    async def test_three_syncs_leave_a_series_nobody_watches_in_place(self, env):
+        user = env_user(env)
+        progress_row(
+            env,
+            item_id=FILM,
+            title_id=FILM,
+            kind="movie",
+            position=5 * MIN,
+            duration=MOVIE_LEN,
+            updated=NOW - 30_000,
+            name="Film",
+        )
+        progress_row(
+            env,
+            item_id=f"{SHOW}:4:17",
+            title_id=SHOW,
+            kind="series",
+            position=10 * MIN,
+            duration=EP_LEN,
+            updated=NOW - 3_600_000,
+            name="Farscape",
+            season=4,
+            episode=17,
+        )
+        newer = NOW - 60_000
+        states_of(env).set(
+            user,
+            SHOW,
+            WATCHED,
+            True,
+            video_id=f"{SHOW}:4:18",
+            type="series",
+            name="Farscape",
+            at_ms=NOW - 600_000,
+            now_ms=NOW,
+        )
+        raw = stremio_item(
+            SHOW,
+            "series",
+            "Farscape",
+            last=iso_from_ms(newer),
+            offset=5_500,
+            duration=30_000,
+            video_id=f"{SHOW}:4:20",
+        )
+        raw["state"]["watched"] = watched_field(f"{SHOW}:4:20", 20, [19])
+        film_item = stremio_item(
+            FILM,
+            "movie",
+            "Film",
+            last=iso_from_ms(NOW - 10_000),
+            offset=5 * MIN,
+            duration=MOVIE_LEN,
+        )
+        await connect(env, [film_item, raw])
+        sync = StremioStateSync(env.svc)
+
+        def order():
+            rows = list(FilmProgress(env.svc.db).rows(user).values())
+            cards, _ = derive_continue(rows, [], {}, {}, NOW)
+            return [card["title_id"] for card in cards]
+
+        before = order()
+        assert before == [FILM, SHOW]
+        first_result, first_changes = await sync.reconcile(user, [film_item, raw], NOW)
+        assert first_result.pushed == 1 and len(first_changes) == 1
+        pushed = first_changes[0]
+        assert pushed["state"]["lastWatched"] == iso_from_ms(newer)
+        assert order() == before
+        second_result, second_changes = await sync.reconcile(user, [film_item, pushed], NOW + 1_000)
+        assert second_result.pushed == 0 and second_changes == []
+        assert pushed["state"]["lastWatched"] == iso_from_ms(newer)
+        assert order() == before
+        third_result, third_changes = await sync.reconcile(user, [film_item, pushed], NOW + 2_000)
+        assert third_result.pushed == 0 and third_changes == []
+        assert pushed["state"]["lastWatched"] == iso_from_ms(newer)
+        assert order() == before
+
 
 class TestStateWinsOverPosition:
     async def test_a_film_marked_watched_after_a_stop_is_not_resumed_in_stremio(self, env):
@@ -317,7 +445,7 @@ class TestStateWinsOverPosition:
         _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
         assert item["state"]["timesWatched"] == 1
         assert item["state"]["timeOffset"] == 0
-        assert item["state"]["lastWatched"] == iso_from_ms(NOW)
+        assert item["state"]["lastWatched"] == iso_from_ms(NOW - 1_000)
 
     async def test_a_film_unmarked_after_a_finish_stays_unwatched_in_stremio(self, env):
         user = env_user(env)
@@ -539,3 +667,40 @@ def _item(*, position, updated):
         "updated_ms": updated,
         "device": "TV 1",
     }
+
+
+def test_the_one_time_migration_removes_only_stremio_error_clip_rows(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE film_progress(user TEXT NOT NULL, id TEXT NOT NULL, title_id TEXT NOT NULL,"
+        " type TEXT NOT NULL DEFAULT 'movie', name TEXT NOT NULL DEFAULT '', poster TEXT NOT NULL DEFAULT '',"
+        " season INTEGER, episode INTEGER, position_ms INTEGER NOT NULL DEFAULT 0,"
+        " duration_ms INTEGER NOT NULL DEFAULT 0, updated_ms INTEGER NOT NULL DEFAULT 0,"
+        " device TEXT NOT NULL DEFAULT '', removed INTEGER NOT NULL DEFAULT 0,"
+        " seq INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user, id))"
+    )
+    rows = [
+        ("u", "bad", "Stremio", 30_000, 5_500, 0),
+        ("u", "removed", "Stremio", 30_000, 0, 1),
+        ("u", "long", "Stremio", 2_700_000, 5_500, 0),
+        ("u", "far", "Stremio", 30_000, 60_000, 0),
+        ("u", "tv", "TV 1", 30_000, 5_500, 0),
+    ]
+    conn.executemany(
+        "INSERT INTO film_progress(user,id,title_id,device,duration_ms,position_ms,removed)"
+        " VALUES(?,?,'tt0000001',?,?,?,?)",
+        rows,
+    )
+    conn.commit()
+    conn.close()
+    database = Database(str(path))
+    assert [row["id"] for row in database.all("SELECT id FROM film_progress ORDER BY id")] == [
+        "far",
+        "long",
+        "removed",
+        "tv",
+    ]
+    database.close()
