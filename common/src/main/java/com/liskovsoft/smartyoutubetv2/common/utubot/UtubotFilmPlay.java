@@ -43,6 +43,8 @@ public final class UtubotFilmPlay {
     private volatile String mSubtitleLanguage = "";
     private volatile String mYear = "";
     private volatile String mEpisodeTitle = "";
+    /** The last position this play stored, 0 when none: a reload resumes here, not at where the play was opened */
+    private volatile long mLastSavedMs;
 
     public UtubotFilmPlay(String progressId, String type, String titleId, String name, @Nullable String poster, int season, int episode,
                           String streamUrl, String streamName, long startMs, long sizeBytes) {
@@ -231,26 +233,41 @@ public final class UtubotFilmPlay {
             return false; // the add-on's clip of a refused request: its length is not the film's and its position is never kept
         }
 
-        progress.save(progressId, type, titleId, name, poster, season, episode, Math.min(positionMs, durationMs), durationMs, now);
+        long stored = Math.min(positionMs, durationMs);
+
+        if (!progress.save(progressId, type, titleId, name, poster, season, episode, stored, durationMs, now)) {
+            return false;
+        }
+
+        mLastSavedMs = stored;
         return true;
     }
 
-    /** Where playback starts: the resume point stored for this id, otherwise the start the play was opened with */
+    /**
+     * Where playback starts, in this order: the last position this play saved when above 0 (even past 90 %), then with a parked
+     * conflict the resume point of the furthest of the TV's entry and both parked sides, then the opened start when above 0, then the
+     * stored entry's resume point.
+     */
     public long resumeFrom(UtubotFilmsProgress progress) {
+        if (mLastSavedMs > 0) {
+            return mLastSavedMs;
+        }
+
+        UtubotFilmsProgress.Entry entry = progress.get(progressId);
+        UtubotProgressConflicts.Conflict conflict = progress.conflicts().get(progressId);
+
+        if (conflict != null) {
+            UtubotFilmsProgress.Entry parked = UtubotProgressConflicts.furthest(conflict.mine, conflict.theirs);
+
+            return (entry == null ? parked : UtubotProgressConflicts.furthest(entry, parked)).resumeMs();
+        }
+
         if (startMs > 0) {
             return startMs;
         }
 
-        UtubotFilmsProgress.Entry entry = progress.get(progressId);
-
         if (entry == null) {
             return 0;
-        }
-
-        UtubotProgressConflicts.Conflict conflict = progress.conflicts().get(progressId);
-
-        if (conflict != null) {
-            return UtubotProgressConflicts.furthest(entry, UtubotProgressConflicts.furthest(conflict.mine, conflict.theirs)).resumeMs();
         }
 
         return entry.resumeMs();

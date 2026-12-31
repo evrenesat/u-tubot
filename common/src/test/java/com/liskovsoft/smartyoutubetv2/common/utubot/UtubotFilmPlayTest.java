@@ -151,6 +151,69 @@ public class UtubotFilmPlayTest {
     }
 
     @Test
+    public void aFreshStartWithoutAnEntryIsZero() {
+        assertEquals(0, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aFreshStartWithAStoredPositionResumesThere() {
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 40 * MINUTE, 100 * MINUTE, 1);
+
+        assertEquals(40 * MINUTE, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aReloadResumesFromTheLastSavedPosition() {
+        UtubotFilmPlay film = film(12 * MINUTE);
+        film.saveProgress(mProgress, 40 * MINUTE, 100 * MINUTE, 1);
+
+        assertEquals(40 * MINUTE, film.resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aReloadResumesFromTheLastSavedPositionPastNinetyPercent() {
+        UtubotFilmPlay film = film(12 * MINUTE);
+        film.saveProgress(mProgress, 95 * MINUTE, 100 * MINUTE, 1);
+
+        assertEquals(95 * MINUTE, film.resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aParkedConflictResumesFromTheFurthestOfTheTvAndBothSides() {
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 5 * MINUTE, 100 * MINUTE, 1);
+        mProgress.conflicts().add(new UtubotProgressConflicts.Conflict("tt1234567",
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 5 * MINUTE, 100 * MINUTE, 2000, "Den", false, 0),
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1),
+                2000));
+
+        assertEquals(30 * MINUTE, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aParkedConflictWithNoTvEntryResumesFromTheFurthestSide() {
+        mProgress.conflicts().add(new UtubotProgressConflicts.Conflict("tt1234567",
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 2000, "Den", false, 0),
+                new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 1500, "Hall", false, 1),
+                2000));
+
+        assertEquals(30 * MINUTE, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aStoredFinishedEntryResumesFromZero() {
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 95 * MINUTE, 100 * MINUTE, 1);
+
+        assertEquals(0, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
+    public void aStoredEntryUnderThirtySecondsResumesFromZero() {
+        mProgress.save("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 10_000, 100 * MINUTE, 1);
+
+        assertEquals(0, film(0).resumeFrom(mProgress));
+    }
+
+    @Test
     public void aConflictedTitleResumesFromTheFurthestOfLocalAndBothSides() {
         mProgress.merge(new UtubotFilmsProgress.Entry("tt1234567", "movie", "tt1234567", "Heat", "", 0, 0, 12 * MINUTE, 100 * MINUTE, 1000, "Hall", false, 1));
         mProgress.conflicts().add(new UtubotProgressConflicts.Conflict("tt1234567",

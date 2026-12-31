@@ -46,6 +46,33 @@ public class UtubotFilmsProgressTest {
     }
 
     @Test
+    public void aShortSaveOverARealPositionKeepsItAndQueuesNothing() {
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE, 100 * MINUTE, 1);
+        mProgress.clearPending(Arrays.asList("tt1"), Long.MAX_VALUE);
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 5_000, 100 * MINUTE, 2);
+
+        assertEquals(20 * MINUTE, mProgress.get("tt1").positionMs);
+        assertTrue(mProgress.pending().isEmpty());
+    }
+
+    @Test
+    public void aShortSaveOverAFinishedRowKeepsItFinished() {
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 95 * MINUTE, 100 * MINUTE, 1);
+        mProgress.clearPending(Arrays.asList("tt1"), Long.MAX_VALUE);
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 5_000, 100 * MINUTE, 2);
+
+        assertTrue(mProgress.isWatched("tt1"));
+    }
+
+    @Test
+    public void aFortyFiveSecondSaveOverARealPositionReplacesIt() {
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE, 100 * MINUTE, 1);
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 45_000, 100 * MINUTE, 2);
+
+        assertEquals(45_000, mProgress.get("tt1").positionMs);
+    }
+
+    @Test
     public void timeLeftIsInWholeMinutesThenHours() {
         mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 60 * MINUTE, 100 * MINUTE, 1);
         mProgress.save("tt2", "movie", "tt2", "Two", "", 0, 0, 35 * MINUTE, 100 * MINUTE, 1);

@@ -546,13 +546,27 @@ public class UtubotFilmsProgress {
         save(titleId, type, titleId, name, poster, 0, 0, 1, 1, now);
     }
 
-    public void save(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
-                     long now) {
+    /**
+     * Stores a position and queues it for the server. A new position under {@link #MIN_RESUME_MS} that is not finished is not written
+     * and not queued when the stored entry is not a removal and is finished or has {@link #MIN_RESUME_MS} or more, so a short start
+     * never replaces a real position or a watched mark. Returns true when the entry was stored.
+     */
+    public boolean save(String id, String type, String titleId, String name, String poster, int season, int episode, long positionMs, long durationMs,
+                        long now) {
         if (id == null || id.isEmpty() || durationMs <= 0 || positionMs < 0) {
-            return;
+            return false;
+        }
+
+        Entry stored = get(id);
+        boolean finished = positionMs >= durationMs * WATCHED_SHARE;
+
+        if (stored != null && !stored.removed && (stored.isWatched() || stored.positionMs >= MIN_RESUME_MS)
+                && positionMs < MIN_RESUME_MS && !finished) {
+            return false;
         }
 
         write(new Entry(id, type, titleId, name, poster, season, episode, positionMs, durationMs, now, "", false, 0), false);
+        return true;
     }
 
     /** Stores an entry and queues its id for the server. Used by local changes only; {@link #merge} does not queue. */
