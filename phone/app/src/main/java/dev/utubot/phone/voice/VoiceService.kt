@@ -55,10 +55,20 @@ class VoiceService : Service() {
     @Volatile private var capture: FrameCapture? = null
     private var micControl: MicPauseControl? = null
     @Volatile private var retryJob: Job? = null
-    @Volatile private var userPauseJob: Job? = null
     private var recordingWatch: OtherAppRecording? = null
     private var recordingRegistration: GuardedRegistration? = null
     private val pauses = PauseLedger()
+    private val pauseCoordinator = UserPauseCoordinator(
+        scope = scope,
+        clock = { System.currentTimeMillis() },
+        readStored = { VoiceSettingsStore(this@VoiceService).settings.first().wakePausedUntilMs },
+        saveStored = { ms ->
+            runCatching { VoiceSettingsStore(this@VoiceService).savePausedUntil(ms) }
+                .onFailure { Log.w(LOG_TAG, "Pause end not saved: ${it.message}") }
+        },
+        onPause = { VoiceHub.pause(PAUSE_REASON_USER) },
+        onResume = { VoiceHub.resume(PAUSE_REASON_USER) },
+    )
     private val notifier = VoiceNotifier { message ->
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
     }
@@ -106,11 +116,15 @@ class VoiceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        pauseCoordinator.checkStored()
+        val minutes = intent?.getIntExtra(EXTRA_PAUSE_MINUTES, (USER_PAUSE_MS / 60_000).toInt())
+            ?: (USER_PAUSE_MS / 60_000).toInt()
         when (intent?.action) {
             ACTION_STOP -> shutdown()
             ACTION_WAKE_OFF -> if (captureRunning()) stopWhenIdle = true else shutdown()
             ACTION_WAKE_KEEP -> stopWhenIdle = false
-            ACTION_PAUSE_USER -> pauseForUser()
+            ACTION_PAUSE_USER -> pauseFor(minutes)
+            ACTION_RESUME_USER -> pauseCoordinator.resumeNow()
             ACTION_WAKE -> {
                 VoiceHub.setSleeping(false)
                 begin("wake")
@@ -190,6 +204,12 @@ class VoiceService : Service() {
         val store = VoiceSettingsStore(this)
         settings = store.settings.first()
         if (!current()) return
+        val pausedUntil = settings.wakePausedUntilMs
+        when (storedPauseAction(wakeRuns(), pausedUntil, System.currentTimeMillis())) {
+            StoredPauseAction.Hold -> pauseCoordinator.holdAndWait(pausedUntil)
+            StoredPauseAction.ClearExpired -> pauseCoordinator.checkStoredAndWait()
+            StoredPauseAction.Ignore -> Unit
+        }
         store.dropLegacyKey()
         if (!tapped && !wakeRuns()) {
             shutdown()
@@ -408,15 +428,11 @@ class VoiceService : Service() {
         }
     }
 
-    /** The notification's and Settings' pause: the microphone stays released for [USER_PAUSE_MS], then listening resumes by itself. */
-    private fun pauseForUser() {
+    /** The notification's and Settings' pause: the microphone stays released for [minutes], then listening resumes by itself. */
+    private fun pauseFor(minutes: Int) {
         if (loop == null) return
-        VoiceHub.pause(PAUSE_REASON_USER)
-        userPauseJob?.cancel()
-        userPauseJob = scope.launch {
-            delay(USER_PAUSE_MS)
-            VoiceHub.resume(PAUSE_REASON_USER)
-        }
+        val until = System.currentTimeMillis() + minutes * 60_000L
+        pauseCoordinator.hold(until)
     }
 
     /** Starts or stops the watch of other apps' recordings; with the setting off no callback exists. */
@@ -564,8 +580,7 @@ class VoiceService : Service() {
         micControl = null
         retryJob?.cancel()
         retryJob = null
-        userPauseJob?.cancel()
-        userPauseJob = null
+        pauseCoordinator.releaseTimer()
         VoiceHub.clearServicePauses()
         VoiceHub.silentChanged(false, "released")
         signalSeen = false
@@ -643,6 +658,8 @@ class VoiceService : Service() {
         private const val ACTION_WAKE_KEEP = "dev.utubot.phone.voice.WAKE_KEEP"
         private const val ACTION_WAKE = "dev.utubot.phone.voice.WAKE"
         private const val ACTION_PAUSE_USER = "dev.utubot.phone.voice.PAUSE_USER"
+        private const val ACTION_RESUME_USER = "dev.utubot.phone.voice.RESUME_USER"
+        private const val EXTRA_PAUSE_MINUTES = "minutes"
 
         private fun intent(context: Context, action: String) =
             Intent(context, VoiceService::class.java).setAction(action)
@@ -672,11 +689,32 @@ class VoiceService : Service() {
 
         fun tap(context: Context) = ContextCompat.startForegroundService(context, intent(context, ACTION_TAP))
 
-        /** Pauses a running voice service for [USER_PAUSE_MS]; a service that is not running has nothing to pause. */
-        fun pauseForTenMinutes(context: Context) {
+        /** Pauses a running voice service for [minutes]; a service that is not running has nothing to pause. */
+        fun pauseFor(context: Context, minutes: Int) {
             if (!VoiceHub.serviceRunning) return
-            runCatching { context.startService(intent(context, ACTION_PAUSE_USER)) }
+            val pause = intent(context, ACTION_PAUSE_USER).putExtra(EXTRA_PAUSE_MINUTES, minutes)
+            runCatching { context.startService(pause) }
                 .onFailure { Log.w(LOG_TAG, "Pause not sent: ${it.message}") }
         }
+
+        private val resumeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /** Ends the owner's pause now, from the notification or the app, even when the service has already stopped. */
+        fun resumeNow(context: Context) {
+            when (resumeNowRoute(VoiceHub.serviceRunning)) {
+                ResumeNowRoute.SendToService -> runCatching { context.startService(intent(context, ACTION_RESUME_USER)) }
+                    .onFailure { Log.w(LOG_TAG, "Resume not sent: ${it.message}") }
+                ResumeNowRoute.ClearStored -> {
+                    VoiceHub.resume(PAUSE_REASON_USER)
+                    resumeScope.launch {
+                        runCatching { VoiceSettingsStore(context).savePausedUntil(0L) }
+                            .onFailure { Log.w(LOG_TAG, "Pause end not cleared: ${it.message}") }
+                    }
+                }
+            }
+        }
+
+        /** Pauses a running voice service for ten minutes; a service that is not running has nothing to pause. */
+        fun pauseForTenMinutes(context: Context) = pauseFor(context, 10)
     }
 }

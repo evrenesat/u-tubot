@@ -135,6 +135,28 @@ class VoiceSettingsStoreTest {
         store.save(VoiceSettings(sleepAfterMin = 7))
         assertEquals(DEFAULT_SLEEP_AFTER_MIN, store.settings.first().sleepAfterMin)
     }
+
+    @Test
+    fun aFullSaveWithAStaleSnapshotPreservesTheStoredPause() = runTest {
+        val store = store()
+        store.savePausedUntil(123_456L)
+        store.save(VoiceSettings(sensitivity = Sensitivity.High))
+        val read = store.settings.first()
+        assertEquals(123_456L, read.wakePausedUntilMs)
+        assertEquals(Sensitivity.High, read.sensitivity)
+    }
+
+    @Test
+    fun savePausedUntilTouchesOnlyThatKey() = runTest {
+        val store = store()
+        store.save(VoiceSettings(sensitivity = Sensitivity.High))
+        store.savePausedUntil(123L)
+        val read = store.settings.first()
+        assertEquals(Sensitivity.High, read.sensitivity)
+        assertEquals(123L, read.wakePausedUntilMs)
+        store.savePausedUntil(0L)
+        assertEquals(0L, store.settings.first().wakePausedUntilMs)
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

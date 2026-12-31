@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -102,6 +103,7 @@ enum class SpokenDetail(val label: String, val param: String) {
 
 data class VoiceSettings(
     val wakeWordEnabled: Boolean = true,
+    val wakePausedUntilMs: Long = 0L,
     val sensitivity: Sensitivity = Sensitivity.Medium,
     val maxRecordS: Int = DEFAULT_MAX_RECORD_S,
     val promptTimeoutS: Int = DEFAULT_PROMPT_TIMEOUT_S,
@@ -143,6 +145,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
 
     private val sensitivity = stringPreferencesKey("wake_sensitivity")
     private val wake = booleanPreferencesKey("wake_word_enabled")
+    private val pausedUntil = longPreferencesKey("wake_paused_until_ms")
     private val maxRecord = intPreferencesKey("max_record_s")
     private val aloud = booleanPreferencesKey("read_aloud")
     private val spoken = stringPreferencesKey("spoken_detail")
@@ -161,6 +164,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
         val defaults = VoiceSettings()
         VoiceSettings(
             wakeWordEnabled = prefs[wake] ?: defaults.wakeWordEnabled,
+            wakePausedUntilMs = prefs[pausedUntil] ?: defaults.wakePausedUntilMs,
             sensitivity = Sensitivity.fromParam(prefs[sensitivity]),
             maxRecordS = clampMaxRecord(prefs[maxRecord] ?: defaults.maxRecordS),
             promptTimeoutS = clampTimeout(promptTimeout(prefs[timeout], prefs[timeoutSet] == true) ?: defaults.promptTimeoutS),
@@ -188,6 +192,10 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
 
     suspend fun saveMicSource(source: MicSource) {
         store.edit { it[sourceKey] = source.name }
+    }
+
+    suspend fun savePausedUntil(ms: Long) {
+        store.edit { if (ms == 0L) it.remove(pausedUntil) else it[pausedUntil] = ms }
     }
 
     suspend fun save(value: VoiceSettings) {
