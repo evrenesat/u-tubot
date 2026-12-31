@@ -15,8 +15,8 @@ On-demand summaries on desktop Firefox (`www.youtube.com` and `m.youtube.com`), 
 - The toolbar button opens the same summary for the tab you are on, in a popup.
 
 Release 1 is built by `plans/extension-r1.md` (steps s01 to s08); the releases after it are roadmapped in
-`plans/extension-later.md`. It does not do yet: marks and hiding on cards, the AI answer, HQ captions, director's cuts,
-the phone, the other browsers.
+`plans/extension-later.md`. The plain release note is `docs/extension-release-notes.md`. It does not do yet: marks and
+hiding on cards, the AI answer, HQ captions, director's cuts, the phone, the other browsers.
 
 ## The scripts
 

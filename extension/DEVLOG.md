@@ -1,5 +1,42 @@
 # u·tubot browser extension devlog
 
+## Browser extension 0.1.x
+
+- Versions of release 1: 0.0.11 (s01: a cached summary opens by itself, the visibility refresh, the 300 ms working delay),
+  0.0.12 (s02: the toolbar popup with the same controller and view, `page.video` and `page.refresh`), 0.0.13 (s03: the
+  plain connection-failure lines, the `refused` code, `/__mock/status`), 0.0.14 (s04: the transcript-state proof and walk
+  rows 9 to 15, the updated-panel line with Reload, the mock controls), 0.0.15 (s05: the connection test after pairing,
+  Advanced with the server address and token, `connection.read` and `backend.clear`), 0.1.1 (s06 docs and the visual
+  pack; s07 the first full release), 0.1.2 (s07 the update proof).
+- Package hashes: `u-tubot-0.1.1.xpi` sha256
+  `f547cfb292b1cfd1a1ddd1ee125fd2009076eed7ec9ad06f9f59da024c8507b5`, built from main commit `00831b49b`, signed
+  unlisted on 25 Dec 22:00 (NL time), live-checked in Firefox 140 and published at 22:07. The hash and time of
+  `u-tubot-0.1.2.xpi` are recorded on the Conduktor record of s07, not in this tree; the timer signs, checks, tags and
+  publishes it from main.
+- What release 1 built: on-demand summaries on desktop Firefox (`www.youtube.com` and `m.youtube.com`) against the user's
+  own server. The settings page imports the setup, pairs with a code, tests the connection and holds Advanced; on a video
+  page the collapsed **u·tubot** bar draws the short summary and the long Summary with the prompt list, a summary already
+  made shows by itself and re-reads on visibility; the toolbar popup shows the same summary for the tab and refreshes the
+  page; every connection failure and video state says one plain line with the one button that helps; docs
+  `docs/install.md`, `docs/privacy.md`, `docs/extension-release-notes.md` and the 24 screenshots under
+  `docs/screenshots/extension/r1/`.
+- Deferred, and the release that brings it: the About section of the settings page (s05's 400-line rule moved it to a
+  follow-up after release 1); row 10 of the failure walk (not named by the plan, unwalked); director's cut on the computer
+  in release 2; summaries on the phone in release 3 and director's cut on the phone in release 4; marks and hiding on
+  cards, the AI answer, HQ captions and the Processed list after release 2 on the computer; Chromium browsers after that;
+  the add-on store listing and the toolbar badge are not in release 1 (`plans/extension-later.md`).
+- The release note is `docs/extension-release-notes.md` (32 lines, plain prose plus the plan's `Changelog:` lines).
+  Assumption: the flow pull requests of s01, s04 and s05 have no PR body in this tree, so their lines are the recorded
+  owner-facing lines of `ai-backend/src/utubot/changelog_corrections.json`; s02's line is its branch commit line, s03's
+  line is its committed PR body, s06 and the 0.1.2 bump carry `Changelog: none`, s07's release line is PR #999 and s08's
+  line is the one the plan names.
+- Evidence: `test $(wc -l < docs/extension-release-notes.md) -le 40` (32), `test -s` and `grep -q 'release 2'`;
+  `sh scripts/check.sh --base origin/main` ends `check: pass` (2 changed files, 10 steps, 69 s, no heavy step needed).
+  No test contacted YouTube or any other service.
+- Fix round 1: the pull request body was refused for missing template items; it now copies the template verbatim,
+  ticks all four boxes (parity n/a, no wire change, no YouTube or secret, `check: pass` in 46 s with no heavy step
+  needed) and carries `Changelog: New: u·tubot summaries in Firefox on the computer.` as the plan names.
+
 ## 2026-12-30 (checkpoint s07: the update proof, 0.1.2)
 
 - `version`: 0.1.2. It carries the background call for the films rows (#1065), the package's only change since 0.1.1.
