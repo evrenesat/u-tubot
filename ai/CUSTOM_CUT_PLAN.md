@@ -1,7 +1,8 @@
 # Custom director's cut by voice (plan)
 
-Status: draft 1, 2026-12-31. Step 1 findings from code; emulator run is checkpoint 1.
-Scope: one-press custom cut description by voice on the TV (remote/TV microphone) or phone, coordinated
+Status: draft 2, 2026-12-31. Step 1 findings from code; emulator run is checkpoint 1.
+Scope: one-press custom cut description by voice on the TV (TV microphone; the remote's own mic key belongs to
+Google assistant and is not relied on, `ai/VOICE_CONTROL_PLAN.md:102-104`) or phone, coordinated
 by a stronger engine, follow-up versions, inbox naming, and extension parity.
 Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Director's cuts"),
 `ai/BROWSER_EXTENSION_PLAN.md` (parity rule), `ai/VOICE_CONTROL_PLAN.md`.
@@ -12,19 +13,22 @@ Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Dire
 
 ## What changes for you
 
-- One press from the player and from a video's menu starts "Describe the cut by voice…"; the TV remote/TV
-  microphone or the phone microphone records, the recognised words are shown, and you can say more to
-  correct them before building.
+- One press from the player and from a video's menu starts "Describe the cut by voice…"; the TV microphone
+  (the remote's own mic key belongs to Google assistant and is not relied on) or the phone microphone records,
+  the recognised words are shown, and you can say more to correct them before building.
 - A described cut goes through a coordinator on a stronger engine: it turns your words into a cut brief
   (keep, drop, target length, order, picture needed), chooses tools (transcript, scene descriptions),
   builds, checks the result against the brief and repairs it once. It asks at most one short question,
-  only when a wrong guess would change the cut.
+  only when a wrong guess would change the cut; the question is shown on the TV, phone and extension cut
+  sheets, the build waits for the answer, and if nobody answers before the server's wait limit it proceeds
+  with the coordinator's stated default assumption, recorded in the cut. Dismissing cancels the build.
 - The coordinator engine has its own setting on the server's model page, separate from the presets,
   named by role (a tier alias). Its default is chosen by measuring the usual `[llm.cuts]` engine and the
   stronger engine on described requests in `cutbench.py`, reporting quality and time.
-- A finished cut can be followed up ("shorter", "keep the interview part"); each version is kept.
-- The ready result goes to the Inbox as something you asked for on purpose, with your own words as its
-  name.
+- A finished cut can be followed up ("shorter", "keep the interview part") from its ready cut on the TV,
+  phone or extension; each follow-up is a new version linked to its parent and every version is kept.
+- The ready result goes to the Inbox as something you asked for on purpose, with the owner's description
+  (truncated as today's cut label) or the own-cut name once renamed as its name.
 
 ## Assumptions made (reviewer/owner can change)
 
@@ -32,9 +36,13 @@ Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Dire
   the existing model page/feature override plumbing; presets keep `[llm.cuts]`.
 - Default engine is selected from a measured `cutbench.py` run, not guessed; until measured, the configured
   `[llm.cuts]` engine is the safe fallback.
-- At most one question is part of the coordinator response; no question when the brief is unambiguous.
-- Each follow-up is a new request linked to its parent, so every version stays stored and replayable.
-- The Inbox item's `title`/label carries the owner's description (or the own-cut name once renamed).
+- At most one question is part of the coordinator response; no question when the brief is unambiguous. The
+  question and its default assumption ride on the cut request card/document, are answered with
+  `PUT /v1/cut-requests/{id} {"answer"}` while `state="asking"`, and a timeout proceeds with the default.
+- Each follow-up is a new request with `parent_request_id`, `root_key` and `version`, so every version stays
+  stored and replayable under its own cut cache key.
+- The Inbox item's `label` already carries the described cut's prompt truncated to 80 chars (or the own-cut
+  name once renamed); its `title` stays the video title unless changed for intentional described cuts.
 
 ---
 
@@ -62,7 +70,8 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
 ### 1.2 Current described-cut build
 
 - A prompt is stored on `cut_requests.prompt`; `CutService._instruction` returns it as the task text
-  (`cuts.py:3802`). `cuts_model` uses `[llm.cuts]` (`cuts.py:107`).
+  (`cuts.py:3772`). `CutService._label` returns `row["prompt"]` for described cuts (`cuts.py:3802`), and
+  `cut_document` stores it as `label[:80]` (`cuts.py:1411`). `cuts_model` uses `[llm.cuts]` (`cuts.py:107`).
 - Quick path: one transcript-only model pass with `[llm.cuts]` (`CUT_SYSTEM`, no reasoning effort by
   default), `parse_cut_answer`, optional target from `parse_length_intent`, `finalize_parts`. There is no
   coordinator/brief, no tool choice, no check against the owner's words, and no semantic repair round
@@ -82,16 +91,19 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
 - No picture data: Quick ignores picture; Watched unavailable without `[llm.cuts_vision]`/Pillow or fails
   on download/describe and offers Quick. Coordinator choosing picture tool must handle absent picture with
   a plain reason and fall back to transcript when the brief allows it.
-- Inbox today (`cuts.py:_finish` -> `inbox.add`) uses `KIND_CUT` with the video title and cut label, not the
-  owner's description/own-cut name; described cuts are not marked as "asked for on purpose" differently
-  from presets.
+- Inbox today (`cuts.py:_finish` -> `inbox.add`) uses `KIND_CUT` with `title` = the video title and
+  `label` = `doc["label"]`; for described cuts `_label` returns the prompt (`cuts.py:3802`) and
+  `cut_document` truncates it to 80 chars (`cuts.py:1411`), so the label already carries the owner's
+  description (truncated). Only the renamed own-cut name (`cut_names`) is unused and `title` is the video
+  title; described cuts are not marked as "asked for on purpose" differently from presets.
 - No coordinator engine setting, no measured default in `cutbench.py`, no follow-up versions.
 
 ## 2. Library survey (reuse, no new runtime dependency expected)
 
 | Existing piece | What it gives | Use in this work |
 |---|---|---|
-| `llm.py` (`LLMTask`, `LLMClient`, `effective_model`, `chain`, `features.override_for`, `step`, session affinity, cost/time) | Per-task alias/provider/reasoning/max_tokens/fallback; feature override on model page; measured calls and studio steps | New `[llm.cuts_director]` task/feature, coordinator calls with own model and reasoning; record quality/time |
+| `llm.py` (`LLMTask`, `LLMClient`, `effective_model`, `chain`, `features.override_for`, `STUDIO_RECORDER`, session affinity, cost/time) | Per-task alias/provider/reasoning/max_tokens/fallback; feature override on model page; measured calls and studio recorder plumbing | New `[llm.cuts_director]` task/feature, coordinator calls with own model and reasoning; record quality/time |
+| `studio.py` (`Studio`, `step`; `cuts.py:57` imports `Studio, step`) | Studio steps, call recording, run/cost/time attribution | Coordinator steps and measured coordinator calls |
 | `config.py` (`FEATURE_KEYS`, `CutsConfig`, `LLMConfig._tag_features`, model settings catalog) | Role/tier task config, feature tagging, validation, settings page metadata | Add director role alias, default selection/report, validation |
 | `cuts.py` (`CutEngine`, `build_units`, `serialize_units`, `parse_cut_answer`, `finalize_parts`, `cut_document`, `CutService`, cache keys, `_finish`, inbox) | Transcript units, cut document, cache, jobs, inbox | Brief/tool/build/check/repair pipeline, follow-up request chain, own-cut naming |
 | `cutbench.py` (`BenchTranscript`, `BenchRequest`, scorer over `build_units`->model->`finalize_parts`) | Offline fixtures and quality/time measurement | Add described requests/fixtures and measure usual vs stronger engine; report quality and time |
