@@ -2585,6 +2585,16 @@ extension opens the phone page, row `phone-research`).
 - A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown, and an address that is not a readable web
   address is dropped without costing the rest of the episode list. The air date is the catalogue's day (UTC), never the device's. No new endpoint and no new
   request: the screen reads what the catalogue answer already carried.
+- The episode a series opens on is decided by one pure rule, `UtubotSeriesPick` (no clock, store or network; inputs the episode list, the card's season and
+  episode with 0 for none, a `Known { Entry entry(Episode); boolean marked(Episode); }` lookup and `nowMs`; output the episode and a reason word). In order:
+  (1) the card's episode when it is in the list, or, when that episode is finished (a progress row at 90 % or a Watched mark), the first aired, unfinished
+  episode after it (`card`, `card_finished_next`); (2) with no card episode, the newest row that is finished or has 30 s or more: started gives that episode
+  (`resume`), finished gives the first aired, unfinished one after it (`next`); (3) with no such row but marks, the first aired, unfinished episode after the
+  last marked one (`after_marks`); (4) with nothing known, the first aired episode (`first`); (5) when no aired, unfinished episode follows the anchor, the
+  anchor episode itself (`finished_last`). An empty list gives null. `pickInSeason(season)` gives the newest started episode of that season, else the first
+  unfinished one after the season's last finished one, else its first episode. `FilmDetailsActivity.onMeta` picks the series' episode with it and logs one
+  line in tag `UtubotFilmDetails`: `pick: <title id> SxxEyy reason=<word>`; the season buttons use `pickInSeason`. An episode card's tick and the screen's
+  watched check read a finished row or a Watched mark (`UtubotFilmStates.isOn`).
 - Clients: TV only (films and series play in the TV app). Parity: not applicable to the browser extension (no film player, no series screen); the row is in the
   plan's parity matrix (`ai/BROWSER_EXTENSION_PLAN.md`).
 

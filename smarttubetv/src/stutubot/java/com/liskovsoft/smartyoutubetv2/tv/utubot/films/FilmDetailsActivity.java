@@ -19,7 +19,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import androidx.annotation.Nullable;
 import com.bumptech.glide.Glide;
 import android.widget.Toast;
 import com.liskovsoft.smartyoutubetv2.common.R;
@@ -49,6 +48,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamLength;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotStreamPrefs;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStatesSync;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSeriesPick;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient.Stream;
@@ -310,9 +310,15 @@ public class FilmDetailsActivity extends Activity {
 
         if (item.isSeries()) {
             mProgress.rememberEpisodes(item.id, item.episodes);
-            Episode wanted = wantedEpisode(item);
-            Episode resume = wanted != null ? wanted : resumeEpisode(item);
-            mEpisode = resume != null ? resume : UtubotFilmsCatalog.firstUnwatched(item.episodes, System.currentTimeMillis(), this::isWatched);
+            UtubotSeriesPick.Pick pick = new UtubotSeriesPick(item.episodes, mWantedSeason, mWantedEpisode, known(item),
+                    System.currentTimeMillis()).pick();
+            mEpisode = pick != null ? pick.episode : null;
+
+            if (pick != null) {
+                Log.i(TAG, "pick: " + item.id + " " + String.format(java.util.Locale.US, "S%02dE%02d", pick.episode.season, pick.episode.number)
+                        + " reason=" + pick.reason);
+            }
+
             mFocusEpisode = true;
             mSeason = mEpisode != null ? mEpisode.season : 1;
             buildEpisodePickers();
@@ -461,7 +467,7 @@ public class FilmDetailsActivity extends Activity {
 
         for (Episode episode : UtubotFilmsCatalog.episodesOf(mItem.episodes, mSeason)) {
             Entry entry = mProgress.get(episode.videoId(mItem.id));
-            boolean watched = entry != null && entry.isWatched();
+            boolean watched = isWatched(episode);
             View card = episodeCard(episode, entry == null ? 0f : entry.share(), watched);
             row.addView(card);
 
@@ -572,7 +578,24 @@ public class FilmDetailsActivity extends Activity {
     private boolean isWatched(Episode episode) {
         Entry entry = mProgress.get(episode.videoId(mItem.id));
 
-        return entry != null && entry.isWatched();
+        return (entry != null && entry.isWatched())
+                || new UtubotFilmStates(this).isOn(mItem.id, episode.videoId(mItem.id), UtubotFilmStates.WATCHED);
+    }
+
+    private UtubotSeriesPick.Known known(Item item) {
+        UtubotFilmStates states = new UtubotFilmStates(this);
+
+        return new UtubotSeriesPick.Known() {
+            @Override
+            public Entry entry(Episode episode) {
+                return mProgress.get(episode.videoId(item.id));
+            }
+
+            @Override
+            public boolean marked(Episode episode) {
+                return states.isOn(item.id, episode.videoId(item.id), UtubotFilmStates.WATCHED);
+            }
+        };
     }
 
     private View episodeCard(Episode episode, float share, boolean watched) {
@@ -631,8 +654,7 @@ public class FilmDetailsActivity extends Activity {
     private void selectSeason(int season) {
         mFocusEpisode = false;
         mSeason = season;
-        List<Episode> episodes = UtubotFilmsCatalog.episodesOf(mItem.episodes, season);
-        mEpisode = episodes.isEmpty() ? null : episodes.get(0);
+        mEpisode = new UtubotSeriesPick(mItem.episodes, 0, 0, known(mItem), System.currentTimeMillis()).pickInSeason(season);
         reportDetail();
         buildEpisodePickers();
         loadStreams();
@@ -656,45 +678,6 @@ public class FilmDetailsActivity extends Activity {
 
     private String videoId() {
         return mItem.isSeries() ? (mEpisode == null ? mItem.id : mEpisode.videoId(mItem.id)) : mItem.id;
-    }
-
-    /** The episode the card that opened this screen named, when this series has it; null when it named none or not one of them */
-    @Nullable
-    private Episode wantedEpisode(Item item) {
-        if (mWantedSeason <= 0 || mWantedEpisode <= 0) {
-            return null;
-        }
-
-        for (Episode episode : item.episodes) {
-            if (episode.season == mWantedSeason && episode.number == mWantedEpisode) {
-                return episode;
-            }
-        }
-
-        return null;
-    }
-
-    private Episode resumeEpisode(Item item) {
-        UtubotFilmsProgress.Row latest = null;
-
-        for (UtubotFilmsProgress.Row row : mProgress.continueRow(System.currentTimeMillis())) {
-            if (item.id.equals(row.titleId)) {
-                latest = row;
-                break;
-            }
-        }
-
-        if (latest == null) {
-            return null;
-        }
-
-        for (Episode episode : item.episodes) {
-            if (episode.season == latest.season && episode.number == latest.episode) {
-                return episode;
-            }
-        }
-
-        return null;
     }
 
     private void loadStreams() {

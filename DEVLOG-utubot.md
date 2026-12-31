@@ -56,6 +56,27 @@
   --base origin/main`. Android tests for the About credits (Gradle `UtubotAboutTest`, `UtubotBrandingTest`).
 - Assumption: "the owner's lists" are the series in the kept episode lists, series progress rows, series title marks and episode
   states; guest stars are triggered by the episode-page query/path on the episode route since the TV does not read the route yet.
+## 2026-12-30 (UTB-3557: one rule picks the episode a series page opens on)
+
+- Why: owner 30 Dec, "clicking on play, it ends up playing the first episode of the series instead of the current episode" and "it regularly somehow managed
+  to start from the beginning of the episode instead of resuming"; review of UTB-3554 findings 2, 7 and 8. The real case: Stargate SG-1 S1E1 ran 44 s from
+  0:00 on the TV while the owner was in season 6. The page chained three rules (the card, the TV's own row, the first episode without a finished row) that
+  ignored Watched marks, replayed a finished card episode and fell back to season 1 episode 1.
+- What: new pure `UtubotSeriesPick` (no clock, store or network; episodes, card season/episode, `Known { entry(Episode); marked(Episode); }` and `nowMs`;
+  output the episode and reason word): card episode in the list, or when finished (row at 90 % or mark) the first aired unfinished after it (`card`,
+  `card_finished_next`); newest row finished or at 30 s or more (`resume` for started, `next` for finished); marks only, first aired unfinished after the
+  last marked (`after_marks`); nothing known, first aired (`first`); no aired unfinished after the anchor, the anchor itself (`finished_last`); empty list
+  null. `pickInSeason(season)` gives the newest started episode of that season, else the first unfinished one after the season's last finished one, else its
+  first episode. `FilmDetailsActivity.onMeta` uses `pick` in place of `wantedEpisode`, `resumeEpisode` and `firstUnwatched` (the two private methods
+  removed); the season buttons use `pickInSeason`; an episode card's tick and `isWatched` read a finished row or a Watched mark (`UtubotFilmStates.isOn`).
+  One log line, tag `UtubotFilmDetails`: `pick: <title id> SxxEyy reason=<word>`. `ai/CONTRACT.md`, "Episode details on the TV", records the rule.
+- Tests: `UtubotSeriesPickTest` (15: card present, card not in list, card finished by mark and by row, newest started row, finished row at the last episode of
+  a season giving the next season's first, next episode not aired, marks only, rows older than marks (under-floor row and older finished row), nothing
+  known, every episode finished, empty list, `pickInSeason` in progress, after finished, finished and untouched); `FilmDetailsActivityTest` (23: the same
+  walk cases on the screen, the tick from a Watched mark, the watched check, the empty list and clicking a season). `:common:testStutubotDebugUnitTest
+  --tests '*UtubotSeriesPickTest'` and `:smarttubetv:testStutubotDebugUnitTest --tests '*FilmDetailsActivityTest'` green (15 and 23 tests, 0 failures).
+- Assumption: the season buttons now use `pickInSeason` (the task names the rule but only spells out `onMeta`'s use of `pick`); `pickInSeason` follows its
+  wording literally without an aired filter. No case opens season 1 episode 1 unless nothing is known.
 
 ## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
 

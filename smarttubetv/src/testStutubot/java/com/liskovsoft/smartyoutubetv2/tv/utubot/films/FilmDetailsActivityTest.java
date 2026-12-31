@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.utubot.films;
 
 import android.app.Application;
+import android.content.Context;
 import android.content.Intent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -9,6 +10,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
@@ -17,6 +19,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.android.controller.ActivityController;
@@ -25,9 +28,11 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
+import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -52,6 +57,15 @@ public class FilmDetailsActivityTest {
 
     private ActivityController<FilmDetailsActivity> mController;
 
+    @Before
+    public void setUp() {
+        Context context = RuntimeEnvironment.getApplication();
+        for (String prefs : new String[]{"utubot_film_states", "utubot_films_progress", "utubot_films_episodes",
+                "utubot_films_episode_times"}) {
+            context.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
     @After
     public void tearDown() {
         if (mController != null) {
@@ -60,7 +74,8 @@ public class FilmDetailsActivityTest {
         }
     }
 
-    /** One series of two seasons: the first episode of season 1 has an https still, a date and a runtime; the third an http one. */
+    /** One series of two seasons: the first episode of season 1 has an https still, a date and a runtime; the third an http one;
+     * the second season's second episode has not aired yet. */
     private static UtubotFilmsCatalog.Item series() {
         return new UtubotFilmsCatalog.Item("series", SERIES, "Harbour Lights", "2020", "", "", "8.6", "45 min",
                 "A small port town and the people who keep its lights on.",
@@ -69,7 +84,8 @@ public class FilmDetailsActivityTest {
                                 "", 45, "https://images.example.com/still-1.png"),
                         new UtubotFilmsCatalog.Episode(1, 2, "Episode 2: Low Light", APR_2, "Second night.", "", 65, ""),
                         new UtubotFilmsCatalog.Episode(1, 3, "Episode 3: Signal", 0, "", "", 0, "http://images.example.com/still-3.png"),
-                        new UtubotFilmsCatalog.Episode(2, 1, "Episode 1: Tide Line", 0, "", "", 0, "")));
+                        new UtubotFilmsCatalog.Episode(2, 1, "Episode 1: Tide Line", 0, "", "", 0, ""),
+                        new UtubotFilmsCatalog.Episode(2, 2, "Episode 2: Harbour", Long.MAX_VALUE, "", "", 0, "")));
     }
 
     private FilmDetailsActivity openSeries() throws Exception {
@@ -78,6 +94,10 @@ public class FilmDetailsActivityTest {
 
     /** The same, opened from a card that names an episode (a Continue watching row does) */
     private FilmDetailsActivity openSeries(int season, int episode) throws Exception {
+        return openSeries(series(), season, episode);
+    }
+
+    private FilmDetailsActivity openSeries(UtubotFilmsCatalog.Item item, int season, int episode) throws Exception {
         UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
         settings.setFilmsCatalogUrl(CATALOG);
         settings.setFilmsAddonUrl("");
@@ -88,10 +108,57 @@ public class FilmDetailsActivityTest {
         intent.putExtra(UtubotFilmsBrowse.EXTRA_EPISODE, episode);
         mController = Robolectric.buildActivity(FilmDetailsActivity.class, intent);
         FilmDetailsActivity activity = mController.setup().get();
+        ShadowLog.reset();
         // the screen's own step from a catalogue answer to its views
-        call(activity, "onMeta", UtubotFilmsCatalog.Item.class, series());
+        call(activity, "onMeta", UtubotFilmsCatalog.Item.class, item);
 
         return activity;
+    }
+
+    private static void mark(UtubotFilmsCatalog.Item item, int season, int episode) {
+        UtubotFilmStates states = new UtubotFilmStates(RuntimeEnvironment.getApplication());
+        states.set(item.id, item.id + ":" + season + ":" + episode, UtubotFilmStates.WATCHED, true, "series", item.name, "", 1);
+    }
+
+    private static void mark(int season, int episode) {
+        mark(series(), season, episode);
+    }
+
+    private static void progress(int season, int episode, long positionMs, long durationMs, long updatedAt) {
+        new UtubotFilmsProgress(RuntimeEnvironment.getApplication()).save(SERIES + ":" + season + ":" + episode, "series", SERIES,
+                "Episode " + episode, "", season, episode, positionMs, durationMs, updatedAt);
+    }
+
+    private static String pickLog() {
+        for (ShadowLog.LogItem item : ShadowLog.getLogsForTag("UtubotFilmDetails")) {
+            if (item.msg.startsWith("pick: ")) {
+                return item.msg;
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean isWatched(FilmDetailsActivity activity, UtubotFilmsCatalog.Episode episode) throws Exception {
+        java.lang.reflect.Method method = activity.getClass().getDeclaredMethod("isWatched", UtubotFilmsCatalog.Episode.class);
+        method.setAccessible(true);
+
+        return (Boolean) method.invoke(activity, episode);
+    }
+
+    private static void clickText(View root, String text) {
+        List<View> all = new ArrayList<>();
+        collect(root, all);
+
+        for (View view : all) {
+            if (view instanceof TextView && ((TextView) view).getText().toString().equals(text)) {
+                view.performClick();
+
+                return;
+            }
+        }
+
+        throw new AssertionError("no view says " + text);
     }
 
     private static void call(Object target, String name) throws Exception {
@@ -176,13 +243,126 @@ public class FilmDetailsActivityTest {
 
         assertTrue("the episode the card named is the one selected",
                 textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertEquals("pick: tt1000001 S01E02 reason=card", pickLog());
     }
 
     @Test
-    public void aCardThatNamesNoEpisodeKeepsTheFirstUnwatchedOne() throws Exception {
+    public void nothingKnownOpensTheFirstAiredEpisode() throws Exception {
         FilmDetailsActivity activity = openSeries(0, 0);
 
         assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Arrival"));
+        assertEquals("pick: tt1000001 S01E01 reason=first", pickLog());
+    }
+
+    @Test
+    public void aCardEpisodeNotInTheListFallsToTheMarks() throws Exception {
+        mark(1, 2);
+        FilmDetailsActivity activity = openSeries(9, 9);
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertEquals("pick: tt1000001 S01E03 reason=after_marks", pickLog());
+    }
+
+    @Test
+    public void aFinishedCardEpisodeOpensTheNextUnfinishedEpisode() throws Exception {
+        mark(1, 2);
+        FilmDetailsActivity activity = openSeries(1, 2);
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertEquals("pick: tt1000001 S01E03 reason=card_finished_next", pickLog());
+    }
+
+    @Test
+    public void theNewestStartedRowOpensThatEpisode() throws Exception {
+        progress(1, 2, 30_000, 60_000, 200);
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertEquals("pick: tt1000001 S01E02 reason=resume", pickLog());
+    }
+
+    @Test
+    public void aFinishedRowAtTheLastEpisodeOfASeasonOpensTheNextSeason() throws Exception {
+        progress(1, 3, 60_000, 60_000, 100);
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Tide Line"));
+        assertEquals("pick: tt1000001 S02E01 reason=next", pickLog());
+    }
+
+    @Test
+    public void whenTheNextEpisodeHasNotAiredTheFinishedAnchorStays() throws Exception {
+        progress(2, 1, 60_000, 60_000, 100);
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Tide Line"));
+        assertEquals("pick: tt1000001 S02E01 reason=finished_last", pickLog());
+    }
+
+    @Test
+    public void marksOnlyOpenAfterTheLastMarkedEpisode() throws Exception {
+        mark(1, 1);
+        mark(1, 2);
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertEquals("pick: tt1000001 S01E03 reason=after_marks", pickLog());
+    }
+
+    @Test
+    public void rowsOlderThanMarksDoNotDecideTheEpisode() throws Exception {
+        progress(1, 1, 10_000, 60_000, 500);
+        mark(1, 2);
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertEquals("pick: tt1000001 S01E03 reason=after_marks", pickLog());
+    }
+
+    @Test
+    public void everyEpisodeFinishedStaysOnTheLastFinishedAnchor() throws Exception {
+        for (int season = 1; season <= 2; season++) {
+            for (int episode = 1; episode <= (season == 1 ? 3 : 2); episode++) {
+                mark(season, episode);
+            }
+        }
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Harbour"));
+        assertEquals("pick: tt1000001 S02E02 reason=finished_last", pickLog());
+    }
+
+    @Test
+    public void anEmptyListLeavesNoEpisode() throws Exception {
+        UtubotFilmsCatalog.Item empty = new UtubotFilmsCatalog.Item("series", SERIES, "Harbour Lights", "2020", "", "", "8.6", "45 min",
+                "A small port town and the people who keep its lights on.", Collections.emptyList());
+        FilmDetailsActivity activity = openSeries(empty, 0, 0);
+
+        assertNull(field(activity, "mEpisode"));
+        assertEquals(View.GONE, ((View) field(activity, "mEpisodeDetail")).getVisibility());
+        assertNull(pickLog());
+    }
+
+    @Test
+    public void aWatchedMarkTicksTheEpisodeCardAndCountsAsWatched() throws Exception {
+        mark(1, 2);
+        FilmDetailsActivity activity = openSeries();
+
+        assertTrue(textsOf(cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E2")).get(0).contains("\u2713"));
+        assertTrue(isWatched(activity, series().episodes.get(1)));
+        assertTrue("the unmarked first episode is not watched", !isWatched(activity, series().episodes.get(0)));
+    }
+
+    @Test
+    public void selectingASeasonOpensTheEpisodeYouAreAtInIt() throws Exception {
+        progress(2, 2, 30_000, 60_000, 100);
+        FilmDetailsActivity activity = openSeries(1, 2);
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+
+        clickText((View) field(activity, "mSeasonSlot"), "Season 2");
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Harbour"));
     }
 
     @Test
