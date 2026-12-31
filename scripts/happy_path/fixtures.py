@@ -109,6 +109,7 @@ TRANSPORT = httpx.MockTransport(handler)
 MODES = ("shift", "in_sync", "uncertain", "other_language", "film_unreadable", "asr_unavailable", "timeout", "busy")
 SHIFT_S = 2.4  # the fixture hears every cue 2.4 s after its subtitle time: the listed subtitle measures 2.4 s early,
 #               so the sync moves every cue 2.4 s later (offset_ms +2400, the line of plan section 4)
+SYNC_MAX_BYTES = 64 * 1024**3  # above what the mock's film claims to weigh, so its windows are as long as a real film's
 WORD_STEP_S = 0.4  # one word every 0.4 s, so an anchor lands exactly on the start of its cue
 NOISE = ["the", "quick", "brown", "fox", "jumps", "over", "a", "lazy", "dog", "then", "runs", "away"]
 

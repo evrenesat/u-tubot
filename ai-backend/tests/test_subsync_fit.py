@@ -6,7 +6,7 @@ The anchors are built by hand (a list per window, `delta = sub_s - film_s`); one
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -121,14 +121,27 @@ class TestRules:
         assert result.confidence == "medium"
         assert result.scale == 1.0
         assert result.offset_ms == -2400
-        assert "2.4" in result.message() and "ahead" in result.message()
+        assert result.message() == (
+            "It looks like the subtitles come 2.4 s too late, but this is not certain."
+        )
 
     def test_shift_behind_moves_cues_later(self):
         deltas = [-1.5] * 12
         result = fit([_delta_window(deltas[:6]), _delta_window(deltas[6:])], FilmSyncConfig())
         assert result.verdict == SHIFT
         assert result.offset_ms == 1500
-        assert "behind" in result.message() and "later" in result.message()
+        assert "come 1.5 s too early" in result.message()
+
+    def test_only_a_sure_shift_promises_that_the_cues_move(self):
+        early = SyncResult(SHIFT, 2_400, 1.0, "high", 36, 4, 0)
+        assert early.message() == (
+            "The subtitles come 2.4 s too early; syncing moves every cue 2.4 s later."
+        )
+        late = replace(early, offset_ms=-1_500)
+        assert late.message() == (
+            "The subtitles come 1.5 s too late; syncing moves every cue 1.5 s earlier."
+        )
+        assert "syncing" not in replace(early, confidence="medium").message()
 
     def test_frame_rate_ratio_wins_over_scale_one(self):
         windows = _frame_rate_windows(4, 3, 5.0, "ahead")

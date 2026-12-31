@@ -57,6 +57,13 @@ public class UtubotFilmSubtitleSyncTest {
                 "{\"state\":\"done\",\"verdict\":\"shift\",\"confidence\":\"low\",\"offset_ms\":2400}");
 
         assertFalse(shiftLow.applies()); // a shift the server is not sure of is not applied
+        assertFalse(shiftLow.asks());
+
+        UtubotFilmSubtitleSync shiftMedium = UtubotFilmSubtitleSync.parse(
+                "{\"state\":\"done\",\"verdict\":\"shift\",\"confidence\":\"medium\",\"offset_ms\":2400}");
+
+        assertFalse(shiftMedium.applies()); // nor one it is only fairly sure of: the viewer is asked
+        assertTrue(shiftMedium.asks());
     }
 
     /** The client's own give-up is not a server answer and never applies */

@@ -208,17 +208,19 @@ class SyncResult:
             return "This subtitle file is a different cut of the film, so it cannot be synced to this stream."
         if self.verdict == UNCERTAIN:
             return "The subtitles could not be checked against the film closely enough. Nothing was changed."
-        gap_s = (
-            -self.offset_ms / MS
-        )  # the median lead of the subtitles: positive when they run ahead
-        ahead = "ahead of the film" if gap_s >= 0 else "behind the film"
+        gap = f"{abs(self.offset_ms) / MS:g} s"
+        # a positive offset moves the cues later: they were on the screen before the speech
+        side = "too early" if self.offset_ms >= 0 else "too late"
+        if self.confidence != CONF_HIGH:  # the TV asks the viewer before it applies this one
+            rate = "are timed for another frame rate and " if self.scale != 1.0 else ""
+            return f"It looks like the subtitles {rate}come {gap} {side}, but this is not certain."
         if self.scale != 1.0:
             return (
-                f"The subtitles are timed for another frame rate and run {abs(gap_s):g} s {ahead}; "
+                f"The subtitles are timed for another frame rate and come {gap} {side}; "
                 "syncing rescales and shifts them."
             )
-        move = "earlier" if gap_s >= 0 else "later"
-        return f"The subtitles run {abs(gap_s):g} s {ahead}; syncing moves every cue {abs(gap_s):g} s {move}."
+        move = "later" if self.offset_ms >= 0 else "earlier"
+        return f"The subtitles come {gap} {side}; syncing moves every cue {gap} {move}."
 
 
 def _residuals(anchors: list[TextAnchor], scale: float, offset_s: float) -> list[float]:

@@ -612,11 +612,13 @@ model by the backend tests' mock OpenAI server, `[youtube] offline` with the dem
 listed subtitle measures 2.4 s early and no film audio is read and no speech-to-text engine runs. One file in the suite's state directory, `$HP_WORK/sync-mode`,
 picks the answer of a run — `shift` (the default), `in_sync`, `uncertain`, `other_language` and the failures `film_unreadable`, `asr_unavailable`,
 `timeout`, `busy` (the listener raises what the real one would) — either as that one word or as JSON that may also lower the job's own limits
-(`{"mode": "timeout", "sync": {"job_timeout_s": 15}}`; `busy` sets `max_jobs` to 0). `scripts/happy_path/sync_walk.py` is not part of the gate: it walks
+(`{"mode": "timeout", "sync": {"job_timeout_s": 15}}`; `busy` sets `max_jobs` to 0). The suite raises the job's byte cap (`fixtures.SYNC_MAX_BYTES`): the
+mock's film claims 11 GB for five minutes, and under the default cap its windows are too short for an answer with high confidence. `scripts/happy_path/sync_walk.py` is not part of the gate: it walks
 every mode once on its own backend per mode, asserts the message the TV shows (read from `uiautomator events`: a message is in no screen dump, and over a
 playing film a dump takes many seconds or never answers) and that the subtitle file on the TV did not change for the failures, and
 saves one screenshot per line under `docs/screenshots/films/sync/`. It runs with the backend's environment (`cd ai-backend && uv run --offline python
-../scripts/happy_path/sync_walk.py shift …`), not with the system python3: its fixtures import httpx. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
+../scripts/happy_path/sync_walk.py shift …`), not with the system python3: its fixtures import httpx. `HP_WALK="unsure_shift" scripts/happy_path.sh <apk> --only 1`
+runs walk modes on the suite's own emulator after its steps; `unsure_shift` is the question the TV asks for a shift with medium confidence. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
 missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
 `/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
 Run as root (the release gate), the suite restarts itself in a network namespace of its own once the dependencies are synced: other jobs use the same fixed

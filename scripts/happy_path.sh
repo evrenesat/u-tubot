@@ -178,5 +178,11 @@ HP_ADB_HOME="$W/uhome" HP_SERIAL=$SERIAL HP_RUN=$RUN HP_APK=$APK HP_REPO=$REPO H
 HP_FILMS=$FILMS_PORT HP_BACKEND=$BACKEND_PORT HP_ONLY=$ONLY \
   python3 "$REPO/scripts/happy_path/run.py"
 RC=$?
+# HP_WALK names modes of the subtitle sync walk to run after passed steps, on the same emulator (docs/development.md); the gate sets none
+if [ "$RC" = 0 ] && [ -n "${HP_WALK:-}" ]; then
+  (cd "$REPO/ai-backend" && HP_ADB_HOME="$W/uhome" HP_SERIAL=$SERIAL HP_RUN=$RUN HP_APK=$APK HP_REPO=$REPO HP_WORK=$W HP_SHOTS="$RUN/shots" \
+    HP_FILMS=$FILMS_PORT HP_BACKEND=$BACKEND_PORT HP_RESULTS=$RESULTS HP_START=$START HP_ONLY= .venv/bin/python3 ../scripts/happy_path/sync_walk.py $HP_WALK)
+  RC=$?
+fi
 echo "total $(( $(ts) - START )) s, exit $RC"
 exit $RC

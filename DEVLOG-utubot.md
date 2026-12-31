@@ -1,3 +1,18 @@
+## 2026-12-31 (UTB-3768: the TV asks before it moves a subtitle the server is not sure of)
+
+- Why: release 0.3.285 failed step 3b of the happy path four times. UTB-3438 gave the server a `medium` confidence (high needs 25 anchors now, 12 were
+  enough before); the suite's 11 GB film gives 22, so the answer was `shift`/`medium`. The TV applied only `high` and showed the server's line "syncing moves
+  every cue 2.4 s later", so it announced a change and made none. A real film with little speech would have done the same.
+- TV: `UtubotFilmSubtitleSync.asks()` and `UtubotFilmSubtitlesController.askToSync`: a `medium` shift opens "Move the subtitles?" with the server's line,
+  "Apply +2.4 s" and "Keep as it is" (the plan of UTB-852, "Medium -> one dialog, two buttons"). Nothing changes before Apply; Undo sync works after it.
+- Server: a shift that is not `high` no longer promises a change ("It looks like the subtitles come 2.4 s too early, but this is not certain."), which is also
+  the line an older TV shows. The sure line said "behind the film" for subtitles that come too early; it now says "too early" and "too late".
+- Suite: the byte cap of the walk fits the mock's film (`fixtures.SYNC_MAX_BYTES`), pinned with the job's own `plan_windows`; `sync_row` writes the rows of the
+  dialog to the log, a failed step keeps the player's event log, `open_subtitles` reads on while a dialog is open; new walk mode `unsure_shift`.
+- Suite, second finding: three runs since 30 Dec ended step 3b on a black screen. The reader of the messages stopped the moment it saw its text; turning
+  the accessibility events off while a window closes crashes the owner of that window (SystemUI for a message, the app for a page).
+  `droid.toast_after` now ends its reader only when no message is left, and before the next key.
+
 ## 2026-12-31 (UTB-3660: the wake word switch on the phone main screen)
 
 - What: `voice/WakeMenu.kt` holds the menu entries (`WakeAction`: `Pause10`, `Pause60`, `Resume`, `TurnOff`, `TurnOn` per mode), their labels and the pill text (`Microphone: <label>` on, `Paused until HH:mm` in the local zone, `Wake word off` off); the existing `ListeningMachine` enum `WakeAction` is renamed `WakeOnAction` so the new menu enum owns the name. `PhoneViewModel` exposes `wakeMode` (re-evaluated from `voiceSettings` and the wall clock, and once when a pause ends), `setWakeEnabled`, `pauseWake` and `resumeWake`; `MainActivity` maps the actions to those calls. `ShellChrome`'s pill uses `wakePillText`, dismisses an error when one shows, otherwise opens a Material3 `DropdownMenu` with the mode's actions; the rest of the main screen (gear, Stand, update banner, error view) is unchanged.

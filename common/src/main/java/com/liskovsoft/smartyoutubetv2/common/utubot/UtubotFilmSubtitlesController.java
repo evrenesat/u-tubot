@@ -724,10 +724,8 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
         return SYNC_GIVE_UP_MS;
     }
 
-    /** The answer of the sync job landed: apply it when it says shift with high confidence, else show the server's line */
+    /** The answer of the sync job landed: a shift is applied with high confidence and asked for with medium, else the server's line is shown */
     private void onSynced(Video video, Choice choice, UtubotFilmSubtitleSync answer, int picksAtStart) {
-        UtubotFilmPlay film = video.film;
-
         if (getPlayer() == null || video != getVideo()) {
             return; // the viewer left the film while the job ran: nothing to apply, nothing to show
         }
@@ -751,18 +749,52 @@ public class UtubotFilmSubtitlesController extends BasePlayerController {
 
         UtubotPlayerLog.event("subtitle.sync.done", answer.verdict + " " + answer.offsetMs + " ms");
 
+        if (answer.asks()) {
+            askToSync(video, choice, answer, picksAtStart);
+            return;
+        }
+
         if (!answer.applies()) {
             MessageHelpers.showLongMessage(getContext(), answer.message.isEmpty()
                     ? getContext().getString(R.string.utubot_films_subtitles_sync_no_change) : answer.message);
             return;
         }
 
-        UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
-        Choice synced = choice.withSync(answer.offsetMs, answer.scale).withDelay(0);
-        remember(store, film, synced);
         if (!answer.message.isEmpty()) {
             MessageHelpers.showLongMessage(getContext(), answer.message);
         }
+
+        applySync(video, choice, answer);
+    }
+
+    /** A shift the server is not sure of: the viewer decides, with the server's line above the two answers; nothing changes before that */
+    private void askToSync(Video video, Choice choice, UtubotFilmSubtitleSync answer, int picksAtStart) {
+        AppDialogPresenter dialog = getAppDialogPresenter(); // over the Subtitles dialog when that is still open: closing it first loses the focus
+        UtubotPlayerLog.event("subtitle.sync.ask", answer.offsetMs + " ms");
+
+        if (!answer.message.isEmpty()) {
+            OptionItem line = UiOptionItem.from(answer.message);
+            line.setEnabled(false);
+            dialog.appendSingleButton(line);
+        }
+
+        OptionItem apply = UiOptionItem.from(getContext().getString(R.string.utubot_films_subtitles_sync_apply, syncLabel(answer.offsetMs)), option -> {
+            dialog.closeDialog();
+
+            if (getPlayer() != null && video == getVideo() && picksAtStart == mPicksForVideo) { // the film and the subtitle are still the asked ones
+                applySync(video, choice, answer);
+            }
+        });
+        dialog.appendSingleButton(apply);
+        dialog.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_films_subtitles_sync_keep), option -> dialog.closeDialog()));
+        dialog.setFocusedItem(apply); // the line above cannot take the focus, and without this no row has it
+        dialog.showDialog(getContext().getString(R.string.utubot_films_subtitles_sync_ask));
+    }
+
+    private void applySync(Video video, Choice choice, UtubotFilmSubtitleSync answer) {
+        UtubotFilmSubtitles.Store store = new UtubotFilmSubtitles.Store(getContext());
+        Choice synced = choice.withSync(answer.offsetMs, answer.scale).withDelay(0);
+        remember(store, video.film, synced);
         MessageHelpers.showLongMessage(getContext(), R.string.utubot_films_subtitles_sync_applied);
         applyExternal(video, synced);
     }

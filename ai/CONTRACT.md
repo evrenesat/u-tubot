@@ -3400,9 +3400,11 @@ the film."; `none` — "These subtitles have not been checked against this film 
 and the four verdicts of the fit: `in_sync` — "The subtitles already match the film. Nothing was changed.";
 `different_cut` — "This subtitle file is a different cut of the film, so it cannot be synced to this stream.";
 `uncertain` — "The subtitles could not be checked against the film closely enough. Nothing was changed.";
-`shift` — "The subtitles run <n> s ahead of the film; syncing moves every cue <n> s earlier." (or "behind the
-film" and "later"), or "The subtitles are timed for another frame rate and run <n> s ahead of the film; syncing
-rescales and shifts them." when `scale` is not 1.
+`shift` with confidence `high` — "The subtitles come <n> s too early; syncing moves every cue <n> s later." (or
+"too late" and "earlier"), or "The subtitles are timed for another frame rate and come <n> s too early; syncing
+rescales and shifts them." when `scale` is not 1; `shift` with any other confidence — "It looks like the
+subtitles come <n> s too early, but this is not certain." (with "are timed for another frame rate and" when
+`scale` is not 1): it promises no change, for a TV that applies only `high`.
 
 #### What is stored, and the limit
 
@@ -3418,7 +3420,9 @@ rescales and shifts them." when `scale` is not 1.
 - One log line per finished job (seconds, bytes read, windows, anchors, verdict), never an address.
 - TV (`UtubotFilmSubtitlesController`): the picker offers "Sync this subtitle" for an internet subtitle with an
   id. The TV starts the job once and polls every 2 s up to 240 s while the film keeps playing. It applies the
-  answer only when the job is `done`, the verdict is `shift` and the confidence is `high`; the remembered
+  answer at once when the job is `done`, the verdict is `shift` and the confidence is `high`; with confidence
+  `medium` it asks first ("Move the subtitles?": the server's line, "Apply +2.4 s", "Keep as it is"); any
+  other answer changes nothing. The remembered
   choice keeps the sync (the next retime is `scale` * time + sync + delay) and the shifted file is named by
   it, so the next play carries it. "Undo sync" drops the sync and keeps the delay.
 - Clients: TV only — the browser extension has no film player and no film subtitle picker (row
