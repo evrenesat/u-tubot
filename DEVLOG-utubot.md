@@ -3570,3 +3570,11 @@
 - The one-time Stremio error-clip migration deletes only live rows (`removed=0`), keeping removal markers.
 - The `pushes` annotation in `stremio_sync.py` is corrected to four-tuples `(state, video_id, on, changed_ms)`.
 - Tests: `test_a_stremio_error_clip_with_a_watched_state_never_makes_a_card` exercises the route with a short episode row plus its watched state; the migration test keeps a matching removal row. Backend tests and ruff checks pass.
+## 2026-12-31 (UTB-3598: What's new part 2, Settings and the pop-up open the one readable page)
+
+- Settings, Updates, What's new and the pop-up after an update now call `UtubotWhatsNew.showPage`: one page from `UtubotWhatsNewPage` with every app version newest first (Installed now / Not installed yet) and the server deploys under Server updates. The request uses `limit=200` (`UtubotWhatsNew.MAX_VERSIONS` made public).
+- With a WebView the page opens in `ReleaseNotesPresenter` as one release titled "What's new" (version "What's new", published 0); without one it is one `AppDialogPresenter` dialog with the text and, when there is a newer version, the update button. Back from Settings returns to the Updates panel with What's new focused; Back from the pop-up closes the page.
+- Up and Down scroll the page (the first Down selects "Update to ..." when it is there, OK starts the update); the update link in the page starts `AppUpdatePresenter.start(true)`. The pop-up appears under the same conditions as before: after an update, nothing on a fresh install or when no visible line changed since the last seen version.
+- The old one-row-per-version dialogs (`showChangelogs`, `appendChangelogRows`, `showChangelogText`) are gone; no dialog row uses `UtubotChangelog.title`.
+- Assumption: the fallback dialog without a WebView has no Close button, matching the release notes fallback in `UpdatesSettingsPresenter.showNotes`.
+- Tests: `UtubotChangelogTest` gains `whatsNewPage_isOneReleaseWithEveryVersion` (the release of `pageRelease` holds every version of `APP_ANSWER` and the update link); its existing `isPending`, `isRecordable`, `offersFor` and `textSince` tests stay unchanged. Browser extension: nothing to build, `ai/CONTRACT.md` already says the pop-up is TV only.

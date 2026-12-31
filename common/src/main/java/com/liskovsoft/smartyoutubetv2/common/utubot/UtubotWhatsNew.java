@@ -7,13 +7,20 @@ import android.content.SharedPreferences;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.sharedutils.helpers.AppInfoHelpers;
+import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.ReleaseNotesPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.AppUpdatePresenter;
+import com.liskovsoft.smartyoutubetv2.common.misc.GitHubReleases;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import androidx.webkit.WebViewCompat;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.TimeZone;
 
 import io.reactivex.Observable;
 import io.reactivex.schedulers.Schedulers;
@@ -37,7 +44,7 @@ public final class UtubotWhatsNew {
      *  the release gets a few rounds to catch up, and then the offering ends and the update check runs again */
     static final int MAX_OFFERS = 3;
     /** Every version of a long jump is wanted; the backend caps the answer at 200 */
-    private static final int MAX_VERSIONS = 200;
+    public static final int MAX_VERSIONS = 200;
     private static boolean sIsLoading;
 
     private UtubotWhatsNew() {
@@ -99,9 +106,15 @@ public final class UtubotWhatsNew {
         }
 
         sIsLoading = true;
-        UtubotRx.fromCallable(() -> UtubotChangelog.parse(UtubotManager.instance(appContext).newClient().changelogJson(UtubotChangelog.KIND_APP, MAX_VERSIONS)))
+        UtubotRx.fromCallable(() -> {
+            UtubotClient client = UtubotManager.instance(appContext).newClient();
+            List<List<UtubotChangelog.Entry>> both = new ArrayList<>();
+            both.add(UtubotChangelog.parse(client.changelogJson(UtubotChangelog.KIND_APP, MAX_VERSIONS)));
+            both.add(UtubotChangelog.parse(client.changelogJson(UtubotChangelog.KIND_BACKEND, MAX_VERSIONS)));
+            return both;
+        })
                 .subscribeOn(Schedulers.io())
-                .subscribe(entries -> Utils.post(() -> show(appContext, seen, installed, entries)), error -> {
+                .subscribe(both -> Utils.post(() -> show(appContext, seen, installed, both.get(0), both.get(1))), error -> {
                     // Not marked as seen: it is offered again at the next check
                     Log.e(TAG, "The notes of %s could not be loaded: %s", installed, error.getMessage());
                     sIsLoading = false;
@@ -110,25 +123,63 @@ public final class UtubotWhatsNew {
         return true;
     }
 
-    private static void show(Context context, String seen, String installed, List<UtubotChangelog.Entry> entries) {
+    private static void show(Context context, String seen, String installed,
+                            List<UtubotChangelog.Entry> app, List<UtubotChangelog.Entry> backend) {
         sIsLoading = false;
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         int offers = offersFor(prefs.getString(KEY_OFFER_VERSION, ""), prefs.getInt(KEY_OFFER_COUNT, 0), installed) + 1;
         SharedPreferences.Editor edit = prefs.edit().putString(KEY_OFFER_VERSION, installed).putInt(KEY_OFFER_COUNT, offers);
-        if (isRecordable(entries, installed, offers)) {
+        if (isRecordable(app, installed, offers)) {
             edit.putString(KEY_SEEN_VERSION, installed);
         }
         edit.apply();
-        String text = UtubotChangelog.textSince(entries, seen, installed, context.getString(R.string.utubot_whats_new_since, seen));
+        String text = UtubotChangelog.textSince(app, seen, installed, context.getString(R.string.utubot_whats_new_since, seen));
 
         if (text == null) {
             return;
         }
 
+        showPage(context, app, backend, null);
+    }
+
+    /**
+     * One page with every app version and the server deploys; over the whole screen when a WebView is present,
+     * else as one dialog with the text and the update button
+     */
+    public static void showPage(Context context, List<UtubotChangelog.Entry> app, List<UtubotChangelog.Entry> backend,
+                                @Nullable Runnable onClose) {
+        String installed = AppInfoHelpers.getAppVersionName(context);
+        String newer = UtubotUpdateState.newerVersionName(context);
+        UtubotWhatsNewPage page = UtubotWhatsNewPage.build(app, backend, installed, newer, TimeZone.getDefault(),
+                new UtubotWhatsNewPage.Labels(
+                        context.getString(R.string.utubot_whats_new_installed),
+                        context.getString(R.string.utubot_whats_new_not_installed),
+                        context.getString(R.string.utubot_whats_new_update),
+                        context.getString(R.string.utubot_whats_new_server),
+                        context.getString(R.string.utubot_whats_new_no_changes),
+                        context.getString(R.string.utubot_whats_new_no_notes)));
+
+        if (page.versions == 0) {
+            MessageHelpers.showMessage(context, R.string.utubot_whats_new_none);
+            return;
+        }
+
+        if (WebViewCompat.getCurrentWebViewPackage(context) != null) {
+            ReleaseNotesPresenter.instance(context).show(pageRelease(context.getString(R.string.utubot_whats_new), page), onClose);
+            return;
+        }
+
         AppDialogPresenter dialog = AppDialogPresenter.instance(context);
-        String title = context.getString(R.string.utubot_whats_new_in, installed);
-        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_whats_new_close), option -> dialog.closeDialog()));
-        dialog.appendLongTextCategory(title, UiOptionItem.from(text), false);
+        String title = context.getString(R.string.utubot_whats_new);
+        if (!page.updateLabel.isEmpty()) {
+            dialog.appendSingleButton(UiOptionItem.from(page.updateLabel,
+                    option -> AppUpdatePresenter.instance(context).start(true)));
+        }
+        dialog.appendLongTextCategory(title, UiOptionItem.from(page.text), false);
         dialog.showDialog(title);
+    }
+
+    static GitHubReleases.Release pageRelease(String title, UtubotWhatsNewPage page) {
+        return new GitHubReleases.Release(title, "", page.html, 0);
     }
 }

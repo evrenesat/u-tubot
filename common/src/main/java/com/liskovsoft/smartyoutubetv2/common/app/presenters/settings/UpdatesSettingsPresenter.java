@@ -65,14 +65,18 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
         return new UpdatesSettingsPresenter(context);
     }
 
+    private static final int FOCUS_NONE = 0;
+    private static final int FOCUS_RELEASE_NOTES = 1;
+    private static final int FOCUS_WHATS_NEW = 2;
+
     public void show() {
-        show(false);
+        show(FOCUS_NONE);
     }
 
     /**
-     * @param isReleaseNotesFocused its row has the focus, as when the list was opened from it (e.g. back from the notes)
+     * @param focus the row that has the focus, e.g. when the panel was opened from that row (back from the notes or What's new)
      */
-    private void show(boolean isReleaseNotesFocused) {
+    private void show(int focus) {
         AppDialogPresenter settingsPresenter = AppDialogPresenter.instance(getContext());
 
         if (UtubotSettings.isBuiltIn()) {
@@ -91,11 +95,14 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
         settingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.check_for_updates),
                 option -> AppUpdatePresenter.instance(getContext()).start(true)));
 
+        OptionItem whatsNewItem = null;
+
         if (UtubotSettings.isBuiltIn()) {
             settingsPresenter.appendSingleSwitch(UiOptionItem.from(getContext().getString(R.string.utubot_update_checks),
                     getContext().getString(R.string.utubot_update_checks_desc),
                     option -> mSettings.setUpdateChecksEnabled(option.isSelected()), mSettings.isUpdateChecksEnabled()));
-            settingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_whats_new), option -> loadChangelogs()));
+            whatsNewItem = UiOptionItem.from(getContext().getString(R.string.utubot_whats_new), option -> loadChangelogs());
+            settingsPresenter.appendSingleButton(whatsNewItem);
             settingsPresenter.appendSingleButton(UiOptionItem.from(getContext().getString(R.string.utubot_update_interval),
                     UtubotSettings.formatBrowseRefresh(getContext(), mSettings.getUpdateIntervalMinutes()), option -> showUpdateInterval()));
             settingsPresenter.appendSingleSwitch(UiOptionItem.from(getContext().getString(R.string.utubot_development_mode),
@@ -106,8 +113,10 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
         OptionItem releaseNotesItem = UiOptionItem.from(getContext().getString(R.string.release_notes), option -> loadReleases());
         settingsPresenter.appendSingleButton(releaseNotesItem);
 
-        if (isReleaseNotesFocused) {
+        if (focus == FOCUS_RELEASE_NOTES) {
             settingsPresenter.setFocusedItem(releaseNotesItem);
+        } else if (focus == FOCUS_WHATS_NEW && whatsNewItem != null) {
+            settingsPresenter.setFocusedItem(whatsNewItem);
         }
 
         settingsPresenter.showDialog(getContext().getString(R.string.settings_updates));
@@ -145,7 +154,7 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
     }
 
     /**
-     * What's new: the app's versions and the backend's deploys, fetched from the backend and shown as text
+     * What's new: the app's versions and the backend's deploys, fetched from the backend and shown as one page
      */
     private void loadChangelogs() {
         if (RxHelper.isAnyActionRunning(sReleasesAction)) {
@@ -156,8 +165,9 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
 
         UtubotClient client = UtubotManager.instance(appContext).newClient();
 
-        sReleasesAction = RxHelper.execute(UtubotChangelog.observeBoth(client::changelogJson),
-                both -> showChangelogs(both.get(0).toArray(new Entry[0]), both.get(1).toArray(new Entry[0])),
+        sReleasesAction = RxHelper.execute(
+                UtubotChangelog.observeBoth(kind -> client.changelogJson(kind, com.liskovsoft.smartyoutubetv2.common.utubot.UtubotWhatsNew.MAX_VERSIONS)),
+                both -> showWhatsNew(both.get(0), both.get(1)),
                 error -> {
                     Context context = getContext();
 
@@ -169,9 +179,9 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
     }
 
     /**
-     * Over the Updates panel (Back goes to it): the app's versions, then the backend's deploys, newest first; an entry opens its text
+     * Over the Updates panel (Back goes to it, with What's new focused): the app's versions and the backend's deploys
      */
-    private void showChangelogs(Entry[] appEntries, Entry[] backendEntries) {
+    private void showWhatsNew(List<Entry> app, List<Entry> backend) {
         AppDialogPresenter dialogPresenter = AppDialogPresenter.instance(getContext());
 
         // Closed while loading
@@ -179,30 +189,8 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
             return;
         }
 
-        if (appEntries.length == 0 && backendEntries.length == 0) {
-            MessageHelpers.showMessage(getContext(), R.string.utubot_whats_new_none);
-            return;
-        }
-
-        appendChangelogRows(dialogPresenter, getContext().getString(R.string.utubot_whats_new_app), appEntries);
-        appendChangelogRows(dialogPresenter, getContext().getString(R.string.utubot_whats_new_backend), backendEntries);
-        dialogPresenter.showDialog(getContext().getString(R.string.utubot_whats_new));
-    }
-
-    private void appendChangelogRows(AppDialogPresenter dialogPresenter, String label, Entry[] entries) {
-        TimeZone zone = TimeZone.getDefault();
-
-        for (Entry entry : entries) {
-            String title = UtubotChangelog.title(label, entry, zone);
-            dialogPresenter.appendSingleButton(UiOptionItem.from(title, option -> showChangelogText(title, entry)));
-        }
-    }
-
-    private void showChangelogText(String title, Entry entry) {
-        AppDialogPresenter dialogPresenter = AppDialogPresenter.instance(getContext());
-        String text = UtubotChangelog.text(entry, TimeZone.getDefault(), getContext().getString(R.string.utubot_whats_new_no_changes));
-        dialogPresenter.appendLongTextCategory(title, UiOptionItem.from(text), false);
-        dialogPresenter.showDialog(title);
+        com.liskovsoft.smartyoutubetv2.common.utubot.UtubotWhatsNew.showPage(getContext(), app, backend,
+                () -> showOverMenu(FOCUS_WHATS_NEW, () -> { }));
     }
 
     /**
@@ -277,10 +265,10 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
         }
 
         // Back to the list on this release, over the Updates panel
-        ReleaseNotesPresenter.instance(getContext()).show(release, () -> showOverMenu(() -> showReleases(releases, release)));
+        ReleaseNotesPresenter.instance(getContext()).show(release, () -> showOverMenu(FOCUS_RELEASE_NOTES, () -> showReleases(releases, release)));
     }
 
-    private void showOverMenu(Runnable showList) {
+    private void showOverMenu(int focus, Runnable showList) {
         AppDialogPresenter presenter = AppDialogPresenter.instance(getContext());
 
         if (presenter.isDialogShown()) {
@@ -293,7 +281,7 @@ public class UpdatesSettingsPresenter extends BasePresenter<Void> {
         presenter.setOnStart(() -> Utils.post(showList));
         presenter.enableNestedTitles(mIsNestedTitles);
         try {
-            show(true);
+            show(focus);
         } finally {
             presenter.enableNestedTitles(false);
         }

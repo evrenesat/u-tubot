@@ -1747,7 +1747,7 @@ The server re-fetches the provider lists on an interval (`[models] refresh_inter
   the app releases the release sync saw: `version` is the app version name, `at` its GitHub release time, `changes` the lines of
   its `release.json` changelog as their authors wrote them (older releases: the bullets of the release body), each under its own
   group (`New:`/`Fixed:`/`Changed:` become features/fixes/other; a line without a known group is `other`).
-  The TV shows both lists as text under Settings, Updates, What's new (no QR code); the web UI shows them under Updates.
+  The TV shows both lists on one page under Settings, Updates, What's new: every app version newest first with Installed now and Not installed yet, then the server deploys (no QR code); the request uses `limit=200`; the web UI shows them under Updates.
 
 ### Crash reports and player logs (addendum, 2026-11-28, issue 301)
 

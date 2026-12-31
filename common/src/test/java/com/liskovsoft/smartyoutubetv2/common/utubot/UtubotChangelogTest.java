@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import com.liskovsoft.smartyoutubetv2.common.misc.GitHubReleases;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotChangelog.Entry;
 
 import android.os.Looper;
@@ -88,6 +89,23 @@ public class UtubotChangelogTest {
 
     private static String entry(String version, String changes) {
         return "{\"kind\":\"app\",\"version\":\"" + version + "\",\"at\":1795600800.0,\"commit\":\"\",\"changes\":" + changes + "}";
+    }
+
+    @Test
+    public void whatsNewPage_isOneReleaseWithEveryVersion() throws JSONException {
+        UtubotWhatsNewPage page = UtubotWhatsNewPage.build(UtubotChangelog.parse(APP_ANSWER), null, "0.3.230", null,
+                UTC, new UtubotWhatsNewPage.Labels("Installed now", "Not installed yet", "Update to %s",
+                        "Server updates", "No visible changes", "No notes for this version yet"));
+
+        GitHubReleases.Release release = UtubotWhatsNew.pageRelease("What's new", page);
+
+        assertEquals("What's new", release.version);
+        assertEquals(0, release.publishedMs);
+        assertTrue(release.bodyHtml.contains("0.3.241"));
+        assertTrue(release.bodyHtml.contains("0.3.230"));
+        assertTrue(release.bodyHtml.contains("0.3.220"));
+        assertTrue(release.bodyHtml.contains("0.3.200"));
+        assertTrue(release.bodyHtml.contains("utubot-update:now"));
     }
 
     @Test

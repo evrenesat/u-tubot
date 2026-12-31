@@ -479,6 +479,11 @@
     <string name="utubot_whats_new_backend">Backend</string>
     <string name="utubot_whats_new_failed">Couldn\'t load the version history: %s</string>
     <string name="utubot_whats_new_none">No versions are recorded yet</string>
+    <string name="utubot_whats_new_installed">Installed now</string>
+    <string name="utubot_whats_new_not_installed">Not installed yet</string>
+    <string name="utubot_whats_new_update">Update to %s</string>
+    <string name="utubot_whats_new_server">Server updates</string>
+    <string name="utubot_whats_new_no_notes">No notes for this version yet</string>
     <string name="utubot_release_page_on_phone">Open the release page on a phone (QR code)</string>
     <string name="utubot_search_loading">Searching...</string>
     <string name="utubot_search_failed">Could not load</string>
