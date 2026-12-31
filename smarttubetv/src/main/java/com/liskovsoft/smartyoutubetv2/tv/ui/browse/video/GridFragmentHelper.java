@@ -9,6 +9,8 @@ import android.util.Pair;
 import android.view.KeyEvent;
 import android.view.WindowManager;
 
+import androidx.annotation.Nullable;
+import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.VerticalGridView;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -129,6 +131,16 @@ public class GridFragmentHelper {
         }
 
         return new Pair<>((int) width, (int) height);
+    }
+
+    /**
+     * A refreshed row merged into the row on screen: cards keep their place when the viewer is in the row or scrolled it,
+     * and new videos are in front; a row never touched shows the new videos first.
+     */
+    public static int mergeShown(VideoGroupObjectAdapter adapter, VideoGroup group, @Nullable BaseGridView grid, int max) {
+        int selected = grid != null ? Math.max(0, grid.getSelectedPosition()) : 0;
+        boolean keepPlace = grid != null && (grid.hasFocus() || selected > 0);
+        return adapter.merge(group, selected, max, keepPlace);
     }
 
     public interface RowFreezer {

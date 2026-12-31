@@ -212,7 +212,7 @@ public class BrowsePresenterCacheTest {
     }
 
     @Test
-    public void cachedRowsRefreshKeepsTheFocusedCard() throws Exception {
+    public void aBackgroundRefreshMergesTheRowInsteadOfReplacingIt() throws Exception {
         BrowseSection section = musicSection();
         String target = "target0";
 
@@ -224,11 +224,77 @@ public class BrowsePresenterCacheTest {
         setField("mCurrentVideo", mCache.groups(section, identity()).get(0).getVideos().get(0));
         rows.onNext(Collections.singletonList(mediaGroup(LIKED_MUSIC, 6, "target")));
         rows.onComplete();
-        awaitFocusedCard(target);
+        awaitGroup(9_700, LIKED_MUSIC, 6);
 
         assertEquals(0, mView.errors);
         assertTrue(mView.hasGroup(9_700, LIKED_MUSIC, 6));
+        assertEquals(VideoGroup.ACTION_MERGE, mView.lastGroup(9_700).getAction());
+    }
+
+    @Test
+    public void aRowTheAnswerNoLongerHasStaysOnABackgroundRefresh() throws Exception {
+        BrowseSection section = musicSection();
+        seed(section, cachedGroups(section, group(section, LIKED_MUSIC, 0, 7_000, "old-one"),
+                group(section, MUSIC, 1, 8_000, "old-two")), now() - 20 * MINUTE, true);
+        PublishSubject<List<MediaGroup>> rows = PublishSubject.create();
+        putMapping("mRowMapping", MediaGroup.TYPE_MUSIC, rows);
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_MUSIC);
+        int secondRowUpdatesBefore = mView.updatesWithId(8_000);
+        rows.onNext(Collections.singletonList(mediaGroup(LIKED_MUSIC, 6, "new-one")));
+        rows.onComplete();
+        awaitGroup(7_000, LIKED_MUSIC, 6);
+
+        assertEquals(0, mView.errors);
+        assertEquals(0, mView.emptyUpdates());
+        assertEquals(secondRowUpdatesBefore, mView.updatesWithId(8_000));
+    }
+
+    @Test
+    public void aNewRowOfABackgroundRefreshGoesBelowTheShownRows() throws Exception {
+        BrowseSection section = musicSection();
+        seed(section, cachedGroups(section, group(section, LIKED_MUSIC, 0, 7_000, "old-one"),
+                group(section, MUSIC, 1, 8_000, "old-two")), now() - 20 * MINUTE, true);
+        PublishSubject<List<MediaGroup>> rows = PublishSubject.create();
+        putMapping("mRowMapping", MediaGroup.TYPE_MUSIC, rows);
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_MUSIC);
+        rows.onNext(Arrays.asList(mediaGroup(LIKED_MUSIC, 6, "new-one"), mediaGroup(MUSIC, 6, "new-two"),
+                mediaGroup("Playlists", 6, "new-three")));
+        rows.onComplete();
+        awaitTitle("Playlists", 6);
+
+        VideoGroup newRow = mView.lastGroupByTitle("Playlists");
+        assertNotNull(newRow);
+        assertTrue(newRow.getPosition() >= 2);
+        assertEquals(VideoGroup.ACTION_APPEND, newRow.getAction());
+        assertEquals(0, mView.errors);
+    }
+
+    @Test
+    public void theRefreshButtonStillReplacesTheRow() throws Exception {
+        BrowseSection section = musicSection();
+        String target = "target0";
+
+        seed(section, Collections.singletonList(group(section, LIKED_MUSIC, 0, 9_700, target, "other")), now(), false);
+        PublishSubject<List<MediaGroup>> rows = PublishSubject.create();
+        putMapping("mRowMapping", MediaGroup.TYPE_MUSIC, rows);
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_MUSIC);
+        setField("mCurrentVideo", mCache.groups(section, identity()).get(0).getVideos().get(0));
+
+        mPresenter.refreshCurrentSection();
+        assertTrue(mView.isRefreshing());
+
+        rows.onNext(Collections.singletonList(mediaGroup(LIKED_MUSIC, 6, "target")));
+        rows.onComplete();
+        awaitFocusedCard(target);
+
+        assertFalse(mView.isRefreshing());
+        assertEquals(0, mView.errors);
+        assertTrue(mView.hasGroup(9_700, LIKED_MUSIC, 6));
         assertTrue(mView.hasSelected(target));
+        assertEquals(VideoGroup.ACTION_REPLACE, mView.lastGroup(9_700).getAction());
     }
 
     @Test
@@ -1229,6 +1295,30 @@ public class BrowsePresenterCacheTest {
             }
 
             return null;
+        }
+
+        private VideoGroup lastGroupByTitle(String title) {
+            for (int i = mUpdates.size() - 1; i >= 0; i--) {
+                VideoGroup group = mUpdates.get(i);
+
+                if (title.equals(group.getTitle())) {
+                    return group;
+                }
+            }
+
+            return null;
+        }
+
+        private int updatesWithId(int id) {
+            int count = 0;
+
+            for (VideoGroup group : mUpdates) {
+                if (group.getId() == id) {
+                    count++;
+                }
+            }
+
+            return count;
         }
 
         /**

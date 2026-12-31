@@ -197,6 +197,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * while a fresh cache replay keeps them (see onVideoItemSelected).
      */
     private boolean mCachedRefreshStarted;
+    /** A background refresh of rows merges the new videos into the rows on screen instead of replacing them */
+    private boolean mMergeCachedRefresh;
     // The next channel selection of a cached multi-grid is the view's auto-selection, whose uploads are already shown
     private boolean mSkipCachedUploadsSelection;
     /**
@@ -372,7 +374,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         if (mBrowseCache != null) {
             if (mCurrentSection != null && browseCacheState(mCurrentSection) == UtubotBrowseCache.State.STALE) {
-                refreshFromCache(mCurrentSection);
+                refreshFromCache(mCurrentSection, true);
             }
             return;
         }
@@ -1553,7 +1555,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         if (isCacheableSection(mCurrentSection) && mBrowseCache != null
                 && mBrowseCache.groups(mCurrentSection, getBrowseCacheIdentity()) != null) {
-            refreshFromCache(mCurrentSection);
+            refreshFromCache(mCurrentSection, false);
         } else {
             refresh(true);
         }
@@ -1633,11 +1635,12 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     private void startCachedRefresh(BrowseSection section) {
         mCachedRefreshStarted = true;
+        mMergeCachedRefresh = true;
         mBrowseCache.markAttempt(section.getId(), System.currentTimeMillis());
         updateSection(section);
     }
 
-    private void refreshFromCache(BrowseSection section) {
+    private void refreshFromCache(BrowseSection section, boolean merge) {
         if (!isCacheableSection(section)) {
             return;
         }
@@ -1653,6 +1656,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mCachedRefreshStarted = true;
         mBrowseCache.markAttempt(section.getId(), System.currentTimeMillis());
         Log.d(TAG, "Refresh cached section %s", section.getTitle());
+        mMergeCachedRefresh = merge;
         updateSection(section);
     }
 
@@ -1726,6 +1730,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      */
     private boolean handleCachedRefreshError(Throwable error, BrowseSection section, int column) {
         mCachedRefreshStarted = false;
+        mMergeCachedRefresh = false;
         // No channels are coming to be auto-selected: the next selection is the user's
         mSkipCachedUploadsSelection = false;
 
@@ -1790,6 +1795,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mCachedReplaySection = null;
         mCachedReplayGroups = null;
         mCachedRefreshStarted = false;
+        mMergeCachedRefresh = false;
         mSkipCachedUploadsSelection = false;
         Utils.removeCallbacks(mReplayCachedGroups);
     }
@@ -2469,6 +2475,9 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
         
         boolean cached = mCachedContentShown && mCachedShownGroups != null;
+        final boolean merging = cached && mMergeCachedRefresh;
+        final int shownRows = cached ? mCachedShownGroups.size() : 0;
+        AtomicInteger newRows = new AtomicInteger();
 
         getView().showProgressBar(!cached);
 
@@ -2521,8 +2530,10 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
                                     if (oldId != -1) {
                                         videoGroup.setId(oldId);
-                                        videoGroup.setAction(VideoGroup.ACTION_REPLACE);
+                                        videoGroup.setAction(merging ? VideoGroup.ACTION_MERGE : VideoGroup.ACTION_REPLACE);
                                         usedCachedIds.add(oldId);
+                                    } else if (merging) {
+                                        videoGroup.setPosition(shownRows + newRows.getAndIncrement());
                                     }
                                 }
 
@@ -2551,7 +2562,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                             }
                             handleLoadError(error);
                         }, () -> {
-                            if (cached) {
+                            if (cached && !merging) {
                                 removeStaleCachedRows(section, usedCachedIds);
                             }
 

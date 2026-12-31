@@ -1,9 +1,12 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse;
 
+import androidx.annotation.Nullable;
+import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.PresenterSelector;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRowMerge;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.ui.browse.video.GridFragmentHelper;
 import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
@@ -29,6 +32,7 @@ public class ShelfListModel {
         void onShelfInserted(int position);
         void onShelfRemoved(int position);
         void onShelvesCleared();
+        @Nullable BaseGridView gridOfShelf(int position);
     }
 
     public static class Shelf {
@@ -107,6 +111,20 @@ public class ShelfListModel {
                 adapter.sync(group);
             }
             return;
+        } else if (action == VideoGroup.ACTION_MERGE) {
+            VideoGroupObjectAdapter adapter = mAdapters.get(group.getId());
+            if (adapter != null) {
+                int index = -1;
+                for (int i = 0; i < mShelves.size(); i++) {
+                    if (mShelves.get(i).getAdapter() == adapter) {
+                        index = i;
+                        break;
+                    }
+                }
+                GridFragmentHelper.mergeShown(adapter, group, mListener.gridOfShelf(index), UtubotRowMerge.MAX_ROW_VIDEOS);
+                return;
+            }
+            group.setAction(VideoGroup.ACTION_APPEND);
         }
 
         if (group.isEmpty()) {

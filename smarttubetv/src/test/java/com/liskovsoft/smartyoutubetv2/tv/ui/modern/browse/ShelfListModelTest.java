@@ -2,11 +2,13 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse;
 
 import android.app.Application;
 
+import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.Presenter;
 import androidx.leanback.widget.PresenterSelector;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -68,6 +70,11 @@ public class ShelfListModelTest {
         @Override
         public void onShelvesCleared() {
             events.add("clear");
+        }
+
+        @Override
+        public BaseGridView gridOfShelf(int position) {
+            return null;
         }
     }
 
@@ -176,6 +183,45 @@ public class ShelfListModelTest {
         assertEquals(2, model.get(0).getAdapter().size());
         assertSame(drawn.get(1), model.get(0).getAdapter().get(1));
         assertEquals("IMDb 8.9 · 91%", ((Video) model.get(0).getAdapter().get(1)).badge);
+    }
+
+    @Test
+    public void merge_keepsTheShelfAndPutsNewVideosInFront() {
+        RecordingListener listener = new RecordingListener();
+        ShelfListModel model = new ShelfListModel(NO_PRESENTER, listener);
+        model.apply(group(1, -1, "a", "b", "c"));
+
+        Video c = (Video) model.get(0).getAdapter().get(2);
+        VideoGroup merge = group(1, -1, "x", "b");
+        merge.setAction(VideoGroup.ACTION_MERGE);
+        model.apply(merge);
+
+        assertEquals(Arrays.asList("ins0"), listener.events);
+        assertEquals(1, model.size());
+        VideoGroupObjectAdapter adapter = model.get(0).getAdapter();
+        assertEquals(4, adapter.size());
+        assertEquals("x", ((Video) adapter.get(0)).videoId);
+        assertEquals("a", ((Video) adapter.get(1)).videoId);
+        assertEquals("b", ((Video) adapter.get(2)).videoId);
+        assertSame(c, adapter.get(3));
+    }
+
+    @Test
+    public void merge_withoutAShelfAddsItAsANewShelf() {
+        RecordingListener listener = new RecordingListener();
+        ShelfListModel model = new ShelfListModel(NO_PRESENTER, listener);
+        model.apply(group(1, -1, "a", "b"));
+
+        VideoGroup merge = group(2, -1, "x", "y");
+        merge.setAction(VideoGroup.ACTION_MERGE);
+        model.apply(merge);
+
+        assertEquals(2, model.size());
+        assertEquals("g2", model.get(1).getTitle());
+        assertEquals(2, model.get(1).getAdapter().size());
+        assertEquals("x", ((Video) model.get(1).getAdapter().get(0)).videoId);
+        assertEquals("y", ((Video) model.get(1).getAdapter().get(1)).videoId);
+        assertEquals(Arrays.asList("ins0", "ins1"), listener.events);
     }
 
     @Test

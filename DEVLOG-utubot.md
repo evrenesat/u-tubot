@@ -1,3 +1,20 @@
+## 2026-12-31 (UTB-3600: YouTube home, part 2: a background refresh merges rows in place)
+
+- What: a background refresh of a rows section (coming back to an old section, opening it, or the cached refresh) sends each
+  loaded row with `ACTION_MERGE` under the id of the shown row instead of `ACTION_REPLACE`; rows the answer no longer has stay
+  on screen until the section is opened again or the refresh button is used, and are not written to the cache; a new row goes
+  below the shown rows (position `shownRows + newRows`). The refresh button (`refreshCurrentSection`) still replaces the row,
+  as the owner asked. `GridFragmentHelper.mergeShown` merges into the row adapter with the grid's selected position and focus:
+  a row the viewer is in or scrolled keeps its cards in place with new videos to the left, a row never touched shows new
+  videos first. Both skins (classic `MultipleRowsFragment`, modern/hybrid `ShelfListModel` + `ModernRowsView.gridOfShelf`)
+  merge into the existing row adapter and add a new row only when it is absent; a merge during a layout pass is skipped in
+  the classic skin and the next refresh merges it. The cache gets the merged list the group holds after the view merged it.
+- Limits of this part: grids and the wait while he moves come in part 3; the two-column channel section keeps replacing.
+- Proof: tests only, because the emulator cannot show YouTube rows and tests never contact YouTube: `BrowsePresenterCacheTest`
+  (merge action, kept missing row, new row below, refresh button replace), `ShelfListModelTest` (merge keeps shelf and puts new
+  videos in front, merge without shelf adds one). The focused card keeps the focus in both skins because the row is never
+  removed and its cards are only shifted by an insert in front (the `GridLayoutManager` line of part 1).
+
 ## 2026-12-31 (UTB-3768: the TV asks before it moves a subtitle the server is not sure of)
 
 - Why: release 0.3.285 failed step 3b of the happy path four times. UTB-3438 gave the server a `medium` confidence (high needs 25 anchors now, 12 were

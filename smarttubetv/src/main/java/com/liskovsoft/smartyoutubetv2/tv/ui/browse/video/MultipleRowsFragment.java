@@ -5,6 +5,7 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.leanback.app.RowsSupportFragment;
 import androidx.leanback.widget.ArrayObjectAdapter;
+import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.ClassPresenterSelector;
 import androidx.leanback.widget.HeaderItem;
 import androidx.leanback.widget.ListRow;
@@ -21,6 +22,7 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.interfaces.VideoGroupPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRowMerge;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.CardHold;
@@ -181,7 +183,8 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
         int action = group.getAction();
 
         // Attempt to fix: IllegalStateException: Cannot call this method while RecyclerView is computing a layout or scrolling
-        if ((action == VideoGroup.ACTION_SYNC || action == VideoGroup.ACTION_REPLACE) && getVerticalGridView() != null) {
+        if ((action == VideoGroup.ACTION_SYNC || action == VideoGroup.ACTION_REPLACE || action == VideoGroup.ACTION_MERGE)
+                && getVerticalGridView() != null) {
             if (getVerticalGridView().isComputingLayout()) {
                 return true;
             }
@@ -268,6 +271,21 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
                 freeze(false);
             }
             return;
+        } else if (action == VideoGroup.ACTION_MERGE) {
+            VideoGroupObjectAdapter adapter = mVideoGroupAdapters.get(group.getId());
+            if (adapter != null) {
+                int index = findPositionById(group.getId());
+                BaseGridView grid = null;
+                if (index != -1) {
+                    ViewHolder rowHolder = getRowViewHolder(index);
+                    if (rowHolder instanceof ListRowPresenter.ViewHolder) {
+                        grid = ((ListRowPresenter.ViewHolder) rowHolder).getGridView();
+                    }
+                }
+                GridFragmentHelper.mergeShown(adapter, group, grid, UtubotRowMerge.MAX_ROW_VIDEOS);
+                return;
+            }
+            group.setAction(VideoGroup.ACTION_APPEND);
         }
 
         if (group.isEmpty()) {

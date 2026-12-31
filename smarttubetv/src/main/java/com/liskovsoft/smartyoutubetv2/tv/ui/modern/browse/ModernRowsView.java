@@ -218,6 +218,12 @@ public class ModernRowsView extends FrameLayout implements ModernSection, ShelfL
     }
 
     @Override
+    public BaseGridView gridOfShelf(int position) {
+        RecyclerView.ViewHolder holder = mShelvesView.findViewHolderForAdapterPosition(position);
+        return holder instanceof ShelfViewHolder ? ((ShelfViewHolder) holder).mItems : null;
+    }
+
+    @Override
     public void onShelfRemoved(int position) {
         mAdapter.notifyItemRemoved(position);
     }
