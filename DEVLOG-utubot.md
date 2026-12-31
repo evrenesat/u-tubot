@@ -3399,3 +3399,8 @@
 - Assumption: `saveProgress` records the last saved position only when `UtubotFilmsProgress.save` actually stores it, so a refused short save leaves `resumeFrom` on the stored position (and `saveProgress` returns false then).
 - Tests: `UtubotFilmPlayTest` adds the eight resume cases (no entry, stored 40 min, opened at 12 and saved at 40, saved past 90 %, parked conflict with a 5 min TV entry and a 30 min side, parked conflict with no TV entry, stored finished, stored under 30 s) and keeps `itStartsFromTheOpenedStartThenFromTheStoredResume`; `UtubotFilmsProgressTest` adds the three save cases (5 s over 20 min keeps it and queues nothing, 5 s over finished keeps it finished, 45 s over 20 min replaces it). `:common:testStutubotDebugUnitTest` for `UtubotFilmPlayTest`, `UtubotFilmsProgressTest` and `UtubotFilmProgressSyncTest` green.
 - `ai/CONTRACT.md` ("Films progress conflicts", Resume line) carries the new resume order and the short-save guard. Extension: not applicable (no films section, the `film-link` row in `ai/BROWSER_EXTENSION_PLAN.md` already says so).
+
+## 2026-12-31 (UTB-3742: wake word pause fix round 1)
+
+- Review findings fixed: a full settings save writes `wakePausedUntilMs` again; a pause saves its stored end before applying the pause; the pause coordinator's barrier makes taps and opens wait for queued checks, pauses and resumes; an expired stored pause is cleared even while wake is off, while a future pause is still ignored.
+- Tests: `VoiceSettingsStoreTest` restores the save round trip, `UserPauseCoordinatorTest` covers save-before-pause order, barrier ordering and wake-off expiry. `:app:testDebugUnitTest` and `sh scripts/check.sh --base origin/main --heavy` green.
