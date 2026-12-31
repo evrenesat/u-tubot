@@ -202,6 +202,7 @@ class VoiceSettingsStore internal constructor(private val store: DataStore<Prefe
         store.edit {
             dropLegacyKeys(it)
             it[wake] = value.wakeWordEnabled
+            if (value.wakePausedUntilMs == 0L) it.remove(pausedUntil) else it[pausedUntil] = value.wakePausedUntilMs
             it[sensitivity] = value.sensitivity.name
             it[maxRecord] = clampMaxRecord(value.maxRecordS)
             it[timeout] = clampTimeout(value.promptTimeoutS)

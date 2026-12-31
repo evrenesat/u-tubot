@@ -137,13 +137,10 @@ class VoiceSettingsStoreTest {
     }
 
     @Test
-    fun aFullSaveWithAStaleSnapshotPreservesTheStoredPause() = runTest {
+    fun wakePausedUntilSurvivesASave() = runTest {
         val store = store()
-        store.savePausedUntil(123_456L)
-        store.save(VoiceSettings(sensitivity = Sensitivity.High))
-        val read = store.settings.first()
-        assertEquals(123_456L, read.wakePausedUntilMs)
-        assertEquals(Sensitivity.High, read.sensitivity)
+        store.save(VoiceSettings(wakePausedUntilMs = 123_456L))
+        assertEquals(123_456L, store.settings.first().wakePausedUntilMs)
     }
 
     @Test

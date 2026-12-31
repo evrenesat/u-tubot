@@ -30,6 +30,8 @@ class UserPauseCoordinatorTest {
     @Test
     fun wakeOffWinsOverAFutureStoredPause() {
         assertEquals(StoredPauseAction.Ignore, storedPauseAction(false, 2_000L, 1_000L))
+        assertEquals(StoredPauseAction.ClearExpired, storedPauseAction(false, 900L, 1_000L))
+        assertEquals(StoredPauseAction.Ignore, storedPauseAction(false, 0L, 1_000L))
         assertEquals(StoredPauseAction.Hold, storedPauseAction(true, 2_000L, 1_000L))
         assertEquals(StoredPauseAction.ClearExpired, storedPauseAction(true, 900L, 1_000L))
         assertEquals(StoredPauseAction.Ignore, storedPauseAction(true, 0L, 1_000L))
@@ -218,5 +220,49 @@ class UserPauseCoordinatorTest {
         runCurrent()
         assertEquals(0L, stored)
         assertFalse(paused)
+    }
+
+    @Test
+    fun aPauseSavesItsEndBeforeApplyingThePause() = runTest {
+        val order = mutableListOf<String>()
+        val c = coordinator({ 0L }, { order += "save:$it" }, { order += "pause" }, { order += "resume" })
+        c.holdAndWait(5_000L)
+        assertEquals(listOf("save:5000", "pause"), order)
+    }
+
+    @Test
+    fun aBarrierWaitsForAnExpiredStoredCheckBeforeATapCanAccept() = runTest {
+        var stored = 500L
+        var paused = true
+        val c = coordinator({ stored }, { stored = it }, { paused = true }, { paused = false })
+        c.checkStored()
+        val barrier = c.barrier()
+        assertFalse(barrier.isCompleted)
+        runCurrent()
+        assertTrue(barrier.isCompleted)
+        assertEquals(0L, stored)
+        assertFalse(paused)
+    }
+
+    @Test
+    fun aBarrierWaitsForAPauseAndResumeBeforeAnActionRuns() = runTest {
+        var stored = 0L
+        var paused = false
+        val c = coordinator({ stored }, { stored = it }, { paused = true }, { paused = false })
+        c.hold(5_000L)
+        val afterPause = c.barrier()
+        assertFalse(afterPause.isCompleted)
+        runCurrent()
+        assertTrue(afterPause.isCompleted)
+        assertTrue(paused)
+        assertEquals(5_000L, stored)
+
+        c.resumeNow()
+        val afterResume = c.barrier()
+        assertFalse(afterResume.isCompleted)
+        runCurrent()
+        assertTrue(afterResume.isCompleted)
+        assertFalse(paused)
+        assertEquals(0L, stored)
     }
 }

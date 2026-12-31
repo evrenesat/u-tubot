@@ -133,7 +133,9 @@ class VoiceService : Service() {
                 VoiceHub.setSleeping(false)
                 idle.tapStarted()
                 begin("tap")
+                val pauseApplied = pauseCoordinator.barrier()
                 scope.launch {
+                    pauseApplied.await()
                     starting?.join()
                     loop?.tap()
                     idle.tapDelivered()
@@ -201,6 +203,7 @@ class VoiceService : Service() {
             shutdown()
             return
         }
+        pauseCoordinator.barrier().await()
         val store = VoiceSettingsStore(this)
         settings = store.settings.first()
         if (!current()) return

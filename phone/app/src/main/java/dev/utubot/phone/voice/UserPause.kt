@@ -18,7 +18,7 @@ fun storedPauseAction(wakeEnabled: Boolean, pausedUntilMs: Long, nowMs: Long): S
     when (wakeModeOf(wakeEnabled, pausedUntilMs, nowMs)) {
         is WakeMode.PausedUntil -> StoredPauseAction.Hold
         WakeMode.On -> if (pausedUntilMs != 0L) StoredPauseAction.ClearExpired else StoredPauseAction.Ignore
-        WakeMode.Off -> StoredPauseAction.Ignore
+        WakeMode.Off -> if (pausedUntilMs != 0L && pausedUntilMs <= nowMs) StoredPauseAction.ClearExpired else StoredPauseAction.Ignore
     }
 
 /** Where "resume now" goes: the running service takes the command, a stopped service clears the stored end directly. */
@@ -47,6 +47,7 @@ class UserPauseCoordinator(
         data class CheckStored(val done: CompletableDeferred<Unit>?) : Command
         data object Resume : Command
         data object ReleaseTimer : Command
+        data class Barrier(val done: CompletableDeferred<Unit>) : Command
     }
 
     private val inbox = Channel<Command>(Channel.UNLIMITED)
@@ -93,13 +94,20 @@ class UserPauseCoordinator(
         inbox.trySend(Command.ReleaseTimer)
     }
 
+    /** Queues a marker behind everything already sent; completing it proves those transitions have run. */
+    fun barrier(): CompletableDeferred<Unit> {
+        val done = CompletableDeferred<Unit>()
+        inbox.trySend(Command.Barrier(done))
+        return done
+    }
+
     private suspend fun handle(command: Command) {
         when (command) {
             is Command.Hold -> {
                 cancelTimer()
                 val id = currentId
-                onPause()
                 saveStored(command.until)
+                onPause()
                 timer = scope.launch { waitUntil(command.until, id) }
                 command.done?.complete(Unit)
             }
@@ -127,6 +135,7 @@ class UserPauseCoordinator(
                 cancelTimer()
                 onResume()
             }
+            is Command.Barrier -> command.done.complete(Unit)
         }
     }
 
