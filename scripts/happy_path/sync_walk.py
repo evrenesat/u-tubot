@@ -71,6 +71,7 @@ MODES = fixtures.MODES + ("unsure_shift",)
 QUESTION = "Move the subtitles?"
 APPLY = "Apply +2.4 s"
 KEEP = "Keep as it is"
+CLEARED_S = 3  # Android removes the old windows' task up to a second after a clear and kills an app that starts in that time
 APPLIED = "Subtitles synced."
 
 
@@ -155,6 +156,7 @@ def point_app_at(port):
     walk's dumps take seconds on a loaded host); the clear also drops the settings of the previous mode."""
     droid.shell("pkill uiautomator")  # a screen read the last mode left behind makes every later one fail
     droid.shell("pm clear " + PKG)
+    time.sleep(CLEARED_S)
     prefs = hp.PREFS % {"backend": port, "films": os.environ["HP_FILMS"]}
     done = subprocess.run(
         ["adb", "-s", droid.SERIAL, "shell",
