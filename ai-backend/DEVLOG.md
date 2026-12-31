@@ -39,6 +39,13 @@
 - Proof and tests: `tests/test_rd_proxy_audit.py` classifies every outgoing HTTP call in `src/utubot` (RD_CAPABLE callers pass the proxy, NOT_REAL_DEBRID gives reasons, stale entries fail); `tests/test_rd_proxy_callers.py` proves unreachable/malformed fail plainly with no direct send; `tests/test_subsync_audio.py:164` supplies `rd_proxy_url=lambda: None`; `ai/CONTRACT.md` names both refusal reasons.
 - Runs: `uv run pytest -q tests/test_rd_proxy.py tests/test_rd_proxy_callers.py tests/test_rd_proxy_audit.py tests/test_cuts_film_watched.py tests/test_screen_film_frames.py tests/test_subsync_audio.py tests/test_film_subtitle_fallbacks.py tests/test_research_transcribe_tool.py` (179 passed); `uv run ruff check` and `uv run ruff format --check` clean; `sh scripts/check.sh --base origin/main` pass (docs only).
 - Conclusion: no code change warranted; the checkpoint is delivered and green. This entry gives the task branch a diff of its own so the run delivers.
+## 2026-12-30 (UTB-3446 / UTB-1228-3: the admin status proxy state is already on main)
+
+- The slice is already delivered on main by PR #717 (`874c8832e`): `rdproxy_status.py` answers `off`, `invalid`,
+  `reachable` or `unreachable` with one TCP connect bounded by `film_rd_proxy_probe_s` and never the address;
+  `GET /v1/admin/status` carries `rd_proxy.state`; `config.py`, `config.example.toml`, `ai/CONTRACT.md` and
+  `tests/test_rd_proxy_status.py` are in place. Nothing is absent on main, so no code change is made here.
+- This branch records the finding as the real diff; the empty marker commit on it is not a delivery.
 
 ## 2026-12-30 (UTB-3352 / issue 264: offline replay of every YouTube answer, emulator demo from recorded files)
 
