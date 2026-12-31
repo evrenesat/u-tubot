@@ -14,6 +14,17 @@
   (merge action, kept missing row, new row below, refresh button replace), `ShelfListModelTest` (merge keeps shelf and puts new
   videos in front, merge without shelf adds one). The focused card keeps the focus in both skins because the row is never
   removed and its cards are only shifted by an insert in front (the `GridLayoutManager` line of part 1).
+## 2026-12-31 (UTB-3678: sprint installs the fix on the TV first, runs the walk after)
+
+- `tv-install --sprint APK` accepts only an APK whose application id (`$AAPT2`) is `dev.utubot.tv.preview`,
+  never the release id, needs no pass file, waits while the TV plays and never launches the app.
+- `utubot-preview --install-first` builds the TV ABI, installs it with `tv-install --sprint`, then builds x86
+  and runs the happy path. `utubot-sprint` passes it when `walk = after` (the shipped default in
+  `scripts/sprint-config`); `build` writes `build.json` with `installed: true` and prints
+  `sprint: walk: pass` or `sprint: walk: fail <steps>`, exiting 0 on a red walk. `walk = before` keeps the
+  old gated order. The `--require-pass` release rule is untouched.
+- Tests: `scripts/tests/test_sprint_install_first.py` (release id refused; red walk after install stays
+  installed and exits 0 with the fail line).
 
 ## 2026-12-31 (UTB-3768: the TV asks before it moves a subtitle the server is not sure of)
 

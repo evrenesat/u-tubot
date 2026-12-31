@@ -66,6 +66,9 @@ class SprintBase(unittest.TestCase):
         self.preview_home = self.root / "preview-home"
         self.targets_file = self.root / "sprint-targets"
         self.targets_file.write_text(f"tv-tcl 192.168.1.195:5555\n{self.TARGET} {self.ADDRESS}\n")
+        # The shipped config is walk=after; these tests exercise the old order unless they say otherwise.
+        self.config_file = self.root / "sprint-config"
+        self.config_file.write_text("walk = before\n")
         self.git_calls: list[list[str]] = []
         self.commands: list[tuple[list[str], dict | None]] = []
         self.devel_head = self.COMMIT
@@ -148,7 +151,8 @@ class SprintBase(unittest.TestCase):
                 mock.patch.object(sprint, "git", self.fake_git),
                 mock.patch.object(sprint, "run_command", self.fake_run_command),
                 mock.patch.object(sprint, "free_bytes", lambda path: free),
-                mock.patch.dict(os.environ, {"UTUBOT_PREVIEW_HOME": str(preview_home_env or self.preview_home)}),
+                mock.patch.dict(os.environ, {"UTUBOT_PREVIEW_HOME": str(preview_home_env or self.preview_home),
+                                             "UTUBOT_SPRINT_CONFIG": str(self.config_file)}),
                 contextlib.redirect_stdout(out),
                 contextlib.redirect_stderr(err),
             ):
