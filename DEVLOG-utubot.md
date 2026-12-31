@@ -19,6 +19,11 @@
 - Tests: `WakeMenuTest` pins the entries per mode, the labels, the On/Off pill texts and the paused end in UTC and Europe/Amsterdam; `cd phone && ./gradlew :app:testDebugUnitTest --tests 'dev.utubot.phone.voice.WakeMenuTest' :app:assembleDebug` green; `screenshotUpdate` and `screenshotCheck` green with the new paused, off and open-menu previews.
 - Screenshots: `docs/screenshots/phone-wake/{pill-on,pill-paused,pill-off,menu-open}.png` at 360 x 800 dp (light scheme, from the JVM previews); the phone app screens stay pinned without an emulator.
 - Assumption: the task's "desktop emulator" screenshot names no phone screen here; the phone app's screens are pinned by the JVM screenshot tests at phone width, as the repo's phone-screen rule states.
+## 2026-12-31 (UTB-3607: UTB-1228-5 is already delivered on main)
+
+- The task's absence check no longer holds: this checkout is `origin/main` at `2456797e4`, and the three `films_rd_proxy_*` keys, accessors, secret cases, sync names, schema `tv_pref` entries and proxy offer wording are present. PR #717 (`874c8832e`) delivered the settings work, together with the later proxy slices.
+- No second implementation is needed. This entry records the finding and gives the task branch a real diff instead of an empty marker commit; the existing tests were run without contacting YouTube.
+- Verification: the targeted Gradle tests and `UtubotSettingsSchemaTest` passed; the backend schema/proxy tests passed (22); `sh scripts/check.sh --base origin/main` passed, and `--heavy` reported that no heavy step was needed.
 
 ## 2026-12-30 (UTB-3540: the tablet task's stuck runs were the harness's model-loop guard on scratch screenshot edits, not a repo defect)
 
