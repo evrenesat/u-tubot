@@ -40,6 +40,7 @@ class Node:
         self.desc = el.get("content-desc", "")
         self.rid = el.get("resource-id", "")
         self.cls = el.get("class", "")
+        self.pkg = el.get("package", "")
         self.focused = el.get("focused") == "true"
         self.selected = el.get("selected") == "true"
         self.clickable = el.get("clickable") == "true"
@@ -123,6 +124,23 @@ def screen_size():
     if sizes:
         return int(sizes[-1][0]), int(sizes[-1][1])
     return 1920, 1200
+
+
+def screen_density():
+    """The density the app is drawn at: the override `wm density` when one is set (the tablet profile's 240 dpi),
+    else the physical density. The emulator's physical density differs from its configured `hw.lcd.density`; the
+    override is the profile the app sees."""
+    out = shell("wm density")
+    override = re.search(r"Override density:\s*(\d+)", out)
+    if override:
+        return int(override.group(1))
+    physical = re.search(r"Physical density:\s*(\d+)", out)
+    if physical:
+        return int(physical.group(1))
+    any_density = re.search(r"(\d+)", out)
+    if any_density:
+        return int(any_density.group(1))
+    raise StepFailed("could not read the display density from wm density: %r" % out.strip())
 
 
 def touch_back(pause=1.5):

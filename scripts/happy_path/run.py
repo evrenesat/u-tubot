@@ -444,10 +444,13 @@ def touch_player_button(label, what):
         raise StepFailed("%s: the player screen is not clear (top: %s)" % (what, droid.top_activity()))
 
     tap(width // 2, height // 2, pause=1.2)  # show the controls overlay
-    # Modern control bar: the end pill holds ten compact 30 dp buttons (streams, subtitles, ...) from 48 dp margins; Subtitles is
-    # the second from the pill's left. The tablet profile's density is 2 (48 dp = 96 px, 30 dp = 60 px), and the dock's center
-    # is 789 px from the row top (448.5 dp row, 30 dp bottom padding, 48 dp dock).
-    tap(width - 606, 789, pause=1.5)
+    # Modern control bar, in dp: the end pill holds ten compact 30 dp buttons from a 48 dp end margin, Subtitles second from
+    # its left; the dock's centre is 448.5 - 30 - 48/2 dp below the row's top, which is the screen's top (ModernVideoPlayerGlue
+    # aligns the row at 0). Read the density the app is drawn at instead of assuming the emulator's physical one.
+    px_per_dp = droid.screen_density() / 160.0
+    x = width - int((48 + (10 - 1.5) * 30) * px_per_dp + 0.5)
+    y = int((448.5 - 30 - 48 / 2) * px_per_dp + 0.5)
+    tap(x, y, pause=1.5)
 
 
 def touch_open_subtitles():
@@ -663,6 +666,78 @@ def details_button(prefix):
     raise StepFailed("could not focus the %s button; buttons: %s; focused: %s" % (prefix, buttons, [n for n in nodes if n.focused]))
 
 
+IME_PKG = None
+
+
+def ime_package():
+    global IME_PKG
+    if IME_PKG is None:
+        IME_PKG = shell("settings get secure default_input_method").strip().split("/")[0]
+    return IME_PKG
+
+
+def keyboard_nodes(nodes):
+    pkg = ime_package()
+    if pkg:
+        return [n for n in nodes if n.pkg == pkg]
+    return [n for n in nodes if n.pkg and n.pkg != PKG]
+
+
+def keyboard_key(nodes, ch):
+    for n in keyboard_nodes(nodes):
+        label = n.label().strip()
+        if len(label) == 1 and label.lower() == ch.lower():
+            return n
+    return None
+
+
+def keyboard_search_action(nodes):
+    keys = keyboard_nodes(nodes)
+    for n in keys:
+        label = n.label().lower()
+        if any(word in label for word in ("search", "enter", "go", "done")):
+            return n
+    if keys:
+        bottom = max(n.b for n in keys)
+        row = sorted([n for n in keys if n.b >= bottom - 20], key=lambda n: n.r)
+        if row:
+            return row[-1]
+    return None
+
+
+def touch_search_text(text):
+    """Type the query on the tablet's on-screen keyboard and press its search action by touch."""
+    nodes = dump()
+    if not keyboard_nodes(nodes):
+        field = text_of(nodes, "modern_search_field")[:1]
+        if field:
+            tap_node(field[0], pause=0.8)
+    nodes, took = wait_for("the on-screen keyboard", lambda n: keyboard_nodes(n) or None, timeout=15)
+    log("the on-screen keyboard opened after %.1f s" % took)
+    keys = keyboard_nodes(nodes)
+    letters = [n.label().strip() for n in keys if len(n.label().strip()) == 1 and n.label().strip().isalpha()]
+    if letters and all(label.isupper() for label in letters):
+        shift = next((n for n in keys if "shift" in n.label().lower()), None)
+        if shift:
+            tap_node(shift, pause=0.5)
+            nodes = dump()
+    for ch in text:
+        node = keyboard_key(nodes, ch)
+        if node is None:
+            nodes = dump()
+            node = keyboard_key(nodes, ch)
+        if node is None:
+            raise StepFailed("the on-screen keyboard has no %r key; keys: %s"
+                             % (ch, sorted({n.label() for n in keyboard_nodes(nodes) if n.label()})))
+        tap_node(node, pause=0.35)
+    wait_for("the search field with %r" % text, lambda n: [x for x in text_of(n, "modern_search_field") if x.text == text], timeout=10)
+    action = keyboard_search_action(dump())
+    if action is None:
+        raise StepFailed("the on-screen keyboard has no search action key; keys: %s"
+                         % sorted({n.label() for n in keyboard_nodes(dump()) if n.label()}))
+    tap_node(action, pause=0)
+
+
 def search_for(text, films=False):
     """From the main screen (or the Films section): the top bar's Search, the keyboard, the text, Enter."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
@@ -678,9 +753,12 @@ def search_for(text, films=False):
         focus_node(lambda ns: text_of(ns, "modern_top_bar_search")[:1], "the search box")
         key("DPAD_CENTER", pause=1.5)
     wait_for("the search field", lambda n: text_of(n, "modern_search_field"), timeout=15)
-    shell("input text %s" % text)
-    time.sleep(0.8)
-    key("ENTER", pause=0)
+    if TOUCH:
+        touch_search_text(text)
+    else:
+        shell("input text %s" % text)
+        time.sleep(0.8)
+        key("ENTER", pause=0)
 
 
 def step_5_youtube():
