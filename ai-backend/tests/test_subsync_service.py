@@ -277,9 +277,9 @@ class TestJobFlow:
         await svc.start(SOURCE, "Movie.mkv", 99, "1", STREAM, DURATION_MS, None)
         body = await settle(svc, SOURCE, "Movie.mkv", 99, "1")
         assert body["verdict"] == SHIFT
-        assert calls == [10, 85, 60], "first, last, middle, then the verdict stops it"
+        assert calls == [10, 85, 60, 35], "first, last, middle, then the verdict stops it"
 
-    async def test_an_in_sync_fit_stops_the_job_after_the_third_window(self, tmp_path, probe):
+    async def test_an_in_sync_fit_stops_the_job_after_the_fourth_window(self, tmp_path, probe):
         films = FakeFilms(unique_cues())
         calls: list = []
         svc, _db = make_service(
@@ -288,7 +288,7 @@ class TestJobFlow:
         await svc.start(SOURCE, "Movie.mkv", 99, "1", STREAM, DURATION_MS, None)
         body = await settle(svc, SOURCE, "Movie.mkv", 99, "1")
         assert body["verdict"] == IN_SYNC
-        assert calls == [10, 85, 60]
+        assert calls == [10, 85, 60, 35]
 
     async def test_a_stored_evidence_row_is_matched_without_reading_the_film(self, tmp_path, probe):
         films = FakeFilms(unique_cues())

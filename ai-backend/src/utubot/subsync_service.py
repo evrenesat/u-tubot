@@ -386,7 +386,11 @@ class SubtitleSync:
             subtitle = str(entry.get("id") or "")
             if not subtitle:
                 continue
-            rows.append(await self._fit_one(key, heard, source, file_name, size_bytes, subtitle))
+            rows.append(
+                await self._fit_one(
+                    key, heard, source, file_name, size_bytes, subtitle, duration_ms
+                )
+            )
         return {"evidence": True, "best": _best_row(rows), "subtitles": rows}
 
     async def _fit_one(
@@ -397,6 +401,7 @@ class SubtitleSync:
         file_name: str,
         size_bytes: int | None,
         subtitle: str,
+        duration_ms: int | None,
     ) -> dict:
         """One listed subtitle against the stored words: its cues, the fit, the stored verdict."""
         try:
@@ -406,18 +411,24 @@ class SubtitleSync:
         except FilmRefused:
             return _fit_row(subtitle, SyncResult(UNCERTAIN, 0, 1.0, CONF_LOW, 0, 0, 0))
         sha = hashlib.sha1(body).hexdigest()
-        result = await asyncio.to_thread(self._match, heard, cues)
+        result = await asyncio.to_thread(self._match, heard, cues, duration_ms)
         self._store_result(key, sha, result)
         return _fit_row(subtitle, result)
 
     def _match(
-        self, heard: list[WindowEvidence], cues: list[tuple[float, float, str]]
+        self,
+        heard: list[WindowEvidence],
+        cues: list[tuple[float, float, str]],
+        duration_ms: int | None,
     ) -> SyncResult:
         """The anchors of the stored windows against one subtitle's cues, and the fit (pure CPU work,
         run off the event loop by `_fit_one`)."""
         timed = [Cue(start, end, [text]) for start, end, text in cues]
+        duration_s = duration_ms / 1000.0 if duration_ms else None
         return fit(
-            [text_anchors(evidence.words, timed) for evidence in heard], self._cfg.films.sync
+            [text_anchors(evidence.words, timed) for evidence in heard],
+            self._cfg.films.sync,
+            duration_s,
         )
 
     # ---- the job --------------------------------------------------------------------------------------
@@ -495,7 +506,11 @@ class SubtitleSync:
             for number, window in enumerate(_window_order(windows), start=1):
                 heard.append(await listen(proxy, track, window))
                 if number >= FIT_AFTER_WINDOWS:
-                    verdict = fit([text_anchors(evidence.words, cues) for evidence in heard], sync)
+                    duration_ms = getattr(job, "duration_ms", None)
+                    duration_s = (duration_ms / 1000.0) if duration_ms else None
+                    verdict = fit(
+                        [text_anchors(evidence.words, cues) for evidence in heard], sync, duration_s
+                    )
                     if verdict.verdict in (IN_SYNC, SHIFT) and verdict.confidence == CONF_HIGH:
                         break
             return heard, _alpha2(track.language) or job.audio_lang
@@ -550,8 +565,12 @@ class SubtitleSync:
     ) -> SyncResult:
         """The fit of every window's anchors, and the language check when nothing is sure."""
         cues = [Cue(start, end, [text]) for start, end, text in job.cues]
+        duration_ms = getattr(job, "duration_ms", None)
+        duration_s = (duration_ms / 1000.0) if duration_ms else None
         result = fit(
-            [text_anchors(evidence.words, cues) for evidence in heard], self._cfg.films.sync
+            [text_anchors(evidence.words, cues) for evidence in heard],
+            self._cfg.films.sync,
+            duration_s,
         )
         if result.verdict == UNCERTAIN:
             heard_lang = _majority_language(heard) or heard_lang

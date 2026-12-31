@@ -46,6 +46,27 @@
   `GET /v1/admin/status` carries `rd_proxy.state`; `config.py`, `config.example.toml`, `ai/CONTRACT.md` and
   `tests/test_rd_proxy_status.py` are in place. Nothing is absent on main, so no code change is made here.
 - This branch records the finding as the real diff; the empty marker commit on it is not a delivery.
+## 2026-12-30 (UTB-3438 / UTB-852-1: subtitle auto-sync checkpoint 2: fit the anchors, give a verdict, retime the cues)
+
+- `subsync.py`: `SyncResult` (verdict, offset, scale, confidence, window and anchor counts, inlier share,
+  median and 95th percentile residual, message), `fit_anchors` (identity first, scale-1 median offset,
+  every known frame-rate ratio tried directly alongside a free scale snapped to a known ratio when close,
+  with offset refit and the free-scale residual gate, per-window median spread check for `different_cut`,
+  limits, dead band, held-out window, high/medium/low confidence) and `retime` (shifted cues moved to
+  `scale * t + offset`, clamped at zero, cues ending before zero dropped, `words=None`, input untouched;
+  other verdicts keep times).
+- `config.py` / `config.example.toml`: `FilmSyncConfig` gains the fit thresholds (`min_anchors`,
+  `min_windows`, `inlier_share`, `tolerance_s`, `scale_gain`, `cut_spread_s`, `dead_band_ms`,
+  `max_offset_s`, `max_median_error_ms`, `scale_min`, `scale_max`, `scale_snap_tolerance`,
+  `scale_min_windows`, `free_scale_median_ms`, `high_windows`, `high_windows_short`, `short_film_s`,
+  `high_anchors`, `high_p95_ms`, `heldout_share`, `medium_anchors`, `medium_median_ms`), all commented
+  beside the existing sync keys.
+- Fix round 2: `_fit_line` evaluates every `KNOWN_RATIOS` entry (gain gate, best share) instead of only
+  scale 1 plus a snap-or-free candidate, so jittered frame-rate anchors whose free slope falls outside
+  `scale_snap_tolerance` still fit the exact ratio; `_heldout_ok` passes `len(rest)` (the post-holdout
+  group count) to `_fit_line` so a 3-group holdout fit needs 3 remaining groups for a scale.
+- Tests (`tests/test_subsync_fit.py`): table cases for a constant shift, in-sync, snapped frame-rate
+  ratio, wrong anchors, two-step different cut, too few anchors/windows, offset beyond max and retime.
 
 ## 2026-12-30 (UTB-3352 / issue 264: offline replay of every YouTube answer, emulator demo from recorded files)
 

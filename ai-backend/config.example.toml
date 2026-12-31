@@ -639,17 +639,30 @@ max_tokens = 2000
 
 # Subtitle auto-sync: the text anchors of a few sampled windows are fitted to one verdict for the whole
 # file (new cue time = scale * old + offset_ms); the sync job listens to the film through the seek proxy.
-# The first nine keys are the fit's rules, the last five the job's limits.
+# The first twenty-two keys are the fit's rules, the last five the job's limits.
 # [films.sync]
 # min_anchors = 12                   # fewer anchors than this in all windows: uncertain, nothing changes
 # min_windows = 2                    # fewer windows with anchors than this: uncertain
 # inlier_share = 0.7                 # this share of the anchors on one line: the line is accepted
-# tolerance_s = 0.5                  # an anchor counts on the line within this of it
+# tolerance_s = 0.5                  # an anchor counts on the line within this of it (also held-out)
 # scale_gain = 0.2                   # a frame-rate ratio wins over scale 1 only by this share, from 3+ windows
 # cut_spread_s = 1.5                 # the window medians this far apart: a different cut, not a shift
 # dead_band_ms = 250                 # an offset below this is nothing: in sync
 # max_offset_s = 600                 # an offset above this is not a sync: uncertain
-# max_median_error_ms = 250          # a shift is confident only up to this median error
+# max_median_error_ms = 250          # high confidence needs a median residual at most this
+# scale_min = 0.9                    # the lowest accepted scale of the fitted line
+# scale_max = 1.1                    # the highest accepted scale of the fitted line
+# scale_snap_tolerance = 0.0015      # a free slope this close to a known frame-rate ratio snaps to it
+# scale_min_windows = 3              # the fitted scale is used only with anchors from this many windows
+# free_scale_median_ms = 150         # a free scale is kept only up to this median residual
+# high_windows = 4                   # high confidence needs this many windows with anchors
+# high_windows_short = 3             # ... or this many for a film shorter than short_film_s
+# short_film_s = 1800                # a film shorter than this uses high_windows_short
+# high_anchors = 25                  # high confidence needs at least this many anchors
+# high_p95_ms = 600                  # high confidence needs a 95th percentile residual at most this
+# heldout_share = 0.7                # the held-out window passes when at least this share fits
+# medium_anchors = 10                # medium confidence needs at least this many anchors
+# medium_median_ms = 350             # medium confidence needs a median residual at most this
 # max_bytes = 2147483648             # the film bytes one sync job may read (2 GiB)
 # window_timeout_s = 45.0            # one audio window's ffmpeg run
 # job_timeout_s = 180.0              # the whole sync job

@@ -1458,7 +1458,7 @@ class FilmRatingsConfig(BaseModel):
 
 
 class FilmSyncConfig(BaseModel):
-    """Subtitle auto-sync (`subsync_fit.py`): the verdict rules of the fit and the sync job's limits.
+    """Subtitle auto-sync (`subsync.py`): the verdict rules of the fit and the sync job's limits.
 
     The fit turns the text anchors of a few sampled windows into one verdict for the whole file
     (new cue time = `scale * old + offset_ms`); the job listens to the film through the seek proxy
@@ -1470,7 +1470,7 @@ class FilmSyncConfig(BaseModel):
     min_windows: int = Field(default=2, ge=1)
     # This share of the anchors on one line: the line is accepted (in sync, or a shift worth applying).
     inlier_share: float = Field(default=0.7, gt=0.0, le=1.0)
-    # An anchor counts on the line within this of it.
+    # An anchor counts on the line within this of it (also the held-out prediction tolerance).
     tolerance_s: float = Field(default=0.5, gt=0.0)
     # A frame-rate ratio replaces scale 1 only when its share beats it by this, with anchors from at least 3 windows.
     scale_gain: float = Field(default=0.2, ge=0.0, le=1.0)
@@ -1480,7 +1480,7 @@ class FilmSyncConfig(BaseModel):
     dead_band_ms: int = Field(default=250, ge=0)
     # An offset above this is not a sync of this file.
     max_offset_s: float = Field(default=600.0, gt=0.0)
-    # A shift is confident (and applied) only up to this median error.
+    # High confidence needs a median residual at most this many milliseconds.
     max_median_error_ms: int = Field(default=250, ge=0)
     # The film bytes one sync job may read through the proxy (2 GiB).
     max_bytes: int = Field(default=2 * 1024 * 1024 * 1024, ge=1024)
@@ -1491,6 +1491,32 @@ class FilmSyncConfig(BaseModel):
     max_jobs: int = Field(default=1, ge=1)
     # Window recordings kept as evidence of the last sync.
     evidence_max_files: int = Field(default=200, ge=1)
+    # The lowest accepted scale of the fitted line.
+    scale_min: float = Field(default=0.9, gt=0.0)
+    # The highest accepted scale of the fitted line.
+    scale_max: float = Field(default=1.1, gt=0.0)
+    # A free slope this close to a known frame-rate ratio snaps to that exact ratio.
+    scale_snap_tolerance: float = Field(default=0.0015, ge=0.0)
+    # The fitted scale is used only with anchors from at least this many windows.
+    scale_min_windows: int = Field(default=3, ge=1)
+    # A free scale is kept only when the median residual is at most this many milliseconds.
+    free_scale_median_ms: int = Field(default=150, ge=0)
+    # High confidence needs at least this many windows with anchors.
+    high_windows: int = Field(default=4, ge=1)
+    # High confidence needs this many windows with anchors when the film is shorter than short_film_s.
+    high_windows_short: int = Field(default=3, ge=1)
+    # A film shorter than this many seconds uses high_windows_short.
+    short_film_s: float = Field(default=1800.0, gt=0.0)
+    # High confidence needs at least this many anchors.
+    high_anchors: int = Field(default=25, ge=1)
+    # High confidence needs a 95th percentile residual at most this many milliseconds.
+    high_p95_ms: int = Field(default=600, ge=0)
+    # The held-out window passes when at least this share of its anchors fit the prediction.
+    heldout_share: float = Field(default=0.7, gt=0.0, le=1.0)
+    # Medium confidence needs at least this many anchors.
+    medium_anchors: int = Field(default=10, ge=1)
+    # Medium confidence needs a median residual at most this many milliseconds.
+    medium_median_ms: int = Field(default=350, ge=0)
 
 
 class FilmsConfig(BaseModel):
@@ -1561,7 +1587,7 @@ class FilmsConfig(BaseModel):
     stremio: StremioConfig = Field(default_factory=StremioConfig)
     # The scores of a title (IMDb, Rotten Tomatoes) shown on the films cards and details (`film_ratings.py`).
     ratings: FilmRatingsConfig = Field(default_factory=FilmRatingsConfig)
-    # Subtitle auto-sync (`subsync_fit.py`): the fit of the window anchors and the sync job's limits.
+    # Subtitle auto-sync (`subsync.py`): the fit of the window anchors and the sync job's limits.
     sync: FilmSyncConfig = Field(default_factory=FilmSyncConfig)
 
     def source_urls(self) -> list[str]:

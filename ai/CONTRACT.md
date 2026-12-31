@@ -3370,7 +3370,7 @@ It changes nothing itself: the answer is a verdict and one line, and the TV re-t
   with a `reason`, and `none` when nothing is known for this subtitle of this release.
 - `reason` is why it stopped (one of the ten below, or `subtitle_unavailable`), never an address, and null
   whenever the job runs or finished. `verdict` is `shift`, `in_sync`, `uncertain`, `different_cut` or
-  `other_language`, `confidence` is `high` or `low`, and all three are null while the job runs and when it
+  `other_language`, `confidence` is `high`, `medium` or `low`, and all three are null while the job runs and when it
   failed. A client reads a null as the empty string it is told to be.
 - The line is `new cue time = scale * old time + offset_ms`: `offset_ms` is added to a cue's own time, so a
   negative offset moves every cue earlier (the speech was heard before the cue was timed) and a positive one
@@ -3414,7 +3414,7 @@ rescales and shifts them." when `scale` is not 1.
 - The limit of one job: at most `[films.sync] max_bytes` (2 GiB) of film bytes read through the guarded seek
   proxy, `[films.sync] job_timeout_s` (180 s) for the whole job, and `[films.sync] max_jobs` (1) job server
   wide — a second film is answered `busy` (409) while one runs, and the same release joins its running job.
-  The fit's own rules are the first nine `[films.sync]` keys (`docs/server.md`).
+  The fit's own rules are the twenty-two fit keys of `[films.sync]` (`docs/server.md`).
 - One log line per finished job (seconds, bytes read, windows, anchors, verdict), never an address.
 - TV (`UtubotFilmSubtitlesController`): the picker offers "Sync this subtitle" for an internet subtitle with an
   id. The TV starts the job once and polls every 2 s up to 240 s while the film keeps playing. It applies the

@@ -13,7 +13,7 @@ import pytest
 
 from utubot.captions.types import Cue, Word
 from utubot.config import FilmsConfig, FilmSyncConfig
-from utubot.subsync import TextAnchor, text_anchors
+from utubot.subsync import TextAnchor, _free_scale, fit_anchors, retime, text_anchors
 from utubot.subsync_fit import (
     DIFFERENT_CUT,
     IN_SYNC,
@@ -109,7 +109,7 @@ class TestRules:
         deltas = [0.05, -0.03, 0.02, -0.05, 0.04, -0.02]
         result = fit([_delta_window(deltas), _delta_window(deltas)], FilmSyncConfig())
         assert result.verdict == IN_SYNC
-        assert result.confidence == "high"
+        assert result.confidence == "medium"
         assert result.scale == 1.0
         assert abs(result.offset_ms) <= 50
         assert "Nothing was changed" in result.message()
@@ -118,7 +118,7 @@ class TestRules:
         deltas = [2.4, 2.42, 2.38, 2.41, 2.39, 2.40]
         result = fit([_delta_window(deltas), _delta_window(deltas)], FilmSyncConfig())
         assert result.verdict == SHIFT
-        assert result.confidence == "high"
+        assert result.confidence == "medium"
         assert result.scale == 1.0
         assert result.offset_ms == -2400
         assert "2.4" in result.message() and "ahead" in result.message()
@@ -134,7 +134,7 @@ class TestRules:
         windows = _frame_rate_windows(4, 3, 5.0, "ahead")
         result = fit(windows, FilmSyncConfig())
         assert result.verdict == SHIFT
-        assert result.confidence == "high"
+        assert result.confidence == "medium"
         assert result.scale == pytest.approx(23.976 / 25.0, abs=1e-6)
         assert result.offset_ms == pytest.approx(-5.0 * (23.976 / 25.0) * 1000, abs=3)
         assert "frame rate" in result.message()
@@ -188,7 +188,7 @@ class TestRules:
         ]
         result = fit(windows, FilmSyncConfig())
         assert result.verdict == IN_SYNC
-        assert result.confidence == "high"
+        assert result.confidence == "medium"
         assert result.scale == 1.0
         assert result.offset_ms == -200
 
@@ -200,13 +200,13 @@ class TestRules:
         assert result.offset_ms == pytest.approx(-700000, abs=30)
 
     def test_a_loose_line_is_uncertain(self):
-        deltas = [1.0, 1.6] * 6
+        deltas = [1.0, 2.0] * 6
         windows = [
             _delta_window(deltas[w * 3 : w * 3 + 3], first_s=w * 35.0 + 5.0) for w in range(4)
         ]
         result = fit(windows, FilmSyncConfig())
         assert result.verdict == UNCERTAIN
-        assert result.median_error_ms == 300
+        assert result.median_error_ms == 500
 
 
 class TestResult:
@@ -237,3 +237,198 @@ def test_the_convention_holds_from_real_text_anchors():
     assert result.verdict == SHIFT
     assert result.scale == 1.0
     assert result.offset_ms == pytest.approx(-2400, abs=60)
+
+
+FILM_DURATION_S = 7200.0
+TABLE_WINDOWS = 5
+TABLE_PER_WINDOW = 6
+
+
+def _table_windows(builder, n_windows: int = TABLE_WINDOWS, per_window: int = TABLE_PER_WINDOW):
+    windows = []
+    cue = 0
+    for w in range(n_windows):
+        window = []
+        for k in range(per_window):
+            film_s = 30.0 + w * 1400.0 + k * 60.0
+            window.append(TextAnchor(cue, builder(w, k, film_s), film_s, 1.0))
+            cue += 1
+        windows.append(window)
+    return windows
+
+
+class TestAnchorFitTable:
+    def test_constant_shift_is_high_confidence(self):
+        windows = _table_windows(lambda w, k, film: film + 2.4)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.offset_ms == pytest.approx(-2400, abs=150)
+        assert result.confidence == "high"
+        assert result.scale == 1.0
+
+    def test_small_shift_is_in_sync(self):
+        windows = _table_windows(lambda w, k, film: film + 0.1)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == IN_SYNC
+        assert result.confidence == "high"
+        assert result.offset_ms == 0
+        assert result.scale == 1.0
+
+    def test_frame_rate_ratio_snaps_and_offsets(self):
+        ratio = 25.0 / 23.976
+        windows = _table_windows(lambda w, k, film: film * ratio + 1.1)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.confidence == "high"
+        assert result.scale == pytest.approx(23.976 / 25.0, abs=1e-6)
+        assert result.offset_ms == pytest.approx(-1.1 * (23.976 / 25.0) * 1000, abs=150)
+
+    def test_one_sixth_wrong_anchors_keep_the_offset(self):
+        def builder(w, k, film):
+            if k == 2:
+                return film + 9.0
+            return film + 2.4
+
+        windows = _table_windows(builder)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.confidence == "medium"
+        assert result.offset_ms == pytest.approx(-2400, abs=200)
+
+    def test_one_third_wrong_anchors_is_uncertain(self):
+        def builder(w, k, film):
+            if k in (2, 4):
+                return film + 9.0
+            return film + 2.4
+
+        windows = _table_windows(builder)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == UNCERTAIN
+        assert result.confidence == "low"
+
+    def test_two_step_offsets_are_a_different_cut(self):
+        windows = _table_windows(lambda w, k, film: film + (2.4 if w < 2 else 22.0), n_windows=4)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == DIFFERENT_CUT
+        cues = [Cue(10.0, 12.0, ["One"]), Cue(20.0, 22.0, ["Two"])]
+        moved = retime(cues, result)
+        assert [(c.start, c.end) for c in moved] == [(10.0, 12.0), (20.0, 22.0)]
+        assert [(c.start, c.end) for c in cues] == [(10.0, 12.0), (20.0, 22.0)]
+
+    def test_one_window_of_three_anchors_is_uncertain_low(self):
+        window = [
+            TextAnchor(0, 32.4, 30.0, 1.0),
+            TextAnchor(1, 92.4, 90.0, 1.0),
+            TextAnchor(2, 152.4, 150.0, 1.0),
+        ]
+        result = fit_anchors([window], FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == UNCERTAIN
+        assert result.confidence == "low"
+
+    def test_offset_beyond_max_is_uncertain(self):
+        windows = _table_windows(lambda w, k, film: film + 900.0)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == UNCERTAIN
+
+    def test_retime_moves_cues_and_drops_those_before_zero(self):
+        windows = _table_windows(lambda w, k, film: film + 2.4)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        first = Cue(10.0, 12.0, ["One"], words=[Word(10.0, 12.0, "One")])
+        second = Cue(0.5, 1.0, ["Two"])
+        cues = [first, second]
+        moved = retime(cues, result)
+        assert len(moved) == 1
+        assert moved[0].start == pytest.approx(7.6)
+        assert moved[0].end == pytest.approx(9.6)
+        assert moved[0].words is None
+        assert cues[0].start == 10.0 and cues[0].end == 12.0 and cues[0].words is not None
+        assert len(cues) == 2
+
+    def test_three_windows_of_anchors_are_medium_confidence(self):
+        windows = _table_windows(lambda w, k, film: film + 2.4, n_windows=3)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.confidence == "medium"
+        assert result.scale == 1.0
+        assert result.offset_ms == pytest.approx(-2400, abs=150)
+
+    def test_short_film_constant_shift_keeps_scale_one(self):
+        windows = [_delta_window([2.4] * 7, first_s=10.0 + w * 70.0, step_s=8.0) for w in range(4)]
+        result = fit_anchors(windows, 300.0, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.confidence == "high"
+        assert result.scale == 1.0
+        assert result.offset_ms == pytest.approx(-2400, abs=150)
+        moved = retime([Cue(10.0, 12.0, ["One"])], result)
+        assert moved[0].start == pytest.approx(7.6)
+
+    def test_four_windows_of_frame_rate_anchors_are_high_confidence(self):
+        windows = _frame_rate_windows(4, 7, 0.0, "ahead")
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.confidence == "high"
+        assert result.anchors == 28
+        assert result.windows == 4
+        assert result.scale == pytest.approx(23.976 / 25.0, abs=1e-6)
+        assert result.offset_ms == pytest.approx(0, abs=30)
+
+    def test_scattered_zero_and_three_second_anchors_are_a_different_cut(self):
+        windows = [
+            _delta_window([0.0] * 6, first_s=5.0),
+            _delta_window([0.0] * 6, first_s=205.0),
+            _delta_window([3.0] * 6, first_s=405.0),
+        ]
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == DIFFERENT_CUT
+        assert result.confidence == "low"
+        assert result.inlier_share < FilmSyncConfig().inlier_share
+        assert "different cut" in result.message()
+
+    def test_p95_outlier_among_twenty_five_anchors_keeps_high_confidence(self):
+        def builder(w, k, film):
+            return film + (3.0 if w == 4 and k == 4 else 0.1)
+
+        windows = _table_windows(builder, n_windows=5, per_window=5)
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == IN_SYNC
+        assert result.confidence == "high"
+        assert result.p95_error_ms == 100
+        assert result.p95_error_ms < 3000
+
+    def test_jittered_frame_rate_anchors_outside_snap_tolerance_still_fit(self):
+        ratio = 25.0 / 23.976
+        windows = []
+        cue = 0
+        for w in range(4):
+            window = []
+            for k in range(5):
+                film_s = w * 200.0 + k * 10.0 + 5.0
+                jitter = 0.35 if cue % 2 == 0 else -0.35
+                window.append(_anchor(cue, film_s * ratio + 2.0 + jitter, film_s))
+                cue += 1
+            windows.append(window)
+        cfg = FilmSyncConfig()
+        free = _free_scale([anchor for window in windows for anchor in window])
+        assert free is not None and abs(free - 23.976 / 25.0) > cfg.scale_snap_tolerance
+        result = fit_anchors(windows, FILM_DURATION_S, cfg)
+        assert result.verdict == SHIFT
+        assert result.scale == pytest.approx(23.976 / 25.0, abs=1e-9)
+
+    def test_retime_rescales_and_shifts_with_the_frame_rate(self):
+        windows = _frame_rate_windows(4, 7, 2.0, "ahead")
+        result = fit_anchors(windows, FILM_DURATION_S, FilmSyncConfig())
+        assert result.verdict == SHIFT
+        assert result.confidence == "high"
+        assert result.scale == pytest.approx(23.976 / 25.0, abs=1e-6)
+        assert result.offset_ms == pytest.approx(-2.0 * (23.976 / 25.0) * 1000, abs=3)
+        first = Cue(10.0, 12.0, ["One"], words=[Word(10.0, 12.0, "One")])
+        second = Cue(0.5, 1.0, ["Two"])
+        cues = [first, second]
+        moved = retime(cues, result)
+        assert len(moved) == 1
+        assert moved[0].start == pytest.approx(7.6724, abs=0.01)
+        assert moved[0].end == pytest.approx(9.5905, abs=0.01)
+        assert moved[0].words is None
+        assert cues[0].start == 10.0 and cues[0].end == 12.0 and cues[0].words is not None
+        assert len(cues) == 2

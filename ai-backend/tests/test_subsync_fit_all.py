@@ -37,7 +37,7 @@ DURATION_MS = 1_800_000
 SOURCE = film_source(KEY, FILE, DURATION_MS)
 PARAMS = {"source_key": KEY, "file_name": FILE, "size": SIZE, "lang": "en"}
 CUES = unique_cues()
-SHORT = unique_cues(6)
+SHORT = unique_cues(7)
 
 
 class FakePicker:
@@ -69,7 +69,7 @@ def make_service(tmp_path, picker, listener=None) -> tuple[SubtitleSync, Databas
     return SubtitleSync(cfg, db, picker, FakeASR(), listener=listener), db
 
 
-def store_evidence(db: Database, svc: SubtitleSync, cues, delta: float, windows: int = 2) -> None:
+def store_evidence(db: Database, svc: SubtitleSync, cues, delta: float, windows: int = 4) -> None:
     """What a finished job heard: the same words in `windows` windows, `delta` behind the clock."""
     words = cue_words(cues, delta)
     svc._store_evidence(
@@ -166,12 +166,12 @@ class TestFitAll:
         assert all(
             r["confidence"] == CONF_HIGH and r["offset_ms"] == 0 for r in answer["subtitles"]
         )
-        assert [r["anchors"] for r in answer["subtitles"]] == [24, 12]
+        assert [r["anchors"] for r in answer["subtitles"]] == [48, 28]
         assert answer["best"] == "long"
         assert picker.asked == ["long", "short"]
         assert stored_rows(db) == [
-            (file_key(SOURCE, SIZE), hashlib.sha1(b"bytes long").hexdigest(), IN_SYNC, 0, 24),
-            (file_key(SOURCE, SIZE), hashlib.sha1(b"bytes short").hexdigest(), IN_SYNC, 0, 12),
+            (file_key(SOURCE, SIZE), hashlib.sha1(b"bytes long").hexdigest(), IN_SYNC, 0, 48),
+            (file_key(SOURCE, SIZE), hashlib.sha1(b"bytes short").hexdigest(), IN_SYNC, 0, 28),
         ]
 
     async def test_a_shift_is_scored_with_its_offset(self, tmp_path):

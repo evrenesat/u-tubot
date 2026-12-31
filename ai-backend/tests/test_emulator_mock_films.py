@@ -170,7 +170,10 @@ def verdict_of(tmp_path, mode, happy, cfg=None):
     job = sync._jobs["rel:tt0000003:1"]
     heard = asyncio.run(listen())
     return SubtitleSync._verdict(
-        SimpleNamespace(_cfg=cfg), SimpleNamespace(cues=job.cues, subtitle_lang="eng"), heard, None
+        SimpleNamespace(_cfg=cfg),
+        SimpleNamespace(cues=job.cues, subtitle_lang="eng", duration_ms=DURATION_S * 1000),
+        heard,
+        None,
     )
 
 

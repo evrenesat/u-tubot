@@ -882,9 +882,12 @@ One job runs at a time (`[films.sync] max_jobs`, 1): a second film is answered `
 the running job. The limit of one job is `[films.sync] max_bytes` (2 GiB of film bytes through the proxy),
 `window_timeout_s` (45 s for one window's ffmpeg run) and `job_timeout_s` (180 s for the whole job); the evidence of the
 last `evidence_max_files` (200) releases is kept and the oldest goes. The fit's own rules — when a shift is confident,
-when the file is a different cut, the dead band around zero and the frame-rate ratios it tries — are the other nine keys
-of `[films.sync]` (`min_anchors`, `min_windows`, `inlier_share`, `tolerance_s`, `scale_gain`, `cut_spread_s`,
-`dead_band_ms`, `max_offset_s`, `max_median_error_ms`; every one with its default in `config.example.toml`).
+when the file is a different cut, the dead band around zero, the frame-rate ratios and the confidence levels — are the
+twenty-two fit keys of `[films.sync]` (`min_anchors`, `min_windows`, `inlier_share`, `tolerance_s`, `scale_gain`,
+`cut_spread_s`, `dead_band_ms`, `max_offset_s`, `max_median_error_ms`, `scale_min`, `scale_max`,
+`scale_snap_tolerance`, `scale_min_windows`, `free_scale_median_ms`, `high_windows`, `high_windows_short`,
+`short_film_s`, `high_anchors`, `high_p95_ms`, `heldout_share`, `medium_anchors`, `medium_median_ms`; every one
+with its default in `config.example.toml`).
 
 The stream's address reaches the server in the request body only: it is kept in memory for the job, never stored, never
 logged and never echoed. One log line per finished job carries the seconds, the bytes read, the windows, the anchors and
