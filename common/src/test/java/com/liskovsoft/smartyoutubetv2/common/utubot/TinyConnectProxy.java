@@ -135,8 +135,6 @@ public final class TinyConnectProxy {
             String requestLine = in.readLine();
 
             if (requestLine == null) {
-                mAttempts.add(new Attempt("(closed)", "", "", 0));
-
                 return;
             }
 
@@ -154,21 +152,23 @@ public final class TinyConnectProxy {
 
             OutputStream out = s.getOutputStream();
             int answered;
+            String response;
 
             if (!"CONNECT".equals(first[0])) {
                 answered = 405;
-                out.write("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                response = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             } else if (!mLogin.equals(authorization)) {
                 answered = 407;
-                out.write(("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"rd\"\r\nContent-Length: 0\r\n"
-                        + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                response = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"rd\"\r\nContent-Length: 0\r\n"
+                        + "Connection: close\r\n\r\n";
             } else {
                 answered = 200;
-                out.write("HTTP/1.1 200 Connection established\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+                response = "HTTP/1.1 200 Connection established\r\n\r\n";
             }
 
-            out.flush();
             mAttempts.add(new Attempt(first[0], first.length > 1 ? first[1] : "", authorization, answered));
+            out.write(response.getBytes(StandardCharsets.UTF_8));
+            out.flush();
         } catch (IOException ignored) {
         } catch (RuntimeException e) {
             System.err.println("tiny-connect-proxy: " + e);
