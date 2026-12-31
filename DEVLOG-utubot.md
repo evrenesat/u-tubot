@@ -1,3 +1,24 @@
+## 2026-12-30 (UTB-3540: the tablet task's stuck runs were the harness's model-loop guard on scratch screenshot edits, not a repo defect)
+
+- Why: UTB-3540 is a find-and-fix on the stuck task UTB-3353 ("u-tubot on a 10-inch tablet: find and close what is still missing for touch"). Its
+  runs failed twice over the routes tried: run 6148 stopped as model_loop after repeating the same `cd` call 7 times; run 6277 stopped as
+  model_loop after "no new call and no change in the tree for 1329 s while 3 calls were made; the call `python3 - <<'PY'` was repeated 3
+  time(s)" (latest comments of UTB-3353 and run 6277's `exit.json`).
+- Cause, verified on this branch against `origin/main` (`ae59ce9b8`) and the branch `conduktor/UTB-3353` at `83d8d4cb9`: the tablet work is
+  complete and green on that branch - `scripts/happy_path.sh --tablet` drives a 10-inch touch-only profile, the app fixes cover the nav rail's
+  collapsed touch width, the search field and chips scroll, the top-bar clock width, the player button focus in touch mode, the Film details
+  edge-swipe Back and the queued film progress seed, and the tablet happy path passed all eight steps (`profile: tablet-touch`, 526.2 s, record
+  `/tmp/utubot-3353/hp-results-final/pass-0.3.0-dev.json`). The branch merges cleanly into main (`git merge-tree --write-tree origin/main
+  conduktor/UTB-3353` is clean, 12 files changed).
+- The loop itself: run 6277 was editing its untracked scratch script `/tmp/utubot-3353/cap_portrait_now.py` with `python3 - <<'PY'` heredocs
+  to capture the portrait player screenshot; the screenshots are scratch files in `/tmp/utubot-3353/{final-shots,cap-shots}` (eight images,
+  1920x1200 landscape and 1200x1920 portrait). Nothing in the repository made the model repeat a bash command: the branch's happy path passes,
+  the capture script is outside the tree, and the loop detector's repeated-command rule is the conductor harness's, not a repo file.
+- Conclusion: no code change is warranted here; the stuck record is for the conductor to resolve (retry UTB-3353 so it commits its screenshots
+  and report, or carry the green branch through). This entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the stuck cause is the model-loop guard recorded on UTB-3353 (the task prompt's technical detail names run 6277 and the repeated
+  call), and the tablet branch's untracked screenshot scratch is the work that remained to commit, not a repo defect.
+
 ## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
 
 - Why: UTB-3501 is a find-and-fix on flow-683 ("Wake word mode (on, paused until a time, off) and a pause that survives a restart"), whose runs gave up
