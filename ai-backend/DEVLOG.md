@@ -91,15 +91,32 @@
   `cuts.py:3802`, `cut_document` label truncation at `cuts.py:1411`), `own_cuts` keyed by `prompt_key` with no
   versions, and the Inbox baseline where described cuts already carry the truncated prompt as `label` while
   `title` is the video title and the renamed own-cut name is unused.
-- Review fixes recorded in the plan: the one-question wire (`question`/`question_default`/`question_answer`/
+- Review r0 fixes recorded in the plan: the one-question wire (`question`/`question_default`/`question_answer`/
   `question_expires_at`, `state="asking"`, `PUT /v1/cut-requests/{id} {"answer"}`, TV/phone/extension surfaces,
   `cuts.question_wait_s` timeout default and dismiss), the follow-up version wire and DB identity
-  (`parent_request_id`, `root_key`, `version`, `POST .../cuts` parent, `own-cuts` version groups, distinct cut
+  (`parent_request_id`, `root_key`, `POST .../cuts` parent, `own-cuts` version groups, distinct cut
   cache keys, client "Follow up…" entries and tests), TV microphone only (remote mic key belongs to Google
   assistant, `ai/VOICE_CONTROL_PLAN.md:102-104`), `Studio`/`step` in `studio.py` (not `llm.py`), and the extension
   parity row tied to the Cut tab in checkpoint 16 / R2 of `plans/extension-later.md`, not checkpoint 18.
-- Status: draft 2, no runtime code yet; checkpoint 1 is the emulator baseline run.
-- Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step).
+- Review r1 fixes recorded in the plan: the chain version is now a distinct `cut_version` key (DB column,
+  request card/document, `own-cuts` groups and cache identity) while the cut document's `"version"` stays
+  `CUT_DOC_VERSION`; parent lookup is specified (same user and video, `state=ready`, `404` missing/another user,
+  `400` another video/not ready) and the parent prompt/brief/cut parts are passed into the coordinator; the
+  Inbox adds `intentional: true`, `prompt_key` = `root_key`, keeps `title` as the video title and uses the
+  renamed own-cut name or truncated prompt as `label`, with rename updating existing Inbox rows; `own-cuts`
+  keeps the newest version's old top-level fields as additive fields alongside `versions`; the coordinator
+  task defaults (`reasoning_effort="medium"`, `max_tokens=4000`), measured candidate aliases
+  (`glm-5.3-flash`, `vision`/`utubot-vision`, `deepseek-v4.1-flash`, earlier `heavy`/`heavy-alt`/`light`),
+  `scripts/cut_bench.py` described-request update, report/config/docs targets, and `cuts_director` plumbing in
+  `FEATURE_KEYS`/`_tag_features`, `admin.js` labels/hints, `config.example.toml`, `docs/server.md`, contract
+  feature list and feature tests are named; `cuts.question_wait_s` is documented in `config.py` and
+  `config.example.toml`; both Quick and Watched are corrected as having format repair and length retry (Quick
+  also rank retry), neither semantic repair; the stale `cut-model` parity row is tied to checkpoint 16/R2 and
+  the contract's Cut-tab line updated; the emulator baseline deferral to checkpoint 1 is recorded as awaiting
+  owner acceptance (owner card).
+- Status: draft 3, no runtime code yet; checkpoint 1 is the emulator baseline run once deferral is accepted.
+- Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step); backend tests
+  passed with one flaky `test_asr_engines` retry.
 
 ## 2026-12-30 (UTB-1032 rebase: reader safety already on main)
 
