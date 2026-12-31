@@ -37,6 +37,11 @@
   ticks all four boxes (parity n/a, no wire change, no YouTube or secret, `check: pass` in 46 s with no heavy step
   needed) and carries `Changelog: New: u·tubot summaries in Firefox on the computer.` as the plan names.
 
+## 2026-12-31 (UTB-3805: 0.1.3 carries the captions of the open page, already on main)
+
+- UTB-3552 (#1158) already raised `version` from 0.1.2 to 0.1.3 and recorded the caption read and upload in this devlog, so this task has no version bump left to make.
+- The release timer signs, checks and publishes 0.1.3 from main; the captions of the watched page are carried by that release.
+
 ## 2026-12-31 (task branch synced with main after R1 landed)
 
 - The R1 work is already on main: s01 to s08 of `plans/extension-r1.md` landed through their flow pull requests, up to the
