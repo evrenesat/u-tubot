@@ -70,7 +70,7 @@
         <HorizontalScrollView
             android:id="@+id/modern_search_chips_scroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="@dimen/modern_search_chip_height"
             android:layout_marginStart="@dimen/modern_content_left"
             android:layout_marginEnd="@dimen/modern_content_left"
             android:layout_marginTop="@dimen/modern_search_chips_top"
@@ -82,7 +82,7 @@
             <LinearLayout
                 android:id="@+id/modern_search_chips"
                 android:layout_width="wrap_content"
-                android:layout_height="@dimen/modern_search_chip_height"
+                android:layout_height="match_parent"
                 android:importantForAccessibility="yes"
                 android:orientation="horizontal"
                 android:visibility="gone" />

@@ -553,7 +553,11 @@ def card_into_view(title):
     for _ in range(SHELVES_DOWN_MAX):
         if [n for n in dump() if n.rid.endswith("modern_card_title") and n.text == title]:
             return
-        key("down", pause=1.0)
+        if TOUCH:
+            width, height = screen_size()
+            swipe(width // 2, int(height * 0.72), width // 2, int(height * 0.35), 300, pause=1.0)
+        else:
+            key("down", pause=1.0)
 
 
 def step_4_cut():
