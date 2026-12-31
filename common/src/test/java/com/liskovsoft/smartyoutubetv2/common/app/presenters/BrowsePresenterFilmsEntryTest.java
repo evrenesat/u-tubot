@@ -8,7 +8,10 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenterProcessedTest.FakeBrowseView;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AppPrefs;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsWatchlist;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
@@ -56,6 +59,8 @@ public class BrowsePresenterFilmsEntryTest {
         mView = Robolectric.buildActivity(FakeBrowseView.class).setup().get();
         UtubotSettings.instance(mView).setUrl("");
         mView.getSharedPreferences("utubot_films_watchlist", 0).edit().clear().commit();
+        forgetFilmsProgress();
+        UtubotBrowseCache.instance(mView).invalidate();
         AppPrefs.instance(mView).setSidebarData("");
         SidebarService.instance(mView).onProfileChanged();
         SidebarService.instance(mView).enableSection(UtubotFilmsSection.ID, true);
@@ -73,6 +78,129 @@ public class BrowsePresenterFilmsEntryTest {
         ImportedItem movie = new ImportedItem("tt1", "movie", "tt1", "One", "http://p/1.png", 0, 0, 20 * 60_000L, false, 0, 90 * 60_000L, 5);
         ImportedItem show = new ImportedItem("tt2", "series", "tt2", "Two", "http://p/2.png", 0, 0, 0, false, 0, 0, 4);
         new UtubotFilmsWatchlist(mView).apply(new ImportResult(2, 1, 0, 0, Arrays.asList(movie, show), new ArrayList<>(Arrays.asList(movie)), true));
+    }
+
+    private void forgetFilmsProgress() {
+        for (String prefs : new String[] {"utubot_films_progress", "utubot_films_progress_sync", "utubot_films_episodes",
+                "utubot_films_episode_times", "utubot_films_episode_names", "utubot_films_episode_requests",
+                "utubot_films_dismissed", "utubot_films_progress_base", "utubot_films_progress_conflicts", "utubot_films_continue"}) {
+            mView.getSharedPreferences(prefs, 0).edit().clear().commit();
+        }
+    }
+
+    private void seriesEpisodeInProgress() {
+        library();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(mView);
+        progress.save("tt2:1:1", "series", "tt2", "Two", "http://p/2.png", 1, 1, 20 * 60_000L, 45 * 60_000L, System.currentTimeMillis());
+        progress.rememberEpisodes("tt2", Arrays.asList(new UtubotFilmsCatalog.Episode(1, 1, "Premiere"),
+                new UtubotFilmsCatalog.Episode(1, 2, "Second")));
+    }
+
+    private void awaitIdle() throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 8_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+
+            if (!mPresenter.hasPendingActions()) {
+                return;
+            }
+
+            Thread.sleep(20);
+        }
+
+        throw new AssertionError("the presenter's actions did not finish");
+    }
+
+    private void quiet(long ms) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + ms;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+            Thread.sleep(20);
+        }
+    }
+
+    private Video lastContinueCard(String titleId) {
+        List<VideoGroup> updates = mView.updatesSince(0);
+
+        for (int i = updates.size() - 1; i >= 0; i--) {
+            VideoGroup group = updates.get(i);
+
+            if (!UtubotFilmsBrowse.ROW_CONTINUE.equals(group.getTitle())) {
+                continue;
+            }
+
+            for (Video card : group.getVideos()) {
+                if (card.filmCard != null && titleId.equals(card.filmCard.id)) {
+                    return card;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Test
+    public void aResumeWithUnchangedProgressDrawsNothing() throws Exception {
+        seriesEpisodeInProgress();
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+        awaitIdle();
+        Video card = lastContinueCard("tt2");
+        assertNotNull("the series episode is on the Continue watching row", card);
+        assertEquals("S01E01 - 25 min left", card.secondTitle);
+
+        int before = mView.updateCount();
+        mPresenter.onViewResumed();
+        awaitIdle();
+
+        assertEquals("nothing is drawn when the Continue watching cards are unchanged", before, mView.updateCount());
+    }
+
+    @Test
+    public void aResumeAfterTheEpisodeFinishedDrawsTheRowsOnceAndNamesTheNextEpisode() throws Exception {
+        seriesEpisodeInProgress();
+        mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+        awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+        awaitIdle();
+        int before = mView.updateCount();
+
+        new UtubotFilmsProgress(mView).save("tt2:1:1", "series", "tt2", "Two", "http://p/2.png", 1, 1,
+                45 * 60_000L, 45 * 60_000L, System.currentTimeMillis());
+
+        mPresenter.onViewResumed();
+        awaitIdle();
+
+        int redraws = 0;
+
+        for (VideoGroup group : mView.updatesSince(before)) {
+            if (group.getAction() == VideoGroup.ACTION_REPLACE) {
+                redraws++;
+            }
+        }
+
+        assertEquals("the rows are drawn once", 1, redraws);
+
+        Video card = lastContinueCard("tt2");
+        assertNotNull("the series episode is on the Continue watching row", card);
+        assertEquals("tt2", card.filmCard.id);
+        assertEquals(1, card.filmCard.season);
+        assertEquals(2, card.filmCard.episode);
+        assertEquals("Next: S01E02 Second", card.secondTitle);
+    }
+
+    @Test
+    public void aResumeOnAnotherSectionDrawsNothing() throws Exception {
+        seriesEpisodeInProgress();
+        mPresenter.onSectionFocused(MediaGroup.TYPE_SETTINGS);
+        quiet(300);
+        int before = mView.updateCount();
+
+        mPresenter.onViewResumed();
+        quiet(500);
+
+        assertEquals("the Films rows are not drawn when another section is shown", before, mView.updateCount());
     }
 
     @Test

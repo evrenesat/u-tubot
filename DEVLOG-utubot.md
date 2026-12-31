@@ -84,6 +84,25 @@
   --tests '*UtubotSeriesPickTest'` and `:smarttubetv:testStutubotDebugUnitTest --tests '*FilmDetailsActivityTest'` green (15 and 23 tests, 0 failures).
 - Assumption: the season buttons now use `pickInSeason` (the task names the rule but only spells out `onMeta`'s use of `pick`); `pickInSeason` follows its
   wording literally without an aired filter. No case opens season 1 episode 1 unless nothing is known.
+## 2026-12-30 (UTB-3563: the Films Continue watching row is current when coming back from the player)
+
+- Why: the Films section was drawn when it opened and not when the viewer returned to it, so a Continue watching card kept the episode
+  and the "min left" text from before the last play (owner: playing a series opened the first episode, not the current one, and the
+  episode started from 0:00; real case 29 Dec, Stargate SG-1 S1E1 ran 44 s while the owner was in season 6).
+- Change: `BrowsePresenter.showFilmsRows` keeps a signature of the Continue watching cards it drew (title id, season, episode, the
+  line under the poster); `onViewResumed`, when Films is the section shown, builds the library rows off the main thread, calls
+  `showFilmsRows(mCurrentSection)` only when the signature differs, then runs
+  `UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS)` and draws again only when it says
+  changed, without reloading the catalogue rows or the scores and without `disposeActions`. `ai/APP_INTEGRATION.md` row
+  "`app/presenters/BrowsePresenter.java` (Continue watching row)" lists the hook.
+- Tests: `BrowsePresenterFilmsEntryTest` (new: a resume with unchanged progress draws nothing; a resume after the store got a finished
+  row for the card's episode draws the rows once and the card names the next episode; a resume on another section draws nothing);
+  `./gradlew :common:testStutubotDebugUnitTest --tests '*BrowsePresenterFilmsEntryTest' --tests '*UtubotFilmsBrowseTest' --tests '*UtubotFilmsContinueTest'`
+  46 tests green.
+- Checks: `sh scripts/check.sh --base origin/main --heavy` pass (app-unit-tests 203.5 s, app-preview-manifest 12.3 s, 216 s). The
+  happy-path script needs root on this host (firewall, chown and `setpriv` as nobody), so it was run from a temp copy without those
+  root-only lines and the emulator as this uid with `-dns-server 127.0.0.1`; its first run failed step 3b (the picture stood still after
+  the sync), and the second run passed all eight steps, the Films steps included.
 
 ## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
 

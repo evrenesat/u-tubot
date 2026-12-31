@@ -171,6 +171,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private final Map<Integer, UtubotFilmsCatalogRows.Row> mFilmsCatalogByGroup = new HashMap<>();
     /** The Films rows as they stand on screen now, in order: every page of an add-on row included (see restampFilmsScores) */
     private final List<VideoGroup> mFilmsDrawn = new ArrayList<>();
+    /** The Continue watching cards as last drawn: title id, season, episode and the line under the poster, one line per card */
+    private String mFilmsContinueSignature = "";
     private long mFilmsCatalogsLoadedAtMs;
     private boolean mFilmsCatalogsDone;
     private Video mCurrentVideo;
@@ -303,6 +305,64 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         refreshInboxBadge();
         refreshIfNeeded();
         MediaServiceManager.instance().warmUpPlaybackIfExpired();
+
+        // The Films rows are not loaded again when the screen returns: the Continue watching cards and the store's sync decide
+        // whether the rows are drawn again (UTB-3563)
+        if (getView() != null && isFilmsSectionShown()) {
+            refreshFilmsOnResume();
+        }
+    }
+
+    /**
+     * Coming back to the Films section: the library rows are built off the main thread and their Continue watching cards
+     * compared with the ones last drawn; the rows are drawn again only when that signature changed, then the store's sync runs
+     * and draws again only when it changed. The catalogue rows and the scores are not reloaded here.
+     */
+    private void refreshFilmsOnResume() {
+        Context appContext = getContext().getApplicationContext();
+        BrowseSection section = mCurrentSection;
+
+        Disposable check = UtubotRx.fromCallable(() -> {
+            Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(appContext);
+            List<VideoGroup> groups = filmsLibraryGroups(section, appContext, scores);
+
+            return filmsContinueSignature(groups);
+        })
+                .subscribeOn(FILMS_WORK)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(signature -> {
+                    if (getView() == null || mIsViewPaused || !isFilmsSectionShown()) {
+                        return;
+                    }
+
+                    if (!signature.equals(mFilmsContinueSignature)) {
+                        showFilmsRows(section);
+                    }
+
+                    syncFilmsLibraryOnResume(section, appContext);
+                }, error -> Log.e(TAG, "Films continue check failed: %s", error.getMessage()));
+
+        mActions.add(check);
+    }
+
+    /** The store's sync on coming back to Films: one round with the open age, and the rows drawn again only when it changed */
+    private void syncFilmsLibraryOnResume(BrowseSection section, Context appContext) {
+        Disposable sync = UtubotRx.fromCallable(() -> UtubotFilmsLibrarySync.outcomeInApp(appContext, UtubotFilmsLibrarySync.OPEN_MIN_AGE_MS))
+                .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(outcome -> {
+                    if (getView() == null || mIsViewPaused || !isFilmsSectionShown()) {
+                        return;
+                    }
+
+                    if (outcome.isFailed()) {
+                        MessageHelpers.showLongMessage(getContext(), outcome.notice);
+                    } else if (outcome.changed) {
+                        showFilmsRows(section);
+                    }
+                }, error -> Log.e(TAG, "Films sync failed: %s", error.getMessage()));
+
+        mActions.add(sync);
     }
 
     private void refreshIfNeeded() {
@@ -2183,17 +2243,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         Disposable draw = UtubotRx.fromCallable(() -> {
             Map<String, UtubotFilmRatings.Score> scores = UtubotFilmRatings.load(appContext);
-            List<VideoGroup> groups = new ArrayList<>();
-            List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
-                    new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
-                    scores, UtubotFilmsContinue.load(appContext));
-
-            for (UtubotFilmsBrowse.RowData data : rows) {
-                VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
-                row.setId(row.hashCode());
-                row.setTitle(data.title);
-                groups.add(row);
-            }
+            List<VideoGroup> groups = filmsLibraryGroups(section, appContext, scores);
 
             Set<String> hidden = UtubotFilmStates.hiddenIds(appContext);
 
@@ -2210,6 +2260,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                     if (getView() == null || !isFilmsSectionShown()) {
                         return;
                     }
+
+                    mFilmsContinueSignature = filmsContinueSignature(groups);
 
                     VideoGroup clear = VideoGroup.from(section);
                     clear.setAction(VideoGroup.ACTION_REPLACE);
@@ -2229,6 +2281,47 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                 }, error -> Log.e(TAG, "Films rows failed: %s", error.getMessage()));
 
         mActions.add(draw);
+    }
+
+    /** The library rows of the Films section as groups, built from this TV's stores and the scores it knows */
+    private List<VideoGroup> filmsLibraryGroups(BrowseSection section, Context appContext, Map<String, UtubotFilmRatings.Score> scores) {
+        List<VideoGroup> groups = new ArrayList<>();
+        List<UtubotFilmsBrowse.RowData> rows = UtubotFilmsBrowse.libraryRows(new UtubotFilmsProgress(appContext),
+                new UtubotFilmsWatchlist(appContext), new UtubotFilmStates(appContext), System.currentTimeMillis(),
+                scores, UtubotFilmsContinue.load(appContext));
+
+        for (UtubotFilmsBrowse.RowData data : rows) {
+            VideoGroup row = VideoGroup.from(new ArrayList<>(data.cards), section, -1);
+            row.setId(row.hashCode());
+            row.setTitle(data.title);
+            groups.add(row);
+        }
+
+        return groups;
+    }
+
+    /** A short signature of the Continue watching cards: title id, season, episode and the line under the poster, in order */
+    private static String filmsContinueSignature(List<VideoGroup> groups) {
+        StringBuilder signature = new StringBuilder();
+
+        for (VideoGroup group : groups) {
+            if (!UtubotFilmsBrowse.ROW_CONTINUE.equals(group.getTitle()) || group.getVideos() == null) {
+                continue;
+            }
+
+            for (Video card : group.getVideos()) {
+                if (card.filmCard == null) {
+                    continue;
+                }
+
+                signature.append(card.filmCard.id).append('|')
+                        .append(card.filmCard.season).append('|')
+                        .append(card.filmCard.episode).append('|')
+                        .append(card.secondTitle == null ? "" : card.secondTitle).append('\n');
+            }
+        }
+
+        return signature.toString();
     }
 
     /**
