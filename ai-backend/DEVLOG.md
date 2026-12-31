@@ -84,6 +84,22 @@
   tests/test_captions.py tests/test_proofread.py` (97 passed), `uv run ruff check`, `uv run ruff format --check`.
 - Assumption: the example aliases, timeouts, prompt caps and fallbacks are examples the owner changes in his own
   `config.toml`; `triage` and `insight` stay personal and the public-caption routes allow a cloud fallback.
+## 2026-12-31 (UTB-3556: Custom director's cut by voice plan and Step 1 findings)
+
+- Plan `ai/CUSTOM_CUT_PLAN.md` written with the owner part, assumptions and Step 1 findings from code: the three
+  Describe paths, the current quick/watched build (`CutService._instruction` at `cuts.py:3772`, `_label` at
+  `cuts.py:3802`, `cut_document` label truncation at `cuts.py:1411`), `own_cuts` keyed by `prompt_key` with no
+  versions, and the Inbox baseline where described cuts already carry the truncated prompt as `label` while
+  `title` is the video title and the renamed own-cut name is unused.
+- Review fixes recorded in the plan: the one-question wire (`question`/`question_default`/`question_answer`/
+  `question_expires_at`, `state="asking"`, `PUT /v1/cut-requests/{id} {"answer"}`, TV/phone/extension surfaces,
+  `cuts.question_wait_s` timeout default and dismiss), the follow-up version wire and DB identity
+  (`parent_request_id`, `root_key`, `version`, `POST .../cuts` parent, `own-cuts` version groups, distinct cut
+  cache keys, client "Follow up…" entries and tests), TV microphone only (remote mic key belongs to Google
+  assistant, `ai/VOICE_CONTROL_PLAN.md:102-104`), `Studio`/`step` in `studio.py` (not `llm.py`), and the extension
+  parity row tied to the Cut tab in checkpoint 16 / R2 of `plans/extension-later.md`, not checkpoint 18.
+- Status: draft 2, no runtime code yet; checkpoint 1 is the emulator baseline run.
+- Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step).
 
 ## 2026-12-30 (UTB-1032 rebase: reader safety already on main)
 

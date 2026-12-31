@@ -98,6 +98,69 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
   title; described cuts are not marked as "asked for on purpose" differently from presets.
 - No coordinator engine setting, no measured default in `cutbench.py`, no follow-up versions.
 
+### 1.4 Question wire, client surfaces and waiting/default behavior
+
+- Wire fields: a cut request in state `asking` carries `question = {"text": "<one short question>",
+  "default": "<the assumption the coordinator will use if unanswered>"}` on the `GET /v1/cuts/{id}` /
+  `GET /v1/cut-requests` card. The finished cut document carries
+  `question = {"text": "...", "answer": "...", "answered_by": "owner"|"default"}` (or `null` when no
+  question was asked). DB columns on `cut_requests` are additive: `question`, `question_default`,
+  `question_answer`, `question_expires_at`, all nullable/defaulted; `question` is cleared or marked
+  answered once resumed. The coordinator response may contain at most one question; a second is refused
+  and reported as a plain coordinator failure.
+- Answer route: `PUT /v1/cut-requests/{id}` accepts `{"answer": "<words>"}` while `state="asking"`
+  (not a `prompt`; `409` otherwise, empty answer refused); it stores `question_answer`, records
+  `answered_by="owner"` and resumes the build (`state="building"`). `DELETE /v1/cut-requests/{id}`
+  dismisses and cancels an asking request. Clients poll `GET /v1/cuts/{id}` while `asking`; the answer
+  does not create a new request or re-queue the job.
+- Waiting/default behavior: the build waits in `asking` for the owner's answer, bounded by
+  `cuts.question_wait_s` (a tunable in `config.py`, not a magic number). On timeout the coordinator
+  proceeds with `question.default`, marks `answered_by="default"` and writes that assumption into the
+  cut's summary; dismissing cancels without a cut. No build proceeds silently before the wait limit.
+- Client surfaces: TV cut sheet (`UtubotCutSpeechView` / cut follower sheet) shows the question and an
+  editable answer box (text plus TV microphone voice), phone web cut sheet (`cuts.js`) shows the question
+  and answer box with its mic, the native phone app cut sheet shows the question and answer box, and the
+  extension Cut tab shows the question and text answer box (no microphone per `cut-speech`). Every
+  surface sends `PUT /v1/cut-requests/{id} {"answer"}` and shows the resumed build or the timeout
+  default.
+- Tests: backend tests for the question card/document fields, answer route and `409`/empty refusals,
+  timeout default recorded in the summary, dismiss cancellation and second-question refusal; Java unit
+  and web/extension JS tests for showing the question, sending the answer and the asking state.
+
+### 1.5 Follow-up version wire, DB identity, routes and client entry points
+
+- DB identity (additive columns on `cut_requests`, nullable/defaulted): `parent_request_id TEXT`,
+  `root_key TEXT`, `version INTEGER NOT NULL DEFAULT 1`. A standalone described cut has
+  `root_key = prompt_key(prompt)` and `version = 1` (so existing prompt-key behavior stays compatible);
+  a preset root uses `root_key = "preset:<preset_id>"`. A follow-up names a ready parent request with
+  `parent_request_id`; the server sets `root_key` to the parent's `root_key` (falling back to the
+  parent's `prompt_key` or preset root for old rows), `version = parent.version + 1`, and never creates a
+  separate root description. `cut_names` renaming is keyed by `root_key` (same value as `prompt_key` for
+  standalone descriptions), so a rename covers every version of that cut group.
+- Wire shape: `POST /v1/videos/{id}/cuts` accepts optional `parent_request_id` alongside `prompt` (and
+  `mode`); the request card from `GET /v1/cuts/{id}` / `GET /v1/cut-requests` and the cut document add
+  `parent_request_id`, `root_key`, `version` (plus `parent_cut_key` on the document). `GET /v1/own-cuts`
+  groups entries by `root_key`: each entry carries `key` (= `root_key`), `name`, the root `prompt`, and
+  `versions` newest-first `[{request_id, version, parent_request_id, prompt, state, cut}]`; with
+  `video_id`, the same grouping applies to `cuts` and `elsewhere`. `PUT /v1/own-cuts/{key}` renames the
+  root group. `POST /v1/videos/{id}/own-cuts` keeps building the root description as version 1.
+- Cache/identity rules: the prompt cache key stays `(video, prompt key, sha256 of prompt content,
+  language)` per `ai-backend/AGENTS.md`. The cut cache key for a described version includes `root_key`,
+  `version`, the prompt content hash, model and source/transcript identity, so every version has its own
+  `cuts.cache_key` row and `cut_requests.cut_key`; a follow-up never joins or overwrites the parent's cut
+  or its cache key (the `_active_same` join must include the version identity), and older versions stay
+  stored and replayable. The Inbox result uses the root group's own-cut name once renamed, else the
+  description, and marks an intentional described request.
+- Client entry points: TV ready cut sheet / player cut controls and film cut sheet add "Follow up…" which
+  opens the same voice/text description flow carrying `parent_request_id` and lists versions; phone web
+  cut sheet ready result and "Your cuts" list add "Follow up…" with `parent_request_id` and a version
+  list; native phone app cut sheet adds the same; extension Cut tab ready cut and version list adds a
+  text "Follow up…" sending `parent_request_id`.
+- Tests: backend tests for parent/version columns and chain (`version` increments, `root_key` inherited),
+  distinct cut cache keys and no overwrite, `own_cuts` grouped versions, rename across versions, and
+  intentional Inbox naming; Java unit, web JS and extension tests for the "Follow up…" entry sending
+  `parent_request_id` and rendering the version list; emulator happy-path follow-up in checkpoint 6.
+
 ## 2. Library survey (reuse, no new runtime dependency expected)
 
 | Existing piece | What it gives | Use in this work |
@@ -115,8 +178,10 @@ was running at write time; checkpoint 1 runs these paths on the emulator with
 | Pydantic/JSON/httpx already in backend | Validation and HTTP | Brief/question schemas; no new library needed unless a schema validator proves useful |
 
 Extension parity: add a parity row in `ai/BROWSER_EXTENSION_PLAN.md` section 3 (custom cut by voice /
-coordinator); until checkpoint 18 the extension side is the row, and the extension uses text description
-in its Cut tab when it lands (it has no microphone UI per the existing `cut-speech` row).
+coordinator); until the Cut tab lands (R2 of `plans/extension-later.md`, old plan checkpoint 16; not
+checkpoint 18, which is the Android pass/parity audit) the extension side is the row, and the extension
+uses text description, the question answer box and the version list in its Cut tab when it lands (it has
+no microphone UI per the existing `cut-speech` row).
 
 ## 3. Build checkpoints
 
@@ -125,18 +190,19 @@ in its Cut tab when it lands (it has no microphone UI per the existing `cut-spee
 2. **Coordinator engine + brief/tools/build/check/repair** in `cuts.py`: add `[llm.cuts_director]` role
    config and model-page feature; described requests only run coordinator (presets unchanged); brief has
    keep/drop/target/order/picture_needed; tool choice transcript/scene; build via existing cut engine;
-   check against brief and repair once; at most one optional question; failures plain. Add tests.
+   check against brief and repair once; at most one optional question with the 1.4 wire fields, answer
+   route, `asking` wait/timeout-default/dismiss behavior and client surfaces; failures plain. Add tests.
 3. **Measured default in `cutbench.py`**: add described-request fixtures, run usual vs stronger engine,
    report quality/time, set documented default; tests for scorer/report.
-4. **Follow-up versions + inbox naming**: link follow-up prompts to parent/version chain, keep every
-   version, "shorter"/"keep the interview part" paths; Inbox item uses owner words/own-cut name as title
-   and marks intentional request; tests.
+4. **Follow-up versions + inbox naming**: implement the 1.5 parent/version columns, routes, cache/identity
+   rules and client entry points, "shorter"/"keep the interview part" paths, keep every version; Inbox
+   item uses the described label/own-cut name and marks intentional request; tests.
 5. **One-press voice from player and video menu + phone mic**: add direct player/menu entry, TV mic and
-   phone (web + native app) recording, recognised text shown and corrected by saying more; failures
-   surfaced; tests (Java unit + backend tests).
-6. **Contract/docs + parity + verification**: update `ai/CONTRACT.md` endpoints/fields, extension parity
-   row, DEVLOG; run `cd ai-backend && uv run pytest -q` and `sh scripts/check.sh --base origin/main
-   --heavy`; emulator happy-path/failure checks.
+   phone (web + native app) recording, recognised text shown and corrected by saying more, plus the
+   question answer and follow-up entry surfaces; failures surfaced; tests (Java unit + backend tests).
+6. **Contract/docs + parity + verification**: update `ai/CONTRACT.md` endpoints/fields (question, answer,
+   parent/version), extension parity row, DEVLOG; run `cd ai-backend && uv run pytest -q` and
+   `sh scripts/check.sh --base origin/main --heavy`; emulator happy-path/failure checks.
 
 ## 4. Risks
 
