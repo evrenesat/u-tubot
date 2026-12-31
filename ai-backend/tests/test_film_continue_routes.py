@@ -36,6 +36,8 @@ class Meta:
 
     def transport(self):
         def handler(request: httpx.Request) -> httpx.Response:
+            if not request.url.path.startswith("/meta/series/"):
+                return httpx.Response(404)
             self.requests.append(request.url.path)
             return httpx.Response(200, json={"meta": {"id": SHOW, "videos": VIDEOS}})
 

@@ -106,7 +106,9 @@ public class UtubotBrandingTest {
 
         assertEquals("https://github.com/cygnusx-1-org/electriceel", credits.get("Electric Eel"));
         assertEquals("https://github.com/yuliskov/SmartTube", credits.get("SmartTube"));
-        assertEquals(2, credits.size());
+        assertEquals("https://www.tvmaze.com", credits.get("TVmaze"));
+        assertEquals("https://www.imdb.com", credits.get("IMDb"));
+        assertEquals(4, credits.size());
     }
 
     @Test

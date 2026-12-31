@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
 
@@ -12,9 +13,13 @@ from utubot.config import FilmsConfig
 from utubot.db import Database
 from utubot.film_episodes import (
     MAX_CAST,
+    SOURCE_IMDB,
+    SOURCE_TVMAZE,
     FilmEpisodes,
     _cast_names,
     _episode_rows,
+    _names_differ,
+    _RateGate,
     _runtime_min,
 )
 
@@ -77,6 +82,8 @@ class Meta:
 
     def transport(self):
         def handler(request: httpx.Request) -> httpx.Response:
+            if not request.url.path.startswith("/meta/series/"):
+                return httpx.Response(404)
             self.requests.append(request.url.path)
             if self.status != 200:
                 return httpx.Response(self.status)
@@ -421,10 +428,15 @@ def test_the_details_columns_are_added_to_an_old_film_episodes_table(tmp_path):
     first.close()
 
     database = Database(path)
-    row = database.one("SELECT name, synopsis, imdb_id, runtime_min, still FROM film_episodes")
+    row = database.one(
+        "SELECT name, synopsis, imdb_id, runtime_min, still, score, score_source, votes, guest_json"
+        " FROM film_episodes"
+    )
     assert row["name"] == "Old row"
     assert row["synopsis"] is None and row["imdb_id"] is None
     assert row["runtime_min"] is None and row["still"] is None
+    assert row["score"] is None and row["score_source"] is None
+    assert row["votes"] is None and row["guest_json"] is None
     database.close()
 
 
@@ -573,6 +585,8 @@ async def test_the_route_answers_the_details_with_the_list(env):
     assert first["imdb_id"] == "tt9000101"
     assert first["runtime_min"] == 45
     assert first["still"] == "https://images.example.com/still-1.jpg"
+    assert first["score"] is None and first["votes"] is None
+    assert first["score_source"] == "" and first["guest_stars"] == []
 
 
 async def test_one_progress_write_starts_at_most_the_configured_number_of_series_fetches(env):
@@ -601,3 +615,367 @@ async def test_one_progress_write_starts_at_most_the_configured_number_of_series
     await env.svc.film_episodes.drain()
 
     assert len(meta.requests) == env.svc.cfg.films.episodes_kick_max == 5
+
+
+TVMAZE_BASE = "http://tvmaze.test"
+TVMAZE_SHOW = 4242
+GUESTS = [
+    {"person": {"name": f"Guest {index}"}, "character": {"name": f"Role {index}"}}
+    for index in range(12)
+]
+
+
+class Sources:
+    """One fake transport for Cinemeta and TVmaze: recorded answers and every path it saw."""
+
+    def __init__(
+        self,
+        videos=None,
+        episodes=None,
+        guests=None,
+        lookup_status=200,
+        episodes_status=200,
+        guest_status=200,
+        slow=0.0,
+    ):
+        self.videos = VIDEOS if videos is None else videos
+        self.episodes = episodes
+        self.guests = GUESTS if guests is None else guests
+        self.lookup_status = lookup_status
+        self.episodes_status = episodes_status
+        self.guest_status = guest_status
+        self.slow = slow
+        self.requests: list[str] = []
+
+    def transport(self):
+        async def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            self.requests.append(path)
+            if path.startswith("/meta/series/"):
+                return httpx.Response(200, json={"meta": {"id": TITLE, "videos": self.videos}})
+            if self.slow:
+                await asyncio.sleep(self.slow)
+            if path == "/lookup/shows":
+                if self.lookup_status != 200:
+                    return httpx.Response(self.lookup_status)
+                return httpx.Response(200, json={"id": TVMAZE_SHOW, "name": "Synthetic Series"})
+            if path == f"/shows/{TVMAZE_SHOW}/episodes":
+                if self.episodes_status != 200:
+                    return httpx.Response(self.episodes_status)
+                return httpx.Response(200, json=self.episodes if self.episodes is not None else [])
+            if path.startswith("/episodes/") and path.endswith("/guestcast"):
+                if self.guest_status != 200:
+                    return httpx.Response(self.guest_status)
+                return httpx.Response(200, json=self.guests)
+            return httpx.Response(404)
+
+        return httpx.MockTransport(handler)
+
+
+def sources_cache(sources: Sources, cfg: FilmsConfig | None = None, db=None, clock=None):
+    cfg = cfg or FilmsConfig(meta_url="http://meta.test", tvmaze_url=TVMAZE_BASE, timeout_s=5.0)
+    return FilmEpisodes(
+        db or Database(":memory:"), cfg, sources.transport(), public, clock or Clock()
+    )
+
+
+async def test_tvmaze_fills_a_missing_synopsis_and_carries_the_score():
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "Synthetic Pilot",
+            "summary": "<p>A <b>made-up</b> plot &amp; more.</p>",
+            "rating": {"average": 7.8},
+        },
+        {
+            "id": 102,
+            "season": 1,
+            "number": 2,
+            "name": "Second Invented Step",
+            "summary": "Second plot",
+            "rating": {"average": None},
+        },
+    ]
+    sources = Sources(episodes=episodes)
+    found = sources_cache(sources)
+
+    assert await found.refresh(TITLE) is True
+
+    episodes = {(e["season"], e["episode"]): e for e in found.list_of(TITLE)["episodes"]}
+    first = episodes[(1, 1)]
+    assert first["synopsis"] == "A made-up plot & more."
+    assert first["score"] == 7.8 and first["score_source"] == SOURCE_TVMAZE
+    assert first["votes"] is None
+    second = episodes[(1, 2)]
+    assert second["synopsis"] == "Second plot"
+    assert second["score"] is None and second["score_source"] == ""
+    assert second["votes"] is None
+    assert "/lookup/shows" in sources.requests
+    assert f"/shows/{TVMAZE_SHOW}/episodes" in sources.requests
+
+
+async def test_a_catalogue_description_is_not_replaced_by_tvmaze():
+    videos = [dict(DETAIL_VIDEOS[0])]
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "Synthetic Pilot",
+            "summary": "Another plot from TVmaze",
+            "rating": {"average": 8.1},
+        }
+    ]
+    found = sources_cache(Sources(videos=videos, episodes=episodes))
+
+    assert await found.refresh(TITLE) is True
+
+    first = found.list_of(TITLE)["episodes"][0]
+    assert first["synopsis"] == "A made-up synopsis of the pilot episode."
+    assert first["score"] == 8.1 and first["score_source"] == SOURCE_TVMAZE
+
+
+async def test_the_imdb_score_wins_over_tvmaze_and_names_its_source():
+    videos = [
+        {
+            "id": f"{TITLE}:1:1",
+            "season": 1,
+            "episode": 1,
+            "name": "Synthetic Pilot",
+            "imdb_id": "tt9000101",
+        }
+    ]
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "Synthetic Pilot",
+            "summary": "A made-up plot.",
+            "rating": {"average": 7.8},
+        }
+    ]
+    db = Database(":memory:")
+    db.execute(
+        "INSERT INTO film_imdb_episodes(title_id,season,episode,episode_id,imdb,votes,fetched_ms)"
+        " VALUES(?,?,?,?,?,?,?)",
+        [TITLE, 1, 1, "tt9000101", 8.9, 12_345, 0],
+    )
+    found = FilmEpisodes(
+        db,
+        FilmsConfig(meta_url="http://meta.test", tvmaze_url=TVMAZE_BASE, timeout_s=5.0),
+        Sources(videos=videos, episodes=episodes).transport(),
+        public,
+        Clock(),
+    )
+
+    assert await found.refresh(TITLE) is True
+
+    first = found.list_of(TITLE)["episodes"][0]
+    assert first["score"] == 8.9 and first["score_source"] == SOURCE_IMDB
+    assert first["votes"] == 12_345
+    assert first["synopsis"] == "A made-up plot."
+
+
+async def test_tvmaze_names_that_differ_clearly_are_not_matched():
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "A Completely Different Episode",
+            "summary": "Wrong episode plot",
+            "rating": {"average": 9.0},
+        },
+        {
+            "id": 102,
+            "season": 1,
+            "number": 2,
+            "name": "Another Name",
+            "summary": "Wrong second plot",
+            "rating": {"average": 8.0},
+        },
+    ]
+    found = sources_cache(Sources(episodes=episodes))
+
+    assert await found.refresh(TITLE) is True
+
+    episodes = {(e["season"], e["episode"]): e for e in found.list_of(TITLE)["episodes"]}
+    first = episodes[(1, 1)]
+    assert first["name"] == "Synthetic Pilot"
+    assert first["synopsis"] == "" and first["score"] is None
+    assert first["score_source"] == "" and first["votes"] is None
+    second = episodes[(1, 2)]
+    assert second["synopsis"] == "" and second["score"] is None
+
+
+def test_names_differ_only_on_whole_words():
+    for one, other in [
+        ("Pilot", "Pilot Part 2"),
+        ("Pilot", "Pilots"),
+        ("Home", "Homeland"),
+        ("A Completely Different Episode", "Synthetic Pilot"),
+        ("Synthetic Pilot", "Second Invented Step"),
+    ]:
+        assert _names_differ(one, other) is True, (one, other)
+    for one, other in [
+        ("Synthetic Pilot", "Synthetic Pilot"),
+        ("The Synthetic Pilot", "Synthetic Pilot"),
+        ("Synthetic Pilot", "synthetic: pilot!"),
+        ("", "Pilot"),
+        ("Pilot", ""),
+    ]:
+        assert _names_differ(one, other) is False, (one, other)
+
+
+async def test_tvmaze_names_sharing_a_word_or_substring_are_not_matched():
+    videos = [{"season": 1, "episode": 1, "name": "Pilot"}]
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "Pilot Part 2",
+            "summary": "The wrong episode's plot",
+            "rating": {"average": 9.0},
+        }
+    ]
+    found = sources_cache(Sources(videos=videos, episodes=episodes))
+
+    assert await found.refresh(TITLE) is True
+
+    first = found.list_of(TITLE)["episodes"][0]
+    assert first["synopsis"] == "" and first["score"] is None and first["score_source"] == ""
+
+
+async def test_tvmaze_answers_are_cached_for_30_days():
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "Synthetic Pilot",
+            "summary": "Cached plot",
+            "rating": {"average": 7.5},
+        }
+    ]
+    clock = Clock()
+    sources = Sources(episodes=episodes)
+    found = sources_cache(sources, clock=clock)
+
+    await found.refresh(TITLE)
+    tv_calls = [p for p in sources.requests if p.startswith("/lookup") or p.startswith("/shows")]
+    assert len(tv_calls) == 2
+
+    await found.refresh(TITLE)
+    tv_calls = [p for p in sources.requests if p.startswith("/lookup") or p.startswith("/shows")]
+    assert len(tv_calls) == 2, "the second list reads the cached TVmaze answer"
+
+    clock.now = T0 + 31 * DAY_S
+    await found.refresh(TITLE)
+    tv_calls = [p for p in sources.requests if p.startswith("/lookup") or p.startswith("/shows")]
+    assert len(tv_calls) == 4, "after 30 days it is asked again"
+
+
+async def test_tvmaze_calls_are_at_most_20_in_10_seconds():
+    now = [0.0]
+    sleeps = []
+
+    def fake_clock():
+        return now[0]
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    gate = _RateGate(20, 10.0, fake_clock, fake_sleep)
+    for _ in range(25):
+        await gate.acquire()
+
+    assert sleeps == [10.0]
+    assert len(gate._times) == 5
+
+
+async def test_a_down_tvmaze_leaves_the_page_as_today():
+    found = sources_cache(Sources(lookup_status=503))
+
+    assert await found.refresh(TITLE) is True
+
+    first = found.list_of(TITLE)["episodes"][0]
+    assert first["synopsis"] == ""
+    assert first["score"] is None and first["score_source"] == "" and first["votes"] is None
+
+
+async def test_a_slow_tvmaze_never_holds_the_page():
+    cfg = FilmsConfig(
+        meta_url="http://meta.test",
+        tvmaze_url=TVMAZE_BASE,
+        timeout_s=0.05,
+        tvmaze_timeout_s=0.05,
+    )
+    found = sources_cache(Sources(slow=0.5), cfg=cfg)
+
+    started = time.monotonic()
+    assert await found.refresh(TITLE) is True
+    assert time.monotonic() - started < 0.3
+
+    first = found.list_of(TITLE)["episodes"][0]
+    assert first["name"] == "Synthetic Pilot"
+    assert first["synopsis"] == "" and first["score"] is None
+
+
+async def test_guest_stars_are_asked_only_when_an_episode_page_opens(env):
+    episodes = [
+        {
+            "id": 101,
+            "season": 1,
+            "number": 1,
+            "name": "Synthetic Pilot",
+            "summary": "A plot",
+            "rating": {"average": 7.8},
+        }
+    ]
+    sources = Sources(episodes=episodes)
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db,
+        FilmsConfig(meta_url="http://meta.test", tvmaze_url=TVMAZE_BASE, timeout_s=5.0),
+        sources.transport(),
+        public,
+        Clock(),
+    )
+
+    first = await env.client.get(f"/v1/films/episodes/{TITLE}", params={"season": 1, "episode": 1})
+    assert first.status_code == 200, first.text
+    got = first.json()["episodes"][0]
+    assert got["synopsis"] == "A plot" and got["score"] == 7.8
+    assert got["guest_stars"] == [
+        {"name": f"Guest {index}", "role": f"Role {index}"} for index in range(10)
+    ]
+    guest_calls = [p for p in sources.requests if p.endswith("/guestcast")]
+    assert guest_calls == ["/episodes/101/guestcast"]
+
+    again = await env.client.get(f"/v1/films/episodes/{TITLE}")
+    assert again.status_code == 200
+    assert again.json()["episodes"][0]["guest_stars"] == got["guest_stars"]
+    assert [p for p in sources.requests if p.endswith("/guestcast")] == ["/episodes/101/guestcast"]
+
+    second = await env.client.get(f"/v1/films/episodes/{TITLE}/{1}/{2}")
+    assert second.status_code == 200
+    assert second.json()["episodes"][1]["guest_stars"] == []
+
+
+async def test_a_down_tvmaze_never_fails_the_guest_page(env):
+    sources = Sources(episodes=[], guest_status=503)
+    env.svc.film_episodes = FilmEpisodes(
+        env.svc.db,
+        FilmsConfig(meta_url="http://meta.test", tvmaze_url=TVMAZE_BASE, timeout_s=5.0),
+        sources.transport(),
+        public,
+        Clock(),
+    )
+
+    got = await env.client.get(f"/v1/films/episodes/{TITLE}", params={"season": 1, "episode": 1})
+    assert got.status_code == 200, got.text
+    assert got.json()["episodes"][0]["guest_stars"] == []

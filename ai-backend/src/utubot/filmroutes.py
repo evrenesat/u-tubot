@@ -234,14 +234,41 @@ def install_film_routes(app: FastAPI, d: Any) -> None:
         return {"name": name}
 
     @app.get("/v1/films/episodes/{title_id}")
-    async def film_episode_list(title_id: str, user=Depends(current_user)):
+    async def film_episode_list(
+        title_id: str,
+        season: int | None = Query(None, ge=1, le=999),
+        episode: int | None = Query(None, ge=1, le=9999),
+        user=Depends(current_user),
+    ):
         """The series' episode list the server keeps (`film_episodes.py`): `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes","cast"}`.
-        A series without a list yet is fetched once here; a failed fetch answers its error and no episodes."""
+        A series without a list yet is fetched once here; a failed fetch answers its error and no episodes. When
+        `season` and `episode` name an episode page, its guest stars are asked slowly (cached for 30 days) and
+        delay the answer by at most `tvmaze_timeout_s`."""
         if not IMDB_RE.match(title_id):
             return JSONResponse({"error": "unknown title"}, status_code=400)
+        if (season is None) != (episode is None):
+            return JSONResponse({"error": "unknown episode"}, status_code=400)
         episodes = svc.film_episodes
         if episodes.list_of(title_id) is None:
             await episodes.refresh(title_id)
+        if season is not None and episode is not None:
+            await episodes.guests(title_id, season, episode)
+        return episodes.list_of(title_id)
+
+    @app.get("/v1/films/episodes/{title_id}/{season}/{episode}")
+    async def film_episode_page(
+        title_id: str,
+        season: int,
+        episode: int,
+        user=Depends(current_user),
+    ):
+        """The same series list when an episode page names the episode: its guest stars are asked only here."""
+        if not IMDB_RE.match(title_id) or not 1 <= season <= 999 or not 1 <= episode <= 9999:
+            return JSONResponse({"error": "unknown episode"}, status_code=400)
+        episodes = svc.film_episodes
+        if episodes.list_of(title_id) is None:
+            await episodes.refresh(title_id)
+        await episodes.guests(title_id, season, episode)
         return episodes.list_of(title_id)
 
     @app.post("/v1/films/episode-title")

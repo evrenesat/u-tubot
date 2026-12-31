@@ -20496,6 +20496,30 @@
           12
         ]
       ]
+    },
+    {
+      "title": "TVmaze",
+      "help": "",
+      "path": "About",
+      "dialog": "LeanbackAssistant",
+      "steps": [
+        [
+          11,
+          12
+        ]
+      ]
+    },
+    {
+      "title": "IMDb",
+      "help": "",
+      "path": "About",
+      "dialog": "LeanbackAssistant",
+      "steps": [
+        [
+          11,
+          12
+        ]
+      ]
     }
   ]
 }

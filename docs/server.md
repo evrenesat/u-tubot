@@ -834,13 +834,21 @@ player's cut controller, as at any video start).
 The server keeps the episode list of each series it is asked about (`GET /v1/films/episodes/{title_id}`), read from the same
 catalogue as the TV (`[films] meta_url`). Each row carries the episode's name, air date, a short synopsis, its own IMDb id, its
 runtime in minutes and a still address (the synopsis is cut to `[films] episode_synopsis_chars`, 500, and 0 keeps it whole; a still is
-kept only as an https address). The TV's series screens show the same details, but they read them from the catalogue answer itself
-([../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode details on the TV"); no client reads the four detail fields of this route yet. The
+kept only as an https address). It also carries a score, its source (`IMDb` or `TVmaze`), the vote count and guest stars (name and role,
+first 10); an absent score or vote count is null, never 0. TVmaze (`[films] tvmaze_url`) fills a missing synopsis with its HTML removed
+and carries the episode's TVmaze score; the IMDb score wins when known. Episodes match by the series IMDb id plus season and episode;
+names that differ clearly do not match. TVmaze is asked slowly (at most `[films] tvmaze_max_calls`, 20, calls in `tvmaze_window_s`, 10 s)
+and cached for `tvmaze_cache_days` (30); guest stars are asked only when an episode page opens (`?season=&episode=` or
+`/v1/films/episodes/{title_id}/{season}/{episode}`), and a slow or failed ask delays the page by at most `tvmaze_timeout_s`. The IMDb score and votes of the owner's series and
+their episodes come from IMDb's daily files (`[films.ratings] imdb_ratings_url`, `imdb_episode_url`): a daily pass checks free disk
+(`imdb_min_free_bytes`) first, streams both files keeping only rows of series in the owner's lists, deletes the downloads and records the
+error on failure. The TV's series screens show the four catalogue details, but they read them from the catalogue answer itself
+([../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode details on the TV"); no client reads the new fields of this route yet. The
 list is refreshed when a series progress
 row is written and the list is missing or a day old, and by the daily pass that also refreshes the library. A failed fetch keeps the
 list that was there. Tunables:
 `[films] episodes_max_age_s` (a day), `episodes_retry_s` (an hour) and `episodes_kick_max` (5 background fetches per progress write). The tables are in the one database file, so the backups
-above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
+above cover them. Credits: TVmaze and IMDb in the app's About. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lists on the server".
 
 ## Continue watching
 
@@ -849,12 +857,16 @@ above cover them. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode lis
 ## Scores of a film or series
 
 `GET /v1/films/ratings?ids=<IMDb ids>` answers the IMDb score (out of ten) and the Rotten Tomatoes ones (whole percents) of the titles a
-screen shows, read from one public ratings service (`[films.ratings] url`, OMDb by default) by IMDb id and kept in `film_ratings` for
-`ttl_s` (a month); a title the service does not know, or one whose fetch failed, is asked again after `retry_s` (a day). The service needs
-an API key: `[films.ratings] api_key_env` names the environment variable that holds it (`UTUBOT_OMDB_API_KEY` by default) — the key is
-never in the config, never logged and never sent to a client, and without it the route answers `{"enabled":false,"items":[]}` and the films
-screens show no score. Only the IMDb id leaves the server. Tunables: `[films.ratings] max_ids` (120 per call), `max_parallel` (6 at a
-time), `timeout_s` (10 s). Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Scores of a title: IMDb and Rotten Tomatoes".
+screen shows. The IMDb score and votes come from IMDb's daily files (`[films.ratings] imdb_ratings_url`, `imdb_episode_url`) kept for the
+series in the owner's lists, with no key, and win when known; the IMDb scores are still answered without a key. The Rotten Tomatoes ones
+and the rest of a title's facts are read from one public ratings service (`[films.ratings] url`, OMDb by default) by IMDb id and kept in
+`film_ratings` for `ttl_s` (a month); a title the service does not know, or one whose fetch failed, is asked again after `retry_s` (a day).
+The service needs an API key: `[films.ratings] api_key_env` names the environment variable that holds it (`UTUBOT_OMDB_API_KEY` by default)
+— the key is never in the config, never logged and never sent to a client; without a key and without an IMDb row the route answers
+`{"enabled":false,"items":[]}` and the films screens show no score. Only the IMDb id leaves the server. Tunables: `[films.ratings] max_ids`
+(120 per call), `max_parallel` (6 at a time), `timeout_s` (10 s); IMDb daily files: `imdb_min_free_bytes`, `imdb_max_download_bytes`,
+`imdb_timeout_s`, `imdb_max_age_s` (a day), `imdb_retry_s` (an hour). Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Scores of a title:
+IMDb and Rotten Tomatoes".
 
 ## Subtitle sync of a film
 

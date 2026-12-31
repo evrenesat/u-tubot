@@ -315,6 +315,21 @@ CREATE TABLE IF NOT EXISTS film_ratings(
    title_id TEXT PRIMARY KEY, type TEXT NOT NULL DEFAULT '', imdb REAL, imdb_votes INTEGER,
    rt_critics INTEGER, rt_audience INTEGER, year TEXT NOT NULL DEFAULT '', runtime TEXT NOT NULL DEFAULT '',
    fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS film_tvmaze(
+   title_id TEXT PRIMARY KEY, show_id INTEGER, episodes_json TEXT NOT NULL DEFAULT '[]',
+   fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS film_episode_guests(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL,
+   guests_json TEXT NOT NULL DEFAULT '[]', fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER,
+   error TEXT NOT NULL DEFAULT '', PRIMARY KEY(title_id, season, episode));
+CREATE TABLE IF NOT EXISTS film_imdb_ratings(
+   title_id TEXT PRIMARY KEY, imdb REAL, votes INTEGER, fetched_ms INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS film_imdb_episodes(
+   title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL,
+   episode_id TEXT NOT NULL DEFAULT '', imdb REAL, votes INTEGER, fetched_ms INTEGER NOT NULL DEFAULT 0,
+   PRIMARY KEY(title_id, season, episode));
+CREATE TABLE IF NOT EXISTS film_imdb_state(
+   key TEXT PRIMARY KEY, fetched_ms INTEGER NOT NULL DEFAULT 0, ok_ms INTEGER, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS film_states(
    user TEXT NOT NULL, title_id TEXT NOT NULL, video_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
    value INTEGER NOT NULL DEFAULT 0, changed_ms INTEGER NOT NULL DEFAULT 0,
@@ -465,6 +480,10 @@ FILM_EPISODE_COLUMNS = {
     "imdb_id": "TEXT",
     "runtime_min": "INTEGER",
     "still": "TEXT",
+    "score": "REAL",
+    "score_source": "TEXT",
+    "votes": "INTEGER",
+    "guest_json": "TEXT",
 }
 # The cast of the series (UTB-1094-2): a JSON list of names, `name (character)` when the catalogue item names the
 # character; empty string when there is none.

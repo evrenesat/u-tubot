@@ -2532,14 +2532,32 @@ extension opens the phone page, row `phone-research`).
 
 ### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)
 
-- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still"}],"cast"}`.
-  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still)` with one row per
+- `GET /v1/films/episodes/{title_id}` (any signed-in user; a bad IMDb id is `400`) -> `{"title_id","fetched_ms","ok_ms","episode_count","error","episodes":[{"season","episode","name","released_ms","synopsis","imdb_id","runtime_min","still","score","score_source","votes","guest_stars"}],"cast"}`.
+  The list of one series from `[films] meta_url`, kept in `film_episodes(title_id,season,episode,name,released_ms,synopsis,imdb_id,runtime_min,still,score,score_source,votes,guest_json)` with one row per
   series in `film_episode_lists(title_id,fetched_ms,ok_ms,episode_count,error,cast_json)`. Specials (season 0) are left out, as on the TV.
-  A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes.
+  A series with no list yet is fetched once by the route; a failed fetch answers `error` and no episodes. `season` and `episode` query
+  parameters (both or neither; one alone is `400`) or the path `GET /v1/films/episodes/{title_id}/{season}/{episode}` name an episode
+  page: only then its guest stars are asked slowly and cached for 30 days, and the selected episode carries them. A slow or failed source
+  delays the answer by at most `[films] tvmaze_timeout_s` (2 s by default).
 - The per-episode details (`synopsis`, `imdb_id`, `runtime_min`, `still`, UTB-1255) come from the same catalogue answer: `meta.videos[]` `description` (or `overview`),
   `imdb_id`, `runtime` ("45", 45, "45 min" or "1h 5min" are whole minutes) and `thumb`. A field the catalogue leaves empty is kept empty; `still` is kept only as an
   https address with a host (a screen may load it on its own). `synopsis` is cut to `[films] episode_synopsis_chars` (500). The columns are additive (nullable); a list
   refreshed without them keeps them empty.
+- The episode's score, source, votes and guest stars (UTB-3565) are additive nullable columns `score`, `score_source`, `votes` and `guest_json`: an absent
+  score or vote count is null, never 0, and `score_source` is empty when no score is known. A score names its source (`IMDb` or `TVmaze`); the IMDb score wins
+  when known. Guest stars are `[{"name","role"}]`, at most `[films] episode_guest_max` (10), from TVmaze's `/episodes/{id}/guestcast` only when an episode page opens.
+  TVmaze (`[films] tvmaze_url`) fills a missing synopsis from its `/shows/{id}/episodes` `summary` with the HTML removed (the catalogue's own description is
+  kept);   episodes match by the series IMDb id (`/lookup/shows?imdb=`) plus season and episode, and names whose whole-word sets differ do not match (a different numbering
+  gives today's page; a shared substring, as in "Pilot" and "Pilot Part 2", is not a match). TVmaze is asked at most `[films] tvmaze_max_calls` (20) calls in `tvmaze_window_s` (10 s), cached `tvmaze_cache_days` (30) in
+  `film_tvmaze` and `film_episode_guests`; a failure keeps what was cached and records the error, delaying the answer by at most
+  `tvmaze_timeout_s` and never losing the list.
+- The IMDb score and votes of the owner's series and their episodes come from IMDb's daily files (`[films.ratings] imdb_ratings_url` and `imdb_episode_url`,
+  `title.ratings.tsv.gz` and `title.episode.tsv.gz`): the daily pass in `FilmsLibrary.run` (`FilmRatings.refresh_daily`) checks free disk
+  (`imdb_min_free_bytes`) first, streams both files keeping only rows of the series in the owner's lists (kept episode lists, series progress, series titles and
+  episode states), deletes the downloads, and keeps `film_imdb_ratings(title_id,imdb,votes,fetched_ms)` and
+  `film_imdb_episodes(title_id,season,episode,episode_id,imdb,votes,fetched_ms)` plus its state in `film_imdb_state`. Episodes match by the series IMDb id plus
+  season and episode; a catalogue episode's own IMDb id that disagrees with the file's mapping is not matched. A failure keeps the old rows and records the error;
+  the pass is due after `imdb_max_age_s` (a day) and a failure is asked again after `imdb_retry_s` (an hour).
 - The cast (`cast`, UTB-1094-2) comes from the same catalogue answer: `meta.cast[]` is a list of names or of objects with `name` and optional `character`; each entry
   becomes `"Name (Character)"` when the character is named, else `"Name"`; duplicates are dropped; at most 30 entries are kept. The column `cast_json` is additive
   (`TEXT NOT NULL DEFAULT ''`); an old row without it reads as `[]`. A failed refresh keeps the old cast.
@@ -2549,9 +2567,9 @@ extension opens the phone page, row `phone-research`).
   most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
 - A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
   `ok_ms` and the episodes.
-- Clients: the server half (the route) only. The TV's series screens show the same four details, but they read them from the catalogue answer
-  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads `synopsis`, `imdb_id`, `runtime_min` and `still`
-  from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
+- Clients: the server half (the route) only. The TV's series screens show the same four catalogue details, and read them from the catalogue answer
+  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads the new fields (`score`, `score_source`, `votes`,
+  `guest_stars`) from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
 
 ### Episode details on the TV (addendum, 2026-12-20, UTB-1255)
 
@@ -2687,19 +2705,24 @@ Design: `/var/tmp/utubot-plans/watch-progress-stable-design.md`, rules R5 and R9
 
 ### Scores of a title: IMDb and Rotten Tomatoes (addendum, 2026-12-20, UTB-1256)
 
-The score of a film or series (IMDb out of ten, Rotten Tomatoes in percent) is asked by IMDb id from one public ratings service
-(`[films.ratings] url`, OMDb by default) and kept on the server, so the films cards and the details screen only read it. The service needs
-an API key: `[films.ratings] api_key_env` names the environment variable that holds it (never the key itself, never in the tree, never in a
-log line and never in an answer); the key is read when a title is fetched and goes only to that host. Without the variable the feature is
-off and every answer says `enabled: false`.
+The score of a film or series (IMDb out of ten, Rotten Tomatoes in percent) is kept on the server, so the films cards and the details screen
+only read it. The IMDb score and votes come from IMDb's daily files (`[films.ratings] imdb_ratings_url` and `imdb_episode_url`) with no key,
+as above ("Episode lists on the server", UTB-3565); the IMDb score wins when known. The Rotten Tomatoes scores and the rest of a title's
+facts are asked by IMDb id from one public ratings service (`[films.ratings] url`, OMDb by default). The service needs an API key:
+`[films.ratings] api_key_env` names the environment variable that holds it (never the key itself, never in the tree, never in a log line and
+never in an answer); the key is read when a title is fetched and goes only to that host. Without the key the IMDb scores are still answered;
+when neither a key nor an IMDb row exists the feature is off and every answer says `enabled: false`.
 
 - `GET /v1/films/ratings?ids=<comma-separated IMDb ids>` (any signed-in user; at most `[films.ratings] max_ids` ids, a title asked twice
   once, an id that is not an IMDb id `400 {"error":"unknown title"}`, more ids `400 {"error":"too many titles"}`) ->
   `{"enabled","items":[{"id","type","imdb","imdb_votes","rt_critics","rt_audience","year","runtime","fetched_ms","ok_ms","error"}]}`.
-  `imdb` is the IMDb score out of ten and `rt_critics`/`rt_audience` whole percents; each is null when the service names none and `error`
-  says why a title has none. Only the IMDb id leaves the server: no user, no title name, nothing about the viewer.
+  `imdb` is the IMDb score out of ten (the IMDb file's score wins over the ratings service's) and `rt_critics`/`rt_audience` whole percents;
+  each is null when the source names none and `error` says why a title has none. `enabled` is true when the ratings key is set or the IMDb file
+  kept a series score; it is false only when neither source can answer. Only the IMDb id leaves the server: no user, no title name, nothing
+  about the viewer.
 - Kept in `film_ratings(title_id, type, imdb, imdb_votes, rt_critics, rt_audience, year, runtime, fetched_ms, ok_ms, error)`, one row per
-  title, additive. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
+  title, additive, and the IMDb file's rows in `film_imdb_ratings(title_id, imdb, votes, fetched_ms)`; a route item merges the two and the IMDb
+  file wins. A score is kept `[films.ratings] ttl_s` (a month); a title the service does not know, or one whose fetch failed, is
   asked again after `retry_s` (a day), so a row is never fetched twice in a row. One call fetches at most `max_ids` titles, `max_parallel`
   at a time; the rest are answered from what is stored. One call never waits longer than `timeout_s`: the fetches that
   did not finish are asked again at the next open.
@@ -2719,7 +2742,7 @@ off and every answer says `enabled: false`.
   and the Rotten Tomatoes ones as chips.
 - Clients: the TV app and the server. The browser extension shows no films section (films are IMDb titles, not a YouTube video), so its row
   `film-ratings` in the plan's parity matrix is Not applicable. The web UI's Films page lists the titles the server keeps and their states;
-  it shows no score.
+  it shows no score. The app's About and the docs credit TVmaze and IMDb for the episode and score data.
 
 ### Sidebar hide by use (addendum, 2026-12-05, UTB-859)
 

@@ -18,6 +18,44 @@
   and report, or carry the green branch through). This entry gives the task branch a diff of its own, so the run delivers.
 - Assumption: the stuck cause is the model-loop guard recorded on UTB-3353 (the task prompt's technical detail names run 6277 and the repeated
   call), and the tablet branch's untracked screenshot scratch is the work that remained to commit, not a repo defect.
+## 2026-12-31 (UTB-3565 fix round 1: episode-score guards)
+
+- Review r0 on PR #1154 found wrong/stale episode scores reaching the wire: the IMDb daily pass wrote
+  `film_episodes` scores by season/episode alone, ignoring a disagreeing catalogue `imdb_id`, and left
+  scores behind for episodes absent from a successful pass; TVmaze name matching used substring tests,
+  so "Pilot" matched "Pilot Part 2" and "Home" matched "Homeland"; and the guest-fetch delay wording
+  overstated "never delays".
+- Fix: `refresh_daily` clears previous IMDb scores on episode rows and writes only when the stored
+  `imdb_id` is empty or equals the file's mapped `episode_id`; `_names_differ` compares whole-word
+  token sets (articles dropped); the delay claim is bounded by `tvmaze_timeout_s` in code, contract and
+  docs, and the stale "feature is off" sentence in `config.example.toml` now describes the no-key IMDb
+  file behaviour.
+- Tests: disagreeing-`imdb_id` daily-pass regression, second-pass stale-score clearing, whole-word
+  name cases ("Pilot"/"Pilot Part 2", "Home"/"Homeland") and a TVmaze substring-match integration test;
+  `uv run pytest -q tests/test_film_ratings.py tests/test_film_episodes.py` (69 passed) and
+  `sh scripts/check.sh --base origin/main` (check: pass, heavy steps skipped).
+
+## 2026-12-31 (UTB-3565: server episode descriptions, scores and guest stars from TVmaze and IMDb's daily files, no key)
+
+- Why: the catalogue has no description for 1087 of 6766 episodes (none of Farscape's 90), no score and no guest stars; the ratings
+  service was off because it needs a key. The owner asked that a series screen be as rich as the episode page, and the ratings without
+  a key.
+- Change: `film_episodes.py` fills a missing synopsis from TVmaze's `/shows/{id}/episodes` (HTML removed), keeps the catalogue's own
+  description when present, adds `score`, `score_source`, `votes` and `guest_stars` (name and role, first 10 from `/episodes/{id}/guestcast`
+  only when an episode page opens: `?season=&episode=` or `/v1/films/episodes/{title_id}/{season}/{episode}`). Episodes match by the
+  series IMDb id plus season and episode; clearly different names do not match. The IMDb score wins when known, else TVmaze's, and the
+  source is always named; absent score/votes are null, never 0. TVmaze is asked at most 20 calls in 10 s (`_RateGate`), cached 30 days
+  in `film_tvmaze` / `film_episode_guests`; a failure keeps the old list and never delays the page. `film_ratings.py` gains
+  `refresh_daily()` (called by `FilmsLibrary.run`): it checks free disk first, streams `title.episode.tsv.gz` and `title.ratings.tsv.gz`,
+  keeps only rows of series in the owner's lists, deletes the downloads, stores `film_imdb_ratings` / `film_imdb_episodes`, updates the
+  episode rows, and records its state; the IMDb score is answered without the OMDb key and wins in the ratings route. Tables/columns are
+  additive; config has the TVmaze and IMDb tunables and `config.example.toml` documents them. About credits TVmaze and IMDb; docs and
+  contract updated.
+- Tests: `cd ai-backend && uv run pytest -q tests/test_film_episodes.py tests/test_film_ratings.py` (65 passed; recorded fake
+  transports, TVmaze cache/rate/failure/slow/mismatch, guest cap, IMDb filtering/disk/failure/no-key/winner); `sh scripts/check.sh
+  --base origin/main`. Android tests for the About credits (Gradle `UtubotAboutTest`, `UtubotBrandingTest`).
+- Assumption: "the owner's lists" are the series in the kept episode lists, series progress rows, series title marks and episode
+  states; guest stars are triggered by the episode-page query/path on the episode route since the TV does not read the route yet.
 
 ## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
 

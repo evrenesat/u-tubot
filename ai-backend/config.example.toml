@@ -616,6 +616,14 @@ max_tokens = 2000
 # episodes_retry_s = 3600.0       # a failed episode list is asked again after this wait
 # episodes_kick_max = 5           # at most this many episode lists are fetched in the background by one progress write
 # episode_synopsis_chars = 500    # the characters a kept episode synopsis is cut to (0 keeps it whole)
+# tvmaze_url = "https://api.tvmaze.com"   # episode descriptions, scores and guest stars (TVmaze; IMDb score wins)
+# tvmaze_cache_days = 30          # a TVmaze series answer (and a guest list) is cached this many days
+# tvmaze_retry_s = 3600.0         # a failed TVmaze ask waits this long before it is asked again
+# tvmaze_max_calls = 20           # at most this many TVmaze calls in one window
+# tvmaze_window_s = 10.0          # ... the window of those calls (TVmaze allows 20 in 10 s)
+# tvmaze_timeout_s = 2.0          # a TVmaze ask never delays the page longer than this
+# tvmaze_max_bytes = 1048576      # a TVmaze answer is held to this size
+# episode_guest_max = 10          # guest stars kept per episode (name and role), first in TVmaze's order
 # hash_frames = true              # send the OpenSubtitles file hash (two small range reads through the seek proxy)
 # download_hosts = []             # hosts subtitle files may come from even at a private address (an add-on on the LAN)
 # poster_origins = ["https://images.metahub.space"]   # where a film poster may be shown from on the phone page
@@ -651,7 +659,8 @@ max_tokens = 2000
 # The scores of a title (IMDb out of ten, Rotten Tomatoes in percent) shown on the films cards and details,
 # asked by IMDb id from one public ratings service and kept on the server. The service needs an API key:
 # `api_key_env` names the environment variable that holds it (never the key itself, and never in this file).
-# Without that variable the feature is off: `GET /v1/films/ratings` answers `enabled: false` and no scores.
+# Without that variable the service is not asked, but the IMDb score is still answered from the daily files
+# below once a pass has stored one; until then `GET /v1/films/ratings` answers `enabled: false` and no scores.
 # [films.ratings]
 # url = "https://www.omdbapi.com"
 # api_key_env = "UTUBOT_OMDB_API_KEY"
@@ -661,6 +670,17 @@ max_tokens = 2000
 # max_parallel = 6                 # ... and this many are fetched at a time
 # max_bytes = 65536
 # timeout_s = 10.0
+# IMDb's daily files carry the IMDb score and votes of a series and its episodes with no key; a daily pass
+# streams them, keeps only rows of series in the owner's lists, checks free disk first and deletes the downloads.
+# imdb_ratings_url = "https://datasets.imdbws.com/title.ratings.tsv.gz"
+# imdb_episode_url = "https://datasets.imdbws.com/title.episode.tsv.gz"
+# imdb_max_age_s = 86400.0        # the IMDb files are read again after this age (a day)
+# imdb_retry_s = 3600.0           # a failed IMDb pass is asked again after this wait
+# imdb_min_free_bytes = 268435456  # free disk needed before the downloads start (256 MiB)
+# imdb_max_download_bytes = 134217728  # one IMDb download is held to this size (128 MiB)
+# imdb_timeout_s = 120.0          # one IMDb download's timeout
+# imdb_work_dir = ""              # where the temporary download is written; empty: the system temporary directory
+# imdb_download_dir = ""          # alias of imdb_work_dir for older configs
 
 # The owner's Stremio account: log in (api/login) and read the library (datastoreGet on libraryItem)
 # to import the watchlist and the resume/watched state into the films screens. The server keeps only

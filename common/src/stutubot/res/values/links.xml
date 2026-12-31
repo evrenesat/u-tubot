@@ -9,6 +9,8 @@
     <string-array name="about_credits">
         <item>Electric Eel|https://github.com/cygnusx-1-org/electriceel</item>
         <item>SmartTube|https://github.com/yuliskov/SmartTube</item>
+        <item>TVmaze|https://www.tvmaze.com</item>
+        <item>IMDb|https://www.imdb.com</item>
     </string-array>
 
     <!-- The full About (not shown to this package) -->

@@ -180,6 +180,10 @@ class FilmsLibrary:
                 await self.svc.film_episodes.refresh_due()
             except Exception:  # noqa: BLE001 - a failed episode pass must not stop the Stremio refresh
                 log.exception("episode list refresh pass failed")
+            try:
+                await self.svc.film_ratings.refresh_daily()
+            except Exception:  # noqa: BLE001 - a failed IMDb pass must not stop the Stremio refresh
+                log.exception("IMDb dataset pass failed")
             taste = getattr(self.svc, "taste", None)
             try:
                 if taste is not None:

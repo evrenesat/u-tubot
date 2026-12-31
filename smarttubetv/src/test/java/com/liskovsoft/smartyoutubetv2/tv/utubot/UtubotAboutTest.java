@@ -159,16 +159,22 @@ public class UtubotAboutTest {
         OptionCategory credit = find(rows, "Based on Electric Eel and SmartTube");
 
         assertEquals(OptionCategory.TYPE_STRING_LIST, credit.type);
-        assertEquals(2, credit.options.size());
+        assertEquals(4, credit.options.size());
         assertEquals("Electric Eel", credit.options.get(0).getTitle().toString());
         assertEquals("SmartTube", credit.options.get(1).getTitle().toString());
+        assertEquals("TVmaze", credit.options.get(2).getTitle().toString());
+        assertEquals("IMDb", credit.options.get(3).getTitle().toString());
 
         int shownBefore = mView.shown.size();
         credit.options.get(0).onSelect(true);
         assertEquals("https://github.com/cygnusx-1-org/electriceel", mView.last().get(0).qrCodeText);
         credit.options.get(1).onSelect(true);
         assertEquals("https://github.com/yuliskov/SmartTube", mView.last().get(0).qrCodeText);
-        assertEquals(shownBefore + 2, mView.shown.size());
+        credit.options.get(2).onSelect(true);
+        assertEquals("https://www.tvmaze.com", mView.last().get(0).qrCodeText);
+        credit.options.get(3).onSelect(true);
+        assertEquals("https://www.imdb.com", mView.last().get(0).qrCodeText);
+        assertEquals(shownBefore + 4, mView.shown.size());
     }
 
     @Test

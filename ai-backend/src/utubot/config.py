@@ -1443,6 +1443,18 @@ class FilmRatingsConfig(BaseModel):
     max_parallel: int = Field(default=6, ge=1, le=16)
     max_bytes: int = Field(default=64 * 1024, ge=1024)
     timeout_s: float = Field(default=10.0, gt=0.0)
+    # IMDb's daily files (`title.ratings.tsv.gz`, `title.episode.tsv.gz`): the IMDb score and votes of a series and
+    # its episodes, kept only for the series in the owner's lists and with no key. The downloads are streamed,
+    # checked for free disk first and deleted afterwards (`film_ratings.py`).
+    imdb_ratings_url: str = "https://datasets.imdbws.com/title.ratings.tsv.gz"
+    imdb_episode_url: str = "https://datasets.imdbws.com/title.episode.tsv.gz"
+    imdb_max_age_s: float = Field(default=24 * 3600.0, gt=0.0)
+    imdb_retry_s: float = Field(default=3600.0, gt=0.0)
+    imdb_min_free_bytes: int = Field(default=256 * 1024 * 1024, ge=0)
+    imdb_max_download_bytes: int = Field(default=128 * 1024 * 1024, ge=1024)
+    imdb_timeout_s: float = Field(default=120.0, gt=0.0)
+    imdb_work_dir: str = ""
+    imdb_download_dir: str = ""
 
 
 class FilmSyncConfig(BaseModel):
@@ -1505,6 +1517,18 @@ class FilmsConfig(BaseModel):
     episodes_kick_max: int = Field(default=5, ge=0)
     # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it); 0 keeps it whole.
     episode_synopsis_chars: int = Field(default=500, ge=0)
+    # TVmaze (`film_episodes.py`): fills a missing episode description and carries the episode's TVmaze score (the IMDb
+    # score wins when known). It is asked slowly, cached per series for `tvmaze_cache_days`, and guest stars are asked
+    # only when an episode page opens.
+    tvmaze_url: str = "https://api.tvmaze.com"
+    tvmaze_cache_days: int = Field(default=30, ge=1)
+    tvmaze_retry_s: float = Field(default=3600.0, gt=0.0)
+    tvmaze_max_calls: int = Field(default=20, ge=1)
+    tvmaze_window_s: float = Field(default=10.0, gt=0.0)
+    tvmaze_timeout_s: float = Field(default=2.0, gt=0.0)
+    tvmaze_max_bytes: int = Field(default=1024 * 1024, ge=1024)
+    # The guest stars kept per episode (name and role), in the order TVmaze names them.
+    episode_guest_max: int = Field(default=10, ge=1)
     # Hosts besides the add-on's own that subtitle files may be downloaded from even when they
     # resolve to a private address (an add-on on the LAN serving its own files). Empty by default:
     # a subtitle address in an add-on's answer is otherwise held to the public-address rules.

@@ -47,6 +47,11 @@ NOT_REAL_DEBRID = {
     ("engine_claim.py", "EngineClaimClient.release"): "the engine claim service",
     ("episode_titles.py", "EpisodeTitles._get"): "episode titles from the meta service",
     ("film_episodes.py", "FilmEpisodes._get"): "episode list from the meta service",
+    (
+        "film_episodes.py",
+        "FilmEpisodes._tvmaze_get",
+    ): "TVmaze episode descriptions, scores and guest stars",
+    ("film_ratings.py", "FilmRatings._download_imdb"): "IMDb's daily rating and episode files",
     ("films.py", "FilmSubtitles._get"): "subtitle add-on and subtitle files",
     ("forge.py", "new_client"): "the code forge",
     ("llm.py", "LLMClient.__init__"): "model engines",
