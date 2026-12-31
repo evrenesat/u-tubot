@@ -3,6 +3,7 @@
 
     scripts/utubot-preview BRANCH                build, happy path (x86), install (armeabi-v7a) on every TV of adb-devices
     scripts/utubot-preview BRANCH --no-install   stop after the suite and say where the APKs are
+    scripts/utubot-preview BRANCH --build-only   build the TV APK too, but stop before the install
     scripts/utubot-preview BRANCH --skip-happy   no suite; the install is then refused (exit 4)
     scripts/utubot-preview BRANCH --pr 657       the version suffix is pr657 instead of sha<8>
     scripts/utubot-preview BRANCH --devices F --adb PATH
@@ -442,12 +443,14 @@ def with_tail(message: str, tail: list[str]) -> str:
 
 def pipeline(argv: list[str]) -> int:
     """The whole cycle: build the branch, walk the happy path on its x86 APK, build the TV's ABI and install it on the TVs.
-    A run that installs nothing (`--no-install`, `--skip-happy`, no device) stops after the suite: the TV build is not made."""
+    A run that installs nothing (`--no-install`, `--skip-happy`, no device) stops after the suite: the TV build is not made,
+    unless `--build-only` asks for it; `--build-only` makes the TV APK (also with no device) and stops before the install."""
     parser = argparse.ArgumentParser(prog="utubot-preview", description="Build a branch, run the happy path on it, put it on the TV")
     parser.add_argument("branch")
     parser.add_argument("--pr", type=int, help="the pull request number: the version suffix is pr<N> instead of sha<8>")
     parser.add_argument("--base", default="main", help="accepted; the preview builds the branch head, so no diff is read")
     parser.add_argument("--no-install", action="store_true", help="stop after the suite and say where the APK is")
+    parser.add_argument("--build-only", action="store_true", help="build the TV APK too, but stop before the install")
     parser.add_argument("--skip-happy", action="store_true", help="no happy-path run; the install is then refused")
     parser.add_argument("--devices", default=str(DEVICES_FILE), help=f"the device list, TV addresses only (default {DEVICES_FILE})")
     parser.add_argument("--adb", default="adb", help="the adb binary, to read the patch a TV already carries")
@@ -556,7 +559,7 @@ def pipeline(argv: list[str]) -> int:
     if args.skip_happy:
         print("preview: not installed, the happy path did not run", file=sys.stderr)
         return finish(EXIT_REFUSED, "built, not installed (the happy path did not run)")
-    if not devices:
+    if not devices and not args.build_only:
         print(where())
         return finish(0, f"built, not installed (no devices in {args.devices})")
 
@@ -571,6 +574,9 @@ def pipeline(argv: list[str]) -> int:
     if built is None:
         return stopped("build_arm", f"preview: no {apk_names(version, TV_ABI)[1]} was written; the TV build did not take -P{APP_ID_PROPERTY}")
     preview_apk = Path(shutil.copy2(built, out / built.name))
+    if args.build_only:
+        print(where())
+        return finish(0, "built, not installed (--build-only)")
 
     for device in devices:
         rc_device = install_on(device, preview_apk, tested, pass_dir)

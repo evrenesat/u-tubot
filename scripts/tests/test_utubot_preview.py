@@ -517,6 +517,26 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.calls("tv-install"), [])
         self.assertEqual(self.timings()[-1]["results"]["happy_path"], "fail")
 
+    def test_build_only_makes_the_tv_apk_but_never_installs(self):
+        self.write_devices(self.TV)
+        code, out, _err = self.run_pipeline(self.BRANCH, "--build-only")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.last_line(out), "preview: built, not installed (--build-only)")
+        self.assertEqual(len(self.calls("gradlew")), 2)
+        self.assertIn(f"-P{preview.APP_ID_PROPERTY}={preview.PREVIEW_SUFFIX}", self.calls("gradlew")[1])
+        self.assertEqual(self.calls("tv-install"), [])
+        self.assertEqual(self.timings()[-1]["results"], {"build_x86": "pass", "happy_path": "pass", "build_arm": "pass"})
+        self.assertIn(preview.apk_names(self.version, preview.TV_ABI)[1], out)
+
+    def test_build_only_makes_the_tv_apk_even_with_no_devices(self):
+        self.write_devices()
+        code, out, _err = self.run_pipeline(self.BRANCH, "--build-only")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.last_line(out), "preview: built, not installed (--build-only)")
+        self.assertEqual(len(self.calls("gradlew")), 2)
+        self.assertEqual(self.timings()[-1]["results"], {"build_x86": "pass", "happy_path": "pass", "build_arm": "pass"})
+        self.assertEqual(self.calls("tv-install"), [])
+
     def test_skip_happy_refuses_the_install(self):
         self.write_devices(self.TV)
         code, out, err = self.run_pipeline(self.BRANCH, "--skip-happy")

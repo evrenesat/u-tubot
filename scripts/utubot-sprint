@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""The sprint recipe: build the `devel` tip for one TV and put it on that one TV, in two halves.
+
+    scripts/utubot-sprint build COMMIT NUMBER TARGET
+    scripts/utubot-sprint install NUMBER TARGET
+    scripts/utubot-sprint run COMMIT NUMBER TARGET
+    scripts/utubot-sprint await COMMIT NUMBER TARGET
+
+Building never runs as root, so the halves are separate commands of this one script. `build` runs as the
+ordinary worker account: free-space check, stale check, change classifier, then
+`scripts/utubot-preview devel --build-only` with an empty device list outside the deliverable (no `adb`,
+no `tv-install` on a real device). It leaves one TV APK and a `build.json` (commit, number, target, APK
+path, sha256, walk result) in `<home>/b<NUMBER>/`; the tested x86 APK stays in the preview home and is
+referenced by the JSON. `install` reads that JSON, checks the sha256, the preview application id
+(`dev.utubot.tv.preview`, never the release id), that the walk passed and that the target is in the
+target list, then calls one configurable installer command (default `tv-install --preview`) with the TV
+APK and `--tested-apk <x86>` (the departure `tv-install --preview` needs). It builds nothing and never
+launches the app.
+
+`run` is the job: it runs `build`, and `install` only after a build that succeeded, using the build and
+install command prefixes (each configurable, because the host gives the two parts different rights).
+`await` is what Conduktor calls over ssh: when no job exists for that commit and target it starts one
+detached (`systemd-run`, unit `utubot-sprint-b<NUMBER>`) and exits 75 with `sprint: started`; while the job
+runs it exits 75 with the stage; when it ended it prints the job's last lines and exits with its code. A job
+that ended with 75 (TV off or in use, disk low, build busy) is started again by the next call; the APK it
+already built and tested is reused, so that retry only installs. The
+status and result name the commit and target, so a job for another one is not reused.
+
+Exits of `build`: 75 `disk_low` under 20 GiB free on the output filesystem, 3 `stale` when `origin/devel`
+is no longer COMMIT, 0 `sprint: nothing to install on TARGET (no TV app change)` when the classifier of
+`scripts/utubot_ci_changes.py` finds no app file in `origin/main..COMMIT`, 75 on a busy build lease, 1
+with one line naming the failed stage and steps on a failed build or red walk, 4 for an unknown target.
+
+Environment: `UTUBOT_SPRINT_HOME` (default `<repo>/temp/sprint`), `UTUBOT_PREVIEW_HOME` (the preview
+script's home, read for its `timings.jsonl`), `UTUBOT_SPRINT_BUILD_PREFIX` / `UTUBOT_SPRINT_INSTALL_PREFIX`
+(default: this script's own `build` / `install`), `UTUBOT_SPRINT_INSTALLER` (default `tv-install --preview`),
+`UTUBOT_AAPT2` (default `aapt2`; `build` and `install` read the application id from the APK itself with it).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+
+import utubot_ci_changes  # noqa: E402
+
+BRANCH = "devel"
+BASE = "main"
+REMOTE = "origin"
+MIN_FREE_BYTES = 20 * 1024 * 1024 * 1024
+EXIT_FAIL = 1
+EXIT_USAGE = 2
+EXIT_STALE = 3
+EXIT_REFUSED = 4
+EXIT_WAIT = 75
+RELEASE_APP_ID = "dev.utubot.tv"
+PREVIEW_APP_ID = "dev.utubot.tv.preview"
+PREVIEW_SUFFIX = ".preview"
+TV_ABI = "armeabi-v7a"
+X86_ABI = "x86"
+HASH_CHUNK_BYTES = 1 << 20
+RESULT_LINES_KEEP = 20
+DEFAULT_TARGETS_FILE = SCRIPTS / "sprint-targets"
+DEFAULT_PREVIEW = SCRIPTS / "utubot-preview"
+DEFAULT_INSTALLER = "tv-install --preview"
+DEFAULT_AAPT2 = "aapt2"
+AAPT2_TIMEOUT_S = 60
+RUNNING_STATES = ("active", "activating", "reloading", "deactivating")
+TARGET_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s+(\S+)$")
+STEP_FAIL_LINE = re.compile(r"^step (\S+) FAIL: (.*)$")
+STEP_SKIPPED_LINE = re.compile(r"^step (\S+) SKIPPED")
+NO_CHANGE_LINE = "sprint: nothing to install on "
+
+
+def sprint_home() -> Path:
+    return Path(os.environ.get("UTUBOT_SPRINT_HOME", str(REPO / "temp" / "sprint")))
+
+
+def preview_home() -> Path:
+    return Path(os.environ.get("UTUBOT_PREVIEW_HOME", str(REPO / "temp" / "preview")))
+
+
+def job_dir(home: Path, number: str) -> Path:
+    return home / f"b{number}"
+
+
+def unit_name(number: str) -> str:
+    return f"utubot-sprint-b{number}"
+
+
+def parse_targets(text: str) -> dict[str, str]:
+    """The target list, one `name address` per line; blank lines and `#` comments are skipped."""
+    targets: dict[str, str] = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = TARGET_LINE.match(line)
+        if not match:
+            raise ValueError(f"line {number}: expected <name> <address>, got {line!r}")
+        targets[match.group(1)] = match.group(2)
+    return targets
+
+
+def read_targets(path: Path) -> dict[str, str]:
+    try:
+        return parse_targets(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"sprint: cannot read targets {path}: {exc}") from exc
+
+
+def free_bytes(path: Path) -> int:
+    """Free bytes on the filesystem holding `path`, from the nearest existing ancestor."""
+    anchor = path if path.exists() else path.parent
+    while not anchor.exists() and anchor != anchor.parent:
+        anchor = anchor.parent
+    return shutil.disk_usage(anchor).free
+
+
+def git(*args: str) -> str:
+    try:
+        out = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"git {' '.join(args)}: timed out after 120s")
+    if out.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def run_command(argv: list[str], env: dict[str, str] | None = None, timeout: int | None = None) -> tuple[int, str]:
+    """Run a command, returning its exit code and combined output (124 on timeout, 127 when it cannot start)."""
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, f"{argv[0]} timed out after {timeout}s"
+    except OSError as exc:
+        return 127, f"cannot start {argv[0]}: {exc}"
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def apk_name(version: str, abi: str, preview: bool) -> str:
+    if preview:
+        return f"u-tubot_{version}_preview_{abi}.apk"
+    return f"u-tubot_{version}_{abi}.apk"
+
+
+def last_timings_record(home: Path, branch: str, sha: str) -> dict | None:
+    path = home / "timings.jsonl"
+    if not path.is_file():
+        return None
+    found = None
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("branch") == branch and record.get("sha") == sha:
+            found = record
+    return found
+
+
+def last_branch_record(home: Path, branch: str) -> dict | None:
+    """The last timings line for `branch`, also when its `sha` is empty (a checkout failure)."""
+    path = home / "timings.jsonl"
+    if not path.is_file():
+        return None
+    found = None
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("branch") == branch:
+            found = record
+    return found
+
+
+def preview_failed_stage(output: str) -> str | None:
+    """The stage preview named in its own final line (`preview: failed at <stage>`)."""
+    found = None
+    prefix = "preview: failed at "
+    for line in output.splitlines():
+        text = line.strip()
+        if text.startswith(prefix):
+            found = text[len(prefix):]
+    return found
+
+
+def read_json(path: Path) -> dict:
+    try:
+        payload = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def job_matches(payload: dict, commit: str, target: str) -> bool:
+    return payload.get("commit") == commit and payload.get("target") == target
+
+
+def already_built(out_dir: Path, commit: str, target: str) -> bool:
+    """True when this folder holds a tested, unchanged APK of `commit` for `target`, so a retry only installs."""
+    record = read_json(out_dir / "build.json")
+    if not job_matches(record, commit, target) or record.get("walk") != "pass":
+        return False
+    apk, tested = Path(record.get("apk") or ""), Path(record.get("tested_apk") or "")
+    return (apk.is_file() and tested.is_file() and sha256_of(apk) == record.get("sha256")
+            and sha256_of(tested) == record.get("tested_sha256"))
+
+
+def apk_package(aapt2: str, apk: Path) -> str:
+    """The application id inside the APK, or an empty string when it cannot be read."""
+    rc, output = run_command([aapt2, "dump", "packagename", str(apk)], timeout=AAPT2_TIMEOUT_S)
+    lines = output.strip().splitlines()
+    return lines[-1].strip() if rc == 0 and lines else ""
+
+
+def branch_apks(phome: Path, branch: str) -> Path:
+    """The folder `scripts/utubot-preview` writes this branch's APKs to (its `slug`, pinned by a test)."""
+    readable = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
+    return phome / "apks" / f"{readable}-{hashlib.sha256(branch.encode()).hexdigest()[:8]}"
+
+
+def unit_running(number: str) -> bool:
+    _rc, output = run_command(["systemctl", "is-active", unit_name(number)])
+    return output.strip() in RUNNING_STATES
+
+
+def write_status(out_dir: Path, commit: str, number: str, target: str, stage: str) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "status").write_text(json.dumps({
+        "commit": commit, "number": number, "target": target, "stage": stage,
+    }) + "\n")
+
+
+def no_change(output: str) -> bool:
+    """True when the build printed the documented no-app-change line instead of building an APK."""
+    return any(line.strip().startswith(NO_CHANGE_LINE) and line.strip().endswith("(no TV app change)")
+               for line in output.splitlines())
+
+
+def failed_steps(output: str) -> list[str]:
+    found = []
+    for line in output.splitlines():
+        line = line.strip()
+        if match := STEP_FAIL_LINE.match(line):
+            found.append(f"step {match.group(1)} failed: {match.group(2)}")
+        elif match := STEP_SKIPPED_LINE.match(line):
+            found.append(f"step {match.group(1)} skipped")
+    return found
+
+
+def refused(message: str) -> int:
+    print(f"sprint: refused: {message}", file=sys.stderr)
+    return EXIT_REFUSED
+
+
+def add_common(parser: argparse.ArgumentParser, *, preview: bool = False, installer: bool = False,
+               prefixes: bool = False) -> None:
+    parser.add_argument("--home", default=str(sprint_home()), help="sprint output home")
+    parser.add_argument("--targets", default=str(DEFAULT_TARGETS_FILE), help="the target list (one <name> <address> per line)")
+    if preview:
+        parser.add_argument("--preview", default=str(DEFAULT_PREVIEW), help="the utubot-preview script")
+        parser.add_argument("--preview-home", default=os.environ.get("UTUBOT_PREVIEW_HOME", ""),
+                            help="the preview home (default: UTUBOT_PREVIEW_HOME or <repo>/temp/preview)")
+    if installer:
+        parser.add_argument("--installer", default=os.environ.get("UTUBOT_SPRINT_INSTALLER", DEFAULT_INSTALLER),
+                            help="installer command prefix (default: tv-install --preview)")
+    if preview or installer:
+        parser.add_argument("--aapt2", default=os.environ.get("UTUBOT_AAPT2", DEFAULT_AAPT2),
+                            help="the aapt2 binary that reads the application id from the APK")
+    if prefixes:
+        parser.add_argument("--build-prefix", default=os.environ.get("UTUBOT_SPRINT_BUILD_PREFIX", ""),
+                            help="build command prefix (default: this script's build)")
+        parser.add_argument("--install-prefix", default=os.environ.get("UTUBOT_SPRINT_INSTALL_PREFIX", ""),
+                            help="install command prefix (default: this script's install)")
+
+
+def build_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="utubot-sprint build", description="Build the devel tip for one TV; never installs")
+    parser.add_argument("commit")
+    parser.add_argument("number")
+    parser.add_argument("target")
+    add_common(parser, preview=True)
+    args = parser.parse_args(argv)
+    home, targets_path = Path(args.home), Path(args.targets)
+    out_dir = job_dir(home, args.number)
+    reusable = already_built(out_dir, args.commit, args.target)
+    if not reusable:
+        # `install` takes only a number: an older build must never answer for this one.
+        (out_dir / "build.json").unlink(missing_ok=True)
+    if free_bytes(home) < MIN_FREE_BYTES:
+        print("sprint: disk_low")
+        return EXIT_WAIT
+    try:
+        targets = read_targets(targets_path)
+    except SystemExit as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_REFUSED
+    if args.target not in targets:
+        return refused(f"unknown target {args.target}")
+    try:
+        git("fetch", "-q", REMOTE, f"+refs/heads/{BRANCH}:refs/remotes/{REMOTE}/{BRANCH}")
+        git("fetch", "-q", REMOTE, f"+refs/heads/{BASE}:refs/remotes/{REMOTE}/{BASE}")
+        head = git("rev-parse", f"refs/remotes/{REMOTE}/{BRANCH}^{{commit}}")
+    except RuntimeError as exc:
+        print(f"sprint: git failed: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    if head != args.commit:
+        print("sprint: stale")
+        return EXIT_STALE
+    try:
+        changed = [line for line in git("diff", "--name-only", f"{REMOTE}/{BASE}..{args.commit}").splitlines() if line.strip()]
+    except RuntimeError as exc:
+        print(f"sprint: git failed: {exc}", file=sys.stderr)
+        return EXIT_FAIL
+    if not utubot_ci_changes.classify_files(changed).app:
+        print(f"sprint: nothing to install on {args.target} (no TV app change)")
+        return 0
+
+    if reusable:
+        print(f"sprint: already built for {args.target}")
+        return 0
+    out_dir.mkdir(parents=True, exist_ok=True)
+    devices_dir = home / "devices"
+    devices_dir.mkdir(parents=True, exist_ok=True)
+    empty_devices = devices_dir / f"b{args.number}"
+    empty_devices.write_text("")
+    phome = Path(args.preview_home) if args.preview_home else preview_home()
+    env = dict(os.environ, UTUBOT_PREVIEW_HOME=str(phome))
+    rc, output = run_command([args.preview, BRANCH, "--build-only", "--devices", str(empty_devices)], env=env)
+    if rc == EXIT_WAIT:
+        print(output, end="" if output.endswith("\n") else "\n")
+        return EXIT_WAIT
+    record = last_timings_record(phome, BRANCH, args.commit)
+    invocation = last_branch_record(phome, BRANCH)
+    stage = preview_failed_stage(output)
+    if stage is None:
+        for candidate in (record, invocation):
+            if candidate and isinstance(candidate.get("final"), str) and candidate["final"].startswith("failed at "):
+                stage = candidate["final"][len("failed at "):]
+                break
+    if stage is None:
+        stage = "preview"
+    if rc != 0 or record is None or record.get("results", {}).get("happy_path") != "pass" \
+            or record.get("results", {}).get("build_arm") != "pass":
+        steps = failed_steps(output)
+        if steps:
+            print(f"sprint: failed at {stage}: {'; '.join(steps)}")
+        else:
+            print(f"sprint: failed at {stage} (exit {rc})")
+        return EXIT_FAIL
+    version = record.get("version", "")
+    # Only the folder of this branch: another branch's preview can carry the same version.
+    apks = branch_apks(phome, BRANCH)
+    built = {"tv": apks / apk_name(version, TV_ABI, True), "x86": apks / apk_name(version, X86_ABI, False)}
+    if not all(apk.is_file() for apk in built.values()):
+        print(f"sprint: failed at build_arm: no {apk_name(version, TV_ABI, True)} or {apk_name(version, X86_ABI, False)} was written")
+        return EXIT_FAIL
+    package = apk_package(args.aapt2, built["tv"])
+    if package != PREVIEW_APP_ID:
+        print(f"sprint: failed at build_arm: {built['tv'].name} is {package or 'an unreadable APK'}, not {PREVIEW_APP_ID}")
+        return EXIT_FAIL
+    tv_apk = Path(shutil.copy2(built["tv"], out_dir / built["tv"].name))
+    x86_apk = built["x86"]
+    payload = {
+        "commit": args.commit,
+        "number": args.number,
+        "target": args.target,
+        "apk": str(tv_apk),
+        "sha256": sha256_of(tv_apk),
+        "walk": "pass",
+        "happy_path": "pass",
+        "version": version,
+        "app_id": PREVIEW_APP_ID,
+        "tested_apk": str(x86_apk),
+        "tested_sha256": sha256_of(x86_apk),
+        "pass_dir": str(phome / "happy-path"),
+    }
+    (out_dir / "build.json").write_text(json.dumps(payload, indent=2) + "\n")
+    print(f"sprint: built {version} for {args.target} -> {tv_apk}")
+    return 0
+
+
+def install_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="utubot-sprint install", description="Install a built preview APK on one TV; builds nothing")
+    parser.add_argument("number")
+    parser.add_argument("target")
+    add_common(parser, installer=True)
+    args = parser.parse_args(argv)
+    try:
+        targets = read_targets(Path(args.targets))
+    except SystemExit as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_REFUSED
+    address = targets.get(args.target)
+    if address is None:
+        return refused(f"unknown target {args.target}")
+    record_path = job_dir(Path(args.home), args.number) / "build.json"
+    try:
+        record = json.loads(record_path.read_text())
+    except (OSError, ValueError) as exc:
+        return refused(f"no build for {args.number}: {exc}")
+    if record.get("target") != args.target:
+        return refused(f"build {args.number} is for {record.get('target')}, not {args.target}")
+    if record.get("walk") != "pass" or record.get("happy_path") != "pass":
+        return refused(f"build {args.number} has no walk pass")
+    if record.get("app_id") != PREVIEW_APP_ID:
+        return refused(f"build {args.number} has application id {record.get('app_id')!r}, not {PREVIEW_APP_ID}")
+    apk = Path(record.get("apk", ""))
+    if not apk.name.endswith(".apk") or "_preview_" not in apk.name:
+        return refused(f"{apk.name} is not a preview APK")
+    if not apk.is_file():
+        return refused(f"APK {apk} is not there")
+    if sha256_of(apk) != record.get("sha256"):
+        return refused(f"the sha256 of {apk} does not match build.json")
+    tested = Path(record["tested_apk"]) if record.get("tested_apk") else None
+    if tested is not None and not tested.is_file():
+        return refused(f"tested APK {tested} is not there")
+    if tested is not None and sha256_of(tested) != record.get("tested_sha256"):
+        return refused(f"the sha256 of {tested} does not match build.json")
+    package = apk_package(args.aapt2, apk)
+    if package != PREVIEW_APP_ID:
+        return refused(f"{apk.name} is {package or 'an unreadable APK'}, not {PREVIEW_APP_ID}")
+    installer_argv = shlex.split(args.installer) + [str(apk)]
+    if tested is not None:
+        installer_argv += ["--tested-apk", str(tested)]
+    env = dict(os.environ, TV=address, PASS_DIR=record.get("pass_dir") or str(preview_home() / "happy-path"))
+    rc, output = run_command(installer_argv, env=env)
+    if rc == 0:
+        print(f"sprint: live: {record.get('version', '')} is installed on {args.target}")
+        return 0
+    if rc == 3:
+        print(f"sprint: waiting | device_off: {args.target}")
+        return EXIT_WAIT
+    if rc == 4:
+        print(f"sprint: waiting | device_in_use: {args.target}")
+        return EXIT_WAIT
+    if rc == 6:
+        print("sprint: waiting (install busy)")
+        return EXIT_WAIT
+    print(output, end="" if output.endswith("\n") else "\n")
+    return EXIT_FAIL
+
+
+def self_prefix(command: str) -> list[str]:
+    return [sys.executable, str(Path(__file__).resolve()), command]
+
+
+def forward(home: str, targets: str) -> list[str]:
+    return ["--home", home, "--targets", targets]
+
+
+def run_job(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="utubot-sprint run", description="The job: build, then install only on a successful build")
+    parser.add_argument("commit")
+    parser.add_argument("number")
+    parser.add_argument("target")
+    add_common(parser, preview=True, installer=True, prefixes=True)
+    args = parser.parse_args(argv)
+    home, targets_path = Path(args.home), Path(args.targets)
+    out_dir = job_dir(home, args.number)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    build_prefix = shlex.split(args.build_prefix) if args.build_prefix else self_prefix("build")
+    install_prefix = shlex.split(args.install_prefix) if args.install_prefix else self_prefix("install")
+    all_lines: list[str] = []
+    try:
+        (out_dir / "result.json").unlink()
+    except OSError:
+        pass
+
+    def finish(exit_code: int) -> int:
+        try:
+            (out_dir / "result.json").write_text(json.dumps({
+                "commit": args.commit, "number": args.number, "target": args.target,
+                "exit": exit_code, "lines": all_lines[-RESULT_LINES_KEEP:],
+            }) + "\n")
+        except OSError as exc:
+            print(f"sprint: cannot write result: {exc}", file=sys.stderr)
+        return exit_code
+
+    write_status(out_dir, args.commit, args.number, args.target, "build")
+    build_args = [*build_prefix, args.commit, args.number, args.target,
+                  *forward(args.home, str(targets_path)), "--preview", args.preview,
+                  "--aapt2", args.aapt2]
+    if args.preview_home:
+        build_args += ["--preview-home", args.preview_home]
+    rc, output = run_command(build_args)
+    all_lines.extend(output.splitlines())
+    print(output, end="" if output.endswith("\n") else "\n")
+    if rc != 0:
+        return finish(rc)
+    if no_change(output):
+        return finish(0)
+    write_status(out_dir, args.commit, args.number, args.target, "install")
+    rc, output = run_command([*install_prefix, args.number, args.target,
+                              *forward(args.home, str(targets_path)), "--installer", args.installer,
+                              "--aapt2", args.aapt2])
+    all_lines.extend(output.splitlines())
+    print(output, end="" if output.endswith("\n") else "\n")
+    return finish(rc)
+
+
+def await_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="utubot-sprint await", description="Start the job if needed, else report its stage or result")
+    parser.add_argument("commit")
+    parser.add_argument("number")
+    parser.add_argument("target")
+    add_common(parser, preview=True, installer=True, prefixes=True)
+    args = parser.parse_args(argv)
+    home, targets_path = Path(args.home), Path(args.targets)
+    out_dir = job_dir(home, args.number)
+    result = out_dir / "result.json"
+    if result.is_file():
+        payload = read_json(result)
+        if job_matches(payload, args.commit, args.target):
+            for line in payload.get("lines", []):
+                print(line)
+            exit_code = int(payload.get("exit", EXIT_FAIL))
+            if exit_code != EXIT_WAIT:
+                return exit_code
+    if unit_running(args.number):
+        status_payload = read_json(out_dir / "status")
+        if job_matches(status_payload, args.commit, args.target):
+            stage = status_payload.get("stage") or "running"
+            print(f"sprint: running {stage}")
+            return EXIT_WAIT
+        stop_rc, stop_output = run_command(["systemctl", "stop", unit_name(args.number)])
+        if stop_rc != 0:
+            print(f"sprint: could not stop stale {unit_name(args.number)}: {stop_output.strip()}", file=sys.stderr)
+            return EXIT_FAIL
+    job = [*self_prefix("run"), args.commit, args.number, args.target,
+           *forward(args.home, str(targets_path)), "--preview", args.preview, "--installer", args.installer,
+           "--aapt2", args.aapt2]
+    if args.preview_home:
+        job += ["--preview-home", args.preview_home]
+    if args.build_prefix:
+        job += ["--build-prefix", args.build_prefix]
+    if args.install_prefix:
+        job += ["--install-prefix", args.install_prefix]
+    # Written before the start: a call that comes while the job is starting must know it as its own.
+    write_status(out_dir, args.commit, args.number, args.target, "starting")
+    rc, output = run_command(["systemd-run", f"--unit={unit_name(args.number)}", "--collect", *job])
+    if rc != 0 and unit_running(args.number):
+        print("sprint: running starting")
+        return EXIT_WAIT
+    if rc != 0:
+        print(f"sprint: could not start {unit_name(args.number)}: {output.strip()}", file=sys.stderr)
+        return EXIT_FAIL
+    print("sprint: started")
+    return EXIT_WAIT
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if not argv:
+        print(__doc__.strip(), file=sys.stderr)
+        return EXIT_USAGE
+    commands = {"build": build_command, "install": install_command, "run": run_job, "await": await_command}
+    if argv[0] not in commands:
+        print(f"sprint: unknown command {argv[0]}", file=sys.stderr)
+        return EXIT_USAGE
+    return commands[argv[0]](argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

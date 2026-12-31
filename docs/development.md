@@ -417,6 +417,7 @@ scripts/utubot-preview conduktor/UTB-1145                    # build, suite, ins
 scripts/utubot-preview conduktor/UTB-1145 --no-install       # stop after the suite, say where the APK is
 scripts/utubot-preview conduktor/UTB-1145 --pr 657           # the version suffix is pr657 instead of sha<8>
 scripts/utubot-preview conduktor/UTB-1145 --skip-happy       # no suite; the install is then refused (exit 4)
+scripts/utubot-preview conduktor/UTB-1145 --build-only       # build the TV APK too, stop before the install
 scripts/utubot-preview --plan conduktor/UTB-1145             # what it would get: no build, no device
 ```
 
@@ -450,6 +451,37 @@ scripts/utubot-preview --plan conduktor/UTB-1145             # what it would get
   `adb-devices` (TV addresses only; a phone is installed by hand with `phone-install`, which has no preview mode).
 - Not here: the impact-based test selection (the check gate's `sh scripts/check.sh --base origin/main` does that), the phone app and the
   Firefox extension, and any wiring that starts this from a push — it is run by hand, or by whoever decides to run it.
+
+### Sprint recipe (build `devel` and put it on one TV)
+
+`scripts/utubot-sprint` is the split, never-as-root form of the preview cycle above, for one target at a time
+(the names and addresses are `scripts/sprint-targets`: `tv-onn`, `tv-tcl`):
+
+```sh
+scripts/utubot-sprint await COMMIT NUMBER TARGET   # start the detached job if needed; report stage or result
+scripts/utubot-sprint run COMMIT NUMBER TARGET     # the job: build, then install only on a successful build
+scripts/utubot-sprint build COMMIT NUMBER TARGET   # worker account: checks, preview --build-only, leaves the TV APK + build.json
+scripts/utubot-sprint install NUMBER TARGET        # re-checks the JSON, then one installer call; builds nothing
+```
+
+`build` exits 75 `disk_low` under 20 GiB free, 3 `stale` when `origin/devel` moved past COMMIT, 0 with
+`sprint: nothing to install on TARGET (no TV app change)` when `origin/main..COMMIT` changes no app file,
+and otherwise runs `utubot-preview devel --build-only` with an empty device list kept outside the
+deliverable (`<home>/devices/b<NUMBER>`), so it never calls `adb` or `tv-install`; it keeps one TV APK and
+a `build.json` (commit, number, target, APK path, sha256, walk result, tested x86 APK path and sha256) in
+`<home>/b<NUMBER>/` (`UTUBOT_SPRINT_HOME`, default `<repo>/temp/sprint`) and deletes nothing. The tested
+x86 APK stays in the preview home and is referenced there by `build.json`. `install` refuses (exit 4,
+before the installer) a changed APK, a wrong application id, an unlisted target or a missing walk pass,
+and otherwise calls one configurable installer command (default `tv-install --preview`, via `--installer`
+/ `UTUBOT_SPRINT_INSTALLER`) once with the TV APK and `--tested-apk <x86>` (a departure: `tv-install
+--preview` requires the suite-tested APK beside the TV APK); `tv-install`
+exit 3/4/6 map to 75 with ` | device_off: TARGET` / ` | device_in_use: TARGET`. The build and install
+command prefixes of `run`/`await` are configurable (`--build-prefix` / `--install-prefix`, or
+`UTUBOT_SPRINT_BUILD_PREFIX` / `UTUBOT_SPRINT_INSTALL_PREFIX`) because the host gives the two parts
+different rights; `await` starts a `systemd-run` unit `utubot-sprint-b<NUMBER>` and exits 75 with
+`sprint: started`. Its status and result name the commit and target, so an ended or running job is reused
+only when both match, and `UTUBOT_PREVIEW_HOME` (or `--preview-home`) is forwarded to the detached build.
+No sudo rule or wrapper ships here; infra makes those after the merge.
 
 ### Release train (a release reaches the owner's devices without a model)
 

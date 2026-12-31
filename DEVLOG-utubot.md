@@ -39,6 +39,41 @@
   started episode selects that episode). `:smarttubetv:testStutubotDebugUnitTest --tests '*FilmDetailsActivityTest'` green.
 - Assumption: the title's progress rows read for the newest `updatedAt` are the episode rows of the catalogue plus the title-level row (removal); the last pick
   time is the newest `updatedAt` seen when `pick` or `pickInSeason` last ran. Hand-picking an episode card does not move that time.
+## 2026-12-31 (UTB-3642: sprint recipe — build `devel` for one TV, install in a second, never-root step)
+
+- New `scripts/utubot-sprint` (python3, stdlib): `build COMMIT NUMBER TARGET` (free-space, stale and
+  classifier checks, then `utubot-preview devel --build-only` with an empty device list — no `adb`, no
+  `tv-install` — leaving one APK and a `build.json` in `<home>/b<NUMBER>/`), `install NUMBER TARGET`
+  (re-checks sha256, preview application id `dev.utubot.tv.preview`, walk pass and target list before
+  one configurable installer call, default `tv-install --preview`), `run` (build, then install only on
+  success, with configurable build/install prefixes) and `await` (detached `systemd-run` unit
+  `utubot-sprint-b<NUMBER>`, stage while running, last lines and exit code when ended). Targets are
+  `scripts/sprint-targets` (`tv-onn`, `tv-tcl`); every TV APK built is kept, nothing is deleted.
+- `scripts/utubot-preview` gains `--build-only`: the TV APK is built but the install is skipped
+  (without the flag it behaves as before). No sudo rule or wrapper is added here; infra makes them after
+  the merge.
+- Tests: `scripts/tests/test_utubot_sprint.py` walks the exit table with fakes for git, preview,
+  systemd-run, systemctl and the installer, including the four install refusals before the installer is
+  called; `test_utubot_preview.py` covers `--build-only`.
+- Fix r1: `--build-only` now builds the TV APK even with an empty device list (the no-device stop only
+  applies to installs); `run` stops cleanly with exit 0 on the no-app-change build instead of calling
+  `install`; `run` and `await` forward `--preview-home` down to the build command.
+- Fix r2: `await` keys a job by commit and target (`status` and `result.json` carry both), reusing an
+  ended or running job only when they match and stopping a stale active unit before starting the
+  requested job; `--preview-home` defaults from `UTUBOT_PREVIEW_HOME`, so `run` and `await` forward it
+  even into the clean `systemd-run` environment; a failed preview stage is named from its own
+  `preview: failed at <stage>` line or the invocation's timings record even when `sha` is empty (checkout
+  failure now reports `failed at checkout`); `build` leaves only the TV APK and `build.json` in
+  `b<NUMBER>` (the x86 APK stays in the preview home and is referenced there, the empty device list lives
+  in `<home>/devices/b<NUMBER>`), and `install` passes `--tested-apk <x86>` beside the TV APK as the
+  stated departure for `tv-install --preview`.
+- Fix r3: a job that ended with 75 (TV off or in use, disk low, build busy) is started again by the next
+  `await` instead of repeating the old "waiting" answer for ever; `build` reuses the APK it already built and
+  tested for the same commit and target (both sha256 checked, after the stale check), so the retry only installs.
+- Fix r3 (review): a build first removes the `build.json` of another commit or target, so a failed or no-change
+  build never leaves an older one to install; `install` reads the application id from the APK with `aapt2` and
+  checks the tested APK's sha256 before the installer; `await` writes the status before it starts the unit and
+  counts a starting or stopping unit as running, so two calls never start two jobs.
 
 ## 2026-12-30 (UTB-3540: the tablet task's stuck runs were the harness's model-loop guard on scratch screenshot edits, not a repo defect)
 
