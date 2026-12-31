@@ -244,6 +244,8 @@ def main():
         except Exception as exc:  # noqa: BLE001 - every mode is walked whatever the others did
             failed.append(mode)
             droid.screenshot("FAIL-sync-" + mode)
+            with open(os.path.join(RUN, "logcat-sync-%s.txt" % mode), "w") as f:
+                f.write(droid.shell("logcat -d -t 4000 | grep -v AccessibilityNodeInfoDumper"))
             print("mode %s FAIL: %s" % (mode, exc), flush=True)
         finally:
             process.send_signal(signal.SIGTERM)
