@@ -127,6 +127,36 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
         notifyItemRangeInserted(begin, mVideoItems.size() - begin);
     }
 
+    public int merge(VideoGroup group, int selectedIndex, int max, boolean keepPlace) {
+        if (group == null || group.getSize() < 0) {
+            return 0;
+        }
+
+        int shown = mVideoItems.size();
+        int fresh = group.mergeShown(new ArrayList<>(mVideoItems), selectedIndex, max);
+        int keep = group.getSize() - fresh;
+
+        mVideoItems.clear();
+        mVideoItems.addAll(group.getVideos());
+        mVideoGroups.clear();
+        mVideoGroups.add(group);
+
+        if (keepPlace) {
+            if (keep < shown) {
+                notifyItemRangeRemoved(keep, shown - keep);
+            }
+            if (fresh > 0) {
+                notifyItemRangeInserted(0, fresh);
+            }
+        } else {
+            if (fresh > 0 || keep < shown) {
+                notifyChanged();
+            }
+        }
+
+        return fresh;
+    }
+
     /**
      * Compare by reference. Because there may be multiple same videos.
      */

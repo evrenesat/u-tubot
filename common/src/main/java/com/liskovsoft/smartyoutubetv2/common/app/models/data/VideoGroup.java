@@ -11,6 +11,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoSt
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
 import com.liskovsoft.smartyoutubetv2.common.misc.AiSListManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRowMerge;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.smartyoutubetv2.common.misc.ChannelGroupFilter;
 import com.liskovsoft.smartyoutubetv2.common.misc.ChildModeManager;
@@ -41,7 +42,9 @@ import com.liskovsoft.smartyoutubetv2.common.utils.CompactInfo;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class VideoGroup {
     /**
@@ -59,6 +62,8 @@ public class VideoGroup {
      * Add at the begin of the existing group
      */
     public static final int ACTION_PREPEND = 5;
+    /** A refreshed row merged into the row on screen: new videos in front, shown cards kept */
+    public static final int ACTION_MERGE = 6;
     private static final String TAG = VideoGroup.class.getSimpleName();
     private static final float WATCHED_PERCENT = 80; // as Hide watched videos from Subscriptions (see MediaGroupOptions of MediaServiceCore)
     private int mId;
@@ -72,6 +77,7 @@ public class VideoGroup {
     private int mHiddenVideoCount;
     private int mDuplicateCount;
     private DuplicateFilter mDuplicateFilter; // the videos of the rows above, also for the pages added later
+    private Set<String> mMergedKeys;
     private boolean mIsChannelRow; // every item is a channel (see MediaGroup.isChannelRow), kept by the pages added later
     private boolean mIsSearchTopicRow; // every item is a topic that opens a search (see MediaGroup.isSearchTopicRow), kept by the pages added later
     private int mAddedHomeRowType = -1; // a row added to Home (see HomeRowsData.Row.type), kept by the pages added later
@@ -530,6 +536,47 @@ public class VideoGroup {
         return true;
     }
 
+    public static String mergeKey(Video video) {
+        return UtubotRowMerge.key(video.videoId, video.playlistId, video.channelId, video.reloadPageKey);
+    }
+
+    public int mergeShown(List<Video> shown, int selectedIndex, int max) {
+        List<String> shownKeys = new ArrayList<>();
+
+        for (Video video : shown) {
+            shownKeys.add(mergeKey(video));
+        }
+
+        List<String> newKeys = new ArrayList<>();
+
+        for (Video video : mVideos) {
+            newKeys.add(mergeKey(video));
+        }
+
+        UtubotRowMerge.Plan plan = UtubotRowMerge.plan(shownKeys, newKeys, selectedIndex, max);
+        List<Video> merged = new ArrayList<>();
+
+        for (int index : plan.fresh) {
+            merged.add(mVideos.get(index));
+        }
+
+        for (int i = 0; i < plan.keep; i++) {
+            Video video = shown.get(i);
+            video.groupPosition = mPosition;
+            video.setGroup(this);
+            merged.add(video);
+        }
+
+        mVideos = merged;
+        mMergedKeys = new HashSet<>();
+
+        for (Video video : merged) {
+            mMergedKeys.add(mergeKey(video));
+        }
+
+        return plan.fresh.length;
+    }
+
     public void add(Video video) {
         // TODO: remove the hack someday.
         // Dirty hack for avoiding group duplication.
@@ -537,6 +584,14 @@ public class VideoGroup {
         // See: VideoGroupObjectAdapter.mVideoItems
         if (mVideos != null && mVideos.contains(video)) {
             return;
+        }
+
+        if (mMergedKeys != null) {
+            String key = mergeKey(video);
+
+            if (key != null && !mMergedKeys.add(key)) {
+                return;
+            }
         }
 
         int size = getSize();

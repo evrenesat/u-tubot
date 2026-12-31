@@ -64,6 +64,8 @@ so the other flavors behave as before.
 | `app/models/data/Video.java` | `utubotMark` field (copied in `copy`) | label of the card mark |
 | `app/models/data/Video.java` | `inboxKind` and `inboxId` fields (copied in `copy`) | carries an Inbox result's kind and id with the tile, so a copy still counts as that result for next/previous (u-tubot#272) |
 | `app/models/data/VideoGroup.java` | `isHiddenByUtubot` in the add-filter chain | hides or marks a card from the cached verdict |
+| `app/models/data/VideoGroup.java` | `ACTION_MERGE`, `mergeKey`, `mergeShown`, and `mMergedKeys` in `add` | a refreshed row merges new videos in front and keeps shown cards; next pages cannot repeat a merged video (UTB-3555) |
+| `tv/adapter/VideoGroupObjectAdapter.java` | `merge` after `append` | adds new cards in front of the shown row with one insert notification and keeps the shown cards instead of replacing the row (UTB-3555) |
 | `misc/HiddenVideoResolver.java` | `UtubotManager.resolve(...)` zipped into the existing resolve | one assess call per row emission, bounded by wait_ms and a hard timeout; failures show the videos unfiltered. It emits on the main thread: the rows are shown from what the resolver emits, so a background thread here changed the grids' adapters off the UI thread (empty Modern screen) |
 | `app/presenters/SplashPresenter.java` | `UtubotPairing.promptIfNeeded` | first-launch pairing dialog when no token |
 | `app/models/playback/controllers/VideoLoaderController.java` | `UtubotClientCaptions.onFormatInfo` after the censored-words hook | hands the original-language and the user-language caption tracks to the backend once per video per session, so it need not fetch them from YouTube, and reports a video with no caption track |
