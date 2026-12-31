@@ -14,6 +14,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsProgress;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRealDebridClient;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -88,6 +89,15 @@ public class FilmDetailsActivityTest {
                         new UtubotFilmsCatalog.Episode(2, 2, "Episode 2: Harbour", Long.MAX_VALUE, "", "", 0, "")));
     }
 
+    /** The same series with a fourth episode in season 1, where a Next in the player can land */
+    private static UtubotFilmsCatalog.Item seriesWithFourthEpisode() {
+        List<UtubotFilmsCatalog.Episode> episodes = new ArrayList<>(series().episodes);
+        episodes.add(new UtubotFilmsCatalog.Episode(1, 4, "Episode 4: Beacon", 0, "Fourth night.", "", 50, ""));
+
+        return new UtubotFilmsCatalog.Item("series", SERIES, "Harbour Lights", "2020", "", "", "8.6", "45 min",
+                "A small port town and the people who keep its lights on.", episodes);
+    }
+
     private FilmDetailsActivity openSeries() throws Exception {
         return openSeries(0, 0);
     }
@@ -137,6 +147,14 @@ public class FilmDetailsActivityTest {
         }
 
         return null;
+    }
+
+    /** One cached stream so the Play label has something it would play, without contacting a service */
+    private static void setCachedStream(FilmDetailsActivity activity) throws Exception {
+        java.lang.reflect.Field streams = activity.getClass().getDeclaredField("mStreams");
+        streams.setAccessible(true);
+        streams.set(activity, new ArrayList<>(Collections.singletonList(
+                new UtubotRealDebridClient.Stream("1080p", "http://127.0.0.1:1/stream", 1080, 1_000L))));
     }
 
     private static boolean isWatched(FilmDetailsActivity activity, UtubotFilmsCatalog.Episode episode) throws Exception {
@@ -489,5 +507,88 @@ public class FilmDetailsActivityTest {
 
         assertNotNull("the kind the app's hook reports lands after the resume of the page", detail);
         assertEquals("Harbour Lights", detail.title);
+    }
+
+    @Test
+    public void aFinishedEpisodeOnResumeSelectsTheNextEpisodeAndThePlayLabelNamesIt() throws Exception {
+        FilmDetailsActivity activity = openSeries(1, 2);
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+
+        progress(1, 2, 60_000, 60_000, 200);
+        mController.pause().resume();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
+        assertEquals(1, selected.season);
+        assertEquals(3, selected.number);
+        assertEquals(1, field(activity, "mSeason"));
+
+        setCachedStream(activity);
+        call(activity, "updatePlayLabel");
+        assertEquals("▶  Play S1 E3", ((TextView) field(activity, "mPlay")).getText().toString());
+    }
+
+    @Test
+    public void anEpisodeStartedElsewhereOnResumeSelectsItAndThePlayLabelReadsResume() throws Exception {
+        FilmDetailsActivity activity = openSeries(seriesWithFourthEpisode(), 1, 2);
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+
+        progress(1, 4, 600_000, 3_600_000, 200);
+        mController.pause().resume();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Beacon"));
+        UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
+        assertEquals(1, selected.season);
+        assertEquals(4, selected.number);
+        assertEquals(1, field(activity, "mSeason"));
+
+        setCachedStream(activity);
+        call(activity, "updatePlayLabel");
+        String label = ((TextView) field(activity, "mPlay")).getText().toString();
+        assertTrue(label.contains("Resume S1 E4"));
+        assertTrue(label.contains("10:00"));
+    }
+
+    @Test
+    public void aResumeWithNoProgressChangeKeepsAHandPickedEpisode() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E3").performClick();
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+
+        mController.pause().resume();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
+        assertEquals(1, selected.season);
+        assertEquals(3, selected.number);
+    }
+
+    @Test
+    public void aPressOnTheOpenSeasonKeepsTheSelectedEpisode() throws Exception {
+        FilmDetailsActivity activity = openSeries(1, 2);
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+
+        clickText((View) field(activity, "mSeasonSlot"), "Season 1");
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
+        assertEquals(1, selected.season);
+        assertEquals(2, selected.number);
+        assertEquals(1, field(activity, "mSeason"));
+    }
+
+    @Test
+    public void aPressOnAnotherSeasonWithAStartedEpisodeSelectsThatEpisode() throws Exception {
+        progress(2, 2, 30_000, 60_000, 100);
+        FilmDetailsActivity activity = openSeries(1, 2);
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+
+        clickText((View) field(activity, "mSeasonSlot"), "Season 2");
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Harbour"));
+        UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
+        assertEquals(2, selected.season);
+        assertEquals(2, selected.number);
+        assertEquals(2, field(activity, "mSeason"));
     }
 }

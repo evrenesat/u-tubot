@@ -101,6 +101,8 @@ public class FilmDetailsActivity extends Activity {
     private int mWantedEpisode;
     private boolean mFocusEpisode; // the first view of a series: focus the current or next episode, not the first
     private View mSelectedEpisodeCard;
+    /** The newest progress updatedAt read at the last pick of this series */
+    private long mPickAt;
     private Episode mEpisode;
     private List<Stream> mStreams = new ArrayList<>();
     /** The stream the viewer picked (in the list or in the Cuts question); Play and Cuts both use it, else the best one */
@@ -260,11 +262,74 @@ public class FilmDetailsActivity extends Activity {
     protected void onResume() {
         super.onResume();
 
-        if (mItem != null) {
+        if (mItem != null && !resumePick()) {
             refreshMarks();
         }
 
         reportDetail();
+    }
+
+    /**
+     * A series follows what was played while the player was open: when a progress row of the title is newer than at the last pick,
+     * the same rule picks again with no card episode. True when the answer differs from the episode on screen (the page is drawn again).
+     */
+    private boolean resumePick() {
+        if (!mItem.isSeries()) {
+            return false;
+        }
+
+        long newest = newestProgressAt(mItem);
+
+        if (newest <= mPickAt) {
+            return false;
+        }
+
+        UtubotSeriesPick.Pick pick = new UtubotSeriesPick(mItem.episodes, 0, 0, known(mItem), System.currentTimeMillis()).pick();
+        Episode chosen = pick != null ? pick.episode : null;
+        mPickAt = newest;
+
+        if (sameEpisode(chosen, mEpisode)) {
+            return false;
+        }
+
+        mEpisode = chosen;
+
+        if (chosen != null) {
+            mSeason = chosen.season;
+        }
+
+        reportDetail();
+        buildEpisodePickers();
+        loadStreams();
+        return true;
+    }
+
+    /** The newest {@code updatedAt} of this title's progress rows, 0 when it has none */
+    private long newestProgressAt(Item item) {
+        long newest = 0;
+        Entry own = mProgress.get(item.id);
+
+        if (own != null && own.updatedAt > newest) {
+            newest = own.updatedAt;
+        }
+
+        for (Episode episode : item.episodes) {
+            Entry entry = mProgress.get(episode.videoId(item.id));
+
+            if (entry != null && entry.updatedAt > newest) {
+                newest = entry.updatedAt;
+            }
+        }
+
+        return newest;
+    }
+
+    private static boolean sameEpisode(Episode a, Episode b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+
+        return a.season == b.season && a.number == b.number;
     }
 
     @Override
@@ -321,6 +386,7 @@ public class FilmDetailsActivity extends Activity {
 
             mFocusEpisode = true;
             mSeason = mEpisode != null ? mEpisode.season : 1;
+            mPickAt = newestProgressAt(item);
             buildEpisodePickers();
         }
 
@@ -431,6 +497,7 @@ public class FilmDetailsActivity extends Activity {
     private void buildEpisodePickers() {
         mSeasonSlot.removeAllViews();
         mEpisodeSlot.removeAllViews();
+        mSelectedEpisodeCard = null;
         List<Integer> seasons = UtubotFilmsCatalog.seasons(mItem.episodes);
 
         if (seasons.isEmpty()) {
@@ -444,6 +511,8 @@ public class FilmDetailsActivity extends Activity {
         seasonRow.setClipChildren(false);
         seasonRow.setPadding(FilmsUi.dp(this, 4), FilmsUi.dp(this, 14), 0, 0);
 
+        View selectedSeasonButton = null;
+
         for (int season : seasons) {
             TextView button = FilmsUi.button(this, "Season " + season, FilmsUi.BODY_SP, v -> selectSeason(season));
             button.setBackground(FilmsUi.rounded(this, season == mSeason ? FilmsUi.ACCENT : FilmsUi.CARD, android.graphics.Color.TRANSPARENT, 3));
@@ -451,12 +520,17 @@ public class FilmDetailsActivity extends Activity {
             params.setMargins(FilmsUi.dp(this, 4), FilmsUi.dp(this, 4), FilmsUi.dp(this, 8), FilmsUi.dp(this, 4));
             seasonRow.addView(button, params);
             FilmsUi.focusRing(button, button, season == mSeason ? FilmsUi.ACCENT : FilmsUi.CARD, null);
+
+            if (season == mSeason) {
+                selectedSeasonButton = button;
+            }
         }
 
         HorizontalScrollView seasonScroll = new HorizontalScrollView(this);
         seasonScroll.setHorizontalScrollBarEnabled(false);
         seasonScroll.addView(seasonRow);
         mSeasonSlot.addView(seasonScroll);
+        showSelectedSeason(seasonScroll, selectedSeasonButton);
 
         TextView episodeHeader = FilmsUi.text(this, "Episodes", FilmsUi.ROW_HEADER_SP, FilmsUi.TEXT, false);
         episodeHeader.setPadding(0, FilmsUi.dp(this, 10), 0, FilmsUi.dp(this, 4));
@@ -560,7 +634,6 @@ public class FilmDetailsActivity extends Activity {
     private void showSelectedEpisode(HorizontalScrollView scroll) {
         View card = mSelectedEpisodeCard;
         boolean focus = mFocusEpisode;
-        mSelectedEpisodeCard = null;
 
         if (card == null) {
             return;
@@ -573,6 +646,15 @@ public class FilmDetailsActivity extends Activity {
                 card.requestFocus();
             }
         });
+    }
+
+    /** The open season button is scrolled into view, as the episode row is for the selected episode */
+    private void showSelectedSeason(HorizontalScrollView scroll, View button) {
+        if (button == null) {
+            return;
+        }
+
+        scroll.post(() -> scroll.scrollTo(Math.max(0, button.getLeft() - FilmsUi.dp(this, 8)), 0));
     }
 
     private boolean isWatched(Episode episode) {
@@ -652,12 +734,25 @@ public class FilmDetailsActivity extends Activity {
     }
 
     private void selectSeason(int season) {
+        if (season == mSeason) {
+            focusEpisodeRow();
+            return;
+        }
+
         mFocusEpisode = false;
         mSeason = season;
         mEpisode = new UtubotSeriesPick(mItem.episodes, 0, 0, known(mItem), System.currentTimeMillis()).pickInSeason(season);
+        mPickAt = newestProgressAt(mItem);
         reportDetail();
         buildEpisodePickers();
         loadStreams();
+    }
+
+    /** A press on the open season changes nothing: it only moves the focus to the episode row */
+    private void focusEpisodeRow() {
+        if (mSelectedEpisodeCard != null) {
+            mSelectedEpisodeCard.requestFocus();
+        }
     }
 
     private void selectEpisode(Episode episode) {

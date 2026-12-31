@@ -24,6 +24,21 @@
 - The task's absence check no longer holds: this checkout is `origin/main` at `2456797e4`, and the three `films_rd_proxy_*` keys, accessors, secret cases, sync names, schema `tv_pref` entries and proxy offer wording are present. PR #717 (`874c8832e`) delivered the settings work, together with the later proxy slices.
 - No second implementation is needed. This entry records the finding and gives the task branch a real diff instead of an empty marker commit; the existing tests were run without contacting YouTube.
 - Verification: the targeted Gradle tests and `UtubotSettingsSchemaTest` passed; the backend schema/proxy tests passed (22); `sh scripts/check.sh --base origin/main` passed, and `--heavy` reported that no heavy step was needed.
+## 2026-12-31 (UTB-3559: a series page follows what was played, and an open season button does not jump to episode 1)
+
+- Why: owner 30 Dec, "clicking on play, it ends up playing the first episode of the series instead of the current episode" and "it regularly somehow managed
+  to start from the beginning of the episode instead of resuming"; review of UTB-3554 findings 1 and 4. The real case: Stargate SG-1 S1E1 ran 44 s from
+  0:00 on the TV while the owner was in season 6. After the player closed, the page kept the episode it was opened on, so Play replayed a finished episode;
+  a season button always picked episode 1, also for the open season.
+- Change: `FilmDetailsActivity.onResume` reads the newest `updatedAt` of the title's progress rows; when it is newer than at the last pick, `UtubotSeriesPick.pick`
+  runs again with no card episode. A different answer sets `mEpisode` and `mSeason`, reports the detail, rebuilds the pickers and loads the streams; otherwise
+  `refreshMarks` runs as before. `selectSeason` does nothing on the open season (it only moves focus to the selected episode card); another season selects
+  `UtubotSeriesPick.pickInSeason(season)`. The season row scrolls the open season button into view, as the episode row does for the selected episode.
+- Tests: `FilmDetailsActivityTest` (28, 23 existing green plus 5: finished S1E2 on resume picks S1E3 and the Play label names it; S1E4 at 10 min picks S1E4 and
+  the label reads Resume; no progress change keeps a hand-picked episode; pressing the open season keeps the selected episode; pressing another season with a
+  started episode selects that episode). `:smarttubetv:testStutubotDebugUnitTest --tests '*FilmDetailsActivityTest'` green.
+- Assumption: the title's progress rows read for the newest `updatedAt` are the episode rows of the catalogue plus the title-level row (removal); the last pick
+  time is the newest `updatedAt` seen when `pick` or `pickInSeason` last ran. Hand-picking an episode card does not move that time.
 
 ## 2026-12-30 (UTB-3540: the tablet task's stuck runs were the harness's model-loop guard on scratch screenshot edits, not a repo defect)
 
