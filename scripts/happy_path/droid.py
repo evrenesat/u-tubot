@@ -19,9 +19,12 @@ class StepFailed(Exception):
     pass
 
 
+def adb_env():
+    return dict(os.environ, HOME=os.environ.get("HP_ADB_HOME") or os.path.expanduser("~"))
+
+
 def adb(*args, timeout=30, check=False):
-    env = dict(os.environ, HOME=os.environ.get("HP_ADB_HOME", os.environ.get("HOME", "/root")))
-    r = subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, timeout=timeout, env=env)
+    r = subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, timeout=timeout, env=adb_env())
     if check and r.returncode:
         raise StepFailed("adb %s failed: %s" % (" ".join(args), r.stderr.decode(errors="replace")[:300]))
     return r.stdout
@@ -98,9 +101,8 @@ class ToastListener:
     """The toasts the device announces, read from `uiautomator events` while it runs."""
 
     def __init__(self):
-        env = dict(os.environ, HOME=os.environ.get("HP_ADB_HOME", os.environ.get("HOME", "/root")))
         self.events = subprocess.Popen(["adb", "-s", SERIAL, "shell", "uiautomator", "events"], stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, text=True, errors="replace", env=env)
+                                       stderr=subprocess.STDOUT, text=True, errors="replace", env=adb_env())
         self.toasts, self.last, self.news = [], 0.0, threading.Condition()
         threading.Thread(target=self.read, daemon=True).start()
 

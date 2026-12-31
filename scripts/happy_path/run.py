@@ -279,9 +279,9 @@ def open_subtitles():
         key("DPAD_CENTER", pause=2.5)
         texts = [n.text for n in dump(retries=2) if n.text]
         in_dialog = droid.top_activity() == "ModernDialogActivity"
-        if in_dialog and not texts:
-            # A dialog is open and the reader gave nothing (a busy machine). Closing it here would throw away the right one,
-            # and the bar's INFO key toggles, so the next tries would start from another state: read on instead.
+        if in_dialog and SUBTITLE_REQUEST_ROW not in texts:
+            # A dialog is open and the reader gave nothing or half of it (a busy machine). Closing it here would throw away the
+            # right one, and the bar's INFO key toggles, so the next tries would start from another state: read once more instead.
             texts = [n.text for n in dump(retries=DIALOG_READS) if n.text]
         if SUBTITLE_REQUEST_ROW in texts:
             return texts
