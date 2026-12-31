@@ -93,6 +93,29 @@
 - Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step).
 - Assumption: the repeated failure is the plain-task no-commit pattern above, not a code defect in the three already-delivered
   checkpoints; the conductor resolves the stuck records.
+## 2026-12-30 (UTB-3440: the server Real-Debrid proxy core is on main; UTB-3439's empty marker gave its run no diff)
+
+- Why: UTB-3440 is a find-and-fix on the stuck task UTB-3439 ("The server sends Real-Debrid downloads through the home proxy and never
+  direct"), the server-core checkpoint UTB-1228-1 of the Real-Debrid proxy. Its runs failed twice over the fast and light routes; the last
+  run finished without producing a result (`no_output`), while no new run starts until the cause is fixed.
+- Cause, verified fresh on this branch against origin/main (`ab315f7f7`): the checkpoint is already on main via PR #717 (`874c8832e`).
+  `ai-backend/src/utubot/urlguard.py` has `RD_HOST_SUFFIXES` (including `rdb.so`), `RdProxyUnreachable`, `RdProxyInvalid`,
+  `check_rd_proxy_url`, `is_rd_host` and `guarded_get(proxy_url=)`; `config.py` has `film_rd_proxy_env` and `rd_proxy_url()`;
+  `config.example.toml` carries the commented example; `pyproject.toml` has `httpx[socks]>=0.27` with `uv.lock`; `tests/test_rd_proxy.py`
+  exists; `ai/CONTRACT.md` and `ai-backend/DEVLOG.md` carry the server part. The task's step 1 says to stop and say so when the feature is
+  present, which run 6155 did, writing only `temp/nothing-to-do.md` (gitignored).
+- Cause of the stuck record: branch `conduktor/UTB-3439` is `origin/main` plus one empty commit (`4413cf467`, "nothing-to-do marker")
+  and has no diff against `origin/main` (`git diff --stat` empty; `git rev-list --left-right --count origin/main...HEAD` is `0 1`).
+  The delivery proof refuses a branch with no changed file as `no_output` (run 6155 pushed no new commit, run 6156 pushed the empty
+  commit). The run's analytics job record also read `failed:RecordError` because the collector still looks for the old shared opencode
+  database while the worker now writes a per-run one; that is conductor-side analytics and never sets a run's failure class.
+- Fix: no code change in u-tubot is warranted. A rule in `AGENTS.md` now says a task with nothing to build writes the reason as a real
+  change (a DEVLOG entry), never an empty marker commit, because the delivery proof rejects a branch with no file diff. The stuck
+  record UTB-3439 is for the conductor to resolve: close it as delivered by UTB-1228-1 on main (PR #717), as with UTB-3442/UTB-3441.
+  This entry gives this task branch a diff of its own, so the run delivers.
+- Runs: `cd ai-backend && uv run pytest -q tests/test_rd_proxy.py tests/test_network_guard.py` 49 passed; `uv run ruff check` and
+  `uv run ruff format --check` clean; `sh scripts/check.sh --base origin/main` `check: pass` (docs only). No test contacts YouTube.
+- Assumption: the truncated title is UTB-1228-1 (named in UTB-3439's marker commit), and no feature change is in scope.
 
 ## 2026-12-30 (UTB-3434: the happy path waits for its own model stub, so a foreign model server is no verdict)
 
