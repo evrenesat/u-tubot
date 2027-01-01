@@ -12,6 +12,27 @@
 - Taken from `conduktor/UTB-3556` (closed PR 1156), nothing else from that branch.
 - Verified: `cd ai-backend && uv run pytest -q tests/test_emulator_mock.py` (26 passed),
   `uv run ruff format --check`, `uv run ruff check`, `sh scripts/check.sh --base origin/main`.
+## 2027-01-01 (UTB-3872: custom cut by voice, step C: a described cut is built from the brief)
+
+- `src/utubot/cuts.py`: `CutService._director(preset_id, mode)` returns `cfg.llm.cuts_director` only
+  for a described cut (`preset_id is None`) in `quick` mode, else None. `_version` gained keyword
+  `director: str | None = None` (appends `|director=<model>`); the config model is passed at exactly
+  `_transcript_phase`, `_ready_cut` and `_release_sibling_cut`, leaving presets, Watched cuts,
+  automatic cuts and `prompt_version` unchanged.
+- In `_run_model_build`'s quick leader, after `_wait_for_prime` and before `pick_parts`, one
+  `chat_json` call on `cuts_director` (`priority=INTERACTIVE`, no `model=`/`session_id=`, feature
+  `cuts_director`) inside the `Director: what you asked for` step produces the brief; its
+  `brief_instruction` replaces the cut instruction, its length becomes the local `target_s` when the
+  request named none (used by `pick_parts`, `keep_guards`, `cut_document` and the checking event),
+  and `doc["brief"]` is added after `cut_document` only when parsed. LLM/busy/value errors log and
+  emit `events.WARN` on `model`, and the cut builds as before without `brief`.
+- Docs: `ai/CONTRACT.md` (additive `brief` field, director identity and failure rule).
+- Tests: `tests/test_cut_director.py` — brief call and Keep line in the cut call, no table no call,
+  busy director still ready without brief, preset no call, preset/Watched versions unchanged by the
+  table, and an old described cut not returned by `_ready_cut` after the table appears.
+- Assumption: the brief length changes only the local build target, not the stored version/cache
+  key (as the task specifies), so a cut built with a brief-target length is still keyed by the
+  request words and the director model.
 
 ## 2027-01-01 (UTB-3871: custom cut by voice, step B: the director engine setting and test model)
 

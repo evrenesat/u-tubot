@@ -833,6 +833,14 @@ A cut may also carry optional `transitions` (`[{"after_part","type","duration_ms
 "sha256"?},"engine","engine_version","status"}]`, status `none|pending|ready|failed`) from the later
 feature that generates them. Both fields are additive: `parts` and `skip_ranges_ms` never depend on
 them, old cuts lack them, and a client that cannot show transitions skips as today.
+A described quick cut built with `[llm.cuts_director]` configured may also carry an additive
+`brief` (`{"reading","keep","drop","target_s","needs_picture"}`): one director call before the cut
+model works out what the viewer asked for, the cut model is given the brief's keep/leave-out lines,
+and the brief's length becomes the local target when the request itself named none. A director
+failure is a warning on the `model` stage and the cut builds as without the brief; presets,
+automatic cuts and Watched cuts are unchanged. The version of such a described quick cut carries
+`|director=<config model>`, so cuts stored before the table was configured rebuild once; an admin
+override does not change it.
 
 Build rules (mirrored from the backend config, `[cuts]`): caption fragments are merged into
 numbered sentence-like units (new unit on a pause over 0.6 s or sentence punctuation, 15 s

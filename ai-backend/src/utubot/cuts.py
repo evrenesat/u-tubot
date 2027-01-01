@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import dataclasses
 import hashlib
 import json
 import logging
@@ -28,6 +29,7 @@ from .captions import events
 from .captions.jobs import JobQueue
 from .classes import NORMAL, PRIME, bind_class, highest, normalize_class, unbind_class
 from .config import WATCHED_MODES, Config, CutsConfig, LLMTask
+from .cut_brief import brief_instruction, brief_messages, parse_brief
 from .cutalign import AlignRefused, fit_cues, map_ranges
 from .db import (
     MAX_CHANNEL_ID_CHARS,
@@ -2890,11 +2892,23 @@ class CutService:
             return None
         duration = self.duration_s(video_id)
         target_s = self.target_for(preset_id, duration, instruction, saved)
+        director = self._director(preset_id, mode)
         row = self.db.one(
             "SELECT json, transcript_hash FROM cuts WHERE video_id=? AND version=?"
             f" AND model IN ({','.join('?' * len(models))})"
             " AND user IS NULL AND mode=? ORDER BY (model=?) DESC, created_at DESC LIMIT 1",
-            [video_id, self._version(preset_id, instruction, target_s), *models, mode, model],
+            [
+                video_id,
+                self._version(
+                    preset_id,
+                    instruction,
+                    target_s,
+                    director=director.model if director else None,
+                ),
+                *models,
+                mode,
+                model,
+            ],
         )
         if row is None:
             return self._release_sibling_cut(video_id, preset_id, saved, instruction, models, mode)
@@ -2936,7 +2950,13 @@ class CutService:
             target_s = self.target_for(
                 preset_id, row["release_duration_ms"] / 1000.0, instruction, saved
             )
-            if row["version"] != self._version(preset_id, instruction, target_s):
+            director = self._director(preset_id, mode)
+            if row["version"] != self._version(
+                preset_id,
+                instruction,
+                target_s,
+                director=director.model if director else None,
+            ):
                 continue
             doc = json.loads(row["json"])
             doc["video_id"] = video_id
@@ -3512,7 +3532,13 @@ class CutService:
         duration_s = self.duration_s(video_id)
         saved = next((p for p in self.presets(row["user"]) if p.id == preset_id), None)
         target_s = self.target_for(preset_id, duration_s, instruction, saved)
-        version = self._version(preset_id, instruction, target_s)
+        director = self._director(preset_id, row["mode"] or "quick")
+        version = self._version(
+            preset_id,
+            instruction,
+            target_s,
+            director=director.model if director else None,
+        )
         model = cuts_model(self.cfg)
         cache_key = self._cache_key(video_id, version, model, thash)
         hit = self.db.one("SELECT json FROM cuts WHERE cache_key=?", [cache_key])
@@ -3644,18 +3670,50 @@ class CutService:
             if not await self._acquire_model(request_id, trace):
                 raise CutRefused("The cut request was dismissed.")
             await self._wait_for_prime(row, trace, build_class)
+            brief = None
+            director = self._director(prepared["preset_id"], row["mode"] or "quick")
+            if director is not None:
+                try:
+                    with step("Director: what you asked for"):
+                        brief_data = await self.llm.chat_json(
+                            director,
+                            brief_messages(
+                                row["prompt"],
+                                prepared["meta"],
+                                prepared["chapters"],
+                                prepared["duration_s"],
+                            ),
+                            priority=INTERACTIVE,
+                            deadline_s=self.cfg.cuts.model_deadline_s,
+                            read_timeout_s=self.cfg.cuts.model_read_timeout_s,
+                            klass=build_class(),
+                            feature="cuts_director",
+                        )
+                    brief = parse_brief(brief_data)
+                except (LLMBusyError, LLMError, ValueError) as exc:
+                    log.warning("cuts director failed: %s", exc)
+                    trace.emit(STAGE_MODEL, events.WARN, message=str(exc))
+            instruction = prepared["instruction"]
+            if brief is not None:
+                instruction = brief_instruction(row["prompt"], brief)
+            target_s = prepared["target_s"]
+            if brief is not None and target_s is None and brief.target_s is not None:
+                target_s = effective_target_s(
+                    self.cfg.cuts,
+                    None,
+                    prepared["duration_s"],
+                    (LENGTH_SECONDS, brief.target_s),
+                )
             data, parts = await self.engine.pick_parts(
                 prepared["units"],
                 prepared["chapters"],
                 prepared["meta"],
-                prepared["instruction"],
-                prepared["target_s"],
+                instruction,
+                target_s,
                 klass=build_class,
             )
             with events.stage(STAGE_CHECKING):
-                guard, guard_max = keep_guards(
-                    self.cfg.cuts, prepared["preset_id"], prepared["target_s"]
-                )
+                guard, guard_max = keep_guards(self.cfg.cuts, prepared["preset_id"], target_s)
                 parts, _kept_s = finalize_parts(
                     parts,
                     self.cfg.cuts,
@@ -3680,15 +3738,17 @@ class CutService:
                     duration_s=prepared["duration_s"],
                     source=prepared["source"],
                     preset_id=prepared["preset_id"],
-                    target_s=prepared["target_s"],
+                    target_s=target_s,
                 )
+                if brief is not None:
+                    doc["brief"] = dataclasses.asdict(brief)
                 events.emit(
                     STAGE_CHECKING,
                     events.OK,
                     parts=len(parts),
                     kept_s=doc["kept_ms"] / 1000.0,
                     duration_s=prepared["duration_s"],
-                    target_s=prepared["target_s"],
+                    target_s=target_s,
                 )
             src = source_ref(row)
             source_obj = source_document(src)
@@ -3824,7 +3884,19 @@ class CutService:
         """The identity part of a preset's cuts for this instruction (the cut key's version)."""
         return self._version(preset_id, instruction, None).split(":", 1)[1]
 
-    def _version(self, preset_id: str | None, instruction: str, target_s: int | None = None) -> str:
+    def _director(self, preset_id: str | None, mode: str) -> LLMTask | None:
+        if preset_id is None and mode == "quick":
+            return self.cfg.llm.cuts_director
+        return None
+
+    def _version(
+        self,
+        preset_id: str | None,
+        instruction: str,
+        target_s: int | None = None,
+        *,
+        director: str | None = None,
+    ) -> str:
         mark = "cut" if preset_id else "prompt"
         text = instruction
         if target_s is not None:
@@ -3833,6 +3905,8 @@ class CutService:
                 f"|target={target_s}|tolerance={cfg.length_tolerance!r}"
                 f"|over_ask={cfg.over_ask_frac!r}"
             )
+        if director is not None:
+            text += f"|director={director}"
         return f"{mark}:" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
     @staticmethod

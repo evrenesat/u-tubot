@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.test_cuts_api import VID, set_transcript, wait_ready
+from utubot.config import LLMTask
+from utubot.cuts import CutService
+from utubot.prompts import CUT_PRESET_INSTRUCTIONS
+
+
+@pytest.fixture
+async def cuts_env(env):
+    env.cfg.llm.cuts = LLMTask(model="cutmodel")
+    env.cfg.llm.cuts_director = LLMTask(model="directormodel", feature="cuts_director")
+    env.cfg.cuts.poll_s = 0.02
+    env.cfg.cuts.transcript_wait_s = 60.0
+    env.cfg.cuts.wait_ms_cap = 3000
+    env.cfg.cuts.default_wait_ms = 0
+    env.cfg.captions.job_poll_s = 0.02
+    return env
+
+
+FIRST_PROMPT = "Keep only the funny scenes with the dog, drop the long dialogue"
+
+
+async def describe(env, prompt: str, video_id: str = VID) -> dict:
+    r = await env.client.post(f"/v1/videos/{video_id}/cuts", json={"prompt": prompt})
+    assert r.status_code == 200, r.text
+    return await wait_ready(env, r.json()["request_id"])
+
+
+def build_answer(env) -> None:
+    env.llm.cut_answer = {
+        "parts": [{"from": 2, "to": 4, "label": "The demo"}],
+        "summary": "The demo part.",
+        "kept_s": 15,
+    }
+
+
+class TestDirectorBrief:
+    async def test_a_described_request_asks_one_brief_and_the_cut_holds_its_keep_line(
+        self, cuts_env
+    ):
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        cuts_env.llm.brief_answer = {
+            "reading": "Keep the funny scenes with the dog and drop the long dialogue.",
+            "keep": ["funny scenes with the dog"],
+            "drop": ["long dialogue"],
+            "target_s": None,
+            "needs_picture": False,
+        }
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert len(cuts_env.llm.brief_calls) == 1
+        assert FIRST_PROMPT in cuts_env.llm.brief_calls[0]
+        assert "Keep: funny scenes with the dog" in cuts_env.llm.cut_calls[0]
+        assert doc["cut"]["brief"] == {
+            "reading": "Keep the funny scenes with the dog and drop the long dialogue.",
+            "keep": ["funny scenes with the dog"],
+            "drop": ["long dialogue"],
+            "target_s": None,
+            "needs_picture": False,
+        }
+
+    async def test_without_the_table_no_brief_is_asked(self, cuts_env):
+        cuts_env.cfg.llm.cuts_director = None
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert cuts_env.llm.brief_calls == []
+        assert "brief" not in doc["cut"]
+
+    async def test_a_busy_director_leaves_the_cut_ready_without_a_brief(self, cuts_env):
+        cuts_env.llm.busy_models = {"directormodel"}
+        cuts_env.cfg.llm.retry_max_attempts = 1
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert doc["cut"].get("brief") is None
+        assert len(cuts_env.llm.cut_calls) == 1
+        log = cuts_env.svc.jobs.events.list(doc["job_id"])
+        assert any(e["stage"] == "model" and e["status"] == "warn" for e in log)
+
+    async def test_a_preset_gets_no_brief_call(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        r = await cuts_env.client.post(f"/v1/videos/{VID}/cuts", json={"preset": "cut-demo"})
+        assert r.status_code == 200, r.text
+        doc = await wait_ready(cuts_env, r.json()["request_id"])
+        assert doc["state"] == "ready", doc
+        assert cuts_env.llm.brief_calls == []
+
+
+class TestDirectorIdentity:
+    def version_for(self, env, preset_id, instruction, mode):
+        service = env.svc.cuts
+        director = service._director(preset_id, mode)
+        return service._version(
+            preset_id,
+            instruction,
+            None,
+            director=director.model if director else None,
+        )
+
+    async def test_preset_and_watched_described_versions_ignore_the_table(self, cuts_env):
+        template = CUT_PRESET_INSTRUCTIONS["demo"]
+        cuts_env.cfg.llm.cuts_director = None
+        preset_without = self.version_for(cuts_env, "cut-demo", template, "quick")
+        watched_without = self.version_for(cuts_env, None, FIRST_PROMPT, "watched")
+        cuts_env.cfg.llm.cuts_director = LLMTask(model="directormodel", feature="cuts_director")
+        assert self.version_for(cuts_env, "cut-demo", template, "quick") == preset_without
+        assert self.version_for(cuts_env, None, FIRST_PROMPT, "watched") == watched_without
+        quick_with = self.version_for(cuts_env, None, FIRST_PROMPT, "quick")
+        assert quick_with != CutService._version(
+            cuts_env.svc.cuts, None, FIRST_PROMPT, None, director=None
+        )
+
+    async def test_a_described_cut_stored_before_the_table_is_not_ready_after(self, cuts_env):
+        cuts_env.cfg.llm.cuts_director = None
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert cuts_env.svc.cuts._ready_cut(VID, FIRST_PROMPT) is not None
+        cuts_env.cfg.llm.cuts_director = LLMTask(model="directormodel", feature="cuts_director")
+        assert cuts_env.svc.cuts._ready_cut(VID, FIRST_PROMPT) is None
