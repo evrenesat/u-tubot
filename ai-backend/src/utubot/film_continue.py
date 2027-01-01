@@ -19,6 +19,8 @@ MARK_POSITION_MS = 1
 MIN_FINISH_DURATION_MS = 120_000
 FLOOR_MS = 30_000
 STREMIO_FLOOR_MS = 1_000
+MIN_REWATCH_MS = 5 * 60_000
+REWATCH_SHARE = 0.2
 SPECIALS_SEASON = 0
 
 RESUME = "resume"
@@ -50,16 +52,23 @@ def _is_mark(row: Mapping[str, Any]) -> bool:
     return row["position_ms"] == MARK_POSITION_MS and row["duration_ms"] == MARK_POSITION_MS
 
 
-def _row_finished(row: Mapping[str, Any], watched: set[str]) -> bool:
+def _row_own_finished(row: Mapping[str, Any]) -> bool:
     if _is_mark(row):
         return True
 
     duration = row["duration_ms"]
 
-    if duration < MIN_FINISH_DURATION_MS:
+    return duration >= MIN_FINISH_DURATION_MS and row["position_ms"] >= WATCHED_SHARE * duration
+
+
+def _row_finished(row: Mapping[str, Any], watched: set[str]) -> bool:
+    if _is_mark(row):
+        return True
+
+    if row["duration_ms"] < MIN_FINISH_DURATION_MS:
         return False
 
-    return row["id"] in watched or row["position_ms"] >= WATCHED_SHARE * duration
+    return row["id"] in watched or _row_own_finished(row)
 
 
 def _row_started(row: Mapping[str, Any], watched: set[str]) -> bool:
@@ -79,6 +88,35 @@ def _order(row: Mapping[str, Any]) -> tuple[int, int]:
 
 def _episode_key(entry: Mapping[str, Any]) -> tuple[int, int]:
     return entry["season"], entry["episode"]
+
+
+def _row_rewatch(row: Mapping[str, Any]) -> bool:
+    return (
+        row["position_ms"] >= MIN_REWATCH_MS
+        or row["position_ms"] >= REWATCH_SHARE * row["duration_ms"]
+    )
+
+
+def _anchor_candidates(
+    anchors: list[Mapping[str, Any]], watched: set[str]
+) -> list[Mapping[str, Any]]:
+    series = [row for row in anchors if row["type"] == SERIES and row["season"] is not None]
+    furthest = max(series, key=_episode_key) if series else None
+    candidates: list[Mapping[str, Any]] = []
+
+    for row in anchors:
+        if (
+            row["type"] == SERIES
+            and row["season"] is not None
+            and furthest is not None
+            and _episode_key(row) < _episode_key(furthest)
+            and not _row_own_finished(row)
+            and not _row_rewatch(row)
+        ):
+            continue
+        candidates.append(row)
+
+    return candidates
 
 
 def _card(anchor: Mapping[str, Any], kind: str, **fields: Any) -> dict[str, Any]:
@@ -200,20 +238,21 @@ def derive_continue(
             hidden.append(_hidden(title_id, newest_name, BELOW_FLOOR))
             continue
 
+        candidates = _anchor_candidates(anchors, watched)
+        anchor = max(candidates, key=_order)
+
+        if anchor["type"] == SERIES and anchor["season"] == SPECIALS_SEASON:
+            outside = [row for row in candidates if row["season"] != SPECIALS_SEASON]
+            if outside:
+                anchor = max(outside, key=_order)
+
         hide_times = [
             t for t in (removals.get(title_id), dismissals.get(title_id)) if t is not None
         ]
 
-        if hide_times and max(row["updated_ms"] for row in anchors) <= max(hide_times):
+        if hide_times and anchor["updated_ms"] <= max(hide_times):
             hidden.append(_hidden(title_id, newest_name, DISMISSED))
             continue
-
-        anchor = max(anchors, key=_order)
-
-        if anchor["type"] == SERIES and anchor["season"] == SPECIALS_SEASON:
-            outside = [row for row in anchors if row["season"] != SPECIALS_SEASON]
-            if outside:
-                anchor = max(outside, key=_order)
 
         if anchor["type"] != SERIES:
             if _row_finished(anchor, watched):

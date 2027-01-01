@@ -37,7 +37,7 @@ EXPECTED = {
         "reason": "episodes_unknown",
     },
     "e7_three_min_e8_e9_finished": {"kind": "next", "season": 2, "episode": 10},
-    "e7_newest_resumes_e7": {"kind": "resume", "season": 2, "episode": 7},
+    "e7_three_min_old_does_not_take_over": {"kind": "next", "season": 2, "episode": 10},
     "e7_finished_skips_finished_e8_e9": {"kind": "next", "season": 2, "episode": 10},
     "next_skips_finished_row": {"kind": "next", "season": 2, "episode": 7},
     "start_under_floor_is_not_next": {"kind": "next", "season": 2, "episode": 13},
@@ -72,6 +72,11 @@ EXPECTED = {
     "under_floor_newer_does_not_hide": {"kind": "resume", "season": 2, "episode": 7},
     "under_floor_only_hidden": {"hidden": "below_floor"},
     "order_newest_first": {"names": ["Synthetic Show Newer", "Synthetic Show Older"]},
+    "old_episode_44s_keeps_next": {"kind": "next", "season": 6, "episode": 18},
+    "old_episode_44s_watched_state_keeps_next": {"kind": "next", "season": 6, "episode": 18},
+    "old_episode_6min_resumes": {"kind": "resume", "season": 1, "episode": 1},
+    "old_episode_fifth_resumes": {"kind": "resume", "season": 1, "episode": 1},
+    "removal_hides_title_with_old_episode_newer": {"hidden": "dismissed"},
 }
 
 
@@ -116,6 +121,15 @@ def test_card_of_each_shape(name):
     assert item["season"] == expected["season"]
     assert item["episode"] == expected["episode"]
     assert item["reason"] == expected.get("reason")
+
+
+def test_a_watched_state_old_episode_played_44s_does_not_set_the_card_time():
+    items, _ = run("old_episode_44s_watched_state_keeps_next")
+
+    assert (
+        items[0]["updated_ms"]
+        == CASES["old_episode_44s_watched_state_keeps_next"]["rows"][0]["updated_ms"]
+    )
 
 
 def test_next_card_names_the_first_aired_unfinished_episode_and_its_id():

@@ -297,6 +297,29 @@ class TestPush:
         _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
         assert item["state"]["timeOffset"] == 0
 
+    async def test_a_series_title_dismissal_clears_offset_but_keeps_episode_video_id(self, env):
+        user = env_user(env)
+        episode = f"{SHOW}:1:4"
+        progress_row(
+            env,
+            item_id=episode,
+            title_id=SHOW,
+            kind="series",
+            position=12 * MIN,
+            duration=EP_LEN,
+            updated=NOW - 60_000,
+            name="Show",
+            season=1,
+            episode=4,
+        )
+        FilmProgress(env.svc.db).remove(user, SHOW, NOW - 1_000)
+        raw = stremio_item(
+            SHOW, "series", "Show", last=OLDER, offset=5 * MIN, duration=EP_LEN, video_id=episode
+        )
+        _, [item] = await StremioStateSync(env.svc).reconcile(user, [raw], NOW)
+        assert item["state"]["timeOffset"] == 0
+        assert item["state"].get("video_id") == episode
+
     async def test_a_really_watched_stremio_episode_still_moves_the_series_to_the_front(self, env):
         user = env_user(env)
         progress_row(

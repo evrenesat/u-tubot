@@ -194,8 +194,9 @@ public class UtubotFilmsProgressTest {
 
         assertTrue("a finished episode keeps its mark", mProgress.isWatched("tt9:1:1"));
         assertFalse(mProgress.get("tt9:1:1").removed);
-        assertTrue(mProgress.get("tt9:1:2").removed);
-        assertEquals(0, mProgress.get("tt9:1:2").positionMs);
+        assertFalse("the unfinished episode keeps its position", mProgress.get("tt9:1:2").removed);
+        assertEquals(10 * MINUTE, mProgress.get("tt9:1:2").positionMs);
+        assertEquals(10 * MINUTE, mProgress.get("tt9:1:2").resumeMs());
         assertTrue(mProgress.get("tt9").removed);
         assertEquals(20, mProgress.get("tt9").updatedAt);
         assertTrue(mProgress.continueRow(NOW).isEmpty());
@@ -460,6 +461,37 @@ public class UtubotFilmsProgressTest {
         mProgress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 10_000, 45 * MINUTE, 1);
 
         assertTrue(mProgress.continueRow(NOW).isEmpty());
+        assertTrue(mProgress.seriesNeedingEpisodes(NOW).isEmpty());
+    }
+
+    @Test
+    public void anAccidentalShortSpecialEarlierThanTheEpisodeDoesNotTakeOver() {
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+        finish(1, 1, 1);
+        mProgress.save("tt9:0:1", "series", "tt9", "Show", "", 0, 1, 44_000, 45 * MINUTE, 2);
+
+        UtubotFilmsProgress.Row row = mProgress.continueRow(NOW).get(0);
+
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
+        assertEquals("Next: S01E02 Back and Back", row.subtitle());
+    }
+
+    @Test
+    public void aRemovalAtTheSameMillisecondAsTheEpisodeSaveHidesTheTitle() {
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+        mProgress.save("tt9:6:18", "series", "tt9", "Show", "", 6, 18, 15 * MINUTE, 45 * MINUTE, 50);
+        mProgress.removeFromContinue("tt9", 50);
+
+        assertTrue("a removal dated at the episode's own time hides the title", mProgress.continueRow(NOW).isEmpty());
+        assertFalse("the episode keeps its position", mProgress.get("tt9:6:18").removed);
+    }
+
+    @Test
+    public void aSeriesDismissalAtTheEpisodeTimeAlsoStopsTheEpisodeFetch() {
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+        mProgress.save("tt9:6:18", "series", "tt9", "Show", "", 6, 18, 15 * MINUTE, 45 * MINUTE, 50);
+        mProgress.removeFromContinue("tt9", 50);
+
         assertTrue(mProgress.seriesNeedingEpisodes(NOW).isEmpty());
     }
 

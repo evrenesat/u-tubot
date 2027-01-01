@@ -28,6 +28,34 @@ VIDEOS = [
         "name": "Synthetic Thirteen",
         "released": "2001-01-01T00:00:00.000Z",
     },
+    {
+        "id": f"{SHOW}:1:1",
+        "season": 1,
+        "episode": 1,
+        "name": "Synthetic One",
+        "released": "2001-01-01T00:00:00.000Z",
+    },
+    {
+        "id": f"{SHOW}:1:2",
+        "season": 1,
+        "episode": 2,
+        "name": "Synthetic Two",
+        "released": "2001-01-01T00:00:00.000Z",
+    },
+    {
+        "id": f"{SHOW}:6:17",
+        "season": 6,
+        "episode": 17,
+        "name": "Synthetic Seventeen",
+        "released": "2001-01-01T00:00:00.000Z",
+    },
+    {
+        "id": f"{SHOW}:6:18",
+        "season": 6,
+        "episode": 18,
+        "name": "Synthetic Eighteen",
+        "released": "2001-01-01T00:00:00.000Z",
+    },
 ]
 
 
@@ -300,3 +328,209 @@ async def test_a_stremio_error_clip_with_a_watched_state_never_makes_a_card(env)
     body = (await env.client.get("/v1/films/continue")).json()
     assert body["items"] == []
     assert body["hidden"] == [{"title_id": SHOW, "name": "Synthetic Show", "reason": "below_floor"}]
+
+
+async def test_an_accidental_old_episode_keeps_the_next_card(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:6:17",
+        season=6,
+        episode=17,
+        position_ms=2_700_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - 2 * MIN,
+    )
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:1:1",
+        season=1,
+        episode=1,
+        position_ms=44_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - MIN,
+    )
+    await env.svc.film_episodes.refresh(SHOW)
+
+    card = (await env.client.get("/v1/films/continue")).json()["items"][0]
+    assert card["kind"] == "next"
+    assert (card["season"], card["episode"]) == (6, 18)
+
+
+async def test_an_accidental_old_episode_in_watched_states_keeps_the_next_card(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:6:17",
+        season=6,
+        episode=17,
+        position_ms=2_700_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - 2 * MIN,
+    )
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:1:1",
+        season=1,
+        episode=1,
+        position_ms=44_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - MIN,
+    )
+    env.svc.db.execute(
+        "INSERT INTO film_states(user,title_id,video_id,state,value,changed_ms,origin,seq)"
+        " VALUES('owner',?,?,'watched',1,?,'tv',1)",
+        [SHOW, f"{SHOW}:1:1", NOW - 3 * MIN],
+    )
+    await env.svc.film_episodes.refresh(SHOW)
+
+    card = (await env.client.get("/v1/films/continue")).json()["items"][0]
+    assert card["kind"] == "next"
+    assert (card["season"], card["episode"]) == (6, 18)
+    assert card["updated_ms"] == NOW - 2 * MIN
+
+
+async def test_a_rewatched_old_episode_takes_the_card_after_six_minutes(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:6:17",
+        season=6,
+        episode=17,
+        position_ms=2_700_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - 2 * MIN,
+    )
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:1:1",
+        season=1,
+        episode=1,
+        position_ms=360_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - MIN,
+    )
+    await env.svc.film_episodes.refresh(SHOW)
+
+    card = (await env.client.get("/v1/films/continue")).json()["items"][0]
+    assert card["kind"] == "resume"
+    assert (card["season"], card["episode"]) == (1, 1)
+    assert card["position_ms"] == 360_000
+
+
+async def test_removing_an_episode_dismisses_the_title_and_keeps_its_position(env):
+    meta = Meta()
+    use_meta(env, meta)
+    now = int(time.time() * 1000)
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:6:17",
+        season=6,
+        episode=17,
+        position_ms=2_700_000,
+        duration_ms=2_700_000,
+        updated_ms=now - 3 * MIN,
+    )
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:6:18",
+        season=6,
+        episode=18,
+        position_ms=900_000,
+        duration_ms=2_700_000,
+        updated_ms=now - 2 * MIN,
+    )
+    await env.svc.film_episodes.refresh(SHOW)
+
+    deleted = await env.client.delete(
+        f"/v1/films/progress/{SHOW}:6:18", params={"at_ms": now, "sent_ms": now}
+    )
+    assert deleted.status_code == 200, deleted.text
+    body = (await env.client.get("/v1/films/continue")).json()
+    assert body["items"] == []
+    assert body["hidden"] == [{"title_id": SHOW, "name": "Synthetic Show", "reason": "dismissed"}]
+
+    snapshot = (await env.client.get("/v1/films/progress")).json()["items"]
+    episode = next(item for item in snapshot if item["id"] == f"{SHOW}:6:18")
+    assert episode["position_ms"] == 900_000 and episode["removed"] is False
+
+    newer = await env.client.put(
+        "/v1/films/progress",
+        json={
+            "items": [
+                {
+                    "id": f"{SHOW}:6:18",
+                    "title_id": SHOW,
+                    "type": "series",
+                    "name": "Synthetic Show",
+                    "poster": "",
+                    "season": 6,
+                    "episode": 18,
+                    "position_ms": 1_200_000,
+                    "duration_ms": 2_700_000,
+                    "updated_ms": now + 60_000,
+                    "device": "tv-a",
+                }
+            ]
+        },
+    )
+    assert newer.status_code == 200 and newer.json()["stored"] == 1
+    card = (await env.client.get("/v1/films/continue")).json()["items"][0]
+    assert card["kind"] == "resume"
+    assert (card["season"], card["episode"]) == (6, 18)
+    assert card["position_ms"] == 1_200_000
+
+
+async def test_an_accidental_old_episode_does_not_resurrect_a_removed_title(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:6:17",
+        season=6,
+        episode=17,
+        position_ms=2_700_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - 3 * MIN,
+    )
+    insert(
+        env,
+        "owner",
+        id=SHOW,
+        title_id=SHOW,
+        type="series",
+        name="Synthetic Show",
+        season=None,
+        episode=None,
+        position_ms=0,
+        duration_ms=0,
+        updated_ms=NOW - 2 * MIN,
+        removed=1,
+    )
+    insert(
+        env,
+        "owner",
+        id=f"{SHOW}:1:1",
+        season=1,
+        episode=1,
+        position_ms=44_000,
+        duration_ms=2_700_000,
+        updated_ms=NOW - MIN,
+    )
+    await env.svc.film_episodes.refresh(SHOW)
+
+    body = (await env.client.get("/v1/films/continue")).json()
+    assert body["items"] == []
+    assert body["hidden"] == [{"title_id": SHOW, "name": "Synthetic Show", "reason": "dismissed"}]

@@ -309,6 +309,27 @@ public class UtubotFilmProgressSyncTest {
     }
 
     @Test
+    public void aRemoteRemovalAtAnEqualTimeReplacesTheLargerLocalPosition() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(FILM, "movie", FILM, "Name", "", 0, 0, 30 * MINUTE, 100 * MINUTE, 200);
+
+        assertTrue("a removal at the stored time is accepted, not blocked by its larger position",
+                store.merge(new Entry(FILM, "movie", FILM, "", "", 0, 0, 0, 0, 200, "", true, 0)));
+        assertTrue(store.get(FILM).removed);
+        assertTrue(store.continueRow(NOW).isEmpty());
+    }
+
+    @Test
+    public void aServerEpisodeDismissalAtTheEpisodeTimeHidesTheTitle() {
+        UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
+        store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 200);
+
+        assertTrue(store.merge(new Entry("tt0903747", "series", "tt0903747", "Show", "", 0, 0, 0, 0, 200, "", true, 0)));
+        assertEquals("the episode keeps its position", 44 * MINUTE, store.get(SHOW_EPISODE).positionMs);
+        assertTrue("a dismissal dated at the episode's time hides the title", store.continueRow(NOW).isEmpty());
+    }
+
+    @Test
     public void aRemoteTitleRemovalMergesNewestWinsAndKeepsFinishedMarks() {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 100);
@@ -373,7 +394,7 @@ public class UtubotFilmProgressSyncTest {
     }
 
     @Test
-    public void aSeriesRemovalQueuesTheUnfinishedEpisodeAndTheTitleButNotTheFinishedOne() {
+    public void aSeriesRemovalQueuesOnlyTheTitleAndKeepsEpisodePositions() {
         UtubotFilmsProgress store = new UtubotFilmsProgress(mContext);
         store.save(SHOW_EPISODE, "series", "tt0903747", "Show", "", 3, 7, 44 * MINUTE, 45 * MINUTE, 100);
         store.clearPending(Collections.singletonList(SHOW_EPISODE), 100);
@@ -386,9 +407,11 @@ public class UtubotFilmProgressSyncTest {
             ids.add(entry.id);
         }
 
-        assertEquals(Arrays.asList("tt0903747:3:8", "tt0903747"), ids);
+        assertEquals(Collections.singletonList("tt0903747"), ids);
         assertTrue(store.isWatched(SHOW_EPISODE));
         assertFalse(store.get(SHOW_EPISODE).removed);
+        assertFalse("the unfinished episode keeps its position", store.get("tt0903747:3:8").removed);
+        assertEquals(5 * MINUTE, store.get("tt0903747:3:8").positionMs);
     }
 
     @Test

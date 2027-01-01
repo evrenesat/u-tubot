@@ -54,18 +54,21 @@ def stored(store, item_id):
 
 
 class TestRemovalIdentity:
-    def test_a_removal_keeps_type_name_and_the_stored_device(self, store):
+    def test_a_removal_dismisses_the_title_and_keeps_the_episode_position(self, store):
         put(store, row(), NOW)
         store.remove("u", EPISODE, NOW + MIN)
-        gone = stored(store, EPISODE)
+        gone = stored(store, SHOW)
         assert gone["removed"] == 1
         assert (gone["type"], gone["name"], gone["device"]) == ("series", "Invented Show", "tv-a")
+        kept = stored(store, EPISODE)
+        assert kept["removed"] == 0 and kept["position_ms"] == 10 * MIN
 
     def test_a_removal_takes_the_device_of_the_tv_that_removed(self, store):
         put(store, row(), NOW)
         store.remove("u", EPISODE, NOW + MIN, device="tv-b")
-        gone = stored(store, EPISODE)
+        gone = stored(store, SHOW)
         assert (gone["removed"], gone["device"]) == (1, "tv-b")
+        assert stored(store, EPISODE)["position_ms"] == 10 * MIN
 
     def test_a_title_removal_keeps_the_series_type_not_movie(self, store):
         put(store, row(id=SHOW, title_id=SHOW, season=None, episode=None), NOW)
@@ -82,6 +85,12 @@ class TestRemovalIdentity:
         store.remove("u", FILM, NOW)
         gone = stored(store, FILM)
         assert (gone["type"], gone["name"], gone["device"]) == ("movie", "", "")
+
+    def test_a_title_removal_infers_type_and_name_from_episode_rows(self, store):
+        put(store, row(), NOW)
+        store.remove("u", SHOW, NOW + MIN)
+        gone = stored(store, SHOW)
+        assert (gone["removed"], gone["type"], gone["name"]) == (1, "series", "Invented Show")
 
 
 class TestRemovalTime:
@@ -108,10 +117,12 @@ class TestRemovalTime:
         assert [i["id"] for i in shown] == [FILM]
         assert shown[0]["position_ms"] == 30 * MIN and shown[0]["device"] == "tv-b"
 
-    def test_a_removal_made_after_the_progress_hides_it(self, store):
+    def test_a_removal_made_after_the_progress_dismisses_the_title(self, store):
         put(store, row(), NOW)
         store.remove("u", EPISODE, NOW + 30 * MIN, at_ms=NOW + 20 * MIN, sent_ms=NOW + 20 * MIN)
-        assert store.snapshot("u")["items"] == []
+        assert stored(store, SHOW)["removed"] == 1
+        assert stored(store, SHOW)["updated_ms"] == NOW + 30 * MIN
+        assert stored(store, EPISODE)["position_ms"] == 10 * MIN
 
     def test_a_progress_written_after_the_removal_time_brings_the_title_back(self, store):
         put(store, row(), NOW)
@@ -126,17 +137,22 @@ class TestRemovalTime:
 
     def test_a_removal_is_dated_by_the_time_it_was_made(self, store):
         store.remove("u", EPISODE, NOW + 30 * MIN, at_ms=NOW + 10 * MIN, sent_ms=NOW + 30 * MIN)
-        assert stored(store, EPISODE)["updated_ms"] == NOW + 10 * MIN
+        assert stored(store, SHOW)["updated_ms"] == NOW + 10 * MIN
 
     def test_a_removal_time_is_never_later_than_the_server_clock(self, store):
         store.remove("u", EPISODE, NOW, at_ms=NOW + 50 * MIN, sent_ms=NOW)
-        assert stored(store, EPISODE)["updated_ms"] == NOW
+        assert stored(store, SHOW)["updated_ms"] == NOW
 
     def test_a_removal_without_a_time_keeps_the_old_rule(self, store):
         put(store, row(position_ms=20 * MIN, updated_ms=NOW + 2 * MIN), NOW)
         store.remove("u", EPISODE, NOW + 10_000)
-        assert store.snapshot("u")["items"] == []
-        assert stored(store, EPISODE)["updated_ms"] == NOW + 2 * MIN
+        assert stored(store, SHOW)["updated_ms"] == NOW + 2 * MIN
+        assert stored(store, EPISODE)["position_ms"] == 20 * MIN
+
+    def test_a_title_removal_dates_at_the_newest_episode_row(self, store):
+        put(store, row(updated_ms=NOW + 5 * MIN), NOW)
+        store.remove("u", SHOW, NOW + 10_000)
+        assert stored(store, SHOW)["updated_ms"] == NOW + 5 * MIN
 
 
 class TestClockCorrection:
@@ -172,8 +188,9 @@ class TestClockCorrection:
         store.remove(
             "u", EPISODE, real, at_ms=real - 80 * MIN, sent_ms=real - 60 * MIN, device="tv-a"
         )
-        gone = stored(store, EPISODE)
+        gone = stored(store, SHOW)
         assert (gone["removed"], gone["updated_ms"]) == (1, real - 20 * MIN)
+        assert stored(store, EPISODE)["position_ms"] == 10 * MIN
 
 
 class TestRemovalHints:

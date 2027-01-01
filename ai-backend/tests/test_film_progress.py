@@ -172,10 +172,13 @@ class TestRemoval:
         assert newer["stored"] == 1
         assert ids(store.snapshot("u")) == [FILM]
 
-    def test_removing_an_item_never_seen_adds_a_removal(self, store):
+    def test_removing_an_episode_never_seen_dismisses_its_title(self, store):
         assert store.remove("u", EPISODE, NOW) == 1
         page = store.changes("u", since=0)
-        assert page["items"][0]["removed"] is True and page["items"][0]["season"] == 3
+        assert (
+            page["items"][0]["removed"] is True and page["items"][0]["id"] == EPISODE.split(":")[0]
+        )
+        assert page["items"][0]["season"] is None
 
     def test_a_bad_id_is_refused(self):
         from utubot.film_progress import check_id

@@ -14,10 +14,13 @@ from utubot.film_continue import (
     FLOOR_MS,
     HIDDEN_REASONS,
     MARK_POSITION_MS,
+    MIN_REWATCH_MS,
     NEXT,
+    REWATCH_SHARE,
     SPECIALS_SEASON,
     STREMIO_FLOOR_MS,
     _row_finished,
+    _row_own_finished,
     _row_started,
     derive_continue,
     episode_id,
@@ -230,10 +233,27 @@ def _anchor(title_id: str, rows: list[dict[str, Any]], watched: set[str]):
     if not anchors:
         return None
 
-    anchor = max(anchors, key=lambda row: (row["updated_ms"], row["seq"]))
+    series = [row for row in anchors if row["type"] == SERIES and row["season"] is not None]
+    furthest = max(series, key=lambda row: (row["season"], row["episode"])) if series else None
+    candidates = []
+
+    for row in anchors:
+        if (
+            row["type"] == SERIES
+            and row["season"] is not None
+            and furthest is not None
+            and (row["season"], row["episode"]) < (furthest["season"], furthest["episode"])
+            and not _row_own_finished(row)
+            and row["position_ms"] < MIN_REWATCH_MS
+            and row["position_ms"] < REWATCH_SHARE * row["duration_ms"]
+        ):
+            continue
+        candidates.append(row)
+
+    anchor = max(candidates, key=lambda row: (row["updated_ms"], row["seq"]))
 
     if anchor["type"] == SERIES and anchor["season"] == SPECIALS_SEASON:
-        outside = [row for row in anchors if row["season"] != SPECIALS_SEASON]
+        outside = [row for row in candidates if row["season"] != SPECIALS_SEASON]
         if outside:
             anchor = max(outside, key=lambda row: (row["updated_ms"], row["seq"]))
 
@@ -363,7 +383,7 @@ def test_a_row_under_the_floor_does_not_change_a_card():
             assert _run(grown) == (items, hidden), f"seed {seed} {title_id}"
 
 
-def test_a_removal_hides_a_title_only_when_it_is_newer_than_its_anchors():
+def test_a_removal_hides_a_title_only_when_it_is_newer_than_its_anchor():
     for seed, case in _cases():
         _, hidden = _run(case)
         reasons = {entry["title_id"]: entry["reason"] for entry in hidden}
@@ -381,12 +401,12 @@ def test_a_removal_hides_a_title_only_when_it_is_newer_than_its_anchors():
             if removal is None or not IMDB_RE.match(title_id):
                 continue
 
-            anchors = _anchors(title_rows, watched)
+            anchor = _anchor(title_id, title_rows, watched)
 
-            if not anchors:
+            if anchor is None:
                 continue
 
-            newest = max(row["updated_ms"] for row in anchors)
+            newest = anchor["updated_ms"]
             dismissal = case["dismissals"].get(title_id)
 
             if removal >= newest:

@@ -126,55 +126,6 @@
         }
       ]
     },
-    "e7_newest_resumes_e7": {
-      "rows": [
-        {
-          "id": "tt9000106:2:8",
-          "title_id": "tt9000106",
-          "type": "series",
-          "name": "Synthetic Show",
-          "poster": "",
-          "season": 2,
-          "episode": 8,
-          "position_ms": 2700000,
-          "duration_ms": 2700000,
-          "updated_ms": 1000,
-          "device": "Test TV A",
-          "removed": false,
-          "seq": 1
-        },
-        {
-          "id": "tt9000106:2:9",
-          "title_id": "tt9000106",
-          "type": "series",
-          "name": "Synthetic Show",
-          "poster": "",
-          "season": 2,
-          "episode": 9,
-          "position_ms": 2700000,
-          "duration_ms": 2700000,
-          "updated_ms": 2000,
-          "device": "Test TV A",
-          "removed": false,
-          "seq": 2
-        },
-        {
-          "id": "tt9000106:2:7",
-          "title_id": "tt9000106",
-          "type": "series",
-          "name": "Synthetic Show",
-          "poster": "",
-          "season": 2,
-          "episode": 7,
-          "position_ms": 180000,
-          "duration_ms": 2700000,
-          "updated_ms": 3000,
-          "device": "Test TV A",
-          "removed": false,
-          "seq": 3
-        }
-      ]
-    },
     "e7_finished_skips_finished_e8_e9": {
       "rows": [
         {
@@ -902,6 +853,243 @@
           "position_ms": 180000,
           "duration_ms": 2700000,
           "updated_ms": 3000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 2
+        }
+      ]
+    },
+    "e7_three_min_old_does_not_take_over": {
+      "rows": [
+        {
+          "id": "tt9000106:2:8",
+          "title_id": "tt9000106",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 2,
+          "episode": 8,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 1000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 1
+        },
+        {
+          "id": "tt9000106:2:9",
+          "title_id": "tt9000106",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 2,
+          "episode": 9,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 2000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 2
+        },
+        {
+          "id": "tt9000106:2:7",
+          "title_id": "tt9000106",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 2,
+          "episode": 7,
+          "position_ms": 180000,
+          "duration_ms": 2700000,
+          "updated_ms": 3000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 3
+        }
+      ]
+    },
+    "old_episode_44s_keeps_next": {
+      "rows": [
+        {
+          "id": "tt9000136:6:17",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 6,
+          "episode": 17,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 1000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 1
+        },
+        {
+          "id": "tt9000136:1:1",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 1,
+          "episode": 1,
+          "position_ms": 44000,
+          "duration_ms": 2700000,
+          "updated_ms": 2000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 2
+        }
+      ]
+    },
+    "old_episode_44s_watched_state_keeps_next": {
+      "rows": [
+        {
+          "id": "tt9000136:6:17",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 6,
+          "episode": 17,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 1000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 1
+        },
+        {
+          "id": "tt9000136:1:1",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 1,
+          "episode": 1,
+          "position_ms": 44000,
+          "duration_ms": 2700000,
+          "updated_ms": 2000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 2
+        }
+      ],
+      "watched": [
+        "tt9000136:1:1"
+      ]
+    },
+    "old_episode_6min_resumes": {
+      "rows": [
+        {
+          "id": "tt9000136:6:17",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 6,
+          "episode": 17,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 1000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 1
+        },
+        {
+          "id": "tt9000136:1:1",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 1,
+          "episode": 1,
+          "position_ms": 360000,
+          "duration_ms": 2700000,
+          "updated_ms": 2000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 2
+        }
+      ]
+    },
+    "removal_hides_title_with_old_episode_newer": {
+      "rows": [
+        {
+          "id": "tt9000136:6:17",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 6,
+          "episode": 17,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 1000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 1
+        },
+        {
+          "id": "tt9000136",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": null,
+          "episode": null,
+          "position_ms": 0,
+          "duration_ms": 0,
+          "updated_ms": 3000,
+          "device": "",
+          "removed": true,
+          "seq": 2
+        },
+        {
+          "id": "tt9000136:1:1",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 1,
+          "episode": 1,
+          "position_ms": 44000,
+          "duration_ms": 2700000,
+          "updated_ms": 4000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 3
+        }
+      ]
+    },
+    "old_episode_fifth_resumes": {
+      "rows": [
+        {
+          "id": "tt9000136:6:17",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 6,
+          "episode": 17,
+          "position_ms": 2700000,
+          "duration_ms": 2700000,
+          "updated_ms": 1000,
+          "device": "Test TV A",
+          "removed": false,
+          "seq": 1
+        },
+        {
+          "id": "tt9000136:1:1",
+          "title_id": "tt9000136",
+          "type": "series",
+          "name": "Synthetic Show",
+          "poster": "",
+          "season": 1,
+          "episode": 1,
+          "position_ms": 120000,
+          "duration_ms": 600000,
+          "updated_ms": 2000,
           "device": "Test TV A",
           "removed": false,
           "seq": 2

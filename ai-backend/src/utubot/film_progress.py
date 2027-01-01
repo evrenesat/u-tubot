@@ -7,7 +7,8 @@ with each change and is the cursor of the change feed.
 
 The newest ``updated_ms`` wins. An equal ``updated_ms`` keeps the larger position. A removal ("remove from continue
 watching") is a row with ``removed`` set and position 0, dated by the server clock: an older write does not bring the
-item back, a newer one does.
+item back, a newer one does. Removing an episode writes the title-level dismissal row and keeps the episode row and its
+position, so opening it later resumes.
 """
 
 from __future__ import annotations
@@ -666,13 +667,15 @@ class FilmProgress:
         name: str = "",
         kind: str | None = None,
     ) -> int:
-        """Drop an item from continue watching on every TV: a removal row with a new seq. Returns the seq.
+        """Drop a title from continue watching on every TV with a dismissal row and a new seq. Returns the seq.
 
-        The removal keeps the type, name and device of the stored row (the hints name them for a title not stored here)
-        and takes ``device`` when the TV sends one. Without ``at_ms`` it is dated no earlier than the stored row, so a
-        replay of an older write (a TV whose clock runs fast) stays ignored. With ``at_ms`` (the TV's clock when the viewer
-        removed it, corrected by ``sent_ms``) it is dated then, never after the server clock; progress stored after that
-        time is newer and is kept, so a removal sent late hides only what it was made over.
+        An episode removal dismisses its title (the title-level removal row, id equal to title_id) and keeps the episode
+        row and its position, so opening the episode later resumes. The removal keeps the type, name and device of the
+        stored row (the hints name them for a title not stored here) and takes ``device`` when the TV sends one. Without
+        ``at_ms`` it is dated no earlier than the stored row, so a replay of an older write (a TV whose clock runs fast)
+        stays ignored. With ``at_ms`` (the TV's clock when the viewer removed it, corrected by ``sent_ms``) it is dated
+        then, never after the server clock; progress stored after that time is newer and is kept, so a removal sent late
+        hides only what it was made over.
         """
         target = check_id(item_id)
         name = _hint_text(name, item_id, MAX_NAME_CHARS)
@@ -683,21 +686,64 @@ class FilmProgress:
 
         with self.db.transaction() as conn:
             mine = self._row(conn, user, item_id)
+            dismissal_id = target.title_id if target.season is not None else item_id
+            stored = mine if dismissal_id == item_id else self._row(conn, user, dismissal_id)
+
+            newest_episode = None
+            if dismissal_id == item_id and target.season is None:
+                newest_episode = conn.execute(
+                    "SELECT * FROM film_progress WHERE user=? AND title_id=?"
+                    " ORDER BY updated_ms DESC LIMIT 1",
+                    [user, dismissal_id],
+                ).fetchone()
 
             if at is None:
-                when = max(now_ms, mine["updated_ms"]) if mine is not None else now_ms
+                when = max(
+                    now_ms,
+                    mine["updated_ms"] if mine is not None else 0,
+                    stored["updated_ms"] if stored is not None else 0,
+                    newest_episode["updated_ms"] if newest_episode is not None else 0,
+                )
             else:
                 when = min(now_ms, max(0, at + clock_shift(now_ms, sent)))
 
-                if mine is not None and mine["updated_ms"] > when:
+                if (mine is not None and mine["updated_ms"] > when) or (
+                    stored is not None and stored["updated_ms"] > when
+                ):
                     return self._top(conn, user)
 
-            target.updated_ms = when
-            target.duration_ms = mine["duration_ms"] if mine is not None else 0
-            target.name = name or (mine["name"] if mine is not None else "") or ""
-            target.device = device or (mine["device"] if mine is not None else "") or ""
-            if target.season is None:
-                target.type = (mine["type"] if mine is not None else None) or hint or MOVIE
+            shape = mine if mine is not None else stored
+            if shape is None and newest_episode is not None:
+                shape = newest_episode
+            keep_name = name or (shape["name"] if shape is not None else "") or ""
+            keep_device = device or (shape["device"] if shape is not None else "") or ""
+            keep_duration = shape["duration_ms"] if shape is not None else 0
+
+            if target.season is not None:
+                target = replace(
+                    target,
+                    id=dismissal_id,
+                    title_id=dismissal_id,
+                    type=SERIES,
+                    season=None,
+                    episode=None,
+                    updated_ms=when,
+                    duration_ms=keep_duration,
+                    name=keep_name,
+                    device=keep_device,
+                )
+            else:
+                target.updated_ms = when
+                target.duration_ms = keep_duration
+                target.name = keep_name
+                target.device = keep_device
+                if mine is not None:
+                    target.type = mine["type"]
+                elif newest_episode is not None:
+                    target.type = newest_episode["type"]
+                else:
+                    target.type = hint or MOVIE
+
             self._write(conn, user, target, removed=True)
             seq = self._top(conn, user)
 

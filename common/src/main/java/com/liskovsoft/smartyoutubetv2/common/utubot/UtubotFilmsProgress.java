@@ -31,6 +31,10 @@ public class UtubotFilmsProgress {
     public static final float WATCHED_SHARE = 0.9f;
     /** Before this the position is not worth resuming from */
     public static final long MIN_RESUME_MS = 30_000;
+    /** A started earlier episode takes over the card after this much playback */
+    public static final long MIN_REWATCH_MS = 5 * 60_000;
+    /** Or after this share of its length */
+    public static final float REWATCH_SHARE = 0.2f;
     private static final String PREFS = "utubot_films_progress";
 
     /** One stopped title */
@@ -465,7 +469,7 @@ public class UtubotFilmsProgress {
         for (Map.Entry<String, List<Entry>> title : byTitle.entrySet()) {
             Entry anchor = anchorOf(title.getValue());
 
-            if (anchor == null || !anchor.isWatched() || dismissedAt(title.getKey()) > anchor.updatedAt) {
+            if (anchor == null || !anchor.isWatched() || dismissedAt(title.getKey()) >= anchor.updatedAt) {
                 continue;
             }
 
@@ -504,25 +508,12 @@ public class UtubotFilmsProgress {
     }
 
     /**
-     * Takes a title out of the row; watching it again puts it back. Finished entries keep their marks: every unfinished entry of the title
-     * becomes a removal, and a title-level removal (id = the title's IMDb id) is stored and queued. A film marked watched is left alone.
+     * Takes a title out of the row; watching it again puts it back. Finished entries keep their marks and episode positions stay, so opening
+     * an episode later resumes: only a title-level removal (id = the title's IMDb id) is stored and queued. A film marked watched is left alone.
      */
     public void removeFromContinue(String titleId, long now) {
         if (titleId == null || titleId.isEmpty()) {
             return;
-        }
-
-        List<Entry> unfinished = new ArrayList<>();
-
-        for (Entry entry : allEntries()) {
-            if (titleId.equals(entry.titleId) && !entry.removed && !entry.isWatched() && entry.positionMs >= MIN_RESUME_MS) {
-                unfinished.add(entry);
-            }
-        }
-
-        for (Entry entry : unfinished) {
-            write(new Entry(entry.id, entry.type, entry.titleId, entry.name, entry.poster, entry.season, entry.episode, 0, entry.durationMs,
-                    now, "", true, 0));
         }
 
         Entry own = get(titleId);
@@ -609,7 +600,7 @@ public class UtubotFilmsProgress {
         Entry local = get(remote.id);
 
         if (local != null && (remote.updatedAt < local.updatedAt
-                || (remote.updatedAt == local.updatedAt && remote.positionMs <= local.positionMs))) {
+                || (remote.updatedAt == local.updatedAt && !remote.removed && remote.positionMs <= local.positionMs))) {
             return false;
         }
 
@@ -825,7 +816,7 @@ public class UtubotFilmsProgress {
         String anchorCode = anchor == null ? "none" : anchorCode(anchor);
         int episodeCount = episodesOf(titleId).size();
 
-        if (dismissal != null && anchor != null && dismissal.updatedAt > anchor.updatedAt) {
+        if (dismissal != null && anchor != null && dismissal.updatedAt >= anchor.updatedAt) {
             logLine(titleId, name, "hidden reason=dismissed anchor=" + anchorCode + " episodes=" + episodeCount);
 
             return null;
@@ -888,18 +879,55 @@ public class UtubotFilmsProgress {
         return null;
     }
 
-    /** The newest started or finished entry of a title; an entry under {@link #MIN_RESUME_MS} that is not finished is never the anchor */
+    /**
+     * The newest started or finished entry of a title; an entry under {@link #MIN_RESUME_MS} that is not finished is never the anchor.
+     * A started episode earlier than the furthest finished or started one takes over only when it played {@link #MIN_REWATCH_MS} or
+     * {@link #REWATCH_SHARE} of its length; its position stays for the episode itself.
+     */
     @Nullable
     private static Entry anchorOf(List<Entry> live) {
-        Entry anchor = null;
+        List<Entry> anchors = new ArrayList<>();
+        Entry furthest = null;
 
         for (Entry entry : live) {
-            if ((entry.isWatched() || entry.positionMs >= MIN_RESUME_MS) && (anchor == null || entry.updatedAt > anchor.updatedAt)) {
+            if (entry.isWatched() || entry.positionMs >= MIN_RESUME_MS) {
+                anchors.add(entry);
+
+                if (isSeriesEpisode(entry) && (furthest == null || episodeAfter(entry, furthest))) {
+                    furthest = entry;
+                }
+            }
+        }
+
+        Entry anchor = null;
+
+        for (Entry entry : anchors) {
+            if (isSeriesEpisode(entry) && !entry.isWatched() && furthest != null && episodeBefore(entry, furthest)) {
+                boolean enough = entry.positionMs >= MIN_REWATCH_MS || entry.positionMs >= entry.durationMs * REWATCH_SHARE;
+
+                if (!enough) {
+                    continue;
+                }
+            }
+
+            if (anchor == null || entry.updatedAt > anchor.updatedAt) {
                 anchor = entry;
             }
         }
 
         return anchor;
+    }
+
+    private static boolean isSeriesEpisode(Entry entry) {
+        return "series".equals(entry.type) && entry.season >= 0;
+    }
+
+    private static boolean episodeAfter(Entry a, Entry b) {
+        return a.season > b.season || (a.season == b.season && a.episode > b.episode);
+    }
+
+    private static boolean episodeBefore(Entry a, Entry b) {
+        return a.season < b.season || (a.season == b.season && a.episode < b.episode);
     }
 
     private static String nameOf(List<Entry> entries) {
@@ -936,9 +964,9 @@ public class UtubotFilmsProgress {
         return dismissal != null && dismissal.removed ? dismissal.updatedAt : -1;
     }
 
-    /** Whether the title was taken out of the row after {@code updatedAt}: a row dated before that stays hidden */
+    /** Whether the title was taken out of the row at or after {@code updatedAt}: a row dated before that stays hidden */
     public boolean dismissedAfter(String titleId, long updatedAt) {
-        return dismissedAt(titleId) > updatedAt;
+        return dismissedAt(titleId) >= updatedAt;
     }
 
     private List<Entry> allEntries() {

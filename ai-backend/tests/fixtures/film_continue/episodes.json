@@ -1265,5 +1265,31 @@
       "name": "Synthetic episode 13",
       "released_ms": 1768464000000
     }
+  ],
+  "tt9000136": [
+    {
+      "season": 1,
+      "episode": 1,
+      "name": "Synthetic episode 1",
+      "released_ms": 1768464000000
+    },
+    {
+      "season": 1,
+      "episode": 2,
+      "name": "Synthetic episode 2",
+      "released_ms": 1768464000000
+    },
+    {
+      "season": 6,
+      "episode": 17,
+      "name": "Synthetic episode 17",
+      "released_ms": 1768464000000
+    },
+    {
+      "season": 6,
+      "episode": 18,
+      "name": "Synthetic episode 18",
+      "released_ms": 1768464000000
+    }
   ]
 }

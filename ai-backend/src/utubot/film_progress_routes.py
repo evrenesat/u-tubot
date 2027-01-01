@@ -2,7 +2,7 @@
 
 - ``PUT    /v1/films/progress``            ``{"items":[{"id","title_id","type","name","poster"?,"season"?,"episode"?,"position_ms","duration_ms","updated_ms","device"}],"sent_ms"?}`` (1 to 50 items); ``{"stored","ignored","seq"}``.
 - ``GET    /v1/films/progress``            every title with a position (at most 500, newest first) as ``{"seq","items"}``; with ``since=<seq>`` the changes after it as ``{"seq","more","items"}`` (removals included, ``removed:true``).
-- ``DELETE /v1/films/progress/{id}?sent_ms=&at_ms=&device=&name=&kind=``  remove from continue watching: a removal with a new seq, so every TV drops it. ``at_ms`` is when the viewer removed it on the TV's clock (``sent_ms`` the same clock at send); all optional.
+- ``DELETE /v1/films/progress/{id}?sent_ms=&at_ms=&device=&name=&kind=``  remove from continue watching: dismisses the title with a new seq and keeps episode positions, so every TV drops the title and reopening the episode resumes. ``at_ms`` is when the viewer removed it on the TV's clock (``sent_ms`` the same clock at send); all optional.
 - ``GET    /v1/films/progress/conflicts``  the unresolved progress conflicts (at most 50) as ``{"items"}``.
 - ``POST   /v1/films/progress/conflicts/{id}/resolve``  ``{"choice":"furthest"|"mine"|"theirs"}`` -> ``{"ok","seq","item"}``; a resolved conflict is a no-op.
 - ``GET|PUT /v1/films/prefs/progress``     ``{"progress_conflict":"ask|furthest|newest"}``, the rule for conflicting positions (default ``ask``).

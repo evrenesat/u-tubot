@@ -12,6 +12,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -261,5 +262,69 @@ public class UtubotFilmsContinueTest {
         assertEquals(3, again.stored().items.size());
         assertEquals(ETAG, again.etag());
         assertEquals(fetchedAt, again.fetchedAtMs());
+    }
+
+    private static List<UtubotFilmsCatalog.Episode> oldEpisodeList() {
+        return Arrays.asList(
+                new UtubotFilmsCatalog.Episode(1, 1, "First"),
+                new UtubotFilmsCatalog.Episode(6, 17, "Seventeen"),
+                new UtubotFilmsCatalog.Episode(6, 18, "Eighteen"));
+    }
+
+    @Test
+    public void anAccidentalShortOldEpisodeKeepsTheNextCardInTheLocalRule() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        progress.rememberEpisodes("tt9", oldEpisodeList());
+        progress.save("tt9:6:17", "series", "tt9", "Show", "", 6, 17, 44 * 60_000, 45 * 60_000, 1);
+        progress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 44_000, 45 * 60_000, 2);
+
+        UtubotFilmsProgress.Row row = progress.continueRow(1_000_000_000L).get(0);
+
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
+        assertEquals(6, row.season);
+        assertEquals(18, row.episode);
+        assertEquals("Next: S06E18 Eighteen", row.subtitle());
+    }
+
+    @Test
+    public void aRewatchedOldEpisodeTakesTheCardAfterSixMinutesInTheLocalRule() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        progress.rememberEpisodes("tt9", oldEpisodeList());
+        progress.save("tt9:6:17", "series", "tt9", "Show", "", 6, 17, 44 * 60_000, 45 * 60_000, 1);
+        progress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 6 * 60_000, 45 * 60_000, 2);
+
+        UtubotFilmsProgress.Row row = progress.continueRow(1_000_000_000L).get(0);
+
+        assertEquals(UtubotFilmsProgress.RowKind.RESUME, row.kind);
+        assertEquals(1, row.season);
+        assertEquals(1, row.episode);
+        assertEquals("S01E01 - 39 min left", row.subtitle());
+    }
+
+    @Test
+    public void removingASeriesKeepsTheEpisodePositionAndReopeningResumes() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        progress.rememberEpisodes("tt9", oldEpisodeList());
+        progress.save("tt9:6:17", "series", "tt9", "Show", "", 6, 17, 44 * 60_000, 45 * 60_000, 1);
+        progress.save("tt9:6:18", "series", "tt9", "Show", "", 6, 18, 15 * 60_000, 45 * 60_000, 2);
+        progress.removeFromContinue("tt9", 3);
+
+        assertTrue("the title leaves Continue watching", progress.continueRow(1_000_000_000L).isEmpty());
+        UtubotFilmsProgress.Entry episode = progress.get("tt9:6:18");
+        assertFalse(episode.removed);
+        assertEquals("opening the episode later resumes at its position", 15 * 60_000, episode.resumeMs());
+
+        progress.save("tt9:6:18", "series", "tt9", "Show", "", 6, 18, 16 * 60_000, 45 * 60_000, 4);
+        UtubotFilmsProgress.Row row = progress.continueRow(1_000_000_000L).get(0);
+        assertEquals(UtubotFilmsProgress.RowKind.RESUME, row.kind);
+        assertEquals(6, row.season);
+        assertEquals(18, row.episode);
+        assertEquals(16 * 60_000, row.entry.positionMs);
     }
 }

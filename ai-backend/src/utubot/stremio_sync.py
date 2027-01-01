@@ -691,6 +691,9 @@ class StremioStateSync:
 
         A watched row counts as watched the way the watched push does (``timesWatched`` at least 1, or the episode's
         bit), and its offset is 0. A removal is an offset of 0 too, so Stremio's Continue watching drops it.
+
+        A title-level dismissal of a series (season=None, removed) clears the offset without replacing the episode
+        video_id: the series' Stremio resume position stays on the last watched episode, not the series id.
         """
         state = item.setdefault("state", {})
         done = watched(row["position_ms"], row["duration_ms"], bool(row["removed"]))
@@ -706,7 +709,11 @@ class StremioStateSync:
         if row["duration_ms"] > 0:
             state["duration"] = row["duration_ms"]
 
-        state["video_id"] = row["id"]
+        is_series_title_dismissal = (
+            row["season"] is None and bool(row["removed"]) and item.get("type") == SERIES
+        )
+        if not is_series_title_dismissal:
+            state["video_id"] = row["id"]
         state["lastWatched"] = iso_from_ms(row["updated_ms"] or now_ms)
 
     @staticmethod
