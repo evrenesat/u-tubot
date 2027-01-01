@@ -1,3 +1,12 @@
+## 2027-01-01 (UTB-4007: Films rows and search without a Stremio account)
+
+- `stremio_catalogs.py`: for an account without a Stremio login, the rows and the search come from the public
+  catalogue (`[films] meta_url`, its `/manifest.json`, cached like the rows). Connecting or removing Stremio
+  drops the cached rows at once. Nothing about the user is sent to the public catalogue.
+- `/v1/films/catalogs`, `/catalog` and `/search` no longer refuse such an account; library and status still say
+  that none is connected.
+- Verified: `uv run pytest -q tests/test_stremio_catalogs.py`, `sh scripts/check.sh --base origin/main`.
+
 ## 2027-01-01 (UTB-3933: the emulator test server answers a spoken request and can show a failed cut)
 
 - `scripts/emulator_mock_backend.py`: `POST /v1/speech` reads the multipart `audio` part and answers
