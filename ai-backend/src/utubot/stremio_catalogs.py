@@ -303,6 +303,8 @@ class FilmsCatalogs:
         self.clock = clock
         self._rows: dict[str, tuple[float, list[CatalogRow]]] = {}
         self._pages: dict[tuple[str, str, int, str], tuple[float, list[dict[str, Any]]]] = {}
+        self._own: dict[str, bool] = {}
+        self._public: tuple[str, float, list[dict[str, Any]]] | None = None
 
     def _cfg(self):
         return self.svc.cfg.films.stremio
@@ -314,9 +316,8 @@ class FilmsCatalogs:
             resolver=self.svc.stremio_resolver or system_resolver,
         )
 
-    def connected(self, user: str) -> bool:
-        secrets = self.svc.secrets
-        return secrets is not None and bool(secrets.get(user, "films_stremio_auth"))
+    def _auth_key(self, user: str) -> str | None:
+        return self.svc.secrets.get(user, "films_stremio_auth") if self.svc.secrets else None
 
     def refresh(self, user: str) -> None:
         """Drop what is cached for the user: the rows are read again at the next request."""
@@ -324,18 +325,41 @@ class FilmsCatalogs:
         for key in [k for k in self._pages if k[0] == user]:
             del self._pages[key]
 
+    async def _addons(self, user: str) -> list[dict[str, Any]]:
+        """The user's Stremio add-ons, or the public catalogue alone for an account without a Stremio login."""
+        auth_key = self._auth_key(user)
+        if auth_key:
+            return await self._client().addon_collection(auth_key)
+
+        url = self.svc.cfg.films.meta_url.strip().rstrip("/") + MANIFEST_SUFFIX
+        cached = self._public
+        now = self.clock()
+        if cached and cached[0] == url and now - cached[1] < self._cfg().catalog_rows_ttl_s:
+            return cached[2]
+        try:
+            manifest = await self._get_json(url)
+            if not isinstance(manifest, dict):
+                raise StremioError("The add-on answered in an unexpected format.", reason="format")
+        except StremioError:
+            if cached and cached[0] == url:
+                return cached[2]
+            raise
+        addons = [{"manifest": manifest, "transportUrl": url}]
+        self._public = (url, now, addons)
+        return addons
+
     async def rows(self, user: str) -> list[CatalogRow]:
+        own = bool(self._auth_key(user))
+        if self._own.get(user, own) != own:  # Stremio was connected or removed since: other add-ons
+            self.refresh(user)
+        self._own[user] = own
         cached = self._rows.get(user)
         now = self.clock()
         if cached and now - cached[0] < self._cfg().catalog_rows_ttl_s:
             return cached[1]
 
-        auth_key = self.svc.secrets.get(user, "films_stremio_auth") if self.svc.secrets else None
-        if not auth_key:
-            raise StremioError("Connect your Stremio account first.", reason="auth")
-
         try:
-            addons = await self._client().addon_collection(auth_key)
+            addons = await self._addons(user)
         except StremioError:
             if cached:  # a failed refresh keeps the rows it had
                 return cached[1]
@@ -379,11 +403,7 @@ class FilmsCatalogs:
         if not text:
             return []
 
-        auth_key = self.svc.secrets.get(user, "films_stremio_auth") if self.svc.secrets else None
-        if not auth_key:
-            raise StremioError("Connect your Stremio account first.", reason="auth")
-
-        addons = await self._client().addon_collection(auth_key)
+        addons = await self._addons(user)
         sources = search_sources(addons)[: self._cfg().max_catalog_rows]
         outcomes = await asyncio.gather(
             *(self._fetch_url(search_url(s, text)) for s in sources), return_exceptions=True
@@ -397,7 +417,7 @@ class FilmsCatalogs:
     async def _fetch(self, row: CatalogRow, skip: int, genre: str) -> list[dict[str, Any]]:
         return await self._fetch_url(page_url(row, skip, genre))
 
-    async def _fetch_url(self, url: str) -> list[dict[str, Any]]:
+    async def _get_json(self, url: str) -> Any:
         host = urlsplit(url).hostname or ""
         cfg = self._cfg()
         try:
@@ -421,11 +441,17 @@ class FilmsCatalogs:
         if status >= 400:
             raise StremioError(f"The add-on answered HTTP {status}.", reason="service")
         try:
-            metas = json.loads(raw).get("metas")
-        except (ValueError, AttributeError):
-            metas = None
+            return json.loads(raw)
+        except ValueError:
+            raise StremioError(
+                "The add-on answered in an unexpected format.", reason="format"
+            ) from None
+
+    async def _fetch_url(self, url: str) -> list[dict[str, Any]]:
+        answer = await self._get_json(url)
+        metas = answer.get("metas") if isinstance(answer, dict) else None
         if not isinstance(metas, list):
             raise StremioError("The add-on answered in an unexpected format.", reason="format")
 
         items = [item for item in (poster_item(meta) for meta in metas) if item]
-        return items[: cfg.max_catalog_items]
+        return items[: self._cfg().max_catalog_items]

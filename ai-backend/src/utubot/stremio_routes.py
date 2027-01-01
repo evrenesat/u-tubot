@@ -128,9 +128,7 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
 
     @app.get("/v1/films/catalogs")
     async def films_catalogs(user=Depends(current_user)) -> dict[str, Any]:
-        """The catalog rows of the user's Stremio add-ons, in Stremio's order (cached; see `stremio_catalogs`)."""
-        if not catalogs.connected(user.name):
-            return {"connected": False, "rows": []}
+        """The catalog rows of the user's Stremio add-ons, in Stremio's order; the public catalogue's without an account."""
         try:
             rows = await catalogs.rows(user.name)
         except Exception as exc:  # noqa: BLE001
@@ -142,8 +140,6 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
         key: str, skip: int = 0, genre: str = "", user=Depends(current_user)
     ) -> dict[str, Any]:
         """One page of a catalog row: its posters, and whether more follow (`skip` is how many the TV already has)."""
-        if not catalogs.connected(user.name):
-            return JSONResponse({"error": "Connect your Stremio account first."}, status_code=400)
         try:
             return await catalogs.page(user.name, key, skip, genre)
         except Exception as exc:  # noqa: BLE001
@@ -151,9 +147,8 @@ def install_stremio_routes(app: FastAPI, d: Any) -> None:
 
     @app.get("/v1/films/search")
     async def films_search(q: str = "", user=Depends(current_user)) -> dict[str, Any]:
-        """Search the user's own add-ons that declare a search extra: Movies and Series rows first, then any other add-on's rows."""
-        if not catalogs.connected(user.name):
-            return {"connected": False, "rows": []}
+        """Search the user's own add-ons that declare a search extra: Movies and Series rows first, then any other add-on's rows.
+        Without a Stremio account the public catalogue is searched."""
         try:
             return {"connected": True, "rows": await catalogs.search(user.name, q)}
         except Exception as exc:  # noqa: BLE001

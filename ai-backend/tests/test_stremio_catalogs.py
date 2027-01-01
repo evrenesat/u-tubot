@@ -85,6 +85,8 @@ class Stremio:
                 return httpx.Response(
                     200, json={"result": {"addons": COLLECTION, "lastModified": "2026-11-29"}}
                 )
+            if path == "/manifest.json" and host == "v3-cinemeta.strem.io":
+                return httpx.Response(200, json=CINEMETA)
             if "/catalog/" in path:
                 extra = path.rsplit("/", 1)[1].removesuffix(".json")
                 skip = int(dict(p.split("=") for p in extra.split("&") if "=" in p).get("skip", 0))
@@ -173,12 +175,37 @@ async def test_rows_come_from_the_addon_collection_with_the_stored_key(env):
     assert "authKey" not in json.dumps(body) and "the-auth-key" not in json.dumps(body)
 
 
-async def test_not_connected_has_no_rows(env):
+async def test_an_account_without_stremio_gets_the_public_catalogue(env):
+    fake = Stremio()
+    env.svc.stremio_transport = fake.transport()
+    env.svc.stremio_resolver = public
+    body = (await env.client.get("/v1/films/catalogs")).json()
+    assert body["connected"] is True
+    assert body["rows"][0]["title"] == "Popular - Movies"
+    assert {row["addon"] for row in body["rows"]} == {"Cinemeta"}
+    page = await env.client.get("/v1/films/catalog", params={"key": body["rows"][0]["key"]})
+    assert page.status_code == 200 and page.json()["items"][0]["name"] == "top.json 1"
+    # only the public catalogue is asked, never Stremio's account service
+    assert {host for host, _, _ in fake.requests} == {"v3-cinemeta.strem.io"}
+    library = (await env.client.get("/v1/films/library")).json()
+    assert library["connected"] is False and library["continue"] == []
+
+
+async def test_connecting_stremio_replaces_the_public_rows_at_once(env):
+    fake = Stremio()
+    env.svc.stremio_transport = fake.transport()
+    env.svc.stremio_resolver = public
+    await env.client.get("/v1/films/catalogs")
+    await connect(env, fake)
+    rows = (await env.client.get("/v1/films/catalogs")).json()["rows"]
+    assert rows[-1]["title"] == "Documentaries - Movies"
+
+
+async def test_the_public_catalogue_that_does_not_answer_is_a_plain_error(env):
+    env.svc.stremio_transport = httpx.MockTransport(lambda _r: httpx.Response(500, json={}))
+    env.svc.stremio_resolver = public
     r = await env.client.get("/v1/films/catalogs")
-    assert r.json() == {"connected": False, "rows": []}
-    assert (
-        await env.client.get("/v1/films/catalog", params={"key": "0:movie:top"})
-    ).status_code == 400
+    assert r.status_code >= 400 and "add-on" in r.text
 
 
 async def test_a_page_comes_from_the_addon_and_is_cached(env):
@@ -394,15 +421,21 @@ async def test_movies_come_first_when_they_match_better(env):
     assert [r["title"] for r in rows[:2]] == ["Movies", "Series"]
 
 
-async def test_search_is_empty_for_blank_text_and_needs_the_account(env):
-    assert (await env.client.get("/v1/films/search", params={"q": "x"})).json() == {
-        "connected": False,
-        "rows": [],
-    }
+async def test_search_is_empty_for_blank_text(env):
     fake = SearchStremio()
     await connect(env, fake)
     assert (await env.client.get("/v1/films/search", params={"q": "  "})).json()["rows"] == []
     assert fake.searches() == []
+
+
+async def test_an_account_without_stremio_searches_the_public_catalogue(env):
+    fake = SearchStremio()
+    env.svc.stremio_transport = fake.transport()
+    env.svc.stremio_resolver = public
+    body = (await env.client.get("/v1/films/search", params={"q": "dexter"})).json()
+    assert body["connected"] is True
+    assert [row["title"] for row in body["rows"]] == ["Series", "Movies"]
+    assert {host for host, _ in fake.searches()} == {"v3-cinemeta.strem.io"}
 
 
 async def test_a_search_that_no_addon_answers_is_a_plain_error(env):
