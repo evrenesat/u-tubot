@@ -3781,3 +3781,31 @@
 - What: `UtubotMenu.cutItems` returns the video menu's "Director's cut…" row followed directly by the new "Ask for a custom cut by voice" row; the voice row calls `describeByVoice(context, video, null)`, so the server uses the viewer's default cut mode. `append` adds both rows with `appendSingleButton` whenever the cuts row is shown, with no extra condition, and the "Describe by voice…" row stays inside the cuts picker.
 - Player: `UtubotCutController.onButtonLongClicked` starts the same voice sheet (`describeByVoice(getContext(), getVideo(), null)`) when the cut button is held while a video plays; a long press of any other button does nothing and the short press still opens the cuts picker.
 - Proof: `UtubotMenuVoiceCutTest` pins the two rows in order with their titles, `append` adding nothing for a null video or an unconfigured server, the row's press opening the sheet and `describeByVoice` opening a dialog that holds a `UtubotCutSpeechView`; `UtubotCutControllerTest` pins the cut-button long press opening that sheet and another button's long press doing nothing. `:common:testStutubotDebugUnitTest` green; `sh scripts/check.sh --base origin/main` green.
+
+## 2027-01-01 (UTB-3903: UTB-3550's grouped-Inbox flow stopped on the conductor's route time limit; the branch is complete and green)
+
+- Why: UTB-3903 is a find-and-fix on the stuck flow card `flow-785` ("TV Inbox: one tile per video, all its summaries and cuts inside"),
+  which carries task UTB-3550, PR #1161 and branch `conduktor/UTB-3550` at head `9be607e34`; the stuck record says the run passed its
+  time limit on the route above it as well.
+- Branch state, verified against `origin/main` (`20004ff31`): the work is on `conduktor/UTB-3550`, not on main — 55 files,
+  2999 insertions and 155 deletions against the merge base `d50d28a25`; `git merge-tree --write-tree origin/main origin/conduktor/UTB-3550`
+  is clean (`54e2416e23b254f017ab54c4d114cc0c80678e06`). Review round 0 and round 1 findings are addressed in fix round 1
+  (`c63987cf7`: grouped navigation opens and marks only the landed tile's primary result, hint/contract say videos, `indexOfAlt`,
+  no continuation for the Inbox, metadata-first channel) and fix round 2 (`b508ed8d6`, `3e0b0682c`, `9be607e34`: the primary summary
+  prompt key rides on the `SUMMARY` request and overlay step, the classic `TYPE_LIST` builds the dense `VideoListFragment` through
+  `InboxRowPresenter`, and the PR body carries the task's grouped-Inbox changelog sentence).
+- Verified on an export of `origin/conduktor/UTB-3550`: backend `tests/test_inbox.py` + `tests/test_emulator_mock.py` 47 passed,
+  `ruff check` and `ruff format --check` clean; targeted `:common:testStutubotDebugUnitTest` (`UtubotInbox*`, `UtubotBrowseCacheTest`,
+  `UtubotPanelModelTest`) and `:smarttubetv:testStutubotDebugUnitTest` (`UtubotPanelControllerTest`, `VideoListFragmentTest`,
+  `ModernInboxListViewTest`) green, and the heavy app step (`:common:testStutubotDebugUnitTest` + smarttubetv compile) green.
+- What a retry meets: main's `scripts/check.py --gate` on the branch's 55 changed files selects 240 of the 256 backend test files
+  (`db.py` alone reaches 234 by its import closure, `app.py` 136, `cuts.py`/`inbox.py` 159, and the contract readers add the rest);
+  the branch also touches app and extension files, so the 4-process budget splits to backend `-n 2` and Gradle `--max-workers=2`.
+  The whole suite is the 934.8 s UTB-2735 recorded at `-n 4` (now 256 files, up from 233), so the backend step alone spends the accept
+  route's 900 s limit, with the extension build/tests and the app Gradle steps (~295-405 s) running beside it.
+- Conclusion: no repo change is warranted for the give-up itself — it is the conductor's route limit, as UTB-3610 and UTB-3501
+  concluded; narrowing `db.py`/`app.py` selection would be unsound with an import graph and would break the soundness-first rule
+  of UTB-2526, UTB-2735, UTB-3249 and UTB-3501. The conductor should raise the accept budget or re-scope/split the branch, and
+  carry review/accept through on `conduktor/UTB-3550` (`9be607e34`). This entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the truncated flow title is UTB-3550 (the grouped-Inbox feature matches the title and PR #1161's body) and the accept
+  route's 900 s limit is unchanged since UTB-2735, as nothing in the repo records a change to it.
