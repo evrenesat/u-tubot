@@ -1,52 +1,58 @@
 # u·tubot profiles: inventory and design (checkpoint B0, UTB-1107)
 
-Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of `origin/main` (`f3e090ca8`) of the
+Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of `origin/main` (`b78634e90`) of the
 u-tubot repo, the sibling `MediaServiceCore` checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
 (`ai/VOICE_CONTROL_PLAN.md`) with `realtime/internal/intent/tools.go`. Source of the plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md`
 (r2) and its review (section 7 is the build list). Paths below are relative to `ai-backend/src/utubot/` unless they start with a repo folder.
 
-The TCL and onn TVs were not touched: no app launch and no adb action. Every TV fact below is from source, and the open ones are listed in section 3.6.
+The TCL and onn TVs were not touched: no app launch and no adb action. Every TV fact below is from source, and the emulator proof of the
+account fields is recorded in section 3.6. The open TV checks are listed there too.
 
 ## 0. Summary
 
-- The server keys every per-user row by a text column `user` (the bare user name from `users.toml`). 59 tables carry it: 54 in `db.SCHEMA`
-  and 5 in the watchalong schema (`watchalong/schema.py`) that the same database loads (`db.py` l.488). Section 1 classifies all 59.
+- The server keys every per-user row by a text column `user` (the bare user name from `users.toml`). 63 tables carry it: 58 in `db.SCHEMA`
+  and 5 in the watchalong schema (`watchalong/schema.py`) that the same database loads (`db.py` l.579). Section 1 classifies all 63.
 - Profiles are a sub-key inside the paired user: a profile-scoped row is keyed `data_key = <user>` (default profile, no row moves) or
   `<user>#<profile id>`. Shared TV settings, stream keys, cuts, budgets and consent stay on the user.
-- The YouTube account the TV reports is a link key, never an authentication decision. Its stable form is an HMAC of the
-  lower-cased email when the email is present. Without an email the account has no link key: the TV asks once (section 3.2) and
-  keeps its anonymous profile (section 6.1) until the user answers the prompt.
+- The YouTube account the TV reports is a link key, never an authentication decision. Its stable form is an HMAC of the lower-cased email
+  when the email is present, else the requested fallback: an HMAC of the account's int id plus name. A signed-out account with neither
+  name nor email has no link key; the TV asks once (section 3.2) and keeps its anonymous profile (section 6.1) until the user answers.
 - The TV keeps its progress, states, subtitle prefs and outbox per TV, not per account. Those stores must be partitioned by profile
   before B2b enables a switch (section 4).
-- B1's migration adds four tables and moves no rows. Backup, integrity check and counts are part of the procedure (section 5).
+- B1's migration adds three tables (`profiles`, `profile_links`, `profile_devices`) and moves no rows. Backup, integrity check and counts
+  are part of the procedure (section 5).
 
 ## 1. Inventory: every per-user table (`db.SCHEMA` plus watchalong)
 
 Classification: **P** = profile-scoped (a profile's own watching and choices), **U** = user-scoped (the household's or the server's),
-**A** = auth, secrets and infrastructure (not per profile, not per TV choice). The "where" column names the code that reads or writes it.
+**A** = auth, tokens and infrastructure (not per profile, not per TV choice). The "where" column names the code that reads or writes it.
 
-### 1.1 Profile-scoped (P): 15 tables
+### 1.1 Profile-scoped (P): 19 tables
 
 | table (`db.py` line) | what it holds | where | notes |
 |---|---|---|---|
-| `film_progress` (l.313) | continue/resume rows per title | `film_progress.py`, `film_progress_routes.py`, `film_continue*.py`, `stremio_sync.py`, `film_episodes.py` | the core of "continue/resume"; PK (user,id) |
-| `film_progress_conflicts` (l.321) | progress conflicts to resolve | `film_progress.py` | follows progress |
-| `film_progress_stremio_base` (l.326) | Stremio last-watched bases | `film_progress.py` | **P, but Stremio-bound**: see B4 |
-| `film_states` (l.301) | want_to_watch, watched, liked, disliked (`film_states.py` l.22-28) | `film_states.py`, `film_state_routes.py`, `film_progress_routes.py`, `filmroutes.py`, `stremio_sync.py` | the likes, dislikes and Want list of the plan; there is no separate likes or Want table |
-| `film_titles` (l.288) | titles the profile has seen (name, poster) | `film_states.py`, `stremio_sync.py` | P |
-| `film_prefs` (l.306) | `stremio_sync` flag, last sync | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | P (the flag is Stremio-bound) |
-| `film_stream_prefs` (l.310) | the stream chosen per series | `film_stream_prefs.py`, `film_state_routes.py` | P (a viewing choice) |
-| `films_library` (l.286) | the Stremio library snapshot, one JSON per user | `stremio_library.py`, `stremio_routes.py` | **P, Stremio-bound**: never copied (section 6) |
-| `inbox` (l.256) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py`, `shelf.py`, `app.py` | P (plan says inbox is per profile) |
-| `research_tasks` (l.346) | research questions and answers | `research.py`, `research_sessions.py`, `watchalong/session.py` | P |
-| `research_sessions` (l.353) | the session per subject | `research_routes.py`, `research_sessions.py`, `research.py` | P |
-| `research_urls` (l.361) | URL dedupe per user | `research.py` | P (per task) |
-| `voice_commands` (l.269) | command history (text, outcome) | `voice.py` | P for the history page; retention is user-level |
-| `screen_asks` (l.341) | questions asked about a TV screen | `screens.py`, `app.py` | P (follows the viewer) |
-| `cut_choices` (l.236) | a viewer's cut choice per video | `cuts.py` | P |
+| `film_progress` (l.345) | continue/resume rows per title | `film_progress.py`, `film_progress_routes.py`, `film_continue*.py`, `stremio_sync.py`, `film_episodes.py` | the core of "continue/resume"; PK (user,id) |
+| `film_progress_conflicts` (l.353) | progress conflicts to resolve | `film_progress.py` | follows progress |
+| `film_progress_stremio_base` (l.358) | Stremio last-watched bases | `film_progress.py` | **P, but Stremio-bound**: see B4 |
+| `film_states` (l.333) | want_to_watch, watched, liked, disliked (`film_states.py` l.22-28) | `film_states.py`, `film_state_routes.py`, `film_progress_routes.py`, `filmroutes.py`, `stremio_sync.py` | the likes, dislikes and Want list of the plan; there is no separate likes or Want table |
+| `film_titles` (l.301) | titles the profile has seen (name, poster) | `film_states.py`, `stremio_sync.py` | P |
+| `film_prefs` (l.338) | `stremio_sync` flag, `synced_at`, `last_json`, `subtitle_json`, `progress_conflict` (l.473) | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | **P with one U column**: `subtitle_json` and the Stremio fields are P (Stremio-bound); `progress_conflict` is U (the per-user conflict rule, `film_progress.py` l.425), stays on the bare user key and is never copied into a profile |
+| `film_stream_prefs` (l.342) | the stream chosen per series | `film_stream_prefs.py`, `film_state_routes.py` | P (a viewing choice) |
+| `films_library` (l.299) | the Stremio library snapshot, one JSON per user | `stremio_library.py`, `stremio_routes.py` | **P, Stremio-bound**: never copied (section 6) |
+| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py`, `shelf.py`, `app.py` | P (plan says inbox is per profile) |
+| `research_tasks` (l.378) | research questions and answers | `research.py`, `research_sessions.py`, `watchalong/session.py` | P; `id` is AUTOINCREMENT |
+| `research_sessions` (l.385) | the session per subject | `research_routes.py`, `research_sessions.py`, `research.py` | P; `id` is AUTOINCREMENT |
+| `research_urls` (l.393) | URL dedupe per user | `research.py` | P (per task); `task_id` follows `research_tasks.id` |
+| `voice_commands` (l.282) | command history (text, outcome) | `voice.py`, `playback/routes.py` | P for the history page; retention is user-level |
+| `screen_asks` (l.373) | questions asked about a TV screen | `screens.py`, `app.py` | P (follows the viewer) |
+| `cut_choices` (l.243) | a viewer's cut choice per video | `cuts.py` | P |
+| `briefings` (l.408) | stored briefing documents per viewer | `briefing.py` l.304-335 (`BriefingStore`), `briefing_writer.py` | P; `id` is server-made and kept under the profile key |
+| `taste_profiles` (l.414) | computed taste profile document and brief | `taste_profile.py` l.526-663 | P (derived from this profile's watching); UTB-1093 is now in the schema |
+| `taste_exclusions` (l.417) | excluded titles and channels | `taste_profile.py`, `taste_routes.py` | P |
+| `taste_prefs` (l.419) | taste switch | `taste_profile.py`, `taste_routes.py` | P |
 
-Not yet in the schema (plan items): the taste profile (UTB-1093, unmerged) and the phone's chosen profile. The taste table, when it
-lands, must be P. `film_states` covers likes and Want today.
+All 58 `db.SCHEMA` tables with a `user` column are classified here. The plan's taste profile (UTB-1093) is no longer missing: its three
+tables are in the schema and P. The phone's chosen profile is not a user-column table; it lives in `profile_devices` (section 5).
 
 ### 1.2 User-scoped (U): 30 tables in `db.SCHEMA` (the 5 watchalong U tables are in 1.3a)
 
@@ -54,28 +60,30 @@ These are the household's, shared by every profile of the user, or they describe
 
 | table | holds | where | why U |
 |---|---|---|---|
-| `settings_values`, `settings_rev`, `settings_audit`, `device_settings_state` (l.111-124) | TV and server settings per user and device | `devicesettings.py`, `auth.py`, `settingsschema.py` | "TV settings" are shared by the household (plan: settings stay shared) |
-| `policy_overrides` (l.108) | per-user policy overrides | `settings.py`, `devicesettings.py`, `auth.py` | policy is the user's |
-| `user_default`, `user_panel_default` (l.48-49) | prompt defaults | `settings.py`, `prompts.py` | U |
-| `prompt_sets` (l.45) | prompt sets | `prompts.py` | U |
-| `user_secrets`, `user_secret_rev`, `user_secret_deliveries` (l.132-138) | encrypted secrets, incl. `films_stremio_auth` | `secretstore.py`, `stremio_library.py` | **AAD binds the user name** (`secretstore.py` l.142): a rename breaks ciphertext. The Stremio secret is per profile when B4 lands; it is re-keyed then, not moved |
-| `user_providers` (l.283) | the user's own upstream and api key | `userproviders.py`, `screens.py`, `research.py`, `app.py`, `captions/jobs.py` | U (per user upstream) |
-| `user_usage` (l.330), `tier2_usage` (l.43) | cost and calls per day, tier 2 usage | `userproviders.py`, `llm.py`, `app.py`, `webauth.py`, `assess.py`, `status.py` | budget is per user |
-| `user_voice` (l.267) | voice retention days | `voice.py` | U (retention is the household's) |
-| `device_voice` (l.262) | voice consent per device | `voice.py`, `auth.py` | U; consent is per device, which is per TV |
-| `cut_requests` (l.161) | director's cut requests | `cuts.py`, `autocuts.py`, `studio*.py`, `shelf.py`, `processed.py`, `watch/service.py` | a job, not a viewer's pick (section 1.2) |
-| `cut_channel_modes`, `auto_cut_channels`, `auto_cut_seen_channels`, `auto_cut_log`, `cut_names`, `cut_last_presets` (l.172-244) | cut modes, auto-cut channels and log, names, last presets | `cuts.py`, `autocuts.py`, `app.py` | U (settings of the cut feature) |
-| `studio_runs` (l.212) | studio run per user | `studio.py` | U |
-| `batch_tasks`, `user_subscriptions`, `verdicts` (l.50-68) | assessment queue, subscription state, verdicts | `batch.py`, `assess.py`, `app.py`, `artifacts.py` | U: the plan's rule says subscription state is per user and video, shared by the household |
-| `transcript_requests` (l.23) | transcript request per user | `transcript_source.py` | U |
-| `screen_state`, `screen_history` (l.333-339) | the TV's latest and past screen reports | `screens.py` | **U**: keyed by device; a device is a TV, and the TV's screen is not a viewer's data |
+| `settings_values`, `settings_rev`, `settings_audit`, `device_settings_state` (l.117-127) | TV and server settings per user and device | `devicesettings.py`, `auth.py`, `settingsschema.py` | "TV settings" are shared by the household (plan: settings stay shared) |
+| `policy_overrides` (l.114) | per-user policy overrides | `settings.py`, `devicesettings.py`, `auth.py` | policy is the user's |
+| `user_default`, `user_panel_default` (l.52-53) | prompt defaults | `settings.py`, `prompts.py` | U |
+| `prompt_sets` (l.49) | prompt sets | `prompts.py` | U |
+| `user_secrets`, `user_secret_rev`, `user_secret_deliveries` (l.138-143) | encrypted secrets, incl. the stream add-on address, RD token and the Stremio secret `films_stremio_auth` | `secretstore.py`, `stremio_library.py`, `userproviders.py` | **U, not A**: stream keys stay on the user (section 0). The AAD binds the user name (`secretstore.py` l.165): a rename breaks ciphertext. The Stremio secret is per profile when B4 lands; it is re-keyed then, not moved |
+| `user_providers` (l.296) | the user's own upstream and api key | `userproviders.py`, `screens.py`, `research.py`, `app.py`, `captions/jobs.py` | U (per user upstream) |
+| `user_usage` (l.362), `tier2_usage` (l.47) | cost and calls per day, tier 2 usage | `userproviders.py`, `llm.py`, `app.py`, `webauth.py`, `assess.py`, `status.py` | budget is per user |
+| `user_voice` (l.280) | voice retention days | `voice.py` | U (retention is the household's) |
+| `device_voice` (l.275) | voice consent per device | `voice.py`, `auth.py` | U; consent is per device, which is per TV |
+| `cut_requests` (l.168) | director's cut requests | `cuts.py`, `autocuts.py`, `studio*.py`, `shelf.py`, `processed.py`, `watch/service.py` | a job, not a viewer's pick (section 1.2) |
+| `cut_channel_modes`, `auto_cut_channels`, `auto_cut_seen_channels`, `auto_cut_log`, `cut_names`, `cut_last_presets` (l.179-251) | cut modes, auto-cut channels and log, names, last presets | `cuts.py`, `autocuts.py`, `app.py` | U (settings of the cut feature) |
+| `studio_runs` (l.219) | studio run per user | `studio.py` | U |
+| `batch_tasks`, `user_subscriptions`, `verdicts` (l.64-72) | assessment queue, subscription state, verdicts | `batch.py`, `assess.py`, `app.py`, `artifacts.py` | U: the plan's rule says subscription state is per user and video, shared by the household |
+| `transcript_requests` (l.25) | transcript request per user | `transcript_source.py` | U |
+| `screen_state`, `screen_history` (l.365-369) | the TV's latest and past screen reports | `screens.py` | **U**: keyed by device; a device is a TV, and the TV's screen is not a viewer's data |
 
-Ambiguous, decided here: `cut_choices` is **P** (a viewer's pick); `cut_requests` is **U** (a job). Both are in the B1 test matrix.
+Ambiguous, decided here: `cut_choices` is **P** (a viewer's pick); `cut_requests` is **U** (a job). `film_prefs.progress_conflict` is a
+U column in a P table: it stays on the bare user key. All three are in the B1 test matrix.
 
-### 1.3 Auth, sessions and infrastructure (A): 9 tables, never partitioned
+### 1.3 Auth, tokens and infrastructure (A): 9 tables, never partitioned
 
-`device_tokens` (l.92), `pair_codes` (l.95), `web_logins` (l.99), `enrollments` (l.103), `sessions` (l.147), `user_passwords` (l.145),
-`device_reports` (l.139), `feedback` (l.158), `jobs` (l.71; `jobs.user` is the owner of a captions job). `device_tokens.user` is the one
+User-scoped secrets (`user_secrets`) are not here; they stay U in section 1.2 because stream keys stay on the user.
+`device_tokens` (l.98), `pair_codes` (l.101), `web_logins` (l.105), `enrollments` (l.109), `sessions` (l.154), `user_passwords` (l.152),
+`device_reports` (l.145), `feedback` (l.165), `jobs` (l.75; `jobs.user` is the owner of a captions job). `device_tokens.user` is the one
 link from a TV to its user: it does not change in the profile design. `job_events` has no `user` column (keyed by `jobs.id`) and is not
 counted.
 
@@ -89,14 +97,15 @@ their parent and are U; `alias_probes` (keyed by model alias) is global.
 ### 1.3b Totals
 
 Checked by a script that creates `db.SCHEMA` and `watchalong/schema.py` in memory and lists the tables with a `user` column:
-54 in `db.SCHEMA` (15 P + 30 U + 9 A, none missing or extra) and 5 in watchalong (U). **59 in all**: 15 P, 35 U, 9 A.
-The plan said "about 55"; the 5 watchalong tables make the difference.
+58 in `db.SCHEMA` (19 P + 30 U + 9 A, none missing or extra) and 5 in watchalong (U). **63 in all**: 19 P, 35 U, 9 A.
+The plan said "about 55"; the taste tables and the 5 watchalong tables make the difference.
 
 ### 1.4 Routes that read the user (the resolver's call sites)
 
-`ai-backend/src/utubot/app.py` `current_user` (l.728) and `authenticated` (l.707) resolve the `UserConfig`. Counted in `src/utubot`:
-226 route decorators (`@app.get/post/put/delete`), 180 `Depends(current_user)` dependencies (plus `current_user_or_query`), and `user.name`
-in 293 places across 20 modules. The web UI (`web/`) reaches the same routes through a cookie session.
+`ai-backend/src/utubot/app.py` `current_user` (l.790) and `authenticated` (l.767) resolve the `UserConfig`. Counted in the top-level
+`src/utubot/*.py` route modules: 233 route decorators (`@app.get/post/put/delete`), 175 `Depends(current_user)` dependencies (one of them
+`current_user_or_query`), and `user.name` in 263 places across 19 modules. `watchalong/routes.py` and `playback/routes.py` add more. The web
+UI (`web/`) reaches the same routes through a cookie session.
 
 Route groups that read a P table (B0 grouping; every module is named so B1 can check the list against `app.routes`):
 
@@ -107,16 +116,19 @@ Route groups that read a P table (B0 grouping; every module is named so B1 can c
 | `/v1/films/prefs/subtitles`, `/v1/films/subtitles*` | `filmroutes.py` | `film_prefs.subtitle_json` (the choice, P); the subtitle files are a shared cache | P |
 | `/v1/films/library`, `/v1/films/catalog*`, `/v1/films/search`, `/v1/films/stremio/*` | `stremio_routes.py` | `films_library`, `film_progress_stremio_base`, `film_prefs.stremio_sync` (P, Stremio-bound); the Stremio secret in `user_secrets` (U, B4) | P (B4) |
 | `/v1/me/research*` | `research_routes.py` | `research_tasks`, `research_sessions`, `research_urls` | P |
-| `/v1/inbox*` | `app.py` l.1750-1771, `inbox.py` | `inbox` | P |
-| `/v1/voice/commands*` | `voice.py` | `voice_commands` (history; retention is U in `user_voice`) | P |
+| `/v1/me/briefings`, `/v1/me/briefings/{id}`, POST `/v1/me/briefings` | `briefing.py` l.342, l.346; `briefing_writer.py` l.254 | `briefings` | P |
+| `/v1/me/taste` (GET, PUT) | `taste_routes.py` l.40, l.44 | `taste_profiles`, `taste_exclusions`, `taste_prefs` | P |
+| `/v1/inbox*` | `app.py` l.2008-2030, `inbox.py` | `inbox` | P |
+| `/v1/voice/commands*`, `/v1/me/playback*` | `voice.py`, `playback/routes.py` | `voice_commands` (history; retention is U in `user_voice`) | P |
 | `/v1/me/screen/ask*` | `screens.py` | `screen_asks` | P |
-| `/v1/me` (GET) | `app.py` l.1039 | none; gains the `profile` field (B1) | none |
-| cuts (`cut_choices`), settings, policy, budgets, secrets, providers, voice consent, studio, batch, verdicts, `/v1/me/voice*`, `/v1/me/screen` and `screen_state`/`screen_history` | `cuts.py`, `settings*.py`, `userproviders.py`, `voice.py`, `screens.py`, `studio*.py`, `batch.py`, `assess.py` | the U tables of section 1.2; `cut_choices` is P | U (except `cut_choices`) |
+| `/v1/me` (GET) | `app.py` l.1114 | none; gains the `profile` field (B1) | none |
+| cuts (`cut_choices`), settings, policy, budgets, secrets, providers, voice consent, studio, batch, verdicts, `/v1/me/voice*`, `/v1/me/screen` and `screen_state`/`screen_history` | `cuts.py`, `settings*.py`, `userproviders.py`, `voice.py`, `screens.py`, `studio*.py`, `batch.py`, `assess.py` | the U tables of section 1.2; `cut_choices` is P; `film_prefs.progress_conflict` stays U | U (except `cut_choices`) |
 
 Modules that touch a P table without being a route are the B1 risk: `stremio_sync.py`, `film_continue.py`, `film_episodes.py`, `shelf.py`,
-`watchalong/session.py`, `research.py`, `research_sessions.py` and `cuts.py`. They take the profile key as an explicit argument, not from a
-request, so B1 threads the key through them as well as through the routes. The per-route list (226 decorators) is generated from `app.routes`
-in B1 and checked by the isolation test (section 7, item 2).
+`watchalong/session.py`, `research.py`, `research_sessions.py`, `briefing.py`, `briefing_writer.py`, `taste_profile.py` and `cuts.py`.
+They take the profile key as an explicit argument, not from a request, so B1 threads the key through them as well as through the routes.
+The per-route list (233 decorators) is generated from `app.routes` in B1 and checked by the isolation test (section 7, item 2).
+`watchalong/routes.py` touches only the watchalong U tables of section 1.3a.
 
 ## 2. Data-key design
 
@@ -124,11 +136,14 @@ in B1 and checked by the isolation test (section 7, item 2).
 
 - `data_key(user, profile) -> str`: the default profile (`profile_id is None` or the profile row with `kind = 'default'`) returns the bare
   `user` name. Every existing row already belongs to the default profile, so zero rows change (B1 writes no data).
-- Any other profile returns `f"{user}#{profile_id}"`. `#` is not allowed in a user name (`USER_NAME_RE`, `auth.py` l.63 allows only
+- Any other profile returns `f"{user}#{profile_id}"`. `#` is not allowed in a user name (`USER_NAME_RE`, `auth.py` l.95 allows only
   `A-Za-z0-9._-`), so a profile key never collides with a real user.
 - Anonymous profile: `f"{user}#anon-{device_group}"` (section 6).
 - The key is stored in the P tables' existing `user` column. No column is renamed; no type changes. The P rows of a new profile are
   inserted under the new key. The index `(user, ...)` on each P table already serves the lookup.
+- Mixed table `film_prefs`: its P columns (`subtitle_json`, `stremio_sync`, `synced_at`, `last_json`) are read and written under the
+  profile key; its U column `progress_conflict` is always read and written under the bare user key (`film_progress.py` l.425-443). A
+  profile row's `progress_conflict` is ignored (the default `ask`); the bare user row is the one source of the per-user conflict rule.
 
 ### 2.2 The resolver: one function
 
@@ -142,17 +157,17 @@ It reads the device's active profile id (section 2.3), returns the `data_key`, a
 `request.state` for the response (`GET /v1/me` gains `profile` with the name). Routes that need a P table take the key from a
 dependency `current_profile_key` (new), not from `user.name`. U tables keep `user.name`.
 
-Where it lives: `app.py` `authenticated` (l.707) returns a `UserConfig`; `current_profile_key` is a new dependency beside
-`current_user` (l.728). `current_user` itself is unchanged, so the public-service test (`ai-backend/tests/test_webui.py`, which enumerates
+Where it lives: `app.py` `authenticated` (l.767) returns a `UserConfig`; `current_profile_key` is a new dependency beside
+`current_user` (l.790). `current_user` itself is unchanged, so the public-service test (`ai-backend/tests/test_webui.py`, which enumerates
 routes that must depend on `current_user`) keeps passing.
 
 ### 2.3 How a device or request names its profile
 
-- **TV (device token):** the device's active profile is stored in a new table `device_profile(device_id, profile_id)` (additive,
-  section 5). The device id comes from `auth.device_id_of(principal)` (`auth.py` l.425), never from a parameter. The TV's active profile
+- **TV (device token):** the device's active profile is stored in a new table `profile_devices(device_id, profile_id)` (additive,
+  section 5). The device id comes from `auth.device_id_of(principal)` (`auth.py` l.462), never from a parameter. The TV's active profile
   is set by the TV's own choice (B3a) or by the YouTube account link (B2a).
 - **Phone (page or app):** each phone is set to ONE profile (owner answer, 7 Dec 18:58). The phone is a paired device too, so the same
-  rule applies: `device_profile` names its profile. The phone may send an `X-Utubot-Profile` header only to choose a profile it is
+  rule applies: `profile_devices` names its profile. The phone may send an `X-Utubot-Profile` header only to choose a profile it is
   allowed to use (its own user's profiles); the server checks it against `profiles` and ignores anything else. Default: no header, the
   device's stored profile.
 - **Web session or config token:** no device id (`device_id_of` returns None). They use the default profile of the user unless the
@@ -174,9 +189,9 @@ routes that must depend on `current_user`) keeps passing.
     built from the live API has `getId() == 0`.
   - `from(String spec)` (l.41-70) reads `mId` from field 0 of the persisted spec, which `YouTubeAccountManager` wrote earlier. So `getId()`
     is a per-TV index that can be reused or lost when the account list is rebuilt. It is not a Google id.
-  - `getEmail()` (l.86) is copied from `AccountInt`. `AccountSettingsPresenter` l.223 and `AccountSelectionPresenter` l.141 both guard
+  - `getEmail()` (l.98) is copied from `AccountInt`. `AccountSettingsPresenter` l.223 and `AccountSelectionPresenter` l.141 both guard
     `getEmail() != null`; so it is nullable in practice.
-  - `isEmpty()` (l.101) is true when name and email are both null: that is the "signed out / no account" state.
+  - `isEmpty()` (l.113) is true when name and email are both null: that is the "signed out / no account" state.
 - `ANONYMOUS_PROFILE_NAME = "anonymous"` (l.14) names the signed-out profile of the YouTube side. `getProfileName()` returns the name
   with spaces replaced by `_`, or `anonymous` for an account with no name (l.134).
 - No u-tubot code reads the account today (confirmed with a grep for `getSelectedAccount` and `AccountChangeListener` in
@@ -184,19 +199,28 @@ routes that must depend on `current_user`) keeps passing.
 
 ### 3.2 The link key
 
-- **Email present:** `link_hmac = HMAC_SHA256(server_key, lower(strip(email)))`, computed on the server. The TV sends the email once over
+- **Email present:** `link_kind = 'email'`, `link_hmac = HMAC_SHA256(server_key, lower(strip(email)))`, computed on the server. The TV sends the email once over
   TLS to its own server (open, section 8), and the server stores only the HMAC (no raw email at rest). The HMAC key is a
   server secret from `security.*` config (env var named in config, never in the tree).
-- **No email:** the account has no link key. The owner's answer (`voice-remote-and-profiles-plan.md` r2, "Owner answers (7 Dec 18:58 NL)",
+- **No email (fallback, as the task requested):** `link_kind = 'id_name'`, `link_hmac = HMAC_SHA256(server_key, "<int id>\0" + strip(name))`
+  computed on the server: the account's int id in decimal plus its trimmed name, separated by NUL. The TV sends the id and name once; the
+  server stores only the HMAC. This is the requested stable-id fallback when there is no email. Caveats from section 3.1: `getId()` is 0
+  for a live API account (`from(AccountInt)` does not set `mId`) and a per-TV index from the persisted spec (`from(String spec)`), and
+  the name can change (`YouTubeAccountManager.java` l.372-373: the account is matched by its sign-in, "not by the name, which changes,
+  e.g. when a channel is created"). The fallback is still the link key for accounts without an email, best-effort on those facts; it
+  is not an authentication decision. A signed-out account with no name and no email (`isEmpty()` true) has no link key.
+- **Existing precedent:** `common/src/main/java/com/liskovsoft/smartyoutubetv2/common/storage/AccountKeys.java` l.33-43 already derives
+  the account settings key from the same inputs: email trimmed and lower-cased (empty when absent) plus trimmed name, SHA-256 with a
+  fixed `electriceel` prefix. The server link uses the same normalised inputs but keyed by the server HMAC secret, and `link_kind`
+  separates the email-only HMAC from the id-plus-name fallback.
+- **No link key:** the owner's answer (`voice-remote-and-profiles-plan.md` r2, "Owner answers (7 Dec 18:58 NL)",
   item 1) asks once on the TV for a new, unseen account: start a new empty profile, link it to an existing profile, or use no profile
-  (B2a, the prompt; section 6 for the empty start). A signed-out or anonymous account (`isEmpty()` true, `getEmail()` null) gets the same
-  prompt; the owner's answer covers any unseen account, the signed-out case is an assumption (section 8). Until the user answers, the
-  device keeps its anonymous profile (section 6.1). This is the one no-email behaviour; §0 and §3.6 say the same.
-- **Rejected: the requested fallback "app-level id plus name".** The checkpoint text asks for it when there is no email. It is not used as a
-  key: `getId()` is a local index, not a Google id (section 3.1, `YouTubeAccount.from(AccountInt)` does not set `mId`), and the name can
-  change (`YouTubeAccountManager.java` l.372-373: the account is matched by its sign-in, "not by the name, which changes, e.g. when a channel is created"). It is kept as a label only, shown in the prompt.
-- The TV reports `{"link": {"kind": "email", "hmac": ...}}` or `{"link": null, "label": <name>}`. The raw email is sent once to the
-  server (for the HMAC) and never stored (open, section 8). Whether the TV can send the email in a request at all is a server policy decision recorded for B2a.
+  (B2a, the prompt; section 6 for the empty start). A signed-out account (`isEmpty()` true, no name, no email) gets the same prompt; the
+  owner's answer covers any unseen account, the signed-out case is an assumption (section 8). Until the user answers, the device keeps
+  its anonymous profile (section 6.1).
+- The TV reports `{"link": {"kind": "email", "hmac": ...}}`, `{"link": {"kind": "id_name", "hmac": ...}}` or `{"link": null, "label": <name>}`.
+  The raw email, id and name are sent once to the server (for the HMAC) and only the HMAC is stored (open, section 8). Whether the TV can
+  send them in a request at all is a server policy decision recorded for B2a.
 
 ### 3.3 Why not a server user per account
 
@@ -206,7 +230,7 @@ a lookup from `profile_links` inside the paired user (section 5).
 
 ### 3.4 What it means for the device
 
-- `device_profile` gives each device one profile. A linked account on the TV selects that profile (B2a: reported, shown, nothing
+- `profile_devices` gives each device one profile. A linked account on the TV selects that profile (B2a: reported, shown, nothing
   switches; B2b: the switch is enabled after section 4).
 - Same account on another TV: the same HMAC gives the same profile row, so the two TVs show the same profile. The link is in
   `profile_links`, one row per (user, link_kind, link_hmac).
@@ -214,26 +238,44 @@ a lookup from `profile_links` inside the paired user (section 5).
 
 ### 3.5 Stable id proposal (for the owner's review)
 
-`profile_links(user, link_kind, link_hmac, profile_id)` with `link_kind in ('email')`. The HMAC is over the normalised email; one
-email gives one link. A future kind (Stremio id, a custom id) adds a row kind, not a column.
+`profile_links(user, link_kind, link_hmac, profile_id)` with `link_kind in ('email', 'id_name')`. `email` is the HMAC over the normalised
+email (lower-cased, trimmed); `id_name` is the HMAC over the decimal int id and trimmed name separated by NUL. One email gives one
+email link; the fallback gives one id-name link for accounts with no email. A future kind (Stremio id, a custom id) adds a row kind,
+not a column.
 
-### 3.6 What needs the owner's TV (not done here)
+### 3.6 Account fields: emulator proof and the TV checks
 
-Status of the proof: the field facts in sections 3.1 and 3.2 are from source only. **The emulator and TV half is still open.** This
-checkpoint did not build the app, start an AVD, or touch the TCL or onn TVs: no build, no `adb`, no app launch. B2a must check the
-following on the emulator (`getEmail()`, `getId()`) and on the real TVs (one check each, on each TV: the TCL and the onn):
+Status of the proof: the field facts in section 3.1 are from source, and the emulator half was run for this checkpoint. The TCL and onn
+TVs were not touched (no app launch and no adb action on them).
 
-1. Does `Account.getEmail()` return a non-null email for a signed-in account (the TV app's own Settings > Accounts shows the email in
-   `AccountSettingsPresenter` l.223 when it is present)? Source says it is nullable (`AccountSelectionPresenter` l.141 guards it).
-2. Is `getId()` 0 (from the live API, `from(AccountInt)`) or a stable index (from the persisted spec, `from(String spec)`) after a reboot?
+Emulator run: x86 TV image 1920x1080 (AVD `tv`, port 5554), a `stutubot` debug APK built from this tree, `-dns-server 192.0.2.1` so no
+route out and no YouTube contact. A temporary debug-only harness (removed after the run; no code committed) constructed accounts with
+`YouTubeAccount.from(AccountInt)` and `YouTubeAccount.from(String spec)` on the emulator and logged `getId()`, `getEmail()`, `getName()`,
+`isEmpty()` and `getProfileName()`:
+
+- `from(AccountInt)` with name "Ada", email "ada@example.com": `id=0`, `email=ada@example.com`, `name=Ada`, `isEmpty=false`,
+  `profile=Ada`. Live API path: `getId()` is 0, `getEmail()` is the account email.
+- `from(spec)` with stored id 7, email "ada@example.com", name "Ada": `id=7`, `email=ada@example.com`, `name=Ada`, `isEmpty=false`.
+  Persisted path reads the stored id.
+- `from(spec)` with stored id 7, no email, name "Ada": `id=7`, `email=null`, `name=Ada`, `isEmpty=false`. `getEmail()` is nullable.
+- `from(spec)` with stored id 0, no email, name "Ada": `id=0`, `email=null`, `name=Ada`, `isEmpty=false`.
+- `from(spec)` with no name and no email, and `fromToken`: `id=0`, `email=null`, `name=null`, `isEmpty=true`, `profile=anonymous`.
+
+So on the emulator: `getId()` is 0 for a live API account and reads the stored index from the persisted spec; `getEmail()` is non-null
+when present and null when absent; `isEmpty()` is true for a signed-out account and `getProfileName()` falls back to `anonymous`.
+The real-TV check remains open for B2a (one check each on the TCL and the onn, not done here):
+1. Does `Account.getEmail()` return a non-null email for a signed-in account (Settings > Accounts shows it in `AccountSettingsPresenter`
+   l.223 when present)?
+2. Is `getId()` 0 (from the live API) or the stored index (from the persisted spec) after a reboot?
 
 No owner comment is cited for the no-account case. The design assumes it (section 8): profiles must work with no account, and with no
-account there is no link, and the device uses its anonymous profile (section 6.1) until the prompt of section 3.2 is answered. The coordinator may ask the owner one question for the proof: "On your TV, does
-Settings > Accounts show your Google email under your name?" (not asked by this checkpoint).
+account there is no link, and the device uses its anonymous profile (section 6.1) until the prompt of section 3.2 is answered. The
+coordinator may ask the owner one question for the TV proof: "On your TV, does Settings > Accounts show your Google email under your
+name?" (not asked by this checkpoint).
 
 ## 4. TV local stores and sync cursors (not per account)
 
-All stores are `SharedPreferences` in `common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utubot/`. `UtubotSettings.java` l.15
+All stores are `SharedPreferences` in `common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utubot/`. `UtubotSettings.java` l.18
 says the settings are "shared by every account". The stores that hold a viewer's data must be partitioned by profile id before B2b
 enables a switch, or person A's local progress is uploaded to person B's profile.
 
@@ -245,10 +287,10 @@ enables a switch, or person A's local progress is uploaded to person B's profile
 | `utubot_film_states` sync | `UtubotFilmStatesSync.java` | upload of states | **yes** |
 | `utubot_films_watchlist` | `UtubotFilmsWatchlist.java` l.23 | local Want list | **yes** |
 | `utubot_film_subtitle_prefs` | `UtubotFilmSubtitlePrefs.java` l.21 | subtitle choice per title | **yes** (a viewing choice) |
-| `utubot_film_subtitles`, `utubot_film_audio`, `utubot_film_releases`, `utubot_film_lengths` | `UtubotFilmSubtitles.java` l.27, `UtubotFilmAudioChoice.java` l.22, `UtubotFilmReleases.java` l.22, `UtubotStreamLength.java` l.77 | caches and per-title choices | caches: no (shared, per TV); choices: **yes** |
+| `utubot_film_subtitles`, `utubot_film_audio`, `utubot_film_releases`, `utubot_film_lengths` | `UtubotFilmSubtitles.java` l.26, `UtubotFilmAudioChoice.java` l.22, `UtubotFilmReleases.java` l.22, `UtubotStreamLength.java` l.85 | caches and per-title choices | caches: no (shared, per TV); choices: **yes** |
 | `utubot_cut_outbox` (`UtubotCutOutbox.java` l.36, l.143) | outbox of cut requests and events | **yes** while a request is pending (it would be sent under the wrong profile) |
 | `utubot_cut_waiting` (`UtubotCutWaitlist.java` l.25) | cut waitlist | **yes** |
-| `utubot_settings` (`UtubotSettings.java` l.37) | url, token, settings | no: the TV's own setup, shared by the household (plan) |
+| `utubot_settings` (`UtubotSettings.java` l.40) | url, token, settings | no: the TV's own setup, shared by the household (plan) |
 | `utubot_settings_sync`, `utubot_settings_pre_sync` (`UtubotSettingsSyncRunner.java` l.34-35) | settings sync state and pre-sync copy | no (the household's settings) |
 | `utubot_sidebar_usage`, `utubot_whats_new`, `utubot_update_state` | usage counts, what's new, update state | no (per TV) |
 | `utubot_film_states` disk caches, `UtubotDiskCache.java`, `UtubotBrowseCache.java`, `SummaryCache.java`, `UtubotCaptionStore.java` | caches | no (keyed by video and shared) |
@@ -259,7 +301,7 @@ never appears under B.
 
 ## 5. Migration procedure for B1
 
-Principle: **B1 adds four tables and moves no rows.** The owner's data is the default profile of the user. A rollback is a code
+Principle: **B1 adds three tables and moves no rows.** The owner's data is the default profile of the user. A rollback is a code
 revert; the tables can stay (the repo's rule: additive only, `ai-backend/tests/test_db_migrations.py`).
 
 Additive tables (in `db.SCHEMA`, `CREATE TABLE IF NOT EXISTS`, no column added to an existing table):
@@ -267,39 +309,40 @@ Additive tables (in `db.SCHEMA`, `CREATE TABLE IF NOT EXISTS`, no column added t
 ```sql
 CREATE TABLE IF NOT EXISTS profiles(
   id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,   -- kind: default|named|anonymous
-  created_at REAL NOT NULL, hidden_at REAL);
+  created_at REAL NOT NULL, hidden_at REAL,
+  copied_from TEXT, copied_at REAL);   -- take-over idempotency: source key and time, NULL until a take-over
 CREATE TABLE IF NOT EXISTS profile_links(
   user TEXT NOT NULL, link_kind TEXT NOT NULL, link_hmac TEXT NOT NULL, profile_id TEXT NOT NULL,
   PRIMARY KEY(user, link_kind, link_hmac));
-CREATE TABLE IF NOT EXISTS device_profile(
+CREATE TABLE IF NOT EXISTS profile_devices(
   device_id TEXT PRIMARY KEY, user TEXT NOT NULL, profile_id TEXT NOT NULL, set_at REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS profile_copies(
-  profile_id TEXT PRIMARY KEY, source_key TEXT NOT NULL, done_at REAL NOT NULL);
 ```
 
-Name note: the review's build list (`voice-remote-and-profiles-plan.review.md`, section 3, item 3) names the device table `device_profile`; the
-checkpoint's acceptance item (5) names it `profile_devices`. This note keeps `device_profile`, the review's name, and `ai/CONTRACT.md` uses the same name.
-The fourth table, `profile_copies` (section 6.2), is not in the review's list: it is added here for the take-over's idempotency.
+Name note: these are the checkpoint acceptance names `profiles`, `profile_links`, `profile_devices` (the review's build list calls the
+device table `device_profile`). This note follows the acceptance names and `ai/CONTRACT.md` uses the same. Take-over idempotency is
+stored in `profiles.copied_from` and `profiles.copied_at`, not in a fourth table, so the additive list stays the three named tables.
 
-Empty tables: all four are created empty. `profiles` gets no row in B1 except as stated in section 8 (the default profile row is created
+Empty tables: all three are created empty. `profiles` gets no row in B1 except as stated in section 8 (the default profile row is created
 lazily, the first time a P route runs for the user, not by `_migrate`; an anonymous row is created the same way, section 6.1).
+`profile_links` and `profile_devices` are written only in later checkpoints (B2a/B3a).
 
 Procedure (B1 runbook, in `docs/server.md`):
 
 1. Before deploy: `sqlite3 <data_dir>/utubot.sqlite ".backup <backup>/utubot.before-B1.sqlite"` (safe while the service runs, `docs/server.md`
-   l.1048). Keep `users.toml` and `config.toml` next to it (`docs/server.md` "Backups", l.1155).
+   l.1239). Keep `users.toml` and `config.toml` next to it (`docs/server.md` "Backups", l.1357).
 2. `PRAGMA integrity_check` on the backup: must print `ok`.
-3. Row counts before: for each of the 15 P tables and the 35 U tables (30 in `db.SCHEMA`, 5 watchalong), `SELECT COUNT(*)` and
+3. Row counts before: for each of the 19 P tables and the 35 U tables (30 in `db.SCHEMA`, 5 watchalong), `SELECT COUNT(*)` and
    `SELECT COUNT(DISTINCT user)`; saved to a file with the backup's name.
-4. Deploy the code. The four tables are created by `_migrate` on the first start (`CREATE ... IF NOT EXISTS`, no data written).
-5. After deploy: the same counts for the 50 tables above; must match exactly. The four new tables must have zero rows after `_migrate`.
-   The check asserts exactly that: `SELECT COUNT(*) FROM profiles|profile_links|device_profile|profile_copies` = 0 each. `profiles` gets a
-   row only when the first P route runs for a user (sections 6.1 and 8), and `device_profile` only when a device is given a profile (B2a or B3a).
+4. Deploy the code. The three tables are created by `_migrate` on the first start (`CREATE ... IF NOT EXISTS`, no data written).
+5. After deploy: the same counts for the 54 tables above; must match exactly. The three new tables must have zero rows after `_migrate`.
+   The check asserts exactly that: `SELECT COUNT(*) FROM profiles|profile_links|profile_devices` = 0 each. `profiles` gets a
+   row only when the first P route runs for a user (sections 6.1 and 8), `profile_devices` only when a device is given a profile (B2a or B3a),
+   and `profile_links` only when an account is linked (B2a).
 6. The isolation tests (section 7) run on a copy of the live database before step 4, and on the backup in CI-like form.
-7. Rollback: revert the code. The four tables stay and are ignored by the older code (the repo's rule, `docs/server.md` l.1044-1048).
+7. Rollback: revert the code. The three tables stay and are ignored by the older code (the repo's rule, `docs/server.md` l.1238-1239).
    No database step is needed because no row was written. If the owner wants the tables gone, `DROP TABLE` is a separate, manual step.
 
-What B1 does NOT touch: `user_secrets` (the AAD binds the user name, `secretstore.py` l.142), `users.toml`, sessions, device tokens,
+What B1 does NOT touch: `user_secrets` (the AAD binds the user name, `secretstore.py` l.165), `users.toml`, sessions, device tokens,
 TV sync cursors. Re-keying any of them is not in B1; it is a later decision if ever.
 
 ## 6. Anonymous profile and "take over the anonymous watching"
@@ -308,28 +351,42 @@ TV sync cursors. Re-keying any of them is not in B1; it is a later decision if e
 
 - The app starts with an anonymous profile: `kind = 'anonymous'`, key `<user>#anon-<device group>`. A device group is the paired user's
   device (one TV or one phone). It holds the P data a viewer makes before any account is linked. No account needed.
-- An anonymous profile is created on first use of a P route by a device that has no `device_profile` row. It is idempotent: one row per
-  (user, device group).
+- An anonymous profile is created on first use of a P route by a device that has no `profile_devices` row. It is idempotent: one row per
+  (user, device group), stored in `profile_devices`.
 
 ### 6.2 "Take over the anonymous watching" (copy, never move)
 
 Offered when the owner creates a named profile (B3a): "Start empty, or take over what the anonymous profile has watched so far?"
 
 - **Start empty:** a new profile with no P rows. Nothing copied.
-- **Take over:** copy the P rows of the anonymous profile key to the new key, by `INSERT ... SELECT` in one transaction:
-  - `film_progress` (all columns except `user`, `user` set to the new key), `film_states`, `film_titles`, `film_prefs` (with
-    `stremio_sync` set to 0; this includes `subtitle_json`), `film_stream_prefs`, `inbox`, `research_sessions`, `research_tasks`
-    (where a copy is meaningful), the taste table when it lands, `cut_choices`.
+- **Take over:** copy the P rows of the anonymous profile key to the new key, by `INSERT ... SELECT` in one transaction. Copied:
+  - `film_progress` (all columns except `user`, `user` set to the new key; `id` kept), `film_progress_conflicts` (all columns except
+    `user`; `id` kept; follows the copied progress ids), `film_states` (`user` set to the new key; PK kept), `film_titles` (`user` new;
+    `title_id` kept), `film_prefs` P columns (`subtitle_json` copied; `stremio_sync` set to 0; `synced_at` and `last_json` are Stremio
+    fields and stay empty), `film_stream_prefs` (`user` new; `series` kept), `inbox` (`user` new; `id` re-issued by AUTOINCREMENT),
+    `research_sessions` (`user` new; `id` re-issued), `research_tasks` (`user` new; `id` re-issued; `session_id` and `parent_id`
+    remapped), `research_steps` (dependent, no `user` column; `task_id` remapped, `seq` kept), `research_urls` (`user` new; `task_id`
+    remapped; `url` kept), `cut_choices` (`user` new; `video_id` kept), `briefings` (`user` new; `id` kept), `taste_profiles`,
+    `taste_exclusions` and `taste_prefs` (`user` new; their natural keys kept).
   - **Never copied:** `films_library` (the Stremio library, another Stremio account's), `film_progress_stremio_base` (Stremio bases),
-    the Stremio secret `films_stremio_auth` (in `user_secrets`), `film_prefs.stremio_sync`. These belong to a Stremio account, not a
-    viewer, so the new profile starts without Stremio (plan B4).
-  - **Never** `voice_commands`, `screen_*`, devices, tokens, settings, budgets, consent, and the U cut tables (`cut_requests` and the rest of section 1.2).
-- **Ids:** a copied row keeps its natural key (`film_progress.id`, `film_states` PK, `inbox.id` is re-issued by `AUTOINCREMENT`; a copy
-  does not keep the inbox id). `film_progress.seq` and `film_states.seq` are re-issued for the new profile so the TV's upload cursor
-  starts at a new sequence for the new key (never reuse another profile's cursor).
-- **Idempotent:** the copy writes a row `profile_copies(profile_id, source_key, done_at)` in the same transaction as the copy (a fourth
-  additive table, decided here; section 5). `profile_id` is the target, so a second take-over for the same target is refused, not
-  repeated. The anonymous profile is not modified: "the anonymous profile stays as it was".
+    the Stremio secret `films_stremio_auth` (in `user_secrets`), and the Stremio fields of `film_prefs` (`stremio_sync` stays 0,
+    `synced_at` and `last_json` stay empty). These belong to a Stremio account, not a viewer, so the new profile starts without
+    Stremio (plan B4). `film_prefs.progress_conflict` is also never copied: it is the U per-user conflict rule and stays on the bare
+    user key.
+  - **Never** `voice_commands`, `screen_asks` (`screen_*`), devices, tokens, settings, budgets, consent, and the U cut tables
+    (`cut_requests` and the rest of section 1.2).
+- **Ids:** a copied row keeps its natural key where the PK is under `user` (`film_progress.id`, `film_progress_conflicts.id`,
+  `film_states` PK, `film_titles.title_id`, `film_stream_prefs.series`, `cut_choices.video_id`, `briefings.id`, taste keys).
+  `inbox.id` is re-issued by `AUTOINCREMENT`. `research_sessions.id` and `research_tasks.id` are both `AUTOINCREMENT` (global table
+  ids, not per user), so each copied session/task gets a new id; B1 builds old-to-new maps in the same transaction: copy sessions first
+  (map old session id to new id), then tasks (`session_id` and `parent_id` mapped through the session/task maps, `NULL` stays `NULL`),
+  then `research_steps` (each copied task's steps under the new task id) and `research_urls` (new `user` key, `task_id` mapped to the
+  new task id). No research row keeps a parent or task id of the anonymous key, so no step/url row is orphaned.
+  `film_progress.seq` and `film_states.seq` are re-issued for the new profile so the TV's upload cursor starts at a new sequence for the
+  new key (never reuse another profile's cursor).
+- **Idempotent:** the copy sets `profiles.copied_from = <anonymous key>` and `profiles.copied_at = <now>` on the target profile row in
+  the same transaction as the copy. `profile_id` is the target; a second take-over for the same target is refused when `copied_at` is
+  not null, not repeated. The anonymous profile is not modified: "the anonymous profile stays as it was".
 - A profile delete sets `hidden_at`; it erases nothing.
 
 ## 7. Isolation test plan (B1 and each later checkpoint)
@@ -339,12 +396,15 @@ A cross-profile matrix grows with each checkpoint. B1 writes the first version; 
 1. **Unit, resolver:** `data_key` for default, named and anonymous profiles; `#` never in a user name; a request with a profile of another
    user is refused (404, the same as an unknown profile).
 2. **Route matrix (P tables):** for every route in section 1.4, a request with profile A never returns a row of profile B (progress,
-   states, inbox, research, screen asks, voice history). One test per table; the fixture writes one row per profile first.
-3. **U tables are the same for every profile:** settings, policy and cuts read the same value under profile A and B.
-4. **Device choice:** a device of user X can never name a profile of user Y (`X-Utubot-Profile` and `device_profile` both checked).
-5. **Take over:** copy count equals the anonymous count; a second copy is refused; the source rows are unchanged; no Stremio table
-   rows are copied.
-6. **Migration:** the B1 counts before and after match (a copy of a real-shaped database, not the live file); the four tables are
+   states, inbox, research, briefings, taste, screen asks, voice history). One test per P table; the fixture writes one row per profile first.
+   `film_prefs.progress_conflict` is tested as U: the same value under profile A and B.
+3. **U tables are the same for every profile:** settings, policy, cuts, secrets and `film_prefs.progress_conflict` read the same value under
+   profile A and B.
+4. **Device choice:** a device of user X can never name a profile of user Y (`X-Utubot-Profile` and `profile_devices` both checked).
+5. **Take over:** copy count equals the anonymous count for every copied table (including dependent `research_steps` and mapped
+   `research_urls`); a second copy is refused (`profiles.copied_at` is set); the source rows are unchanged; no Stremio table rows are
+   copied; no `film_prefs.progress_conflict` value is copied; no research step/url row keeps an anonymous task id.
+6. **Migration:** the B1 counts before and after match (a copy of a real-shaped database, not the live file); the three tables are
    created and empty; `ai-backend/tests/test_db_migrations.py` still passes.
 7. **No YouTube, no real host:** the fixtures use `block_youtube()` (the repo's rule, `ai-backend/tests/conftest.py`). No token or key in a test.
 
@@ -354,14 +414,17 @@ Named tests for B1 (to add): `ai-backend/tests/test_profiles.py` (items 1, 3, 4,
 ## 8. Assumptions and open points
 
 - Assumption: the 5 watchalong user-column tables stay U in B1 (watch rooms are the household's); the owner has not said.
-- Assumption: `cut_choices` is P and `cut_requests` is U (section 1.2); B1 confirms in its test matrix.
+- Assumption: `cut_choices` is P and `cut_requests` is U (section 1.2); `film_prefs.progress_conflict` is U and stays on the bare user key;
+  B1 confirms in its test matrix.
 - Assumption: a `profiles.kind = 'default'` row is created lazily, the first time a P route runs for the user; the default profile needs no
   row for its P rows to work (bare key). `_migrate` never writes it, so the zero-row check in section 5 step 5 holds.
-- Assumption: a device with no `device_profile` row uses its anonymous profile (section 6.1), and the first-link prompt (section 3.2) is the only
-  question asked on the TV.
-- Open, for the owner through the coordinator, not asked here: the email proof on the TVs (section 3.6).
-- Open: whether the server may receive the raw email at all (section 3.2); default: yes, once, to compute the HMAC, never stored.
-- Not in this note: the command channel (A0), voice grammar (A1), Stremio per profile (B4 detail), the taste table (UTB-1093).
+- Assumption: a device with no `profile_devices` row uses its anonymous profile (section 6.1), and the first-link prompt (section 3.2) is the
+  only question asked on the TV. The no-email fallback link (`id_name`) is the requested stable id; the live-API `getId() == 0` and
+  changing-name caveats are recorded in section 3.2.
+- Open, for the owner through the coordinator, not asked here: the real-TV check of the email and id (section 3.6); the emulator proof
+  is done.
+- Open: whether the server may receive the raw email, id and name at all (section 3.2); default: yes, once, to compute the HMAC, never stored.
+- Not in this note: the command channel (A0), voice grammar (A1), Stremio per profile (B4 detail).
 
 ## 9. Checkpoint list (from the review, section 7) for the profile part
 

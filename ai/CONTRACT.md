@@ -3782,7 +3782,9 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 
 Design in `docs/PROFILES_PLAN.md`; nothing here is live. A profile is a sub-key inside the paired user (shared TV settings, stream keys,
 cuts, budgets and consent stay on the user). Profile-scoped tables are keyed by `data_key`: the bare user name for the default profile
-(no row moves), `<user>#<profile id>` for the others. The TV's YouTube account is a link key, `HMAC(server key, lower(email))`, present
-only when the account has an email; it never selects a server user. The four additive tables planned for B1 are `profiles`,
-`profile_links`, `device_profile` and `profile_copies` (take-over idempotency). A phone is set to one profile; a device's profile never comes from a parameter.
-Not yet defined: the `X-Utubot-Profile` header and the `GET /v1/me` `profile` field (B1).
+(no row moves), `<user>#<profile id>` for the others; profile-scoped tables include progress, states, inbox, research, screen asks, voice
+history, briefings and taste. The TV's YouTube account is a link key computed server-side: `HMAC(server key, lower(email))` when the
+account has an email, else the fallback `HMAC(server key, int id + name)` when there is no email; a signed-out account with neither has
+no link key. It never selects a server user. The three additive tables planned for B1 are `profiles`, `profile_links` and
+`profile_devices`; take-over idempotency is kept in `profiles.copied_from`/`copied_at`. A phone is set to one profile; a device's
+profile never comes from a parameter. Not yet defined: the `X-Utubot-Profile` header and the `GET /v1/me` `profile` field (B1).
