@@ -1,7 +1,11 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
@@ -22,9 +26,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.shadows.ShadowToast;
 
@@ -102,6 +108,7 @@ public class UtubotCutControllerTest {
         mController = new TestCutController();
         mController.attach(mContext);
         resetDialogBackup();
+        ShadowDialog.reset();
     }
 
     @After
@@ -1703,6 +1710,65 @@ public class UtubotCutControllerTest {
 
         assertFalse(mController.toggleCut()); // the next press drops the memory and hides the button
         assertFalse(mController.cutOnActive());
+    }
+
+    /**
+     * Holding the cut button while a video plays starts the voice sheet; the short press stays the cut picker.
+     */
+    @Test
+    public void aLongPressOnTheCutButton_startsTheVoiceSheet() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        TestCutController controller = new TestCutController();
+        controller.attach(activity);
+        controller.open(video(VIDEO), 240_000);
+
+        controller.onButtonLongClicked(R.id.action_utubot_cut, PlayerUI.BUTTON_ON);
+
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        UtubotCutSpeechView view = speechView(dialog);
+        assertNotNull(view);
+        view.mSpeech.cancel();
+        dialog.dismiss();
+    }
+
+    /**
+     * A long press of any other player button does nothing.
+     */
+    @Test
+    public void aLongPressOnAnotherButton_doesNothing() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        TestCutController controller = new TestCutController();
+        controller.attach(activity);
+        controller.open(video(VIDEO), 240_000);
+
+        controller.onButtonLongClicked(R.id.action_utubot_cut_skip, PlayerUI.BUTTON_ON);
+
+        assertNull(ShadowDialog.getLatestDialog());
+    }
+
+    private static UtubotCutSpeechView speechView(Dialog dialog) {
+        return find(dialog.getWindow().getDecorView());
+    }
+
+    private static UtubotCutSpeechView find(View view) {
+        if (view instanceof UtubotCutSpeechView) {
+            return (UtubotCutSpeechView) view;
+        }
+
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+
+            for (int i = 0; i < group.getChildCount(); i++) {
+                UtubotCutSpeechView found = find(group.getChildAt(i));
+
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static final class TestCutController extends UtubotCutController {

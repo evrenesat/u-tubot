@@ -468,6 +468,18 @@ public class UtubotCutController extends BasePlayerController implements UtubotC
         }
     }
 
+    /**
+     * Holding the cut button while a video plays starts a custom cut by voice with the viewer's default mode
+     */
+    @Override
+    public void onButtonLongClicked(int buttonId, int buttonState) {
+        Video video = getVideo();
+
+        if (buttonId == R.id.action_utubot_cut && video != null) {
+            UtubotMenu.describeByVoice(getContext(), video, null);
+        }
+    }
+
     //region The picker's actions
 
     /**

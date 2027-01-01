@@ -84,11 +84,20 @@ public final class UtubotMenu {
                 option -> settings.setSummaryPanelEnabled(!isPanelOn)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_prepare_captions), option -> prepareCaptions(context, video, false)));
         dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_force_captions), option -> prepareCaptions(context, video, true)));
-        dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_cut_menu), option -> showCuts(context, video)));
+        for (OptionItem item : cutItems(context, video)) {
+            dialog.appendSingleButton(item);
+        }
 
         if (video.isFilm()) {
             dialog.appendSingleButton(UiOptionItem.from(context.getString(R.string.utubot_films_subtitles_menu), option -> openSubtitles(context, video)));
         }
+    }
+
+    static List<OptionItem> cutItems(Context context, Video video) {
+        List<OptionItem> items = new ArrayList<>();
+        items.add(UiOptionItem.from(context.getString(R.string.utubot_cut_menu), option -> showCuts(context, video)));
+        items.add(UiOptionItem.from(context.getString(R.string.utubot_cut_voice_direct), option -> describeByVoice(context, video, null)));
+        return items;
     }
 
     /** The film's Subtitles entry: the player's picker (its list, Request subtitles, Off and the remembered default) */
