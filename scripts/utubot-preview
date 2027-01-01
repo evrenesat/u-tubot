@@ -5,6 +5,7 @@
     scripts/utubot-preview BRANCH --no-install   stop after the suite and say where the APKs are
     scripts/utubot-preview BRANCH --build-only   build the TV APK too, but stop before the install
     scripts/utubot-preview BRANCH --skip-happy   no suite; the install is then refused (exit 4)
+    scripts/utubot-preview BRANCH --install-first  build the TV ABI, install it with tv-install --sprint (no pass file), then build x86 and walk
     scripts/utubot-preview BRANCH --pr 657       the version suffix is pr657 instead of sha<8>
     scripts/utubot-preview BRANCH --devices F --adb PATH
     scripts/utubot-preview --plan BRANCH         what a preview of BRANCH would get (no build, no device)
@@ -393,6 +394,13 @@ def install_on(device: str, arm_apk: Path, tested_apk: Path, pass_dir: Path) -> 
     return run([str(TV_INSTALL_SCRIPT), "--preview", str(arm_apk), "--tested-apk", str(tested_apk)], env=env, timeout=TV_INSTALL_TIMEOUT_S)
 
 
+def install_sprint_on(device: str, arm_apk: Path) -> int:
+    """One TV through `tv-install --sprint` (`--install-first`): the preview-id TV APK only, no pass file and no tested APK,
+    because the walk runs after the install. The app is never launched."""
+    env = dict(os.environ, TV=device)
+    return run([str(TV_INSTALL_SCRIPT), "--sprint", str(arm_apk)], env=env, timeout=TV_INSTALL_TIMEOUT_S)
+
+
 def plan(argv: list[str]) -> int:
     """Print what a preview of the branch would get: its head, version name, version code and APK names. No build, no device."""
     parser = argparse.ArgumentParser(description="Plan a preview build of a branch (no build, no device)")
@@ -452,6 +460,7 @@ def pipeline(argv: list[str]) -> int:
     parser.add_argument("--no-install", action="store_true", help="stop after the suite and say where the APK is")
     parser.add_argument("--build-only", action="store_true", help="build the TV APK too, but stop before the install")
     parser.add_argument("--skip-happy", action="store_true", help="no happy-path run; the install is then refused")
+    parser.add_argument("--install-first", action="store_true", help="build the TV ABI, install it with tv-install --sprint, then build x86 and walk")
     parser.add_argument("--devices", default=str(DEVICES_FILE), help=f"the device list, TV addresses only (default {DEVICES_FILE})")
     parser.add_argument("--adb", default="adb", help="the adb binary, to read the patch a TV already carries")
     args = parser.parse_args(argv)
@@ -519,6 +528,55 @@ def pipeline(argv: list[str]) -> int:
     env = build_env(version, code)
     print(f"branch {args.branch} at {sha[:10]} in {worktree}")
     print(f"version {version} (versionCode {code}), base patch {base_patch}; the APKs go to {out}")
+
+    if args.install_first and (args.no_install or args.skip_happy or args.build_only):
+        return fail("--install-first cannot be combined with --no-install, --skip-happy or --build-only")
+
+    if args.install_first:
+        rc, built, tail = build_apk(worktree, version, TV_ABI, preview=True, env=env)
+        mark("build_arm")
+        if rc == EXIT_LEASE_BUSY:
+            print("preview: no verdict (build lease busy)")
+            return finish(EXIT_LEASE_BUSY, "failed at build_arm")
+        results["build_arm"] = "pass" if rc == 0 else "fail"
+        if rc != 0:
+            return stopped("build_arm", with_tail(f"preview: the TV build failed (exit {rc}), its last lines:", [f"  | {line}" for line in tail]))
+        if built is None:
+            return stopped("build_arm", f"preview: no {apk_names(version, TV_ABI)[1]} was written; the TV build did not take -P{APP_ID_PROPERTY}")
+        out.mkdir(parents=True, exist_ok=True)
+        preview_apk = Path(shutil.copy2(built, out / built.name))
+        for device in devices:
+            rc_device = install_sprint_on(device, preview_apk)
+            per_device[device] = "installed" if rc_device == 0 else f"failed (exit {rc_device})"
+            print(f"{device}: {per_device[device]}")
+        mark("install")
+        installed = [device for device, state in per_device.items() if state == "installed"]
+        results["install"] = "pass" if installed and len(installed) == len(devices) else "partial" if installed else "fail" if devices else "skipped"
+        rc, built, tail = build_apk(worktree, version, X86_ABI, preview=False, env=env)
+        mark("build_x86")
+        if rc == EXIT_LEASE_BUSY:
+            print("preview: no verdict (build lease busy)")
+            return finish(EXIT_LEASE_BUSY, "failed at build_x86")
+        results["build_x86"] = "pass" if rc == 0 else "fail"
+        if rc != 0:
+            return stopped("build_x86", with_tail(f"preview: the x86 build failed (exit {rc}), its last lines:", [f"  | {line}" for line in tail]))
+        if built is None:
+            return stopped("build_x86", f"preview: no {apk_names(version, X86_ABI)[0]} was written; the build did not take UTUBOT_VERSION_NAME")
+        tested = Path(shutil.copy2(built, out / built.name))
+        happy_env = dict(os.environ, HP_RESULTS=str(pass_dir))
+        rc, output = run_stream(
+            [str(worktree / "scripts" / "happy_path.sh"), str(tested)],
+            cwd=worktree, env=happy_env, timeout=HAPPY_TIMEOUT_S, keep=HAPPY_TAIL_LINES,
+        )
+        mark("happy_path")
+        results["happy_path"] = "pass" if rc == 0 and happy_path_pass(pass_dir, version, sha256_of(tested)) else "fail"
+        if results["happy_path"] != "pass":
+            steps = failed_steps(output)
+            lines = [f"  {line}" for line in steps] or [f"  | {line}" for line in output[-OUTPUT_TAIL_LINES:]]
+            return stopped("happy_path", with_tail(f"preview: no happy-path pass for {version} on {tested.name} (exit {rc}); the TV build is already installed", lines))
+        if not installed:
+            return stopped("install", "preview: no TV took the build")
+        return finish(0, f"installed on {len(installed)} device(s)")
 
     rc, built, tail = build_apk(worktree, version, X86_ABI, preview=False, env=env)
     mark("build_x86")

@@ -35,6 +35,12 @@ Environment: `UTUBOT_SPRINT_HOME` (default `<repo>/temp/sprint`), `UTUBOT_PREVIE
 script's home, read for its `timings.jsonl`), `UTUBOT_SPRINT_BUILD_PREFIX` / `UTUBOT_SPRINT_INSTALL_PREFIX`
 (default: this script's own `build` / `install`), `UTUBOT_SPRINT_INSTALLER` (default `tv-install --preview`),
 `UTUBOT_AAPT2` (default `aapt2`; `build` and `install` read the application id from the APK itself with it).
+
+The config (`--config`, default `scripts/sprint-config`, `UTUBOT_SPRINT_CONFIG`): one `key = value` per line.
+`walk = after` (the shipped default) passes `--install-first` to `utubot-preview` and `build` writes a
+`build.json` with `installed: true` even when the walk is red, printing `sprint: walk: pass` or
+`sprint: walk: fail <steps>`; `install` then only reports that walk line and exits 0. `walk = before`
+keeps the old order: the walk gates the build and the install.
 """
 from __future__ import annotations
 
@@ -72,6 +78,7 @@ X86_ABI = "x86"
 HASH_CHUNK_BYTES = 1 << 20
 RESULT_LINES_KEEP = 20
 DEFAULT_TARGETS_FILE = SCRIPTS / "sprint-targets"
+DEFAULT_CONFIG_FILE = SCRIPTS / "sprint-config"
 DEFAULT_PREVIEW = SCRIPTS / "utubot-preview"
 DEFAULT_INSTALLER = "tv-install --preview"
 DEFAULT_AAPT2 = "aapt2"
@@ -111,6 +118,38 @@ def parse_targets(text: str) -> dict[str, str]:
             raise ValueError(f"line {number}: expected <name> <address>, got {line!r}")
         targets[match.group(1)] = match.group(2)
     return targets
+
+
+def parse_config(text: str) -> dict[str, str]:
+    """The sprint config, one `key = value` per line; blank lines and `#` comments are skipped."""
+    config: dict[str, str] = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep or not key.strip() or not value.strip():
+            raise ValueError(f"line {number}: expected <key> = <value>, got {line!r}")
+        config[key.strip()] = value.strip()
+    return config
+
+
+def read_config(path: Path) -> dict[str, str]:
+    """The sprint config at `path`; a missing file is the old behaviour (an empty config)."""
+    try:
+        return parse_config(path.read_text())
+    except OSError:
+        return {}
+    except ValueError as exc:
+        raise SystemExit(f"sprint: cannot read config {path}: {exc}") from exc
+
+
+def walk_after(config: dict[str, str]) -> bool:
+    return config.get("walk") == "after"
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("UTUBOT_SPRINT_CONFIG", str(DEFAULT_CONFIG_FILE)))
 
 
 def read_targets(path: Path) -> dict[str, str]:
@@ -222,9 +261,10 @@ def job_matches(payload: dict, commit: str, target: str) -> bool:
 
 
 def already_built(out_dir: Path, commit: str, target: str) -> bool:
-    """True when this folder holds a tested, unchanged APK of `commit` for `target`, so a retry only installs."""
+    """True when this folder holds a tested, unchanged APK of `commit` for `target`, so a retry only installs.
+    With `walk = after` an already-installed build also counts, red walk included."""
     record = read_json(out_dir / "build.json")
-    if not job_matches(record, commit, target) or record.get("walk") != "pass":
+    if not job_matches(record, commit, target) or (record.get("walk") != "pass" and not record.get("installed")):
         return False
     apk, tested = Path(record.get("apk") or ""), Path(record.get("tested_apk") or "")
     return (apk.is_file() and tested.is_file() and sha256_of(apk) == record.get("sha256")
@@ -282,6 +322,7 @@ def add_common(parser: argparse.ArgumentParser, *, preview: bool = False, instal
                prefixes: bool = False) -> None:
     parser.add_argument("--home", default=str(sprint_home()), help="sprint output home")
     parser.add_argument("--targets", default=str(DEFAULT_TARGETS_FILE), help="the target list (one <name> <address> per line)")
+    parser.add_argument("--config", default=str(config_path()), help="the sprint config (walk = after|before)")
     if preview:
         parser.add_argument("--preview", default=str(DEFAULT_PREVIEW), help="the utubot-preview script")
         parser.add_argument("--preview-home", default=os.environ.get("UTUBOT_PREVIEW_HOME", ""),
@@ -344,14 +385,22 @@ def build_command(argv: list[str]) -> int:
     if reusable:
         print(f"sprint: already built for {args.target}")
         return 0
+    try:
+        config = read_config(Path(args.config))
+    except SystemExit as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_REFUSED
+    after = walk_after(config)
     out_dir.mkdir(parents=True, exist_ok=True)
     devices_dir = home / "devices"
     devices_dir.mkdir(parents=True, exist_ok=True)
-    empty_devices = devices_dir / f"b{args.number}"
-    empty_devices.write_text("")
+    device_list = devices_dir / f"b{args.number}"
+    # Install-first installs to this one target; the old order keeps an empty list so nothing installs here.
+    device_list.write_text(f"{targets[args.target]}\n" if after else "")
     phome = Path(args.preview_home) if args.preview_home else preview_home()
     env = dict(os.environ, UTUBOT_PREVIEW_HOME=str(phome))
-    rc, output = run_command([args.preview, BRANCH, "--build-only", "--devices", str(empty_devices)], env=env)
+    rc, output = run_command([args.preview, BRANCH, "--install-first" if after else "--build-only",
+                              "--devices", str(device_list)], env=env)
     if rc == EXIT_WAIT:
         print(output, end="" if output.endswith("\n") else "\n")
         return EXIT_WAIT
@@ -365,6 +414,47 @@ def build_command(argv: list[str]) -> int:
                 break
     if stage is None:
         stage = "preview"
+    if after:
+        results = record.get("results", {}) if record else {}
+        if record is None or results.get("build_arm") != "pass" or results.get("install") != "pass" \
+                or results.get("build_x86") != "pass":
+            steps = failed_steps(output)
+            if steps:
+                print(f"sprint: failed at {stage}: {'; '.join(steps)}")
+            else:
+                print(f"sprint: failed at {stage} (exit {rc})")
+            return EXIT_FAIL
+        version = record.get("version", "")
+        apks = branch_apks(phome, BRANCH)
+        built = {"tv": apks / apk_name(version, TV_ABI, True), "x86": apks / apk_name(version, X86_ABI, False)}
+        if not all(apk.is_file() for apk in built.values()):
+            print(f"sprint: failed at build_arm: no {apk_name(version, TV_ABI, True)} or {apk_name(version, X86_ABI, False)} was written")
+            return EXIT_FAIL
+        package = apk_package(args.aapt2, built["tv"])
+        if package != PREVIEW_APP_ID:
+            print(f"sprint: failed at build_arm: {built['tv'].name} is {package or 'an unreadable APK'}, not {PREVIEW_APP_ID}")
+            return EXIT_FAIL
+        tv_apk = Path(shutil.copy2(built["tv"], out_dir / built["tv"].name))
+        x86_apk = built["x86"]
+        walk_ok = results.get("happy_path") == "pass"
+        detail = ""
+        if not walk_ok:
+            steps = failed_steps(output)
+            detail = "; ".join(steps) if steps else f"failed at {stage} (exit {rc})"
+        payload = {
+            "commit": args.commit, "number": args.number, "target": args.target,
+            "apk": str(tv_apk), "sha256": sha256_of(tv_apk),
+            "walk": "pass" if walk_ok else "fail", "happy_path": "pass" if walk_ok else "fail",
+            "installed": True, "version": version, "app_id": PREVIEW_APP_ID,
+            "tested_apk": str(x86_apk), "tested_sha256": sha256_of(x86_apk),
+            "pass_dir": str(phome / "happy-path"),
+        }
+        if detail:
+            payload["walk_detail"] = detail
+        (out_dir / "build.json").write_text(json.dumps(payload, indent=2) + "\n")
+        print(f"sprint: built {version} for {args.target} -> {tv_apk}")
+        print(f"sprint: walk: {'pass' if walk_ok else 'fail ' + detail}")
+        return 0
     if rc != 0 or record is None or record.get("results", {}).get("happy_path") != "pass" \
             or record.get("results", {}).get("build_arm") != "pass":
         steps = failed_steps(output)
@@ -426,7 +516,18 @@ def install_command(argv: list[str]) -> int:
         return refused(f"no build for {args.number}: {exc}")
     if record.get("target") != args.target:
         return refused(f"build {args.number} is for {record.get('target')}, not {args.target}")
-    if record.get("walk") != "pass" or record.get("happy_path") != "pass":
+    try:
+        after = walk_after(read_config(Path(args.config)))
+    except SystemExit as exc:
+        print(exc, file=sys.stderr)
+        return EXIT_REFUSED
+    if after and record.get("installed"):
+        if record.get("walk") == "pass":
+            print("sprint: walk: pass")
+        else:
+            print(f"sprint: walk: fail {record.get('walk_detail') or 'the walk did not pass'}")
+        return 0
+    if not after and (record.get("walk") != "pass" or record.get("happy_path") != "pass"):
         return refused(f"build {args.number} has no walk pass")
     if record.get("app_id") != PREVIEW_APP_ID:
         return refused(f"build {args.number} has application id {record.get('app_id')!r}, not {PREVIEW_APP_ID}")
@@ -445,9 +546,12 @@ def install_command(argv: list[str]) -> int:
     package = apk_package(args.aapt2, apk)
     if package != PREVIEW_APP_ID:
         return refused(f"{apk.name} is {package or 'an unreadable APK'}, not {PREVIEW_APP_ID}")
-    installer_argv = shlex.split(args.installer) + [str(apk)]
-    if tested is not None:
-        installer_argv += ["--tested-apk", str(tested)]
+    if after:
+        installer_argv = [part if part != "--preview" else "--sprint" for part in shlex.split(args.installer)] + [str(apk)]
+    else:
+        installer_argv = shlex.split(args.installer) + [str(apk)]
+        if tested is not None:
+            installer_argv += ["--tested-apk", str(tested)]
     env = dict(os.environ, TV=address, PASS_DIR=record.get("pass_dir") or str(preview_home() / "happy-path"))
     rc, output = run_command(installer_argv, env=env)
     if rc == 0:
@@ -504,7 +608,7 @@ def run_job(argv: list[str]) -> int:
 
     write_status(out_dir, args.commit, args.number, args.target, "build")
     build_args = [*build_prefix, args.commit, args.number, args.target,
-                  *forward(args.home, str(targets_path)), "--preview", args.preview,
+                  *forward(args.home, str(targets_path)), "--config", args.config, "--preview", args.preview,
                   "--aapt2", args.aapt2]
     if args.preview_home:
         build_args += ["--preview-home", args.preview_home]
@@ -517,7 +621,7 @@ def run_job(argv: list[str]) -> int:
         return finish(0)
     write_status(out_dir, args.commit, args.number, args.target, "install")
     rc, output = run_command([*install_prefix, args.number, args.target,
-                              *forward(args.home, str(targets_path)), "--installer", args.installer,
+                              *forward(args.home, str(targets_path)), "--config", args.config, "--installer", args.installer,
                               "--aapt2", args.aapt2])
     all_lines.extend(output.splitlines())
     print(output, end="" if output.endswith("\n") else "\n")
@@ -553,7 +657,7 @@ def await_command(argv: list[str]) -> int:
             print(f"sprint: could not stop stale {unit_name(args.number)}: {stop_output.strip()}", file=sys.stderr)
             return EXIT_FAIL
     job = [*self_prefix("run"), args.commit, args.number, args.target,
-           *forward(args.home, str(targets_path)), "--preview", args.preview, "--installer", args.installer,
+           *forward(args.home, str(targets_path)), "--config", args.config, "--preview", args.preview, "--installer", args.installer,
            "--aapt2", args.aapt2]
     if args.preview_home:
         job += ["--preview-home", args.preview_home]

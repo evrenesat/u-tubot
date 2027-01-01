@@ -483,6 +483,13 @@ different rights; `await` starts a `systemd-run` unit `utubot-sprint-b<NUMBER>` 
 only when both match, and `UTUBOT_PREVIEW_HOME` (or `--preview-home`) is forwarded to the detached build.
 No sudo rule or wrapper ships here; infra makes those after the merge.
 
+Install-first: with `walk = after` (the shipped default in `scripts/sprint-config`), `build` passes
+`--install-first` to `utubot-preview`, which builds the TV ABI, installs it with `tv-install --sprint`
+(preview application id only, no pass file, never launched), then builds x86 and walks. `build` writes
+`build.json` with `installed: true` and prints `sprint: walk: pass` or `sprint: walk: fail <steps>` —
+a red walk still exits 0, the build stays on the TV, and `install` only reports that walk line.
+`walk = before` keeps the old order, where the walk gates the build and the install.
+
 ### Release train (a release reaches the owner's devices without a model)
 
 `scripts/train/` is a timer-driven pipeline with no model in it. `train.py` is pure: the facts (the published releases, which versions have a

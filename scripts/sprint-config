@@ -1,0 +1,3 @@
+# Sprint config: one <key> = <value> per line (blank lines and # comments are skipped).
+# walk = after installs the TV build first and walks afterwards; walk = before walks first (the old order).
+walk = after

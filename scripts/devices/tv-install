@@ -12,6 +12,11 @@
 # of X86APK, the APK the suite ran (the x86 build; the TV receives the armeabi-v7a build of the same run). Otherwise exit 5 with the
 # reason in $DIR/log.txt, and nothing is installed. The app is never launched in preview mode, on any TV.
 #   tv-install --preview APK --tested-apk X86APK
+#
+# --sprint APK: the sprint install-first mode. Only an APK whose application id (read with $AAPT2, default aapt2) is
+# dev.utubot.tv.preview, never the release id, and no pass file: the happy-path walk runs after the install. Waits while the TV
+# plays and never launches the app. Exit 5 with the reason in $DIR/log.txt when the id is not the preview one.
+#   tv-install --sprint APK
 set -euo pipefail
 # One install per device at a time, whoever asks (the release train, the watchdog, or a person): a second one exits 6 at once.
 # The lock is held by flock(1) around this script, and closed in the script itself so that a daemon it starts (adb) cannot keep it.
@@ -25,6 +30,10 @@ if [ -z "${UTUBOT_INSTALL_LOCKED:-}" ]; then
 fi
 REQUIRE_PASS=0
 if [ "${1:-}" = "--require-pass" ]; then REQUIRE_PASS=1; shift; fi
+SPRINT=""
+if [ "${1:-}" = "--sprint" ]; then
+  SPRINT=${2:?tv-install --sprint needs the preview APK}; shift 2
+fi
 PREVIEW=""
 TESTED=""
 if [ "${1:-}" = "--preview" ]; then
@@ -60,6 +69,24 @@ wait_idle() {
     sleep "$POLL_S"; waited=$((waited + POLL_S))
   done
 }
+if [ -n "$SPRINT" ]; then
+  [ -f "$SPRINT" ] || { echo "tv-install: sprint APK $SPRINT not found" >&2; exit 2; }
+  ver=$(basename "$SPRINT" | sed -n 's/^u-tubot_\(.*\)_preview_[^_]*\.apk$/\1/p')
+  [ -n "$ver" ] || { echo "tv-install: $(basename "$SPRINT") is not a preview APK (u-tubot_<version>_preview_<abi>.apk)" >&2; exit 2; }
+  pkg=$("${AAPT2:-aapt2}" dump packagename "$SPRINT" 2>/dev/null | tail -1 | tr -d ' \r' || true)
+  if [ "$pkg" != "$PREVIEW_PKG" ]; then
+    echo "tv-install: REFUSED sprint $ver: $SPRINT is ${pkg:-an unreadable APK}, not $PREVIEW_PKG" | tee -a "$DIR/log.txt"; exit 5
+  fi
+  have=$(installed_version "$PREVIEW_PKG")
+  wait_idle
+  inst=0
+  adb -s "$TV" install -r "$SPRINT" | tail -1 || inst=$?
+  now=$(installed_version "$PREVIEW_PKG")
+  echo "tv-install: TV $have -> $now"
+  [ "$inst" = 0 ] && [ "$now" = "$ver" ] || { echo "tv-install: sprint $ver is not on the TV ($PREVIEW_PKG shows ${now:-none})" >&2; exit 1; }
+  echo "tv-install: sprint $ver installed on $TV; the app is not launched"
+  exit 0
+fi
 if [ -n "$PREVIEW" ]; then
   [ -f "$PREVIEW" ] || { echo "tv-install: preview APK $PREVIEW not found" >&2; exit 2; }
   ver=$(basename "$PREVIEW" | sed -n 's/^u-tubot_\(.*\)_preview_[^_]*\.apk$/\1/p')
