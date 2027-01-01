@@ -447,7 +447,7 @@ public class UtubotSetupFlowTest {
             assertNotNull("Import setup opens the address field", dialog);
             assertTrue(dialog.isShowing());
             assertNotNull(dialog.findViewById(R.id.simple_edit_value));
-            assertSame(current, baseOf(dialog.getContext()));
+            assertSame(current, activityOf(dialog.getContext()));
         } finally {
             UtubotScreen.onPaused(current);
         }
@@ -471,21 +471,15 @@ public class UtubotSetupFlowTest {
             assertNotNull("Pair with code opens the code field", dialog);
             assertTrue(dialog.isShowing());
             assertNotNull(dialog.findViewById(R.id.simple_edit_value));
-            assertSame(current, baseOf(dialog.getContext()));
+            assertSame(current, activityOf(dialog.getContext()));
         } finally {
             UtubotScreen.onPaused(current);
         }
     }
 
-    private static Context baseOf(Context context) {
-        while (context instanceof ContextWrapper) {
-            Context base = ((ContextWrapper) context).getBaseContext();
-
-            if (base == null) {
-                break;
-            }
-
-            context = base;
+    private static Context activityOf(Context context) {
+        while (context != null && !(context instanceof Activity) && context instanceof ContextWrapper) {
+            context = ((ContextWrapper) context).getBaseContext();
         }
 
         return context;
