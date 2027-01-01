@@ -851,8 +851,9 @@ one repair round; kept parts are merged (gaps under 2 s) and short parts (under 
 on the model's boundaries clamped to the video first, then the kept boundaries are padded 0.3 s
 before and 0.5 s after.
 Keeping under 10 % of the video ("this would remove almost everything") is refused, except
-for a cut with a target length and for the presets that keep a small part by design (`[cuts]
-short_presets`: just the answer, the demo, the highlights). Keeping over 95 % ("nothing to cut")
+for a cut with a target length, for the presets that keep a small part by design (`[cuts]
+short_presets`: just the answer, the demo, the highlights) and for a described cut whose brief
+names what to keep. Keeping over 95 % ("nothing to cut")
 is refused only for a typed prompt without a target: a named preset has no upper guard, because
 a removal preset that keeps nearly all of the video is a valid answer. The removal presets report the result in `summary` ("Removed 1:12
 of filler, 2 % of the video"), and the model may add a `removed` object of category seconds so the

@@ -3759,6 +3759,8 @@ class CutService:
                         trace.emit(STAGE_MODEL, events.WARN, message=str(exc))
             with events.stage(STAGE_CHECKING):
                 guard, guard_max = keep_guards(self.cfg.cuts, prepared["preset_id"], target_s)
+                if brief is not None and brief.keep:
+                    guard = False
                 parts, _kept_s = finalize_parts(
                     parts,
                     self.cfg.cuts,

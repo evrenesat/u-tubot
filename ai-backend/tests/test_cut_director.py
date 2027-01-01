@@ -97,6 +97,63 @@ class TestDirectorBrief:
         assert cuts_env.llm.brief_calls == []
 
 
+class TestDirectorKeepGuard:
+    KEEP_BRIEF = {
+        "reading": "Keep only the conclusion and the explanation.",
+        "keep": ["the conclusion", "the explanation"],
+        "drop": [],
+        "target_s": None,
+        "needs_picture": False,
+    }
+    DROP_BRIEF = {
+        "reading": "Drop the long dialogue.",
+        "keep": [],
+        "drop": ["the long dialogue"],
+        "target_s": None,
+        "needs_picture": False,
+    }
+    SMALL_ANSWER = {
+        "parts": [{"from": 1, "to": 2, "label": "The conclusion"}],
+        "summary": "Only the conclusion.",
+        "kept_s": 10,
+    }
+
+    async def test_a_brief_naming_what_to_keep_may_keep_a_small_part(self, cuts_env):
+        set_transcript(cuts_env.fetcher, n=40)
+        cuts_env.llm.brief_answer = self.KEEP_BRIEF
+        cuts_env.llm.cut_answer = self.SMALL_ANSWER
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc.get("error")
+
+    async def test_a_brief_with_only_drop_entries_still_refuses_a_small_part(self, cuts_env):
+        set_transcript(cuts_env.fetcher, n=40)
+        cuts_env.llm.brief_answer = self.DROP_BRIEF
+        cuts_env.llm.cut_answer = self.SMALL_ANSWER
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "failed"
+        assert "remove almost everything" in doc["error"]
+
+    async def test_without_the_director_a_small_part_is_still_refused(self, cuts_env):
+        cuts_env.cfg.llm.cuts_director = None
+        set_transcript(cuts_env.fetcher, n=40)
+        cuts_env.llm.cut_answer = self.SMALL_ANSWER
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "failed"
+        assert "remove almost everything" in doc["error"]
+
+    async def test_a_brief_that_keeps_everything_is_still_nothing_to_cut(self, cuts_env):
+        set_transcript(cuts_env.fetcher, n=40)
+        cuts_env.llm.brief_answer = self.KEEP_BRIEF
+        cuts_env.llm.cut_answer = {
+            "parts": [{"from": 1, "to": 40, "label": "Everything"}],
+            "summary": "All of it.",
+            "kept_s": 200,
+        }
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "failed"
+        assert "Nothing to cut" in doc["error"]
+
+
 class TestDirectorIdentity:
     def version_for(self, env, preset_id, instruction, mode):
         service = env.svc.cuts

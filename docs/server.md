@@ -684,7 +684,8 @@ the cut is offered until the viewer picks it.
   one repair round, then gap merging (`merge_gap_s`) and short-part dropping (`min_part_s`) on
   the model's own boundaries clamped to the video, padding (`pad_before_s`/`pad_after_s`), and
   the keep guards: `min_keep_frac` ("would remove almost everything") refuses except for a cut
-  with a target length and the `short_presets` (a targeted answer or demo may be short), and
+  with a target length, the `short_presets` (a targeted answer or demo may be short) and a
+  described cut whose brief names what to keep, and
   `max_keep_frac` ("nothing to cut") refuses only a typed prompt without a target: a named
   preset is a removal instruction, so keeping nearly all of the video is a valid result. A removal preset puts the
   result in the cut's `summary` ("Removed 1:12 of filler, 2 % of the video"), and the no-filler presets name the
