@@ -1,3 +1,21 @@
+## 2027-01-01 (UTB-4011: the first-run Import setup opens its address field on a fresh install)
+
+- Why: on a fresh install the first-run menu is shown 4 s after the splash has finished. The menu kept the context the delayed
+  prompt received: once SplashActivity was gone that was the application context, so Import setup and Pair with code closed
+  the menu and then built their field on a context that cannot own a window (`BadTokenException`, swallowed by
+  SimpleEditDialog). Settings → Backend works because its context is the live screen under the dialog.
+- Fix: `UtubotPairing.liveContext` keeps an activity context while it is alive, else takes `UtubotScreen.screenContext()`; the
+  prompt and both choices resolve their target through it. Import setup and Pair with code open their field on the screen that
+  is up.
+- Tests: `UtubotSetupFlowTest.firstLaunchPrompt_importOpensTheFieldOnTheScreenThatReplacedTheActivity` and
+  `firstLaunchPrompt_pairOpensTheFieldOnTheScreenThatReplacedTheActivity` build the menu on an activity, finish it and bring
+  up the replacement before selecting, and assert the AlertDialog is showing on the replacement with `simple_edit_value`.
+- Happy path: step 1 of `scripts/happy_path/run.py` now installs from a cleared app (`pm clear`), waits for the first-run
+  menu, picks Import setup and waits for the `simple_edit_value` field; then the suite's settings (without the prompt-done
+  presets) are seeded and the app restarts to the main screen. `docs/development.md` step 1 follows.
+- Verification: targeted Gradle `UtubotSetupFlowTest` passes; `sh scripts/check.sh --base origin/main --heavy` passes. The
+  emulator happy path was not run here (no root/emulator lease); the suite step is updated for the gate host.
+
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
 - Why: UTB-3994 is a find-and-fix on the stuck flow card `flow-841` ("Profiles B0: inventory and design note (no code change)"),

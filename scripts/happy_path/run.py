@@ -46,8 +46,6 @@ PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
     <string name="token">happy-path-token</string>
-    <boolean name="pair_prompt_done" value="true" />
-    <boolean name="setup_prompt_done" value="true" />
     <boolean name="films_developer" value="true" />
     <string name="films_catalog_url">http://10.0.2.2:%(films)s</string>
     <string name="films_addon_url">http://10.0.2.2:%(films)s</string>
@@ -78,14 +76,27 @@ def row_nodes(nodes, title):
     return t, (s[0] if s else None)
 
 
-def install_and_start():
-    droid.adb("install", "-r", APK, check=True, timeout=180)
-    shell("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
+def write_settings_and_start():
     prefs = PREFS % {"backend": BACKEND, "films": FILMS}
     p = subprocess.run(["adb", "-s", droid.SERIAL, "shell", "run-as %s sh -c 'mkdir -p shared_prefs; cat > shared_prefs/utubot_settings.xml'" % PKG],
                        input=prefs.encode(), capture_output=True, env=dict(os.environ, HOME=os.environ["HP_ADB_HOME"]))
     if p.returncode:
         raise StepFailed("could not write the app's settings: %s" % p.stderr.decode()[:200])
+    shell("am force-stop " + PKG)
+    shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
+
+
+def install_and_start():
+    droid.adb("install", "-r", APK, check=True, timeout=180)
+    shell("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
+    write_settings_and_start()
+
+
+def start_from_cleared_app():
+    """Install the app with no stored settings and start it: the first-run menu offers Import setup and Pair with code."""
+    droid.adb("install", "-r", APK, check=True, timeout=180)
+    shell("pm clear %s" % PKG)
+    shell("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
     shell("am force-stop " + PKG)
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
 
@@ -149,8 +160,18 @@ def go_to_films():
 # ---------------------------------------------------------------- steps
 
 def step_1_start():
-    """The app starts and shows the main screen: top bar, clock and the rail with the Films entry."""
-    install_and_start()
+    """A cleared install starts to the first-run menu; Import setup opens its address field. Then the suite's settings are seeded
+    and the app starts to the main screen: top bar, clock and the rail with the Films entry."""
+    start_from_cleared_app()
+    nodes, took = wait_for("the first-run menu", lambda n: has_text(n, "Import setup", exact=True) and has_text(n, "Pair with code", exact=True) or None, timeout=35)
+    log("first-run menu after %.1f s" % took)
+    focus_node(lambda ns: [n for n in ns if n.rid.endswith("/title") and n.text == "Import setup"][:1], "Import setup", in_menu=True)
+    key("DPAD_CENTER", pause=0)
+    field, took = wait_for("the address field of Import setup", lambda n: text_of(n, "simple_edit_value") or None, timeout=15)
+    log("first-run Import setup opens the address field after %.1f s" % took)
+    if not field:
+        raise StepFailed("Import setup did not open the address field")
+    write_settings_and_start()
     nodes, took = wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search") and text_of(n, "modern_top_bar_clock"), timeout=60)
     log("main screen after %.1f s" % took)
     if "ModernBrowseActivity" not in droid.top_activity():

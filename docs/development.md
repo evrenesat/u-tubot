@@ -630,7 +630,8 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
 each asserting something visible (uiautomator text, the activity on top, a picture that moves; a screenshot, the screen's texts and the logcat
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
-1. the app starts and shows the main screen (top bar, clock, the left rail);
+1. a cleared install starts once and offers the first-run menu; Import setup opens its address field. The suite's settings are
+   then seeded and the app starts to the main screen (top bar, clock, the left rail);
 2. Films: OK on a film card opens the details page; the title and the streams show within 2 s, and the title's scores follow
    (the IMDb score on the facts line, the Rotten Tomatoes ones as chips, from `fixtures.SCORES` of the stub);
 3. Play: the player opens, its state is PLAYING and the picture changes between two screenshots; one Back from the player is the details page and
