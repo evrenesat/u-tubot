@@ -31,13 +31,48 @@ MAX_ASSETS = 60
 MAX_SOURCES = 40
 MAX_PAGES = max(MODES.values())
 VOICE_MAX_CHARS = 600
+BODY_MAX_CHARS = 700
+QUOTE_MAX_CHARS = 300
+ATTRIBUTION_MAX_CHARS = 120
+TITLE_MAX_CHARS = 120
+SUBJECT_MAX_CHARS = 200
+COVER_TITLE_MAX_CHARS = 80
+SUBTITLE_MAX_CHARS = 160
+CAPTION_MAX_CHARS = 200
+SOURCE_TITLE_MAX_CHARS = 160
+SOURCE_SITE_MAX_CHARS = 80
+NUMBER_VALUE_MAX_CHARS = 20
+NUMBER_LABEL_MAX_CHARS = 120
+TIMELINE_WHEN_MAX_CHARS = 30
+TIMELINE_TEXT_MAX_CHARS = 160
+RELATED_TITLE_MAX_CHARS = 120
+RELATED_NOTE_MAX_CHARS = 160
+SLOT_QUERY_MAX_CHARS = 200
+SLOT_CREDIT_MAX_CHARS = 200
+SLOT_LICENSE_MAX_CHARS = 80
+SLOT_ALT_MAX_CHARS = 200
+URL_MAX_CHARS = 2000
 LIST_MAX = 50
+PAGE_TYPES = frozenset(
+    {
+        "cover",
+        "text",
+        "quote",
+        "image",
+        "gallery",
+        "numbers",
+        "timeline",
+        "video",
+        "related",
+        "sources",
+    }
+)
 
-MARKUP = re.compile(r"</?[A-Za-z!][^<>]*>")
+MARKUP_START = re.compile(r"</?[A-Za-z!][^<>]*")
 
 
 def plain(value: str) -> str:
-    if MARKUP.search(value):
+    if MARKUP_START.search(value):
         raise ValueError("must not contain HTML or markup")
     return value
 
@@ -51,7 +86,9 @@ def txt(limit: int, *, required: bool = True):
 
 
 Url = Annotated[
-    str, StringConstraints(strip_whitespace=True, pattern=r"^https?://\S+$", max_length=2000)
+    str,
+    StringConstraints(strip_whitespace=True, pattern=r"^https?://\S+$", max_length=URL_MAX_CHARS),
+    AfterValidator(plain),
 ]
 AssetId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 YouTubeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{11}$")]
@@ -66,12 +103,12 @@ class Model(BaseModel):
 
 
 class Slot(Model):
-    query: txt(200)
+    query: txt(SLOT_QUERY_MAX_CHARS)
     asset_id: AssetId | None = None
     origin: Origin
-    credit: txt(200)
-    license: txt(80, required=False) | None = None
-    alt: txt(200)
+    credit: txt(SLOT_CREDIT_MAX_CHARS)
+    license: txt(SLOT_LICENSE_MAX_CHARS, required=False) | None = None
+    alt: txt(SLOT_ALT_MAX_CHARS)
 
 
 class PageBase(Model):
@@ -81,61 +118,61 @@ class PageBase(Model):
 
 class CoverPage(PageBase):
     type: Literal["cover"]
-    title: txt(80)
-    subtitle: txt(160, required=False) | None = None
+    title: txt(COVER_TITLE_MAX_CHARS)
+    subtitle: txt(SUBTITLE_MAX_CHARS, required=False) | None = None
     slots: list[Slot] = Field(default_factory=list, max_length=1)
 
 
 class TextPage(PageBase):
     type: Literal["text"]
-    title: txt(120, required=False) | None = None
-    body: txt(700)
+    title: txt(TITLE_MAX_CHARS, required=False) | None = None
+    body: txt(BODY_MAX_CHARS)
 
 
 class QuotePage(PageBase):
     type: Literal["quote"]
-    quote: txt(300)
-    attribution: txt(120)
+    quote: txt(QUOTE_MAX_CHARS)
+    attribution: txt(ATTRIBUTION_MAX_CHARS)
 
 
 class ImagePage(PageBase):
     type: Literal["image"]
-    caption: txt(200)
+    caption: txt(CAPTION_MAX_CHARS)
     slots: list[Slot] = Field(min_length=1, max_length=1)
 
 
 class GalleryPage(PageBase):
     type: Literal["gallery"]
-    title: txt(120, required=False) | None = None
+    title: txt(TITLE_MAX_CHARS, required=False) | None = None
     slots: list[Slot] = Field(min_length=2, max_length=6)
 
 
 class NumberItem(Model):
-    value: txt(20)
-    label: txt(120)
+    value: txt(NUMBER_VALUE_MAX_CHARS)
+    label: txt(NUMBER_LABEL_MAX_CHARS)
 
 
 class NumbersPage(PageBase):
     type: Literal["numbers"]
-    title: txt(120)
+    title: txt(TITLE_MAX_CHARS)
     items: list[NumberItem] = Field(min_length=1, max_length=6)
 
 
 class TimelineItem(Model):
-    when: txt(30)
-    text: txt(160)
+    when: txt(TIMELINE_WHEN_MAX_CHARS)
+    text: txt(TIMELINE_TEXT_MAX_CHARS)
 
 
 class TimelinePage(PageBase):
     type: Literal["timeline"]
-    title: txt(120)
+    title: txt(TITLE_MAX_CHARS)
     items: list[TimelineItem] = Field(min_length=2, max_length=8)
 
 
 class VideoPage(PageBase):
     type: Literal["video"]
-    title: txt(120)
-    caption: txt(200, required=False) | None = None
+    title: txt(TITLE_MAX_CHARS)
+    caption: txt(CAPTION_MAX_CHARS, required=False) | None = None
     youtube_id: YouTubeId
     start_s: int = Field(0, ge=0, le=86400)
     slots: list[Slot] = Field(min_length=1, max_length=1)
@@ -143,20 +180,20 @@ class VideoPage(PageBase):
 
 class RelatedItem(Model):
     kind: Literal["video", "film"]
-    title: txt(120)
+    title: txt(RELATED_TITLE_MAX_CHARS)
     youtube_id: YouTubeId | None = None
-    note: txt(160, required=False) | None = None
+    note: txt(RELATED_NOTE_MAX_CHARS, required=False) | None = None
 
 
 class RelatedPage(PageBase):
     type: Literal["related"]
-    title: txt(120)
+    title: txt(TITLE_MAX_CHARS)
     items: list[RelatedItem] = Field(min_length=1, max_length=6)
 
 
 class SourcesPage(PageBase):
     type: Literal["sources"]
-    title: txt(120)
+    title: txt(TITLE_MAX_CHARS)
 
 
 Page = Annotated[
@@ -175,15 +212,15 @@ Page = Annotated[
 
 
 class Source(Model):
-    title: txt(160)
+    title: txt(SOURCE_TITLE_MAX_CHARS)
     url: Url
-    site: txt(80, required=False) | None = None
+    site: txt(SOURCE_SITE_MAX_CHARS, required=False) | None = None
 
 
 class Briefing(Model):
     id: BriefingId
-    title: txt(120)
-    subject: txt(200)
+    title: txt(TITLE_MAX_CHARS)
+    subject: txt(SUBJECT_MAX_CHARS)
     language: Language
     mode: Literal["quick", "accurate", "deep"]
     created_at: float = Field(ge=0)
@@ -200,6 +237,8 @@ class BriefingInvalid(ValueError):
 
 
 def _path(loc: tuple[Any, ...]) -> str:
+    if len(loc) >= 3 and loc[0] == "pages" and loc[2] in PAGE_TYPES:
+        loc = loc[:2] + loc[3:]
     return ".".join(str(part) for part in loc) if loc else "(document)"
 
 
@@ -219,6 +258,10 @@ def _links(doc: Briefing) -> list[str]:
                 found.append(f"{where}.asset_id: {slot.asset_id!r} is not in assets")
             if page.type == "video" and slot.origin != "youtube":
                 found.append(f"{where}.origin: a video page's slot must be youtube")
+            if slot.origin == "generated" and not slot.credit.startswith("Generated"):
+                found.append(
+                    f"{where}.credit: a generated slot's credit must start with 'Generated'"
+                )
         if page.type == "related":
             for j, item in enumerate(page.items):
                 if item.kind == "video" and item.youtube_id is None:

@@ -1,0 +1,81 @@
+{
+  "id": "glass-tide-briefing",
+  "title": "The Glass Tide Observatory",
+  "subject": "The invented Glass Tide Observatory and its lantern archive",
+  "language": "en",
+  "mode": "quick",
+  "created_at": 1800000000.0,
+  "assets": ["cover-lantern", "tide-map", "clip-tide"],
+  "sources": [
+    {
+      "title": "Glass Tide archive",
+      "url": "https://example.org/glass-tide/archive",
+      "site": "example.org"
+    },
+    {
+      "title": "Lantern map",
+      "url": "https://example.org/glass-tide/map"
+    }
+  ],
+  "pages": [
+    {
+      "type": "cover",
+      "animation": "ken-burns",
+      "title": "The Glass Tide Observatory",
+      "subtitle": "A lantern archive by the sea",
+      "voice_text": "Welcome to the invented Glass Tide Observatory.",
+      "slots": [
+        {
+          "query": "lantern archive",
+          "asset_id": "cover-lantern",
+          "origin": "web",
+          "credit": "Example archive illustration",
+          "license": "CC BY 4.0",
+          "alt": "Rows of lanterns on shelves"
+        }
+      ]
+    },
+    {
+      "type": "text",
+      "animation": "fade",
+      "title": "What it is",
+      "body": "The Glass Tide Observatory is a made-up seaside archive of lanterns and tide charts, kept for this example briefing only."
+    },
+    {
+      "type": "image",
+      "animation": "ken-burns",
+      "caption": "A hand-drawn map of the invented archive",
+      "slots": [
+        {
+          "query": "observatory map",
+          "asset_id": "tide-map",
+          "origin": "web",
+          "credit": "Example map illustration",
+          "alt": "A hand-drawn map of the archive"
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "animation": "parallax",
+      "title": "A short tour",
+      "caption": "A fictional clip about the lantern archive",
+      "youtube_id": "FakeVid0001",
+      "start_s": 12,
+      "slots": [
+        {
+          "query": "observatory tour",
+          "asset_id": "clip-tide",
+          "origin": "youtube",
+          "credit": "Example channel",
+          "alt": "A tour clip"
+        }
+      ]
+    },
+    {
+      "type": "sources",
+      "animation": "none",
+      "title": "Sources"
+    }
+  ]
+}

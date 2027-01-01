@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import OTHER_TOKEN
-from utubot.briefing import Briefing, BriefingStore, check, problems
+from utubot.briefing import Briefing, BriefingInvalid, BriefingStore, check, problems
 from utubot.cli import main
 from utubot.config import BriefingConfig
 from utubot.db import Database
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "briefing" / "demo.json"
+QUICK_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "briefing" / "quick.json"
 DAY = 86400.0
 T0 = 1_800_000_000.0
 SLOT = {
@@ -106,12 +107,12 @@ def test_a_page_type_outside_the_closed_list_is_refused_with_its_path():
 
 def test_unknown_field_on_a_page_is_refused():
     found = problems(doc_with([page("text", extra="x")] + five_pages()[1:]))
-    assert any("pages.0.text.extra" in f for f in found), found
+    assert any("pages.0.extra" in f for f in found), found
 
 
 def test_animation_outside_the_closed_list_is_refused():
     found = problems(doc_with([page("cover", animation="spin")] + five_pages()[1:]))
-    assert any(f.startswith("pages.0.cover.animation") for f in found), found
+    assert any(f.startswith("pages.0.animation") for f in found), found
 
 
 @pytest.mark.parametrize(
@@ -127,7 +128,7 @@ def test_text_budget_is_checked_in_characters():
     assert problems(doc_with([ok] + five_pages()[1:])) == []
     too_long = page("text", body="x" * (limit + 1))
     found = problems(doc_with([too_long] + five_pages()[1:]))
-    assert any(f.startswith("pages.0.text.body") and "700" in f for f in found), found
+    assert any(f.startswith("pages.0.body") and "700" in f for f in found), found
 
 
 def test_each_budget_has_its_own_limit():
@@ -143,13 +144,13 @@ def test_each_budget_has_its_own_limit():
         field, limit = spec
         over = page(kind, **{field: "x" * (limit + 1)})
         found = problems(doc_with([over] + five_pages()[1:]))
-        assert any(f.startswith(f"pages.0.{kind}.{field}") for f in found), (kind, found)
+        assert any(f.startswith(f"pages.0.{field}") for f in found), (kind, found)
 
 
 def test_voice_text_is_optional_and_budgeted():
     assert problems(doc_with([page("cover", voice_text="Hello.")] + five_pages()[1:])) == []
     found = problems(doc_with([page("cover", voice_text="x" * 601)] + five_pages()[1:]))
-    assert any(f.startswith("pages.0.cover.voice_text") for f in found), found
+    assert any(f.startswith("pages.0.voice_text") for f in found), found
 
 
 @pytest.mark.parametrize(
@@ -195,8 +196,20 @@ def test_a_media_slot_needs_its_fields_and_a_listed_origin():
     pages = five_pages()
     pages[2] = page("image", caption="C", slots=[{"query": "q", "origin": "stock", "credit": "c"}])
     found = problems(doc_with(pages))
-    assert any(f.startswith("pages.2.image.slots.0.origin") or "origin" in f for f in found), found
-    assert any(f.startswith("pages.2.image.slots.0.alt") for f in found), found
+    assert any(f.startswith("pages.2.slots.0.origin") for f in found), found
+    assert any(f.startswith("pages.2.slots.0.alt") for f in found), found
+
+
+def test_a_bad_slot_on_the_second_page_names_pages_1_slots_0_field():
+    raw = fixture_doc()
+    raw["pages"][1] = {
+        "type": "image",
+        "animation": "fade",
+        "caption": "Caption",
+        "slots": [{"query": "q", "origin": "web", "credit": "c"}],
+    }
+    found = problems(raw)
+    assert any(problem.startswith("pages.1.slots.0.alt:") for problem in found), found
 
 
 def test_a_video_slot_must_come_from_youtube():
@@ -212,7 +225,7 @@ def test_a_youtube_id_must_have_eleven_characters():
         "video", title="Clip", youtube_id="short", slots=[{**SLOT, "origin": "youtube"}]
     )
     found = problems(doc_with(pages))
-    assert any(f.startswith("pages.2.video.youtube_id") for f in found), found
+    assert any(f.startswith("pages.2.youtube_id") for f in found), found
 
 
 def test_a_related_video_needs_an_id_and_a_film_does_not():
@@ -232,7 +245,119 @@ def test_a_sources_page_needs_sources():
 
 def test_html_in_text_is_refused():
     found = problems(doc_with([page("text", body="Hello <script>x</script>")] + five_pages()[1:]))
-    assert any(f.startswith("pages.0.text.body") and "HTML" in f for f in found), found
+    assert any(f.startswith("pages.0.body") and "HTML" in f for f in found), found
+
+
+def test_markup_in_text_is_refused_even_without_a_closing_tag():
+    for markup in ("<script", "</a>", "<b>x</b>"):
+        found = problems(doc_with([page("text", body=markup)] + five_pages()[1:]))
+        assert any(
+            f.startswith("pages.0.body:") and "must not contain HTML or markup" in f for f in found
+        ), found
+
+
+def test_markup_in_a_source_url_is_refused():
+    for url in (
+        "https://example.org/<b>x</b>",
+        "https://example.org/<script",
+        "https://example.org/</a>",
+    ):
+        raw = fixture_doc()
+        raw["sources"][0]["url"] = url
+        found = problems(raw)
+        assert any(
+            problem.startswith("sources.0.url:") and "must not contain HTML or markup" in problem
+            for problem in found
+        ), found
+        with pytest.raises(BriefingInvalid):
+            check(raw)
+
+
+def test_markup_in_a_title_is_refused():
+    raw = fixture_doc()
+    raw["title"] = "The <b>Glass</b> Tide"
+    found = problems(raw)
+    assert any(
+        problem.startswith("title:") and "must not contain HTML or markup" in problem
+        for problem in found
+    ), found
+
+    raw = fixture_doc()
+    raw["pages"][1]["title"] = "What <script"
+    found = problems(raw)
+    assert any(
+        problem.startswith("pages.1.title:") and "must not contain HTML or markup" in problem
+        for problem in found
+    ), found
+
+
+def test_text_fields_are_stripped():
+    raw = doc_with(five_pages())
+    raw["title"] = "  Synthetic briefing  "
+    assert check(raw)["title"] == "Synthetic briefing"
+
+
+def test_a_generated_slot_credit_must_start_with_generated():
+    pages = five_pages()
+    pages[2] = page(
+        "image",
+        caption="Caption",
+        slots=[{**SLOT, "origin": "generated", "credit": "An illustration"}],
+    )
+    found = problems(doc_with(pages))
+    assert (
+        "pages.2.slots.0.credit: a generated slot's credit must start with 'Generated'" in found
+    ), found
+
+    pages[2]["slots"][0]["credit"] = "Generated illustration"
+    assert problems(doc_with(pages)) == []
+
+
+def test_every_cross_check_refuses_an_edited_fixture():
+    cases = [
+        (
+            "mode page count",
+            lambda raw: raw.__setitem__("mode", "quick"),
+            "pages: a quick briefing has 5 pages, not 10",
+        ),
+        (
+            "unique assets",
+            lambda raw: raw["assets"].append(raw["assets"][0]),
+            "assets: asset ids must be unique",
+        ),
+        (
+            "slot asset id in assets",
+            lambda raw: raw["pages"][3]["slots"][0].__setitem__("asset_id", "missing-one"),
+            "pages.3.slots.0.asset_id: 'missing-one' is not in assets",
+        ),
+        (
+            "video slot origin",
+            lambda raw: raw["pages"][7]["slots"][0].__setitem__("origin", "web"),
+            "pages.7.slots.0.origin: a video page's slot must be youtube",
+        ),
+        (
+            "generated credit",
+            lambda raw: raw["pages"][3]["slots"][0].update(
+                origin="generated", credit="An illustration"
+            ),
+            "pages.3.slots.0.credit: a generated slot's credit must start with 'Generated'",
+        ),
+        (
+            "related video id",
+            lambda raw: raw["pages"][8]["items"][0].__setitem__("youtube_id", None),
+            "pages.8.items.0.youtube_id: a video item needs youtube_id",
+        ),
+        (
+            "sources page sources",
+            lambda raw: raw.__setitem__("sources", []),
+            "pages.9: a sources page needs sources",
+        ),
+    ]
+    for name, edit, expected in cases:
+        raw = fixture_doc()
+        edit(raw)
+        found = problems(raw)
+        assert expected in found, (name, found)
 
 
 def test_a_source_url_must_be_web():
@@ -246,14 +371,18 @@ def test_unknown_top_level_field_is_refused():
     assert any(f.startswith("stray") for f in found), found
 
 
-def test_check_returns_the_document_and_raises_with_every_problem():
-    from utubot.briefing import BriefingInvalid
+def test_the_root_error_path_is_the_document():
+    found = problems(None)
+    assert found
+    assert found[0].startswith("(document):")
 
+
+def test_check_returns_the_document_and_raises_with_every_problem():
     assert check(doc_with(five_pages()))["id"] == "briefing-test"
     with pytest.raises(BriefingInvalid) as caught:
         check(doc_with([page("cover", animation="spin")] + five_pages()[1:], mode="deep"))
     assert caught.value.problems == [
-        "pages.0.cover.animation: Input should be 'ken-burns', 'parallax', 'count-up', 'timeline-reveal', 'fade' or 'none'"
+        "pages.0.animation: Input should be 'ken-burns', 'parallax', 'count-up', 'timeline-reveal', 'fade' or 'none'"
     ]
 
 
@@ -261,6 +390,12 @@ def test_fixture_validates_and_has_every_page_type():
     doc = fixture_doc()
     assert problems(doc) == []
     assert {p["type"] for p in doc["pages"]} == set(PAGE_FIELDS)
+
+
+def test_quick_fixture_validates():
+    doc = json.loads(QUICK_FIXTURE.read_text(encoding="utf-8"))
+    assert problems(doc) == []
+    assert check(doc)["mode"] == "quick"
 
 
 def test_fixture_media_is_stored_under_fixtures():
@@ -279,7 +414,7 @@ def test_briefing_check_cli_exit_codes(tmp_path, capsys):
         json.dumps(doc_with([page("cover", animation="spin")] + five_pages()[1:])), encoding="utf-8"
     )
     assert main(["briefing-check", str(bad)]) == 1
-    assert "pages.0.cover.animation" in capsys.readouterr().out
+    assert "pages.0.animation" in capsys.readouterr().out
 
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")

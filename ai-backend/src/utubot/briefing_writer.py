@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 
-from .briefing import MARKUP, MODES, BriefingStore, problems
+from .briefing import MARKUP_START, MODES, BriefingStore, problems
 from .config import Config
 from .llm import BACKGROUND, LLMClient, LLMError
 from .researchmode.fetch import PageFetcher
@@ -32,6 +32,7 @@ REPAIR_ATTEMPTS = 1
 BRIEFING_ID_BYTES = 8
 LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 URL_RE = re.compile(r"^https?://\S+$")
+MARKUP_TAG = re.compile(r"</?[A-Za-z!][^<>]*>")
 
 PLAN_SYSTEM = (
     "You plan web searches for a short illustrated briefing. Reply with one JSON object only: "
@@ -65,7 +66,7 @@ REPAIR_SYSTEM = (
 
 def clean_text(value: Any, limit: int) -> str:
     text = value if isinstance(value, str) else ""
-    return MARKUP.sub("", text).strip()[:limit].strip()
+    return MARKUP_TAG.sub("", text).strip()[:limit].strip()
 
 
 def clean_source(title: Any, url: Any, site: Any = None) -> dict[str, str] | None:
@@ -241,7 +242,7 @@ def valid_language(value: Any) -> str:
 def valid_subject(value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > SUBJECT_MAX_CHARS:
         raise BadRequest(f"subject must be 1 to {SUBJECT_MAX_CHARS} characters")
-    if MARKUP.search(value):
+    if MARKUP_START.search(value):
         raise BadRequest("subject must not contain HTML or markup")
     return value.strip()
 
