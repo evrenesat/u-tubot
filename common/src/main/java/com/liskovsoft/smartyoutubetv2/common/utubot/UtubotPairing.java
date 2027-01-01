@@ -1,5 +1,6 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
+import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
 
@@ -65,42 +66,62 @@ public final class UtubotPairing {
     }
 
     private static void showPrompt(Context context, boolean setup) {
-        AppDialogPresenter dialog = AppDialogPresenter.instance(context);
+        Context live = liveContext(context);
+        AppDialogPresenter dialog = AppDialogPresenter.instance(live);
 
-        for (OptionCategory category : buildPromptCategories(context, setup)) {
+        for (OptionCategory category : buildPromptCategories(live, setup)) {
             dialog.appendCategory(category);
         }
 
-        dialog.showDialog(context.getString(R.string.utubot_title));
+        dialog.showDialog(live.getString(R.string.utubot_title));
+    }
+
+    /**
+     * The activity that can own a dialog now: the one the prompt was built on while it is still alive, else the screen that is up
+     */
+    static Context liveContext(Context context) {
+        if (context instanceof Activity && Utils.checkActivity((Activity) context)) {
+            return context;
+        }
+
+        Context screen = UtubotScreen.screenContext();
+
+        if (screen instanceof Activity && Utils.checkActivity((Activity) screen)) {
+            return screen;
+        }
+
+        return context;
     }
 
     static List<OptionCategory> buildPromptCategories(Context context, boolean setup) {
         UtubotSettings settings = UtubotSettings.instance(context);
+        Context live = liveContext(context);
         List<OptionCategory> categories = new ArrayList<>();
 
         categories.add(OptionCategory.singleButton(UiOptionItem.from(
-                context.getString(setup ? R.string.utubot_import_setup : R.string.utubot_pair),
-                context.getString(setup ? R.string.utubot_import_setup_desc : R.string.utubot_pair_desc),
+                live.getString(setup ? R.string.utubot_import_setup : R.string.utubot_pair),
+                live.getString(setup ? R.string.utubot_import_setup_desc : R.string.utubot_pair_desc),
                 option -> {
-                    AppDialogPresenter.instance(context).closeDialog();
+                    Context target = liveContext(live);
+                    AppDialogPresenter.instance(target).closeDialog();
 
                     if (setup) {
-                        UtubotSetupFlow.showImportDialog(context);
+                        UtubotSetupFlow.showImportDialog(target);
                     } else {
-                        showDialog(context);
+                        showDialog(target);
                     }
                 })));
-        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_not_now),
-                context.getString(R.string.utubot_not_now_desc), option -> AppDialogPresenter.instance(context).closeDialog())));
-        categories.add(OptionCategory.singleButton(UiOptionItem.from(context.getString(R.string.utubot_dont_ask),
-                context.getString(R.string.utubot_dont_ask_desc), option -> {
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(live.getString(R.string.utubot_not_now),
+                live.getString(R.string.utubot_not_now_desc), option -> AppDialogPresenter.instance(liveContext(live)).closeDialog())));
+        categories.add(OptionCategory.singleButton(UiOptionItem.from(live.getString(R.string.utubot_dont_ask),
+                live.getString(R.string.utubot_dont_ask_desc), option -> {
                     Log.d(TAG, "First launch prompt: don't ask again");
                     if (setup) {
                         settings.setSetupPromptDone(true);
                     } else {
                         settings.setPairPromptDone(true);
                     }
-                    AppDialogPresenter.instance(context).closeDialog();
+                    AppDialogPresenter.instance(liveContext(live)).closeDialog();
                 })));
 
         return categories;

@@ -1,6 +1,10 @@
 package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
+
+import androidx.appcompat.app.AlertDialog;
 
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
@@ -12,6 +16,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -28,6 +33,7 @@ import javax.net.ssl.SSLHandshakeException;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -421,5 +427,67 @@ public class UtubotSetupFlowTest {
         categories.get(2).options.get(0).onSelect(true);
         assertTrue("Don't ask again does", settings.isSetupPromptDone());
         assertFalse(UtubotPairing.shouldPromptSetup(settings));
+    }
+
+    @Test
+    public void firstLaunchPrompt_importOpensTheFieldOnTheScreenThatReplacedTheActivity() {
+        Activity old = Robolectric.buildActivity(Activity.class).setup().get();
+        UtubotScreen.onResumed(old, false);
+        List<OptionCategory> categories = UtubotPairing.buildPromptCategories(old, true);
+
+        old.finish();
+        UtubotScreen.onPaused(old);
+        Activity current = Robolectric.buildActivity(Activity.class).setup().get();
+        UtubotScreen.onResumed(current, false);
+
+        try {
+            categories.get(0).options.get(0).onSelect(true);
+
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertNotNull("Import setup opens the address field", dialog);
+            assertTrue(dialog.isShowing());
+            assertNotNull(dialog.findViewById(R.id.simple_edit_value));
+            assertSame(current, baseOf(dialog.getContext()));
+        } finally {
+            UtubotScreen.onPaused(current);
+        }
+    }
+
+    @Test
+    public void firstLaunchPrompt_pairOpensTheFieldOnTheScreenThatReplacedTheActivity() {
+        Activity old = Robolectric.buildActivity(Activity.class).setup().get();
+        UtubotScreen.onResumed(old, false);
+        List<OptionCategory> categories = UtubotPairing.buildPromptCategories(old, false);
+
+        old.finish();
+        UtubotScreen.onPaused(old);
+        Activity current = Robolectric.buildActivity(Activity.class).setup().get();
+        UtubotScreen.onResumed(current, false);
+
+        try {
+            categories.get(0).options.get(0).onSelect(true);
+
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertNotNull("Pair with code opens the code field", dialog);
+            assertTrue(dialog.isShowing());
+            assertNotNull(dialog.findViewById(R.id.simple_edit_value));
+            assertSame(current, baseOf(dialog.getContext()));
+        } finally {
+            UtubotScreen.onPaused(current);
+        }
+    }
+
+    private static Context baseOf(Context context) {
+        while (context instanceof ContextWrapper) {
+            Context base = ((ContextWrapper) context).getBaseContext();
+
+            if (base == null) {
+                break;
+            }
+
+            context = base;
+        }
+
+        return context;
     }
 }
