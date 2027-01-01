@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Pair;
 
@@ -83,6 +84,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterOpen;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMergeGate;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
@@ -146,6 +148,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     // The rows of channels of the last load of Home, with the channel: their cards don't name it (see findAddedHomeRowChannelId)
     private final Map<VideoGroup, String> mAddedHomeRowChannelIds = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Runnable mRefreshSection = this::refresh;
+    private final List<Runnable> mPendingMerges = new ArrayList<>();
+    private final Runnable mDrainPendingMerges = this::drainPendingMerges;
     private final Runnable mUpdateSections = this::updateSections;
     private final Runnable mReplayCachedGroups = this::replayCachedGroups;
     private final UtubotBrowseCache mBrowseCache;
@@ -288,6 +292,46 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         getView().selectSection(selectedSectionIndex != -1 ? selectedSectionIndex : mBootSectionIndex, true);
     }
 
+    private void whenQuiet(Runnable step) {
+        mPendingMerges.add(step);
+        drainPendingMerges();
+    }
+
+    private void cancelPendingMerges() {
+        mPendingMerges.clear();
+        Utils.removeCallbacks(mDrainPendingMerges);
+    }
+
+    private void drainPendingMerges() {
+        if (mPendingMerges.isEmpty()) {
+            return;
+        }
+
+        Utils.removeCallbacks(mDrainPendingMerges);
+
+        if (getView() == null) {
+            mPendingMerges.clear();
+            return;
+        }
+
+        boolean quiet = UtubotMergeGate.isQuiet(UtubotMergeGate.lastKeyMs(), SystemClock.elapsedRealtime(),
+                AppDialogPresenter.instance(getContext()).isDialogShown(), mIsViewPaused);
+
+        if (!quiet) {
+            if (!mIsViewPaused) {
+                Utils.postDelayed(mDrainPendingMerges, UtubotMergeGate.RETRY_MS);
+            }
+            return;
+        }
+
+        List<Runnable> steps = new ArrayList<>(mPendingMerges);
+        mPendingMerges.clear();
+
+        for (Runnable step : steps) {
+            step.run();
+        }
+    }
+
     @Override
     public void onViewPaused() {
         super.onViewPaused();
@@ -301,6 +345,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewResumed();
 
         mIsViewPaused = false;
+        drainPendingMerges();
 
         // The browse UI is back (the player just closed, the app returned to the foreground): a result that became ready while
         // watching shows on the Inbox rail's badge, so the badge is fresh without opening the Inbox
@@ -1547,6 +1592,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * nothing to show from it. The view's "Refreshing" indicator is on while the load runs.
      */
     public void refreshCurrentSection() {
+        cancelPendingMerges();
+
         if (getView() == null || mCurrentSection == null) {
             return;
         }
@@ -1570,6 +1617,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     private void updateCurrentSection(boolean forceRefresh) {
+        cancelPendingMerges();
         disposeActions();
 
         if (getView() == null || mCurrentSection == null) {
@@ -2514,46 +2562,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                         createRowGroups(section, mediaGroups, groupIndex, duplicateFilter), this::continueGroupObserve))
                 .subscribe(
                         videoGroups -> {
-                            // E.g. the app is closing while the rows are filled
-                            if (getView() == null) {
-                                Log.e(TAG, "Can't show the rows. The view is null.");
-                                return;
+                            if (merging) {
+                                whenQuiet(() -> showRowGroups(section, videoGroups, cached, merging, shownRows, newRows, usedCachedIds, loadedGroups));
+                            } else {
+                                showRowGroups(section, videoGroups, cached, merging, shownRows, newRows, usedCachedIds, loadedGroups);
                             }
-
-                            getView().showProgressBar(false);
-
-                            for (VideoGroup videoGroup : videoGroups) {
-                                appendLocalHistory(videoGroup, isShortsRow(videoGroup), false);
-
-                                if (cached) {
-                                    int oldId = UtubotBrowseCache.findOldId(mCachedShownGroups, videoGroup, usedCachedIds);
-
-                                    if (oldId != -1) {
-                                        videoGroup.setId(oldId);
-                                        videoGroup.setAction(merging ? VideoGroup.ACTION_MERGE : VideoGroup.ACTION_REPLACE);
-                                        usedCachedIds.add(oldId);
-                                    } else if (merging) {
-                                        videoGroup.setPosition(shownRows + newRows.getAndIncrement());
-                                    }
-                                }
-
-                                Video focusedBefore = mCurrentVideo;
-                                getView().updateSection(videoGroup);
-
-                                if (cached && videoGroup.getAction() == VideoGroup.ACTION_REPLACE) {
-                                    restoreCachedFocusedItem(videoGroup, focusedBefore);
-                                }
-
-                                mBrowseProcessor.process(videoGroup);
-                                MediaServiceManager.instance().warmUpPlaybackIfNeeded(videoGroup);
-
-                                continueGroupIfNeeded(videoGroup, false);
-
-                                loadedGroups.add(videoGroup);
-                            }
-
-                            // With the rows of the account, not popping in after them: History emits its rows together
-                            addMissingLocalHistoryRows(videoGroups);
                         },
                         error -> {
                             Log.e(TAG, "updateRowsHeader error: %s", error.getMessage());
@@ -2562,26 +2575,79 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                             }
                             handleLoadError(error);
                         }, () -> {
-                            if (cached && !merging) {
-                                removeStaleCachedRows(section, usedCachedIds);
+                            if (merging) {
+                                whenQuiet(() -> completeRowsLoad(section, cached, merging, usedCachedIds, loadedGroups));
+                            } else {
+                                completeRowsLoad(section, cached, merging, usedCachedIds, loadedGroups);
                             }
-
-                            // Once, with every part: the first parts keep their rows in the cache, and a failure of a later one
-                            // leaves the cache of the last whole load.
-                            saveCachedGroups(section, loadedGroups);
-
-                            finishCachedRefresh(section, -1);
-
-                            // The account's History has no video: the ones watched here instead, as the History grid had them
-                            if (isHistorySection() && getView() != null && getView().isEmpty() && !VideoStateService.instance(getContext()).isEmpty()) {
-                                updateLocalHistoryRows();
-                                return;
-                            }
-
-                            handleLoadError(null);
                         });
 
         mActions.add(updateAction);
+    }
+
+    private void showRowGroups(BrowseSection section, List<VideoGroup> videoGroups, boolean cached, boolean merging, int shownRows,
+                               AtomicInteger newRows, Set<Integer> usedCachedIds, List<VideoGroup> loadedGroups) {
+        // E.g. the app is closing while the rows are filled
+        if (getView() == null) {
+            Log.e(TAG, "Can't show the rows. The view is null.");
+            return;
+        }
+
+        getView().showProgressBar(false);
+
+        for (VideoGroup videoGroup : videoGroups) {
+            appendLocalHistory(videoGroup, isShortsRow(videoGroup), false);
+
+            if (cached) {
+                int oldId = UtubotBrowseCache.findOldId(mCachedShownGroups, videoGroup, usedCachedIds);
+
+                if (oldId != -1) {
+                    videoGroup.setId(oldId);
+                    videoGroup.setAction(merging ? VideoGroup.ACTION_MERGE : VideoGroup.ACTION_REPLACE);
+                    usedCachedIds.add(oldId);
+                } else if (merging) {
+                    videoGroup.setPosition(shownRows + newRows.getAndIncrement());
+                }
+            }
+
+            Video focusedBefore = mCurrentVideo;
+            getView().updateSection(videoGroup);
+
+            if (cached && videoGroup.getAction() == VideoGroup.ACTION_REPLACE) {
+                restoreCachedFocusedItem(videoGroup, focusedBefore);
+            }
+
+            mBrowseProcessor.process(videoGroup);
+            MediaServiceManager.instance().warmUpPlaybackIfNeeded(videoGroup);
+
+            continueGroupIfNeeded(videoGroup, false);
+
+            loadedGroups.add(videoGroup);
+        }
+
+        // With the rows of the account, not popping in after them: History emits its rows together
+        addMissingLocalHistoryRows(videoGroups);
+    }
+
+    private void completeRowsLoad(BrowseSection section, boolean cached, boolean merging, Set<Integer> usedCachedIds,
+                                  List<VideoGroup> loadedGroups) {
+        if (cached && !merging) {
+            removeStaleCachedRows(section, usedCachedIds);
+        }
+
+        // Once, with every part: the first parts keep their rows in the cache, and a failure of a later one
+        // leaves the cache of the last whole load.
+        saveCachedGroups(section, loadedGroups);
+
+        finishCachedRefresh(section, -1);
+
+        // The account's History has no video: the ones watched here instead, as the History grid had them
+        if (isHistorySection() && getView() != null && getView().isEmpty() && !VideoStateService.instance(getContext()).isEmpty()) {
+            updateLocalHistoryRows();
+            return;
+        }
+
+        handleLoadError(null);
     }
 
     /**
@@ -2677,6 +2743,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         Log.d(TAG, "updateGridHeader: Start loading section: " + section.getTitle());
 
         boolean cached = mCachedContentShown && mCachedShownGroups != null;
+        final boolean merging = cached && mMergeCachedRefresh && section.getType() != BrowseSection.TYPE_MULTI_GRID;
 
         getView().showProgressBar(!cached);
 
@@ -2697,40 +2764,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         Disposable updateAction = HiddenVideoResolver.resolveGroup(getContext(), VideoCategoryManager.instance(getContext()).resolveGroup(group), section)
                 .subscribe(
                         mediaGroup -> {
-                            getView().showProgressBar(false);
-
-                            if (getView() == null) {
-                                Log.e(TAG, "Browse view has been unloaded from the memory. Low RAM?");
-                                getViewManager().startView(BrowseView.class);
-                                return;
+                            if (merging) {
+                                whenQuiet(() -> showGridGroup(section, baseGroup, mediaGroup, cached, merging));
+                            } else {
+                                showGridGroup(section, baseGroup, mediaGroup, cached, merging);
                             }
-
-                            VideoGroup videoGroup = VideoGroup.from(baseGroup, mediaGroup);
-                            // The grid of History with Hide Shorts History: the videos watched here, its shorts hidden too
-                            appendLocalHistory(videoGroup, false, videoGroup.isEmpty());
-
-                            if (cached) {
-                                int oldId = findCachedGroupId(videoGroup.getPosition());
-
-                                videoGroup.setAction(VideoGroup.ACTION_REPLACE);
-
-                                if (oldId != -1) {
-                                    videoGroup.setId(oldId);
-                                }
-                            }
-
-                            Video focusedBefore = mCurrentVideo;
-                            getView().updateSection(videoGroup);
-
-                            if (cached) {
-                                restoreCachedFocusedItem(videoGroup, focusedBefore);
-                            }
-
-                            mBrowseProcessor.process(videoGroup);
-                            MediaServiceManager.instance().warmUpPlaybackIfNeeded(videoGroup);
-                            saveCachedGroup(section, videoGroup);
-
-                            continueGroupIfNeeded(videoGroup);
                         },
                         error -> {
                             Log.e(TAG, "updateGridHeader error: %s", error.getMessage());
@@ -2739,11 +2777,56 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                             }
                             handleLoadError(error);
                         }, () -> {
-                            finishCachedRefresh(section, column);
-                            handleLoadError(null);
+                            if (merging) {
+                                whenQuiet(() -> completeGridLoad(section, column));
+                            } else {
+                                completeGridLoad(section, column);
+                            }
                         });
 
         mActions.add(updateAction);
+    }
+
+    private void showGridGroup(BrowseSection section, VideoGroup baseGroup, MediaGroup mediaGroup, boolean cached, boolean merging) {
+        getView().showProgressBar(false);
+
+        if (getView() == null) {
+            Log.e(TAG, "Browse view has been unloaded from the memory. Low RAM?");
+            getViewManager().startView(BrowseView.class);
+            return;
+        }
+
+        VideoGroup videoGroup = VideoGroup.from(baseGroup, mediaGroup);
+        // The grid of History with Hide Shorts History: the videos watched here, its shorts hidden too
+        appendLocalHistory(videoGroup, false, videoGroup.isEmpty());
+
+        if (cached) {
+            int oldId = findCachedGroupId(videoGroup.getPosition());
+
+            videoGroup.setAction(merging ? VideoGroup.ACTION_MERGE : VideoGroup.ACTION_REPLACE);
+
+            if (oldId != -1) {
+                videoGroup.setId(oldId);
+            }
+        }
+
+        Video focusedBefore = mCurrentVideo;
+        getView().updateSection(videoGroup);
+
+        if (cached && !merging) {
+            restoreCachedFocusedItem(videoGroup, focusedBefore);
+        }
+
+        mBrowseProcessor.process(videoGroup);
+        MediaServiceManager.instance().warmUpPlaybackIfNeeded(videoGroup);
+        saveCachedGroup(section, videoGroup);
+
+        continueGroupIfNeeded(videoGroup);
+    }
+
+    private void completeGridLoad(BrowseSection section, int column) {
+        finishCachedRefresh(section, column);
+        handleLoadError(null);
     }
 
     /**

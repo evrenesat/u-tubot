@@ -1,3 +1,26 @@
+## 2026-12-31 (UTB-3601: YouTube home, part 3: the refresh waits while he moves around; grids merge too)
+
+- What: a background refresh of a rows or grid section (`ACTION_MERGE`) no longer arrives while the viewer is pressing keys,
+  a dialog is open or the screen is paused. `UtubotMergeGate` records the last key-down time in `LeanbackActivity.dispatchKeyEvent`
+  and `BrowsePresenter` queues the merge steps with `whenQuiet`; the queue drains after 3 s without a key when no dialog is open
+  and the screen is shown, retrying every second. Leaving the section or pressing the refresh button drops a waiting merge.
+  Grid sections now merge like rows: `updateVideoGrid` sends `ACTION_MERGE` on a cached background refresh (except the two-column
+  channel-uploads `TYPE_MULTI_GRID`, which keeps replacing), skips `restoreCachedFocusedItem` while merging, and the classic
+  `VideoGridFragment` and modern/hybrid `ModernGridView` merge into their non-empty adapter through
+  `GridFragmentHelper.mergeShown(..., UtubotRowMerge.MAX_GRID_VIDEOS)`; an empty grid (or a stale modern grid) falls through to
+  adding the group.
+- Focus in a grid: the focused video keeps the focus the same way as in a row (insert in front of it). Its column can change,
+  because the cards before it grow by the number of new videos; that is what "new ones shift the old ones" means in a grid.
+- Limits: the two-column channel section (`TYPE_MULTI_GRID`) keeps replacing on a background refresh; that is the known limit of
+  this task. OK during a waiting or running merge: a key press sets the key time first, so a merge that has not run yet waits 3
+  more seconds; a merge that runs is one step on the main thread and leaves the focused card untouched, so OK always opens the
+  video that had the focus.
+- Proof: tests only (tests never contact YouTube): `UtubotMergeGateTest` (quiet with no key, 2 999 ms holds, 3 000 ms quiet,
+  open menu and paused screen hold, key time stored); `BrowsePresenterCacheTest` (a key holds the row merge until idle 4 s and
+  the cache holds the merged row, leaving the section drops it, a background grid refresh merges and selects no card again,
+  the refresh button still replaces the grid). `:common:testStutubotDebugUnitTest` and `:smarttubetv:testStutubotDebugUnitTest`
+  green; `assembleStutubotDebug` and `scripts/check.sh --base origin/main --heavy` green.
+
 ## 2026-12-31 (UTB-3600: YouTube home, part 2: a background refresh merges rows in place)
 
 - What: a background refresh of a rows section (coming back to an old section, opening it, or the cached refresh) sends each

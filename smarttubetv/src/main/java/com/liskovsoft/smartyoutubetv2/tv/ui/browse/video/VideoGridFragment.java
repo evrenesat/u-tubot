@@ -17,6 +17,7 @@ import com.liskovsoft.smartyoutubetv2.common.misc.TickleManager;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.utils.LoadingManager;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRowMerge;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.presenter.CustomVerticalGridPresenter;
@@ -147,7 +148,7 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
         int action = group.getAction();
 
         // Attempt to fix: IllegalStateException: Cannot call this method while RecyclerView is computing a layout or scrolling
-        if ((action == VideoGroup.ACTION_SYNC || action == VideoGroup.ACTION_REPLACE) && getBrowseGrid() != null && getBrowseGrid().isComputingLayout()) {
+        if ((action == VideoGroup.ACTION_SYNC || action == VideoGroup.ACTION_REPLACE || action == VideoGroup.ACTION_MERGE) && getBrowseGrid() != null && getBrowseGrid().isComputingLayout()) {
             return;
         }
 
@@ -184,6 +185,11 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
             return;
         } else if (action == VideoGroup.ACTION_SYNC) {
             mGridAdapter.sync(group);
+            return;
+        }
+
+        if (action == VideoGroup.ACTION_MERGE && !mGridAdapter.isEmpty()) {
+            GridFragmentHelper.mergeShown(mGridAdapter, group, getBrowseGrid(), UtubotRowMerge.MAX_GRID_VIDEOS);
             return;
         }
 
