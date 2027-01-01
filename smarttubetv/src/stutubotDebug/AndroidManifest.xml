@@ -32,10 +32,6 @@
             android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.BriefingHarnessActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <activity
-            android:name="com.liskovsoft.smartyoutubetv2.tv.utubot.harness.AccountFieldsHarnessActivity"
-            android:exported="true"
-            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 
 </manifest>
