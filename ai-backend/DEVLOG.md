@@ -1,3 +1,18 @@
+## 2027-01-01 (UTB-3933: the emulator test server answers a spoken request and can show a failed cut)
+
+- `scripts/emulator_mock_backend.py`: `POST /v1/speech` reads the multipart `audio` part and answers
+  the configured transcript or a staged failure (400 empty, 413 too large, 502 failed, 503 busy or not
+  configured); `/__mock/speech?configured=&mode=&text=` sets it and the `/v1/me` `speech` feature
+  fields (`speech`, `speech_max_s`, `speech_long_s`). `/__mock/cuts?fail=no_captions|no_picture|busy|none`
+  marks the next described/preset builds failed with the plain reason (the Watched failure keeps its
+  Quick fallback) and sets `delay`/`watched_delay`.
+- `ai-backend/tests/test_emulator_mock.py`: `test_speech_route_answers_and_failures` and
+  `test_cut_failure_control_fails_a_described_build` cover both controls; the `no_picture` reason is the
+  real server's `Watched could not describe the video: no picture data. Use Quick instead.`
+- Taken from `conduktor/UTB-3556` (closed PR 1156), nothing else from that branch.
+- Verified: `cd ai-backend && uv run pytest -q tests/test_emulator_mock.py` (26 passed),
+  `uv run ruff format --check`, `uv run ruff check`, `sh scripts/check.sh --base origin/main`.
+
 ## 2027-01-01 (UTB-3871: custom cut by voice, step B: the director engine setting and test model)
 
 - `src/utubot/config.py`: `LLMConfig.cuts_director: LLMTask | None = None`, tagged with feature
