@@ -3786,8 +3786,11 @@ cuts, budgets and consent stay on the user). Profile-scoped tables are keyed by 
 history, briefings and taste. The TV's YouTube account is a link key computed server-side: `HMAC(server key, lower(email))` when the
 account has an email, else the fallback `HMAC(server key, int id + name)` when there is no email; a signed-out account with neither has
 no link key. It never selects a server user. The three additive tables planned for B1 are `profiles`, `profile_links` and
-`profile_devices`; take-over idempotency is kept in `profiles.copied_from`/`copied_at`. B1 writes none of the three tables; a device
+`profile_devices`, plus the nullable additive column `cut_requests.profile_key` carrying the requesting profile into the U cut job
+(`cut_choices` is written under the profile key, `cut_last_presets` stays on the bare user); take-over idempotency is kept in
+`profiles.copied_from` (the sorted comma-joined source keys of all anonymous profiles of the user) and `profiles.copied_at`. B1 writes none of the three tables and adds no non-null `profile_key`; a device
 with no `profile_devices` row uses the default profile (bare user name). A phone is set to one profile; a device's profile never comes
 from a parameter. The `X-Utubot-Profile` request header carries a profile id (not a name) and takes precedence over the device's stored
 profile for that request only; an unknown id or a profile of another user is 404. The `GET /v1/me` response gains a `profile` field
-(the profile name) in B1.
+(the profile name) in B1. Global all-key scans treat the stored `user` column as a data key and map it through `base_user(data_key)` for
+U/auth lookups (voice retention, device lists, user config).
