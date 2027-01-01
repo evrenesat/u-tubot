@@ -1,8 +1,9 @@
 # u·tubot profiles: inventory and design (checkpoint B0, UTB-1107)
 
-Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the PR merge-base `1d68da01b` against
+Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the PR merge-base `321ac25e8` against
 `origin/main` of the u-tubot repo (`origin/main` was `6145151b6` at the B0 review, `7a30ef22a` at fix round 2, `54da31226` at the round 2
-review, `cfc3d9a2f` at fix round 3 and is `7dc50b8e4` at this fix round; the branch merge-base is `1d68da01b`; the inventory facts below are from that merge-base), the sibling `MediaServiceCore`
+review, `cfc3d9a2f` at fix round 3, `7dc50b8e4` at round 4 and is `8dc8ad31d` at this fix round; the branch merge-base is `321ac25e8`,
+which carries UTB-3550, UTB-3976, UTB-3873 and UTB-1161 on top of the older anchors; every line anchor and count below is from that merge-base), the sibling `MediaServiceCore`
 checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
 (`ai/VOICE_CONTROL_PLAN.md`) with `realtime/internal/intent/tools.go`. Source of the plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md`
 (r2) and its review (section 7 is the build list). Paths below are relative to `ai-backend/src/utubot/` unless they start with a repo folder.
@@ -13,7 +14,7 @@ account fields is recorded in section 3.6. The open TV checks are listed there t
 ## 0. Summary
 
 - The server keys every per-user row by a text column `user` (the bare user name from `users.toml`). 63 tables carry it: 58 in `db.SCHEMA`
-  and 5 in the watchalong schema (`watchalong/schema.py`) that the same database loads (`db.py` l.579). Section 1 classifies all 63.
+  and 5 in the watchalong schema (`watchalong/schema.py`) that the same database loads (`db.py` l.593). Section 1 classifies all 63.
 - Profiles are a sub-key inside the paired user: a profile-scoped row is keyed `data_key = <user>` (default profile, no row moves) or
   `<user>#<profile id>`. Shared TV settings, stream keys, cuts, budgets and consent stay on the user.
 - The YouTube account the TV reports is a link key, never an authentication decision. Its stable form is an HMAC of the lower-cased email
@@ -22,8 +23,9 @@ account fields is recorded in section 3.6. The open TV checks are listed there t
   assigns the anonymous profile when the answer is "use no profile" (section 6.1).
 - The TV keeps its progress, continue list, states, subtitle prefs, per-series stream choices and outbox per TV, not per account. Those
   stores must be partitioned by profile before B2b enables a switch (section 4).
-- B1's migration adds three tables (`profiles`, `profile_links`, `profile_devices`) and moves no rows; B1 writes none of them either.
-  Backup, integrity check and counts are part of the procedure (section 5).
+- B1's migration adds the three named tables (`profiles`, `profile_links`, `profile_devices`) plus one nullable additive column
+  (`cut_requests.profile_key`, section 2.1a) and moves no rows; B1 writes none of them either. Backup, integrity check and counts are part
+  of the procedure (section 5).
 
 ## 1. Inventory: every per-user table (`db.SCHEMA` plus watchalong)
 
@@ -39,18 +41,18 @@ Classification: **P** = profile-scoped (a profile's own watching and choices), *
 | `film_progress_stremio_base` (l.358) | Stremio last-watched bases | `film_progress.py` | **P, but Stremio-bound**: see B4 |
 | `film_states` (l.333) | want_to_watch, watched, liked, disliked (`film_states.py` l.22-28) | `film_states.py`, `film_state_routes.py`, `film_continue_routes.py`, `stremio_sync.py`, `film_episodes.py` (l.442 global scan), `film_ratings.py` (l.314 global scan), `taste_profile.py` (l.504, l.657 global scan) | the likes, dislikes and Want list of the plan; there is no separate likes or Want table; the global scans read all keys |
 | `film_titles` (l.301) | titles the profile has seen (name, poster) | `film_states.py`, `stremio_sync.py`, `film_ratings.py` (l.313 global scan), `taste_meta.py` (l.113, one passed key), `taste_profile.py` (l.511, l.657 global scan) | P; the global scans read all keys |
-| `film_prefs` (l.338) | `stremio_sync` flag, `synced_at`, `last_json`, `subtitle_json`, `progress_conflict` (l.474) | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | **P with one U column**: `subtitle_json` and the Stremio fields are P (Stremio-bound); `progress_conflict` is U (the per-user conflict rule, `film_progress.py` l.424-445), stays on the bare user key and is never copied into a profile |
+| `film_prefs` (l.338) | `stremio_sync` flag, `synced_at`, `last_json`, `subtitle_json`, `progress_conflict` (added by `_add_missing_columns`, `db.py` l.486) | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | **P with one U column**: `subtitle_json` and the Stremio fields are P (Stremio-bound); `progress_conflict` is U (the per-user conflict rule, `film_progress.py` l.425-446), stays on the bare user key and is never copied into a profile |
 | `film_stream_prefs` (l.342) | the stream chosen per series | `film_stream_prefs.py`, `film_state_routes.py` | P (a viewing choice) |
 | `films_library` (l.299) | the Stremio library snapshot, one JSON per user | `stremio_library.py`, `stremio_routes.py`, `taste_profile.py` (l.514, l.657 global scan) | **P, Stremio-bound**: never copied (section 6); the global scan in `taste_profile.users` reads all keys |
-| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py` (l.3760 ready cut), `app.py` (producers l.1673/1774/1920; inbox routes l.2021-2048) | P (plan says inbox is per profile) |
+| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py` (`_finish` l.3858, `inbox.add` l.3867 ready cut), `app.py` (producers l.1678/1780/1927; inbox routes l.2029-2065) | P (plan says inbox is per profile) |
 | `research_tasks` (l.378) | research questions and answers | `research.py`, `research_sessions.py`, `watchalong/session.py` | P; `id` is AUTOINCREMENT |
 | `research_sessions` (l.385) | the session per subject | `research_routes.py`, `research_sessions.py`, `research.py` | P; `id` is AUTOINCREMENT |
 | `research_urls` (l.393) | URL dedupe per user | `research.py` | P (per task); `task_id` follows `research_tasks.id` |
 | `voice_commands` (l.282) | command history (text, outcome) | `voice.py`, `playback/routes.py` | P for the history page; retention is user-level |
 | `screen_asks` (l.373) | questions asked about a TV screen | `screens.py`, `app.py` | P (follows the viewer) |
 | `cut_choices` (l.243) | a viewer's cut choice per video | `cuts.py` | P |
-| `briefings` (l.408) | stored briefing documents per viewer | `briefing.py` l.318-348 (`BriefingStore`), `briefing_writer.py`, `device_commands.py` l.337 (`POST /v1/me/command`) | P; `id` is server-made and kept under the profile key; the briefing view tokens (`BriefingViews` l.352) are bound to the profile key |
-| `taste_profiles` (l.414) | computed taste profile document and brief | `taste_profile.py` l.531-663 | P (derived from this profile's watching); UTB-1093 is now in the schema |
+| `briefings` (l.408) | stored briefing documents per viewer | `briefing.py` l.320-352 (`BriefingStore`), `briefing_writer.py`, `device_commands.py` l.337 (`POST /v1/me/command`) | P; `id` is server-made and kept under the profile key; the briefing view tokens (`BriefingViews` l.354) are bound to the profile key |
+| `taste_profiles` (l.414) | computed taste profile document and brief | `taste_profile.py` l.531 (`stored`), l.600 (`recompute`), l.688 (`recompute_due`) | P (derived from this profile's watching); UTB-1093 is now in the schema |
 | `taste_exclusions` (l.417) | excluded titles and channels | `taste_profile.py`, `taste_routes.py` | P |
 | `taste_prefs` (l.419) | taste switch | `taste_profile.py`, `taste_routes.py` | P |
 
@@ -105,11 +107,12 @@ The plan said "about 55"; the taste tables and the 5 watchalong tables make the 
 
 ### 1.4 Routes that read the user (the resolver's call sites)
 
-`ai-backend/src/utubot/app.py` `current_user` (l.795) and `authenticated` (l.772) resolve the `UserConfig`. Counted in the top-level
-`src/utubot/*.py` modules: 238 route decorators (`@app.get/post/put/delete`) across 19 modules, 176 `Depends(current_user)` dependencies
-across 18 modules (one of them `current_user_or_query`), and `user.name` in 274 places across 20 top-level modules (266 of them in the 19
-decorator modules; `auth.py`, `research.py` and `webauth.py` add the other 8). `watchalong/routes.py` and `playback/routes.py` add more.
-The web UI (`web/`) reaches the same routes through a cookie session.
+`ai-backend/src/utubot/app.py` `current_user` (l.800) and `authenticated` (l.777) resolve the `UserConfig`. Counted in the top-level
+`src/utubot/*.py` modules: 239 route decorators (`@app.get/post/put/delete`, plus the three `mcp_server.py` router decorators) across 19
+modules, 176 `Depends(current_user)` dependencies across 18 modules (one of them `current_user_or_query`), and `user.name` in 275 places
+across 20 top-level modules (267 of them in the 19 decorator modules; `auth.py`, `research.py` and `webauth.py` add the other 8).
+`watchalong/routes.py` and `playback/routes.py` add more. The counts are of the merge-base `321ac25e8`; UTB-3550 added one decorator
+(`GET /v1/inbox/videos`) and one `user.name` place since the older anchors, so B1 checks its matrix against 239/176/275. The web UI (`web/`) reaches the same routes through a cookie session.
 
 Route groups that read a P table (B0 grouping; every module is named so B1 can check the list against `app.routes`):
 
@@ -121,17 +124,17 @@ Route groups that read a P table (B0 grouping; every module is named so B1 can c
 | `/v1/films/prefs/subtitles`, `/v1/films/subtitles*` | `filmroutes.py` | `film_prefs.subtitle_json` (the choice, P); the subtitle files are a shared cache | P |
 | `/v1/films/library`, `/v1/films/catalog*`, `/v1/films/search`, `/v1/films/stremio/*` | `stremio_routes.py` | `films_library`, `film_progress_stremio_base`, `film_prefs.stremio_sync` (P, Stremio-bound); the Stremio secret in `user_secrets` (U, B4) | P (B4) |
 | `/v1/me/research*` | `research_routes.py` | `research_tasks`, `research_sessions`, `research_urls` | P |
-| `/v1/me/briefings`, `/v1/me/briefings/{id}`, `/v1/me/briefings/{id}/assets/{asset_id}`, POST `/v1/device/briefings/{id}/view`, `/b/{briefing_id}`, POST `/v1/me/briefings` | `briefing.py` l.407, l.411, l.418, l.436, l.452; `briefing_writer.py` l.254 | `briefings` | P; the view-token routes (`briefing.py` l.397 `briefing_user`, `BriefingViews` l.352) resolve the base user and bind the token to the profile key, so `/b/{briefing_id}` and the document/asset routes read only that profile's briefing |
+| `/v1/me/briefings`, `/v1/me/briefings/{id}`, `/v1/me/briefings/{id}/assets/{asset_id}`, POST `/v1/device/briefings/{id}/view`, `/b/{briefing_id}`, POST `/v1/me/briefings` | `briefing.py` l.409, l.413, l.420, l.447, l.463; `briefing_writer.py` l.302 | `briefings` | P; the view-token routes (`briefing.py` l.399 `briefing_user`, `BriefingViews` l.354) resolve the base user and bind the token to the profile key, so `/b/{briefing_id}` and the document/asset routes read only that profile's briefing |
 | `/v1/me/command` (POST) | `device_commands.py` l.317 (`svc.briefings.get` l.337) | `briefings` (P validation); device ownership and queueing stay on the user | P |
-| `/briefing/` (GET, static template) | `app.py` l.981 | none; the page fetches the briefing routes above | none |
+| `/briefing/` (GET, static template) | `app.py` l.986 | none; the page fetches the briefing routes above | none |
 | `/v1/me/taste` (GET, PUT) | `taste_routes.py` l.40, l.44 | `taste_profiles`, `taste_exclusions`, `taste_prefs` | P |
-| `/v1/inbox*`, `GET /v1/videos/{video_id}/insight`, `GET /v1/videos/{video_id}/summary`, `GET /v1/videos/{video_id}/captions` | `app.py` l.2021-2048 (inbox routes), l.1673 (insight; `svc.inbox.add` l.1691), l.1774 (summary; add l.1813), l.1920 (captions; add l.1939); `inbox.py`; `cuts.py` l.3760 (ready cut `_finish` adds an inbox row) | `inbox` | P; every producer adds under the profile key, not `user.name` or the U `cut_requests.user`; cuts' ready cut uses `cut_requests.profile_key` (section 2.1a) |
+| `/v1/inbox`, `/v1/inbox/videos`, `/v1/inbox/read`, `/v1/inbox/read-all`, `/v1/inbox/dismiss`, `GET /v1/videos/{video_id}/insight`, `GET /v1/videos/{video_id}/summary`, `GET /v1/videos/{video_id}/captions` | `app.py` l.2029-2065 (the five inbox routes; `/v1/inbox/videos` is UTB-3550's, `svc.inbox.list_videos(user.name, limit)`), l.1678 (insight; `svc.inbox.add` l.1696), l.1780 (summary; add l.1819), l.1927 (captions; add l.1946); `inbox.py`; `cuts.py` `_finish` l.3858 (`inbox.add` l.3867, ready cut) | `inbox` | P; every producer adds under the profile key, not `user.name` or the U `cut_requests.user`; cuts' ready cut uses `cut_requests.profile_key` (section 2.1a) |
 | `/v1/voice/commands*`, `/v1/me/playback*` | `voice.py`, `playback/routes.py` | `voice_commands` (history; retention is U in `user_voice`) | P |
 | `/v1/me/screen/ask*` | `screens.py` | `screen_asks` | P |
-| `/v1/me` (GET) | `app.py` l.1127 | none; gains the `profile` field (B1) | none |
-| `/v1/processed`, `/v1/shelf` | `app.py` l.2005, l.2013; `processed.py`, `shelf.py` | `jobs` (A; `jobs.user` owner), `cut_requests` (U), `summaries` (no user column) | U |
+| `/v1/me` (GET) | `app.py` l.1133 | none; gains the `profile` field (B1) | none |
+| `/v1/processed`, `/v1/shelf` | `app.py` l.2013, l.2021; `processed.py`, `shelf.py` | `jobs` (A; `jobs.user` owner), `cut_requests` (U), `summaries` (no user column) | U |
 | `/v1/device/screen` (POST) | `screens.py` l.1674 | `screen_state`, `screen_history` (U; keyed by device) | U |
-| cuts (`cut_choices`), settings, policy, budgets, secrets, providers, voice consent, studio, batch, verdicts, `/v1/me/voice*`, `/v1/me/screen` and `screen_state`/`screen_history` | `cuts.py`, `app.py` (`GET /v1/videos/{video_id}/cuts` l.2072, reading `cut_choices` via `cuts.py` l.1631/2742; `PUT /v1/videos/{video_id}/cut-choice` l.2206), `settings*.py`, `userproviders.py`, `voice.py`, `screens.py`, `studio*.py`, `batch.py`, `assess.py` | the U tables of section 1.2; `cut_choices` is P; `cut_requests` is U with `profile_key` carrying the requesting profile; `cut_last_presets` stays U; `film_prefs.progress_conflict` stays U | U (except `cut_choices`) |
+| cuts (`cut_choices`), settings, policy, budgets, secrets, providers, voice consent, studio, batch, verdicts, `/v1/me/voice*`, `/v1/me/screen` and `screen_state`/`screen_history` | `cuts.py`, `app.py` (`GET /v1/videos/{video_id}/cuts` l.2089, reading `cut_choices` via `cuts.py` l.1633/2744; `PUT /v1/videos/{video_id}/cut-choice` l.2223), `settings*.py`, `userproviders.py`, `voice.py`, `screens.py`, `studio*.py`, `batch.py`, `assess.py` | the U tables of section 1.2; `cut_choices` is P; `cut_requests` is U with `profile_key` carrying the requesting profile; `cut_last_presets` stays U; `film_prefs.progress_conflict` stays U | U (except `cut_choices`) |
 
 Modules that touch a P table without being a route are the B1 risk: `film_progress.py`, `film_states.py`, `film_subtitle_prefs.py`,
 `film_stream_prefs.py`, `stremio_library.py`, `stremio_sync.py`, `film_continue.py` (pure derivation, receives rows), `film_episodes.py`,
@@ -142,24 +145,24 @@ Global scans that read P rows of all keys must stay global or be adapted deliber
 data key; where it needs a U row or the base user (auth, `user_voice` retention, devices), it maps the key through `base_user(data_key)`
 (the text before `#`, a new helper in `profiles.py`, B1):
 
-- `film_ratings.py` `_series_ids` (l.311-314), `film_episodes.py` `due_titles` (l.441-442) and `taste_profile.py` `users` (l.657-658)
-  union P tables over all keys: stay global; `taste_meta.py` `missing(user)` (l.113) reads `film_titles` for one passed key (the profile key).
+- `film_ratings.py` `_series_ids` (l.308-323), `film_episodes.py` `due_titles` (l.438-445) and `taste_profile.py` `users` (l.655-660)
+  union P tables over all keys: stay global; `taste_meta.py` `missing(user)` (l.109-120) reads `film_titles` for one passed key (the profile key).
 - `voice.py` `prune_all` (l.201-206) scans `SELECT DISTINCT user FROM voice_commands` (P keys) and passes each key to `prune`
-  (l.193-197), whose `retention_days(user)` (l.148-152) queries U `user_voice` by the bare user name. B1 maps each key through
+  (l.193-199), whose `retention_days(user)` (l.148-153) queries U `user_voice` by the bare user name. B1 maps each key through
   `base_user` for `retention_days`/`user_voice` and deletes `voice_commands` rows for that P key by its base user's retention.
   `set_retention` (bare U user) prunes every P key of that user (or `prune_all` for that base user), so retention 0 drops all profile
   histories; `add_command` and `commands` take the P key for `voice_commands` but `base_user` for `retention_days` and
   `auth.list_devices`.
-- `screens.py` all-key scans `requeue_stale` (l.1460), `prune` (l.1472) and `start` queue (l.1486) stay global across keys; the worker
-  `run_one` (l.1512-1516) takes the row's P key for `screen_asks` and `auth.user_config(base_user(row["user"]))` for auth.
-- `research.py` all-key scans `requeue_stale` (l.2608), `prune` (l.2620), `prune_frames` (l.2638), `start` queue (l.2663) and
-  `resume_speech` (l.2674) stay global across keys; the worker `run_one` (l.2715-2729) uses the P key for the task row and
+- `screens.py` all-key scans `requeue_stale` (l.1458), `prune` (l.1472) and `start` queue (l.1485-1488) stay global across keys; the worker
+  `run_one` (l.1511-1516) takes the row's P key for `screen_asks` and `auth.user_config(base_user(row["user"]))` for auth.
+- `research.py` all-key scans `requeue_stale` (l.2607), `prune` (l.2615), `prune_frames` (l.2634), `start` queue (l.2655) and
+  `resume_speech` (l.2671) stay global across keys; the worker `run_one` (l.2714-2729) uses the P key for the task row and
   `auth.user_config(base_user(row["user"]))` for auth.
 - `briefing.py` `prune` (l.347) deletes by `created_at` across all keys (global, deliberate).
-- `research_sessions.py` `backfill` (l.89-106) scans all `research_tasks` with `session_id IS NULL` and joins/creates sessions under
+- `research_sessions.py` `backfill` (l.81-106) scans all `research_tasks` with `session_id IS NULL` and joins/creates sessions under
   the same P key `row["user"]`; it needs no base-user lookup and stays global.
 
-The per-route list (238 decorators) is generated from `app.routes` in B1 and checked by the isolation
+The per-route list (239 decorators) is generated from `app.routes` in B1 and checked by the isolation
 test (section 7, item 2). `watchalong/routes.py` touches only the watchalong U tables of section 1.3a. `shelf.py` reads the U `jobs` and
 `cut_requests` tables and only imports the `THUMBNAIL_URL` constant from `inbox.py`; it touches no P table.
 
@@ -175,7 +178,7 @@ test (section 7, item 2). `watchalong/routes.py` touches only the watchalong U t
 - The key is stored in the P tables' existing `user` column. No column is renamed; no type changes. The P rows of a new profile are
   inserted under the new key. The index `(user, ...)` on each P table already serves the lookup.
 - Mixed table `film_prefs`: its P columns (`subtitle_json`, `stremio_sync`, `synced_at`, `last_json`) are read and written under the
-  profile key; its U column `progress_conflict` is always read and written under the bare user key (`film_progress.py` l.424-445), including
+  profile key; its U column `progress_conflict` is always read and written under the bare user key (`film_progress.py` l.425-446), including
   the `/v1/films/prefs/progress` route (`film_progress_routes.py` l.55, l.60). A profile row's `progress_conflict` is ignored (the default
   `ask`); the bare user row is the one source of the per-user conflict rule.
 - `base_user(data_key)` helper: returns the text before `#` (the bare user name) when a P key reaches a U lookup or auth call
@@ -193,8 +196,8 @@ the default profile (bare user key), so existing rows need no rewrite. `cuts.cre
   requesting `profile_key` (the row's `profile_key` when set, else bare user) to `choose`; `_finish` adds the ready-cut `inbox` row under
   `row["profile_key"]` (bare user when NULL), never under `row["user"]` when a profile key is set. `dismiss` checks ownership with bare
   `user` and deletes the profile's `cut_choices` row (`profile_key`); fill uses the request row's `profile_key`.
-- The routes `/v1/videos/{video_id}/cut-choice` (`app.py` l.2206) and `/v1/videos/{video_id}/cuts` (`app.py` l.2072, reading
-  `cut_choices` via `cuts.py` l.1631/2742), cuts creation and fill pass `current_profile_key` beside `current_user`; `cut_requests`
+- The routes `/v1/videos/{video_id}/cut-choice` (`app.py` l.2223) and `/v1/videos/{video_id}/cuts` (`app.py` l.2089, reading
+  `cut_choices` via `cuts.py` l.1633/2744), cuts creation and fill pass `current_profile_key` beside `current_user`; `cut_requests`
   lookups by user and `cut_last_presets` keep the bare `user.name`. An existing active request reused across profiles keeps its stored
   creator `profile_key` for the ready inbox row while `_remember_request` records the caller's own P `cut_choices` under the caller's
   profile key.
@@ -212,11 +215,11 @@ It reads the device's active profile id (section 2.3), returns the `data_key`, a
 resolves to the default profile (`profile_id = None`, bare user key); B1 never writes a `profile_devices` row. Named and anonymous profiles
 are resolved only after B2a/B3a has stored the device's assignment (section 6.1). Routes that need a P table take the key from a dependency
 `current_profile_key` (new), not from `user.name`. U tables keep `user.name`. Routes reached with a briefing view token (`briefing_user`,
-`briefing.py` l.397) resolve the base user from the token and take the profile key from the token's binding (recorded by
+`briefing.py` l.399) resolve the base user from the token and take the profile key from the token's binding (recorded by
 `POST /v1/device/briefings/{id}/view` from the requesting profile), not from the request's device or header.
 
-Where it lives: `app.py` `authenticated` (l.772) returns a `UserConfig`; `current_profile_key` is a new dependency beside
-`current_user` (l.795). `current_user` itself is unchanged. `ai-backend/tests/test_webui.py::test_every_data_route_requires_authentication`
+Where it lives: `app.py` `authenticated` (l.777) returns a `UserConfig`; `current_profile_key` is a new dependency beside
+`current_user` (l.800). `current_user` itself is unchanged. `ai-backend/tests/test_webui.py::test_every_data_route_requires_authentication`
 (l.266-278) requests every non-public route anonymously and asserts 401; it does not assert a `Depends(current_user)` dependency, so it
 cannot by itself catch a route that was not wired to `current_profile_key`/`current_user`. B1's route matrix (section 7 item 2) and a
 route dependency check in B1 must assert that each P route takes the profile key (or `current_user` where it still reads only the user).
@@ -367,10 +370,12 @@ never appears under B.
 
 ## 5. Migration procedure for B1
 
-Principle: **B1 adds three tables and one nullable column, and moves no rows.** The owner's data is the default profile of the user. A rollback is a code
+Principle: **B1 adds the three named tables and one nullable column, and moves no rows.** The owner's data is the default profile of the user. A rollback is a code
 revert; the tables and column can stay (the repo's rule: additive only, `ai-backend/tests/test_db_migrations.py`).
 
-Additive tables (in `db.SCHEMA`, `CREATE TABLE IF NOT EXISTS`) plus one additive nullable column (`ALTER TABLE ... ADD COLUMN`, allowed by the repo rule because it is nullable; older code inserts rows without naming it):
+Additive tables (in `db.SCHEMA`, `CREATE TABLE IF NOT EXISTS`) plus one additive nullable column (`ALTER TABLE ... ADD COLUMN`, allowed by the repo rule because it is nullable; older code inserts rows without naming it). The task names three additive **tables**; the
+`cut_requests.profile_key` **column** is not a fourth table and does not change that list, but it is an extra schema change beyond the
+three tables, so B1's acceptance check must expect both (section 5 step 5) and `ai/CONTRACT.md` records the column beside the tables:
 
 ```sql
 CREATE TABLE IF NOT EXISTS profiles(
@@ -387,9 +392,11 @@ ALTER TABLE cut_requests ADD COLUMN profile_key TEXT;   -- requesting profile ke
 
 Name note: these are the checkpoint acceptance names `profiles`, `profile_links`, `profile_devices` (the review's build list calls the
 device table `device_profile`). This note follows the acceptance names and `ai/CONTRACT.md` uses the same. Take-over idempotency is
-stored in `profiles.copied_from` and `profiles.copied_at`, not in a fourth table, so the additive table list stays the three named tables.
-The `cut_requests.profile_key` column is the one additive column that carries the requesting profile into the U cut job (section 2.1a);
-it is NULL for every existing row, so no row moves and the older code still inserts without naming it.
+stored in `profiles.copied_from` and `profiles.copied_at`, not in a fourth table, so the additive **table** list stays the three named
+tables. The `cut_requests.profile_key` column is the one additive **column** that carries the requesting profile into the U cut job
+(section 2.1a); it is NULL for every existing row, so no row moves and the older code still inserts without naming it. A B1 acceptance or
+migration check written against "only the three named tables" must also allow this one column: it is a schema change the task's additive
+table list does not name, and `ai/CONTRACT.md` ("Profiles") states it beside the three tables so the runbook and the contract agree.
 
 Empty tables: all three are created empty. B1 writes no row to any of them: `profiles`, `profile_links` and `profile_devices` stay at
 zero rows through B1. The default profile is implicit (`profile_id = None` -> bare user key) and needs no row; `profiles` rows (default,
@@ -398,14 +405,15 @@ named or anonymous), `profile_links` and `profile_devices` are written only in l
 Procedure (B1 runbook, in `docs/server.md`):
 
 1. Before deploy: `sqlite3 <data_dir>/utubot.sqlite ".backup <backup>/utubot.before-B1.sqlite"` (safe while the service runs, `docs/server.md`
-   l.1240). Keep `users.toml` and `config.toml` next to it (`docs/server.md` "Backups", l.1358).
+   l.1243). Keep `users.toml` and `config.toml` next to it (`docs/server.md` "Backups", l.1361-1363).
 2. `PRAGMA integrity_check` on the backup: must print `ok`.
 3. Row counts before: for each of the 19 P tables and the 35 U tables (30 in `db.SCHEMA`, 5 watchalong), `SELECT COUNT(*)` and
    `SELECT COUNT(DISTINCT user)`; saved to a file with the backup's name.
 4. Deploy the code. The three tables are created by `_migrate` on the first start (`CREATE ... IF NOT EXISTS`, no data written) and
    `cut_requests.profile_key` is added nullable (`ADD COLUMN`, no row rewritten).
 5. After deploy: the same counts for the 54 tables above; must match exactly. Immediately after `_migrate` the three new tables must have
-   zero rows, and every existing `cut_requests` row must have `profile_key IS NULL` (`SELECT COUNT(*) FROM cut_requests WHERE profile_key IS NOT NULL` = 0). The check asserts exactly that: `SELECT COUNT(*) FROM profiles|profile_links|profile_devices` = 0 each. B1 writes none of
+   zero rows, and every existing `cut_requests` row must have `profile_key IS NULL` (`SELECT COUNT(*) FROM cut_requests WHERE profile_key IS NOT NULL` = 0). The check asserts exactly that: `SELECT COUNT(*) FROM profiles|profile_links|profile_devices` = 0 each, plus
+   the one additive column present on `cut_requests`. B1 writes none of
    them: the default profile is implicit (no `profiles` row, sections 6.1 and 8); `profile_devices` is written only when a device is assigned
    a profile (B2a or B3a), `profile_links` only when an account is linked (B2a).
 6. The isolation tests (section 7) run on a copy of the live database before step 4, and on the backup in CI-like form.
@@ -447,8 +455,8 @@ Offered when the owner creates a named profile (B3a): "Start empty, or take over
   it enabled. Copied:
   - `film_progress` (all columns except `user`, `user` set to the new key; `id` kept), `film_progress_conflicts` (all columns except
     `user`; `id` kept; follows the copied progress ids), `film_states` (`user` set to the new key; PK kept), `film_titles` (`user` new;
-    `title_id` kept), `film_prefs` P columns (`subtitle_json` copied; `stremio_sync` set to 0; `synced_at` and `last_json` are Stremio
-    fields and stay empty), `film_stream_prefs` (`user` new; `series` kept), `inbox` (`user` new; `id` re-issued by AUTOINCREMENT),
+    `title_id` kept), `film_prefs` P columns (`subtitle_json` merged by the rule below; `stremio_sync` set to 0; `synced_at` and
+    `last_json` are Stremio fields and stay empty), `film_stream_prefs` (`user` new; `series` kept), `inbox` (`user` new; `id` re-issued by AUTOINCREMENT),
     `voice_commands` (`user` new; `id` re-issued by AUTOINCREMENT; history kept, retention stays U in `user_voice`), `screen_asks`
     (`user` new; `id` re-issued by AUTOINCREMENT; `device_id` kept as the asking device), `research_sessions` (`user` new; `id`
     re-issued), `research_tasks` (`user` new; `id` re-issued; `session_id` and `parent_id` remapped), `research_steps` (dependent, no
@@ -462,6 +470,17 @@ Offered when the owner creates a named profile (B3a): "Start empty, or take over
     user key.
   - **Never** `screen_state` and `screen_history` (device-keyed screen reports, U), devices, tokens, settings, budgets, consent, and the
     U cut tables (`cut_requests` and the rest of section 1.2).
+- **`film_prefs.subtitle_json` collision rule (deterministic, no timestamp exists):** `subtitle_json` is one JSON document per key with no
+  `updated_ms` column (`db.py` l.485 adds it as `TEXT NOT NULL DEFAULT ''`), so the newest-row rule above cannot pick between two sources.
+  The take-over merges the documents instead of choosing one, by the same order as the source set (sorted keys): start from the empty
+  document `{"default": DEFAULT_CHOICE, "titles": {}}` (`film_subtitle_prefs.py` l.26) and apply each source in sorted-key order, so the
+  last source wins on every field it sets. `default` is taken from the lexicographically last source whose document is non-empty (its
+  `''` means "never chose", which never overwrites a real default); `titles` is the union of all sources' `titles`, keyed by title id, with
+  the lexicographically last source's choice for a title id present in more than one. The merged document goes through
+  `film_subtitle_prefs.validate()` before it is written, so a bad source document is refused rather than copied, and `MAX_TITLES` (500)
+  bounds the union: when the union exceeds it, the copy keeps the first 500 title ids in sorted-key order and logs the drop. The result is
+  one deterministic document for a given source set, so the B3a copy-count test has an expected value; `subtitle_json` counts as one copied
+  `film_prefs` row per target key whatever the number of sources.
 - **Ids:** a copied row keeps its natural key where the PK is under `user` (`film_progress.id`, `film_progress_conflicts.id`,
   `film_states` PK, `film_titles.title_id`, `film_stream_prefs.series`, `cut_choices.video_id`, `briefings.id`, taste keys).
   Rows whose PK is a global `AUTOINCREMENT` are re-issued: `inbox.id`, `voice_commands.id`, `screen_asks.id`, `research_sessions.id` and
@@ -500,9 +519,11 @@ A cross-profile matrix grows with each checkpoint. B1 writes the first version; 
    rule (including `voice_commands`, `screen_asks`, dependent `research_steps` and mapped `research_urls`); a second copy is refused
    (`profiles.copied_at` is set); the source rows are unchanged; no Stremio table rows are copied; no `film_prefs.progress_conflict` value
    is copied; no research step/url row keeps an anonymous task id; copied `film_progress.seq` and `film_states.seq` are fresh `1..N`
-   (none equals an anonymous `seq`).
+   (none equals an anonymous `seq`). The merged `film_prefs.subtitle_json` equals the expected document of section 6.2 for a two-source
+   fixture (last non-empty `default`, union of `titles`, last source wins per title id), and one target row is written whatever the number
+   of sources.
 6. **Migration:** the B1 counts before and after match (a copy of a real-shaped database, not the live file); the three tables are
-   created and empty; `ai-backend/tests/test_db_migrations.py` still passes.
+   created and empty; the additive `cut_requests.profile_key` column exists and is NULL on every pre-existing row; `ai-backend/tests/test_db_migrations.py` still passes.
 7. **No YouTube, no real host:** the fixtures use `block_youtube()` (the repo's rule, `ai-backend/tests/conftest.py`). No token or key in a test.
 
 Named tests for B1 (to add): `ai-backend/tests/test_profiles.py` (items 1, 3, 4, 5), `ai-backend/tests/test_profile_isolation.py` (item 2), extended
@@ -512,7 +533,11 @@ Named tests for B1 (to add): `ai-backend/tests/test_profiles.py` (items 1, 3, 4,
 
 - Assumption: the 5 watchalong user-column tables stay U in B1 (watch rooms are the household's); the owner has not said.
 - Assumption: `cut_choices` is P and `cut_requests` is U (section 1.2), with the nullable `cut_requests.profile_key` column carrying the requesting profile into the job (section 2.1a); `film_prefs.progress_conflict` is U and stays on the bare user key;
-  B1 confirms in its test matrix.
+  B1 confirms in its test matrix. The task names three additive tables; that column is an extra schema change beyond them, so B1's
+  acceptance check expects both and `ai/CONTRACT.md` records the column beside the tables (section 5).
+- Assumption: a take-over merges `film_prefs.subtitle_json` by the deterministic rule of section 6.2 (last non-empty `default`, union of
+  `titles`, last source wins per title id, `validate()`d) rather than picking one source document, because the column has no timestamp to
+  break a tie with.
 - Assumption: the default profile is implicit in B1 (`profile_id = None` -> bare user key); B1 creates no `profiles` row, so the zero-row
   check in section 5 step 5 holds. A `profiles` row (`kind='default'`, `named` or `anonymous`) is created only in B2a/B3a when a profile
   is created or assigned.
