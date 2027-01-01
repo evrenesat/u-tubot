@@ -1,3 +1,55 @@
+## 2027-01-01 (UTB-3940: flow-828 cannot converge because UTB-3599's fixture and acceptance contradict each other)
+
+- Why: UTB-3940 is a find-and-fix on the stuck flow card `flow-828` ("TV What's new, part 3: test server answer and screenshots"),
+  which carries task UTB-3599, PR #1173 and branch `conduktor/UTB-3599` at head `a0e11d7a7`. The stuck record is the fix cap
+  (four fix rounds, one extra round budget used); review round 4 (run 7220) still asked for changes, so no fix round 5 ran.
+- Branch state: against merge base `7a29f72a5` the branch carries 5 files, 222 insertions and 1 deletion (the mock changelog
+  routes and installed control, its tests, `docs/development.md`, both DEVLOGs); `git merge-tree --write-tree origin/main
+  conduktor/UTB-3599` is clean (`46bfa99208f49c55faf062b140389c4a101ff380`). On head `a0e11d7a7` run 7196 ran
+  `cd ai-backend && uv run pytest -q tests/test_emulator_mock.py` (25 passed) and run 7210 ran the accept gate
+  `scripts/check.py --gate` (5 changed files, 11 steps, `check: pass` in 115 s). The code is green; the loop is stuck on the
+  task text, not on the gate.
+- Cause 1, the fixture contradiction: task UTB-3599 prescribes `CHANGELOG_APP_VERSIONS = ("0.9.3", "0.9.2", "0.9.1", "0.9.0",
+  "0.8.9")`, an empty `0.9.0` changes list, and `GET /__mock/changelog?installed=<version>` replacing only the middle entry so
+  the installed build is third of five (two newer, two older). But the plain debug build's versionName is `0.3.0-dev`
+  (`utubot.version` is `0.3`, `smarttubetv/build.gradle:44`), the TV sorts app versions numerically descending
+  (`UtubotChangelog.java:210-223`) and hides entries with no visible lines except the installed one
+  (`UtubotWhatsNewPage.java:59-76`). With `installed=0.3.0-dev` the prescribed list sorts to `0.9.3, 0.9.2, 0.8.9,
+  0.3.0-dev` (0.9.0 hidden): three "Not installed yet" above and no older row. With `installed=0.9.1` the raw order has the
+  installed row third, but hiding 0.9.0 leaves only one older visible row (0.8.9), not the acceptance's "two older versions".
+  Five entries with one hidden can show at most 2 newer + installed + 1 older; two newer + installed + two older + a hidden
+  empty needs six entries. The exact change and the acceptance cannot both be satisfied. Reviews oscillated accordingly:
+  r1/r2 asked for the prescribed list and empty 0.9.0, r3 rebuilt five versions around the installed one
+  (`0.3.2, 0.3.1, 0.3.0-dev, 0.2.9, 0.2.8`) and dropped the empty entry, r3 review asked for the prescribed middle-row
+  replacement, r4 restored it and r4 review again found the installed row sorts last.
+- Cause 2, the `current` contradiction: the exact body asks `{"kind": kind, "current": "0.3.9+mock", ...}` for both kinds,
+  while the real route (`ai-backend/src/utubot/webroutes.py:282-291`) answers `current` null for app and the backend build
+  version for backend, and the mock's `/v1/health` reports version `"mock"` (`scripts/emulator_mock_backend.py:1196`).
+  Fix r3 used the literal `"0.3.9+mock"`; r4 restored app null and backend `"2026.12.30"`; both reviews flagged the other
+  side. No value satisfies the literal, the real route and the mock's own version at once.
+- Cause 3, the screenshots and device checks: `docs/screenshots/whatsnew/after-top.png` and `after-scrolled.png` are absent on
+  every round; r0-r4 DEVLOG entries cite no local `emulator-5554` or a held `/tmp/utubot-emulator.lock`. Review r4 saw the
+  host's SDK, android-34 image, `tv` AVD and a free lock at its own time, so it refused the fallback; the task allows missing
+  screenshots only when no emulator can be started. At this run's start (13:04) the lock is held by another worker's
+  `emulator-5554` process (`qemu-system-x86_64-headless -avd tv -port 5554`, pid 471065, fd 9 on the lock, started 13:02
+  beside pids 471062/471063 serving the mock films and backend); this run cannot start a second emulator and must not disturb
+  that run. Even with an emulator free, cause 1 makes the required two-newer/installed/two-older layout unreachable with the
+  prescribed fixture.
+- Cause 4, r4's branch-side defects still open: `scripts/emulator_mock_backend.py:1088` set `keep_blank_values=True` on every
+  GET, so blank tokens become truthy in the briefing auth checks (branch lines 1221, 1236, 1245) and blank `message`/`status`
+  controls change; the fix belongs only to the changelog kind query. `docs/development.md:168-170` adds three sentences
+  instead of one, its `installed=0.9.1` recipe still leaves one visible older row (0.9.0 hidden) and calls `current` the
+  backend build version although health reports `"mock"`. Both are on `conduktor/UTB-3599`, not on main.
+- Conclusion: no main repo change can clear this loop. The conductor should not retry the same head; the owner/task text must
+  reconcile the fixture and acceptance (either keep the prescribed 0.9.x list and accept the debug build sorting last and one
+  visible older row, or change the fixture to six entries / rebuild around the installed build without an empty entry, and
+  state which layout the screenshots must show) and pick `current` (literal `"0.3.9+mock"` or route-accurate app null /
+  backend version matching the mock's health version). Then one fix round on `conduktor/UTB-3599` when the emulator lock is
+  free fixes the local `keep_blank_values` and the doc sentence, adds the tests, and captures the screenshots and DEVLOG
+  checks (first-screen line count, Back returns to Updates with What's new focused, no version opens a second screen).
+- Assumption: the truncated flow title is UTB-3599 (PR #1173, branch `conduktor/UTB-3599`) and `flow-828` is its flow, as the
+  review and fix run specs name; the fix-cap classification is the recorded r4 review with no fix round 5.
+
 ## 2027-01-01 (UTB-3562: the series page leads with the selected episode; the series sits below the streams)
 
 - Why: owner 30 Dec, "clicking on play, it ends up playing the first episode of the series instead of the current episode" and "if I am playing a series,
