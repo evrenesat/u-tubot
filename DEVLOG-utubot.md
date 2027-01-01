@@ -18,6 +18,19 @@
   `scripts/emulator_mock_backend.py`, opening Harbour Lights from the Films row (the mock catalogue has no cast or genres, so those lines are absent
   there); before is `docs/screenshots/films/series-details-before.png`. No real service was contacted.
 - Assumption: names are joined with ", "; cast shows the first 8 names; the series plot keeps its 4-line cap; writer is read and carried but not shown.
+## 2027-01-01 (UTB-3875: Custom cut by voice, F: say more adds to the recognised words)
+
+- What: on the sheet that shows the recognised words of a described cut, `UtubotCutSpeechView` now has a third button
+  "Start over" below "Say more". "Say more" sets `mAdding`, keeps the box and starts a second recording; its transcript is
+  appended to the trimmed existing text (`box.trim() + " " + text`) and `mAdding` is cleared. If that second recording
+  fails, the sheet returns to `TRANSCRIPT` with the box untouched and the error in `mStatus` instead of the hint; a first
+  recording error stays on `ERROR` as before. "Start over" is the old `restart()` and clears the box. Nothing is sent
+  until Use this is pressed.
+- Proof: tests only: `UtubotCutSpeechViewTest` keeps its five tests and adds the appended second recording, a failed
+  second recording keeping the text, Start over clearing it, a hand edit surviving a second recording, and the remote
+  reaching Use this, Say more and Start over. `:common:testStutubotDebugUnitTest` green; `scripts/check.sh --base origin/main`
+  green.
+
 ## 2026-12-31 (UTB-3601: YouTube home, part 3: the refresh waits while he moves around; grids merge too)
 
 - What: a background refresh of a rows or grid section (`ACTION_MERGE`) no longer arrives while the viewer is pressing keys,

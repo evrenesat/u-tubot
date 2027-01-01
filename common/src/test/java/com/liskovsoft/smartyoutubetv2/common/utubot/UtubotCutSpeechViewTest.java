@@ -76,6 +76,112 @@ public class UtubotCutSpeechViewTest {
         view.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
     }
 
+    private Button button(String text) {
+        for (Button button : buttons()) {
+            if (button.getText().toString().equals(text) && button.getVisibility() == View.VISIBLE) {
+                return button;
+            }
+        }
+        throw new AssertionError("No visible button: " + text);
+    }
+
+    private EditText transcriptBox() {
+        return findEditText(mView);
+    }
+
+    private static EditText findEditText(View view) {
+        if (view instanceof EditText) {
+            return (EditText) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                EditText found = findEditText(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void sayMore() {
+        button(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_say_more)).performClick();
+        mView.mSpeech.cancel();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+    }
+
+    private void error(String message) {
+        mDescriptionListener().onError(message);
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+    }
+
+    private String statusText() {
+        try {
+            java.lang.reflect.Field field = UtubotCutSpeechView.class.getDeclaredField("mStatus");
+            field.setAccessible(true);
+            return ((android.widget.TextView) field.get(mView)).getText().toString();
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    public void sayMoreAppendsTheSecondRecordingToTheFirst() {
+        transcript("only the interview");
+        sayMore();
+        transcript("without the ads");
+
+        assertEquals("only the interview without the ads", transcriptBox().getText().toString());
+    }
+
+    @Test
+    public void aFailedSecondRecordingKeepsTheText() {
+        transcript("only the interview");
+        sayMore();
+        error("Could not record the description: timeout");
+
+        assertEquals("only the interview", transcriptBox().getText().toString());
+        Button useThis = button(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_use));
+        assertEquals(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_use), useThis.getText().toString());
+        assertEquals("Could not record the description: timeout", statusText());
+    }
+
+    @Test
+    public void startOverClearsTheText() {
+        transcript("only the interview");
+        button(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_start_over)).performClick();
+        mView.mSpeech.cancel();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+
+        assertEquals("", transcriptBox().getText().toString());
+    }
+
+    @Test
+    public void aHandEditSurvivesASecondRecording() {
+        transcript("only the interview");
+        transcriptBox().setText("a hand edit");
+        sayMore();
+        transcript("without the ads");
+
+        assertEquals("a hand edit without the ads", transcriptBox().getText().toString());
+    }
+
+    @Test
+    public void theRemoteReachesUseSayMoreAndStartOver() {
+        transcript("only the interview");
+        Button useThis = (Button) mView.findFocus();
+        assertEquals(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_use), useThis.getText().toString());
+
+        View sayMore = useThis.focusSearch(View.FOCUS_DOWN);
+        assertEquals(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_say_more), ((Button) sayMore).getText().toString());
+
+        View startOver = sayMore.focusSearch(View.FOCUS_DOWN);
+        assertEquals(mActivity.getString(com.liskovsoft.smartyoutubetv2.common.R.string.utubot_speech_start_over), ((Button) startOver).getText().toString());
+
+        assertSame(sayMore, startOver.focusSearch(View.FOCUS_UP));
+    }
+
     @Test
     public void whileRecordingTheFocusStartsOnStop() {
         View focused = mView.findFocus();

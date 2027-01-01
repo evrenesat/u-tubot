@@ -68,6 +68,7 @@ public final class UtubotCutSpeechView extends FrameLayout {
     private final EditText mTranscript;
     private final Button mPrimary;
     private final Button mSecondary;
+    private final Button mTertiary;
     private final LevelMeter mMeter;
     private final TextView mTime;
     @Nullable private Dialog mDialog;
@@ -78,6 +79,8 @@ public final class UtubotCutSpeechView extends FrameLayout {
 
     private State mState = State.RECORDING;
     private String mError = "";
+    private boolean mErrorInTranscript;
+    private boolean mAdding;
     private boolean mActive = true;
     private final Runnable mPulse = new Runnable() {
         private boolean on = true;
@@ -152,16 +155,22 @@ public final class UtubotCutSpeechView extends FrameLayout {
         mTranscript.setId(View.generateViewId());
         mPrimary = actionButton(R.string.utubot_speech_record, view -> onPrimary());
         mSecondary = actionButton(R.string.utubot_speech_record_again, view -> onSecondary());
+        mTertiary = actionButton(R.string.utubot_speech_start_over, view -> onTertiary());
         mSecondary.setVisibility(View.GONE);
+        mTertiary.setVisibility(View.GONE);
         mColumn.addView(mPrimary, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         mColumn.addView(mSecondary, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        mColumn.addView(mTertiary, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        mTertiary.setId(View.generateViewId());
         mSecondary.setId(View.generateViewId());
         mPrimary.setId(View.generateViewId());
         mTranscript.setNextFocusDownId(mPrimary.getId());
         mPrimary.setNextFocusUpId(mTranscript.getId());
         mPrimary.setNextFocusDownId(mSecondary.getId());
         mSecondary.setNextFocusUpId(mPrimary.getId());
+        mSecondary.setNextFocusDownId(mTertiary.getId());
+        mTertiary.setNextFocusUpId(mSecondary.getId());
 
         mDescribeListener = new UtubotSpeechInput.Listener() {
             @Override
@@ -178,8 +187,17 @@ public final class UtubotCutSpeechView extends FrameLayout {
             @Override
             public void onText(String text) {
                 post(() -> {
-                    mTranscript.setText(text);
-                    mTranscript.setSelection(text.length());
+                    String combined = text;
+                    if (mAdding) {
+                        String existing = mTranscript.getText().toString().trim();
+                        if (!existing.isEmpty()) {
+                            combined = existing + " " + text;
+                        }
+                    }
+                    mAdding = false;
+                    mErrorInTranscript = false;
+                    mTranscript.setText(combined);
+                    mTranscript.setSelection(combined.length());
                     setState(State.TRANSCRIPT);
                 });
             }
@@ -260,11 +278,26 @@ public final class UtubotCutSpeechView extends FrameLayout {
 
     private void onSecondary() {
         if (mState == State.TRANSCRIPT) {
+            sayMore();
+        }
+    }
+
+    private void onTertiary() {
+        if (mState == State.TRANSCRIPT) {
             restart();
         }
     }
 
+    private void sayMore() {
+        mAdding = true;
+        mErrorInTranscript = false;
+        setState(State.RECORDING);
+        mSpeech.describe(mLanguageHint, mMaxSeconds, UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, mDescribeListener);
+    }
+
     private void restart() {
+        mAdding = false;
+        mErrorInTranscript = false;
         mTranscript.setText("");
         setState(State.RECORDING);
         mSpeech.describe(mLanguageHint, mMaxSeconds, UtubotSilenceGate.DESCRIBE_END_SILENCE_MS, mDescribeListener);
@@ -320,6 +353,14 @@ public final class UtubotCutSpeechView extends FrameLayout {
 
     private void showError(String message) {
         mError = message == null ? "" : message;
+
+        if (mAdding) {
+            mAdding = false;
+            mErrorInTranscript = true;
+            setState(State.TRANSCRIPT);
+            return;
+        }
+
         setState(State.ERROR);
     }
 
@@ -362,6 +403,7 @@ public final class UtubotCutSpeechView extends FrameLayout {
                 mStatus.setVisibility(View.VISIBLE);
                 mTranscript.setVisibility(View.GONE);
                 mSecondary.setVisibility(View.GONE);
+                mTertiary.setVisibility(View.GONE);
                 mPrimary.setText(R.string.utubot_speech_stop);
                 mPrimary.setVisibility(View.VISIBLE);
                 post(mPulse);
@@ -374,17 +416,21 @@ public final class UtubotCutSpeechView extends FrameLayout {
                 mStatus.setVisibility(View.VISIBLE);
                 mTranscript.setVisibility(View.GONE);
                 mSecondary.setVisibility(View.GONE);
+                mTertiary.setVisibility(View.GONE);
                 mPrimary.setVisibility(View.GONE);
                 removeCallbacks(mPulse);
                 break;
 
             case TRANSCRIPT:
                 mTitle.setText(R.string.utubot_speech_edit);
-                mStatus.setText(R.string.utubot_speech_hint);
+                mStatus.setText(mErrorInTranscript ? mError : getContext().getString(R.string.utubot_speech_hint));
                 mStatus.setTextColor(MUTED);
                 mStatus.setVisibility(View.VISIBLE);
                 mTranscript.setVisibility(View.VISIBLE);
+                mSecondary.setText(R.string.utubot_speech_say_more);
                 mSecondary.setVisibility(View.VISIBLE);
+                mTertiary.setText(R.string.utubot_speech_start_over);
+                mTertiary.setVisibility(View.VISIBLE);
                 mPrimary.setText(R.string.utubot_speech_use);
                 mPrimary.setVisibility(View.VISIBLE);
                 removeCallbacks(mPulse);
@@ -398,6 +444,7 @@ public final class UtubotCutSpeechView extends FrameLayout {
                 mStatus.setVisibility(View.VISIBLE);
                 mTranscript.setVisibility(View.GONE);
                 mSecondary.setVisibility(View.GONE);
+                mTertiary.setVisibility(View.GONE);
                 mPrimary.setText(R.string.utubot_speech_record_again);
                 mPrimary.setVisibility(View.VISIBLE);
                 removeCallbacks(mPulse);

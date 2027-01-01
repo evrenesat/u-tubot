@@ -450,6 +450,8 @@
     <string name="utubot_speech_time">%1$s of %2$s</string>
     <string name="utubot_speech_use">Use this</string>
     <string name="utubot_speech_record_again">Record again</string>
+    <string name="utubot_speech_say_more">Say more</string>
+    <string name="utubot_speech_start_over">Start over</string>
     <string name="utubot_speech_edit">Edit the description</string>
     <string name="utubot_speech_hint">Check the text, fix it if needed, then use it.</string>
     <string name="utubot_speech_stop">Stop</string>
