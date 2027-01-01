@@ -3,6 +3,7 @@ package com.liskovsoft.smartyoutubetv2.tv.utubot.films;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -10,6 +11,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmStates;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsCatalog;
@@ -30,15 +32,27 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowLog;
+import org.robolectric.shadows.ShadowLooper;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -55,8 +69,14 @@ public class FilmDetailsActivityTest {
     private static final String CATALOG = "http://127.0.0.1:1";
     private static final long MAR_1 = 1_583_020_800_000L; // 2020-03-01T00:00:00.000Z, the catalogue's midnight UTC
     private static final long APR_2 = 1_585_785_600_000L; // 2020-04-02T00:00:00.000Z
+    private static final String STREAMS = "{\"streams\":["
+            + "{\"name\":\"Torrentio [RD+] 1080p\",\"url\":\"http://127.0.0.1:1/one.mkv\"},"
+            + "{\"name\":\"Torrentio [RD+] 720p\",\"url\":\"http://127.0.0.1:1/two.mkv\"},"
+            + "{\"name\":\"Torrentio [RD+] 480p\",\"url\":\"http://127.0.0.1:1/three.mkv\"}]}";
 
     private ActivityController<FilmDetailsActivity> mController;
+    private LocalServer mAddonServer;
+    private LocalServer mBackendServer;
 
     @Before
     public void setUp() {
@@ -65,6 +85,11 @@ public class FilmDetailsActivityTest {
                 "utubot_films_episode_times"}) {
             context.getSharedPreferences(prefs, Context.MODE_PRIVATE).edit().clear().commit();
         }
+
+        UtubotSettings settings = UtubotSettings.instance(context);
+        settings.setUrl("");
+        settings.setToken("");
+        settings.setFilmsAddonUrl("");
     }
 
     @After
@@ -72,6 +97,16 @@ public class FilmDetailsActivityTest {
         if (mController != null) {
             mController.pause().stop().destroy(); // the screen's IO pool shuts down with it
             mController = null;
+        }
+
+        if (mAddonServer != null) {
+            mAddonServer.close();
+            mAddonServer = null;
+        }
+
+        if (mBackendServer != null) {
+            mBackendServer.close();
+            mBackendServer = null;
         }
     }
 
@@ -110,7 +145,7 @@ public class FilmDetailsActivityTest {
     private FilmDetailsActivity openSeries(UtubotFilmsCatalog.Item item, int season, int episode) throws Exception {
         UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
         settings.setFilmsCatalogUrl(CATALOG);
-        settings.setFilmsAddonUrl("");
+        settings.setFilmsAddonUrl(mAddonServer == null ? "" : mAddonServer.url());
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), FilmDetailsActivity.class);
         intent.putExtra(FilmDetailsActivity.EXTRA_TYPE, "series");
         intent.putExtra(FilmDetailsActivity.EXTRA_ID, SERIES);
@@ -121,6 +156,23 @@ public class FilmDetailsActivityTest {
         ShadowLog.reset();
         // the screen's own step from a catalogue answer to its views
         call(activity, "onMeta", UtubotFilmsCatalog.Item.class, item);
+
+        return activity;
+    }
+
+    private FilmDetailsActivity openMovie() throws Exception {
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setFilmsCatalogUrl(CATALOG);
+        settings.setFilmsAddonUrl(mAddonServer == null ? "" : mAddonServer.url());
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), FilmDetailsActivity.class);
+        intent.putExtra(FilmDetailsActivity.EXTRA_TYPE, "movie");
+        intent.putExtra(FilmDetailsActivity.EXTRA_ID, "tt2000002");
+        mController = Robolectric.buildActivity(FilmDetailsActivity.class, intent);
+        FilmDetailsActivity activity = mController.setup().get();
+        ShadowLog.reset();
+        UtubotFilmsCatalog.Item movie = new UtubotFilmsCatalog.Item("movie", "tt2000002", "The Last Harbour", "2021", "", "", "7.9", "120 min",
+                "A film of the port.", Collections.emptyList());
+        call(activity, "onMeta", UtubotFilmsCatalog.Item.class, movie);
 
         return activity;
     }
@@ -196,6 +248,45 @@ public class FilmDetailsActivityTest {
         found.setAccessible(true);
 
         return found.get(target);
+    }
+
+    private static void awaitPlayEnabled(FilmDetailsActivity activity) throws Exception {
+        long deadline = System.currentTimeMillis() + 8_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+
+            if (((TextView) field(activity, "mPlay")).isEnabled()) {
+                return;
+            }
+
+            Thread.sleep(20);
+        }
+
+        throw new AssertionError("the streams did not arrive");
+    }
+
+    private static void awaitVideo() throws Exception {
+        PlaybackPresenter presenter = PlaybackPresenter.instance(RuntimeEnvironment.getApplication());
+        long deadline = System.currentTimeMillis() + 8_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+
+            if (presenter.getVideo() != null) {
+                return;
+            }
+
+            Thread.sleep(20);
+        }
+
+        throw new AssertionError("the player did not open");
+    }
+
+    private static void clearVideo() throws Exception {
+        java.lang.reflect.Field video = PlaybackPresenter.class.getDeclaredField("mVideo");
+        video.setAccessible(true);
+        video.set(PlaybackPresenter.instance(RuntimeEnvironment.getApplication()), null);
     }
 
     private static void collect(View view, List<View> out) {
@@ -590,5 +681,174 @@ public class FilmDetailsActivityTest {
         assertEquals(2, selected.season);
         assertEquals(2, selected.number);
         assertEquals(2, field(activity, "mSeason"));
+    }
+
+    @Test
+    public void firstSeriesViewFocusesPlayWhenStreamsArrive() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        mController.visible();
+        setCachedStream(activity);
+        call(activity, "onStreams", List.class, field(activity, "mStreams"));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(((TextView) field(activity, "mPlay")).isFocused());
+    }
+
+    @Test
+    public void aKeyPressBeforeStreamsKeepsTheFocus() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        mController.visible();
+        ShadowLooper.idleMainLooper();
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E1").requestFocus();
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        View focused = activity.getCurrentFocus();
+        setCachedStream(activity);
+        call(activity, "onStreams", List.class, field(activity, "mStreams"));
+        ShadowLooper.idleMainLooper();
+
+        assertSame(focused, activity.getCurrentFocus());
+        assertFalse(((TextView) field(activity, "mPlay")).isFocused());
+    }
+
+    @Test
+    public void aMovieFocusesPlayWhenStreamsArriveEvenAfterAKeyPress() throws Exception {
+        FilmDetailsActivity activity = openMovie();
+        mController.visible();
+        ShadowLooper.idleMainLooper();
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        setCachedStream(activity);
+        call(activity, "onStreams", List.class, field(activity, "mStreams"));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(((TextView) field(activity, "mPlay")).isFocused());
+    }
+
+    @Test
+    public void aSeriesReloadAfterEpisodeSelectionFocusesPlayEvenAfterAKeyPress() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        mController.visible();
+        ShadowLooper.idleMainLooper();
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E2").performClick();
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        setCachedStream(activity);
+        call(activity, "onStreams", List.class, field(activity, "mStreams"));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(((TextView) field(activity, "mPlay")).isFocused());
+    }
+
+    @Test
+    public void loadingStreamsDisablesCuts() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        ((TextView) field(activity, "mCuts")).setEnabled(true);
+        call(activity, "loadStreams");
+
+        assertFalse(((TextView) field(activity, "mCuts")).isEnabled());
+    }
+
+    @Test
+    public void selectedCardPlaysTheCurrentEpisodeWithoutMoreStreamOrTitleRequests() throws Exception {
+        progress(1, 1, 30_000, 60_000, 100);
+        mAddonServer = new LocalServer(path -> STREAMS);
+        mBackendServer = new LocalServer(path -> path.startsWith("/v1/films/episode-title")
+                ? "{\"name\":\"Server episode\"}" : "{}");
+        FilmDetailsActivity activity = openSeries();
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setUrl(mBackendServer.url());
+        settings.setToken("test");
+        awaitPlayEnabled(activity);
+        int streamRequests = mAddonServer.count("/stream/");
+        clearVideo();
+
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E1").performClick();
+        awaitVideo();
+
+        assertEquals(streamRequests, mAddonServer.count("/stream/"));
+        assertEquals(0, mBackendServer.count("/v1/films/episode-title"));
+        com.liskovsoft.smartyoutubetv2.common.app.models.data.Video video =
+                PlaybackPresenter.instance(RuntimeEnvironment.getApplication()).getVideo();
+        assertEquals(1, video.film.season);
+        assertEquals(1, video.film.episode);
+        assertEquals(30_000L, video.film.startMs);
+        assertTrue(video.film.episodeTitle().contains("Arrival"));
+    }
+
+    private static final class LocalServer {
+        private interface Handler {
+            String handle(String path);
+        }
+
+        private final ServerSocket mSocket;
+        private final Handler mHandler;
+        private final List<String> mPaths = new CopyOnWriteArrayList<>();
+        private volatile boolean mStopped;
+
+        private LocalServer(Handler handler) throws IOException {
+            mHandler = handler;
+            mSocket = new ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"));
+            Thread thread = new Thread(this::accept, "film-details-test-http");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        private String url() {
+            return "http://127.0.0.1:" + mSocket.getLocalPort();
+        }
+
+        private int count(String prefix) {
+            int count = 0;
+
+            for (String path : mPaths) {
+                if (path.startsWith(prefix)) {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        private void close() {
+            mStopped = true;
+
+            try {
+                mSocket.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        private void accept() {
+            while (!mStopped) {
+                try {
+                    Socket socket = mSocket.accept();
+                    Thread worker = new Thread(() -> serve(socket), "film-details-test-http-worker");
+                    worker.setDaemon(true);
+                    worker.start();
+                } catch (IOException e) {
+                    return;
+                }
+            }
+        }
+
+        private void serve(Socket socket) {
+            try (Socket s = socket) {
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                String request = in.readLine();
+
+                if (request == null) {
+                    return;
+                }
+
+                String path = request.split(" ")[1];
+                mPaths.add(path);
+                byte[] body = mHandler.handle(path).getBytes(StandardCharsets.UTF_8);
+                OutputStream out = s.getOutputStream();
+                String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.length
+                        + "\r\nConnection: close\r\n\r\n";
+                out.write(head.getBytes(StandardCharsets.UTF_8));
+                out.write(body);
+                out.flush();
+            } catch (IOException ignored) {
+            }
+        }
     }
 }

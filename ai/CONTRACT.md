@@ -2530,8 +2530,10 @@ extension opens the phone page, row `phone-research`).
 - `POST /v1/films/episode-title` `{"imdb","season","episode","name"}` keeps a name the TV found (trimmed, at most 200 characters) and answers
   `{"name"}` with the name kept. The same user-token rule as the other film routes.
 - Title of an episode: `"<Series> · S01E22 · <Episode name>"` (`EpisodeTitle.format`, zero-padded, no double spaces; the name is left out
-  only when unknown). The TV's chain: the series meta in memory, the name kept on the TV per episode, the server (one call, then kept), the
-  release file name after its SxxEyy tag, else no name. The player title, the phone's "Now on TV" `film.name` and the research subject use it.
+  only when unknown). The TV's chain: the series meta in memory, the name kept on the TV per episode, the release file name after its SxxEyy
+  tag, and only when all three are empty the server (one call, then kept). `open(Stream)` starts the player at once when the film already
+  carries an episode name; without one it keeps the server lookup. The player title, the phone's "Now on TV" `film.name` and the research
+  subject use it.
 - Clients: TV only (films play in the TV app). The extension has no film player; its row is in the plan's parity matrix.
 
 ### Episode lists on the server (UTB-1005, checkpoint 1 of the watch-progress design)

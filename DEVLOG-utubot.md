@@ -48,6 +48,14 @@
   old gated order. The `--require-pass` release rule is untouched.
 - Tests: `scripts/tests/test_sprint_install_first.py` (release id refused; red walk after install stays
   installed and exits 0 with the fail line).
+## 2026-12-31 (UTB-3560: TV series: two presses from the Films row to a running episode)
+
+- Why: owner 30 Dec, "clicking on play, it ends up playing the first episode of the series instead of the current episode" and "it regularly somehow managed to start from the beginning of the episode instead of resuming"; review of UTB-3554 finding 11. The real case was Stargate SG-1 S1E1 running 44 s from 0:00 while the owner was in season 6.
+- Change: `FilmDetailsActivity` remembers a key-down after the page opens. On an untouched first series view, arrived streams move focus to Play; an earlier key press leaves the viewer's focus alone. The `!mKeyPressed` guard is scoped to the first series view only (`mFocusEpisode`): a movie or a later series reload keeps the old behaviour and focuses Play when cached streams arrive, even after a key press. OK on the already selected episode card calls `playBest()`, while another card still selects the episode. `open(Stream)` starts immediately when the film already has an episode name and skips the server lookup; otherwise it keeps the lookup. `loadStreams` disables Cuts as well as Play while loading.
+- Tests: `FilmDetailsActivityTest` has 34 tests (28 existing plus 6), including loopback request counts for no second stream-list request and no episode-title request with a known name, a resume-position assertion, and the focus cases: a movie focuses Play when streams arrive even after a key press, and a series reload after episode selection does the same; the first series view keeps the viewer's focus after a key press.
+- Review fix (round 1): the `!mKeyPressed` guard at `onStreams` was applied to every call, which broke the one-press flow for movies and later series reloads. The guard now applies only when `mFocusEpisode` is true (the first series view); elsewhere the old `!mFocusEpisode` behaviour is preserved.
+- Emulator: the happy-path suite did not run. The host's `sh` rejects the script's `pipefail`; with `bash` it stopped because another active emulator held `/tmp/utubot-emulator.lock`. This run is also non-root, so the suite's network namespace, firewall and `setpriv` steps cannot run. No emulator verification is claimed and no real service was contacted.
+- Assumption: any key-down before the streams arrive counts as viewer interaction, even when that key does not itself move focus.
 
 ## 2026-12-31 (UTB-3768: the TV asks before it moves a subtitle the server is not sure of)
 

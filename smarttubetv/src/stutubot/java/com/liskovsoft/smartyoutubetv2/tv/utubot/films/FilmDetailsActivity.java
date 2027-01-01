@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -100,6 +101,7 @@ public class FilmDetailsActivity extends Activity {
     private int mWantedSeason;
     private int mWantedEpisode;
     private boolean mFocusEpisode; // the first view of a series: focus the current or next episode, not the first
+    private boolean mKeyPressed;
     private View mSelectedEpisodeCard;
     /** The newest progress updatedAt read at the last pick of this series */
     private long mPickAt;
@@ -134,6 +136,15 @@ public class FilmDetailsActivity extends Activity {
     private ImageView mBackdrop;
     private boolean mDestroyed;
     private boolean mFallbackAsked;
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            mKeyPressed = true;
+        }
+
+        return super.dispatchKeyEvent(event);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -728,7 +739,13 @@ public class FilmDetailsActivity extends Activity {
         card.setLayoutParams(params);
         FilmsUi.clipRounded(card);
         FilmsUi.focusRing(card, card, selected ? FilmsUi.ACCENT : FilmsUi.CARD, null);
-        card.setOnClickListener(v -> selectEpisode(episode));
+        card.setOnClickListener(v -> {
+            if (selected) {
+                playBest();
+            } else {
+                selectEpisode(episode);
+            }
+        });
 
         return card;
     }
@@ -780,6 +797,7 @@ public class FilmDetailsActivity extends Activity {
         mChosen = null;
         mStreamList.removeAllViews();
         mPlay.setEnabled(false);
+        mCuts.setEnabled(false);
         mPlay.setText("Loading...");
         String videoId = videoId();
 
@@ -846,7 +864,7 @@ public class FilmDetailsActivity extends Activity {
             }));
         }
 
-        if (anyCached && !mFocusEpisode) {
+        if (anyCached && (!mFocusEpisode || !mKeyPressed)) {
             mPlay.requestFocus();
         }
 
@@ -1109,6 +1127,15 @@ public class FilmDetailsActivity extends Activity {
         UtubotFilmPlay film = newFilm(stream);
         Log.i(TAG, "Chosen stream: " + stream.format.describe() + " verdict=" + stream.format.verdict(mDevice) + " resolution=" + stream.resolution);
         com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager.instance(this).setFilmParent(getClass()); // Back from the player lands here
+
+        if (!film.episodeTitle().isEmpty()) {
+            if (!mDestroyed) {
+                PlaybackPresenter.instance(this).openVideo(Video.fromFilm(film));
+            }
+
+            return;
+        }
+
         mIo.execute(() -> {
             String name = episodeNameFromServer(film);
 
