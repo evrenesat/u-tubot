@@ -45,6 +45,8 @@ from .auth import (
 from .autocuts import AutoCuts
 from .batch import BatchQueue
 from .briefing import BriefingStore, BriefingViews, install_briefing_routes
+from .briefing_assets import AssetStore
+from .briefing_resolve import BriefingResolver
 from .briefing_writer import BriefingWriter, install_briefing_writer_routes
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
@@ -317,6 +319,8 @@ class Services:
     device_reports: Any = None
     briefings: Any = None
     briefing_views: Any = None
+    briefing_assets: Any = None
+    briefing_resolver: Any = None
     briefing_writer: Any = None
     tv_waker: Any = None
     device_settings: Any = None
@@ -453,6 +457,7 @@ def build_services(
         device_reports=DeviceReports(cfg.reports, db),
         briefings=BriefingStore(cfg.briefing, db),
         briefing_views=BriefingViews(cfg.briefing),
+        briefing_assets=AssetStore(cfg.briefing, db),
         tv_waker=TvWaker(cfg),
         screens=ScreenStore(cfg, db),
         stremio_transport=stremio_transport,
@@ -2471,12 +2476,14 @@ def create_app(
         cfg, svc.db, svc.auth, svc.user_providers, svc.content, svc.llm, frames=svc.screen_frames
     )
     svc.intent = IntentGate(cfg, svc.db, svc.llm)
+    svc.briefing_resolver = BriefingResolver(cfg.briefing, svc.briefing_assets)
     svc.briefing_writer = BriefingWriter(
         cfg,
         svc.llm,
         svc.briefings,
         SearchService(cfg, ResearchStore(svc.db)),
         PageFetcher(cfg, ResearchStore(svc.db)),
+        pictures=svc.briefing_resolver,
     )
     svc.research = ResearchService(
         cfg,

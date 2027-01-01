@@ -1,8 +1,9 @@
-"""The briefing writer (plan general-assistant-and-tv-briefing-plan r2, G3): a subject, its public pages read and one
-model call that writes the briefing document. The document is checked with `briefing.problems` (one repair call names
-what is wrong) and stored with `BriefingStore.save`. Only open-web pages are read, so a briefing is never `private`;
-no media is filled here (slots stay empty until G4). Search and page reads are the research mode's, with its lists,
-caches and pacing."""
+"""The briefing writer (plan general-assistant-and-tv-briefing-plan r2, G3/G4a): a subject, its public pages read and
+one model call that writes the briefing document. The document is checked with `briefing.problems` (one repair call
+names what is wrong) and stored with `BriefingStore.save`. Only open-web pages are read, so a briefing is never
+`private`; each non-youtube slot query is resolved to a stored picture from Wikipedia or Wikimedia Commons, and an
+unresolved slot keeps no asset for the typographic fallback. Search and page reads are the research mode's, with its
+lists, caches and pacing."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, FastAPI, HTTPException, Request
 
 from .briefing import MARKUP_START, MODES, BriefingStore, problems
+from .briefing_resolve import BriefingResolver
 from .config import Config
 from .llm import BACKGROUND, LLMClient, LLMError
 from .researchmode.fetch import PageFetcher
@@ -25,6 +27,7 @@ log = logging.getLogger(__name__)
 
 SUBJECT_MAX_CHARS = 200
 QUERY_MAX_CHARS = 200
+ALT_MAX_CHARS = 200
 SOURCE_TITLE_MAX_CHARS = 160
 SOURCE_SITE_MAX_CHARS = 80
 SOURCE_URL_MAX_CHARS = 2000
@@ -46,14 +49,18 @@ WRITE_SYSTEM = (
     "quotations; a quotation must appear word for word in a source. Reply with one JSON object, no markdown fence: "
     '{"title", "pages"}. "pages" has exactly {pages} items; each has "type" and "animation" and uses only these '
     "types with their fields:\n"
-    '- cover: "title" (<=80), "subtitle" (<=160, optional)\n'
+    '- cover: "title" (<=80), "subtitle" (<=160, optional), "slots" (0 or 1, optional)\n'
     '- text: "title" (<=120, optional), "body" (<=700)\n'
     '- quote: "quote" (<=300), "attribution" (<=120)\n'
+    '- image: "caption" (<=200), "slots" [{"query" (<=200), "alt" (<=200)}] (1)\n'
+    '- gallery: "title" (<=120, optional), "slots" [{"query" (<=200), "alt" (<=200)}] (2 to 6)\n'
     '- numbers: "title" (<=120), "items" [{"value" (<=20), "label" (<=120)}] (1 to 6)\n'
     '- timeline: "title" (<=120), "items" [{"when" (<=30), "text" (<=160)}] (2 to 8)\n'
     '- related: "title" (<=120), "items" [{"kind": "film", "title" (<=120), "note" (<=160, optional)}] (1 to 6)\n'
     '- sources: "title" (<=120)\n'
-    'Animations: "ken-burns", "parallax", "count-up", "timeline-reveal", "fade" or "none". Each page may add '
+    'Each slot gives only "query" (what the picture should show) and "alt"; the server chooses and fills the picture, '
+    'origin, credit and licence. Animations: "ken-burns", "parallax", "count-up", "timeline-reveal", "fade" or "none". '
+    "Each page may add "
     '"voice_text" (<=600 characters, the words spoken for the page, not the on-screen text). Text never contains HTML '
     "or markup. The first page is a cover and the last page is sources. Write in the language {language}."
 )
@@ -97,6 +104,7 @@ class BriefingWriter:
         store: BriefingStore,
         search: SearchService,
         fetcher: PageFetcher,
+        pictures: BriefingResolver | None = None,
     ) -> None:
         self.cfg = cfg
         self.bc = cfg.briefing
@@ -104,6 +112,7 @@ class BriefingWriter:
         self.store = store
         self.search = search
         self.fetcher = fetcher
+        self.pictures = pictures
 
     @property
     def ready(self) -> bool:
@@ -122,6 +131,7 @@ class BriefingWriter:
         raw = await self._ask(messages)
         for attempt in range(REPAIR_ATTEMPTS + 1):
             shaped = self._shape(raw, subject, language, mode, sources)
+            await self._fill_media(shaped, language)
             found = problems(shaped) if isinstance(raw, dict) else ["(document): not a JSON object"]
             if not found:
                 return self.store.save(user, shaped)
@@ -227,6 +237,44 @@ class BriefingWriter:
             ],
             "pages": body.get("pages") if isinstance(body.get("pages"), list) else [],
         }
+
+    async def _fill_media(self, shaped: dict[str, Any], language: str) -> None:
+        """Resolve every slot query to a stored picture and add its asset id to the briefing's assets."""
+        assets: list[str] = []
+        pages = shaped.get("pages")
+        for page in pages if isinstance(pages, list) else []:
+            if not isinstance(page, dict):
+                continue
+            slots = page.get("slots")
+            if not isinstance(slots, list):
+                continue
+            for slot in slots:
+                if not isinstance(slot, dict) or slot.get("origin") == "youtube":
+                    continue
+                query = clean_text(slot.get("query"), QUERY_MAX_CHARS)
+                alt = clean_text(slot.get("alt"), ALT_MAX_CHARS) or query
+                if not query:
+                    continue
+                stored = (
+                    await self.pictures.resolve(query, language)
+                    if self.pictures is not None
+                    else None
+                )
+                slot["query"] = query
+                slot["alt"] = alt
+                if stored is None:
+                    slot["asset_id"] = None
+                    slot["origin"] = "commons"
+                    slot["credit"] = "Wikimedia Commons"
+                    slot["license"] = None
+                else:
+                    slot["asset_id"] = stored.id
+                    slot["origin"] = stored.origin
+                    slot["credit"] = stored.credit
+                    slot["license"] = stored.license or None
+                    if stored.id not in assets:
+                        assets.append(stored.id)
+        shaped["assets"] = assets
 
 
 class BadRequest(ValueError):

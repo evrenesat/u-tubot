@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -81,6 +81,8 @@ ASSET_TYPES = {
     ".webp": "image/webp",
 }
 ASSET_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ASSET_MEDIA_TYPE = "image/jpeg"
+ASSET_CACHE_MAX_AGE_S = 3600
 
 MARKUP_START = re.compile(r"</?[A-Za-z!][^<>]*")
 
@@ -417,20 +419,29 @@ def install_briefing_routes(app: FastAPI, d: Any) -> None:
 
     @app.get("/v1/me/briefings/{briefing_id}/assets/{asset_id}")
     async def briefing_asset(briefing_id: str, asset_id: str, user=Depends(briefing_user)):
-        """One stored picture of the briefing (`slot.asset_id`): a file in `[briefing] assets_dir` named by the id."""
+        """One stored picture of the briefing (`slot.asset_id`): a file in `[briefing] assets_dir` named by the id,
+        else the cached JPEG bytes from the asset store."""
         if not ASSET_ID_RE.match(asset_id):
             raise HTTPException(400, "invalid asset id")
         doc = svc.briefings.get(user.name, briefing_id)
         if doc is None or asset_id not in doc.get("assets", []):
             raise HTTPException(404, "no such asset")
         directory = cfg.briefing.assets_dir.strip()
-        if not directory:
-            raise HTTPException(404, "no such asset")
-        root = Path(directory).resolve()
-        for suffix, media in ASSET_TYPES.items():
-            target = (root / f"{asset_id}{suffix}").resolve()
-            if root in target.parents and target.is_file():
-                return FileResponse(target, media_type=media, headers={"Cache-Control": "no-store"})
+        if directory:
+            root = Path(directory).resolve()
+            for suffix, media in ASSET_TYPES.items():
+                target = (root / f"{asset_id}{suffix}").resolve()
+                if root in target.parents and target.is_file():
+                    return FileResponse(
+                        target, media_type=media, headers={"Cache-Control": "no-store"}
+                    )
+        data = svc.briefing_assets.data(asset_id)
+        if data is not None:
+            return Response(
+                data,
+                media_type=ASSET_MEDIA_TYPE,
+                headers={"Cache-Control": f"private, max-age={ASSET_CACHE_MAX_AGE_S}"},
+            )
         raise HTTPException(404, "no such asset")
 
     @app.post("/v1/device/briefings/{briefing_id}/view")

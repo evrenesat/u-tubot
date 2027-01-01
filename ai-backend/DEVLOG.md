@@ -53,6 +53,19 @@
   tests/test_own_cuts.py` (29 passed), `uv run ruff check`, `uv run ruff format --check`.
 - Assumption: the example `max_tokens` for `cuts_director` is 4000, the value the custom-cut plan names
   for the coordinator task.
+## 2027-01-01 (UTB-1161 fix round 2: cached slot queries, pruning without Pillow, live pictures)
+
+- Fixes from review r1-a3 of PR #693: `AssetStore.fetch` prunes before the Pillow check; `briefing_queries(query,
+  language, asset_id, created_at)` stores slot query links, pruned with the asset links and rows, and
+  `BriefingResolver.resolve` answers a cached query and language from the store without Wikipedia/Commons requests.
+- `briefing_writer.py` module docstring names slot picture resolution and the typographic fallback; `scripts/
+  briefing_live.py` wires `AssetStore` and `BriefingResolver` into `BriefingWriter(pictures=...)`; the `assets_dir`
+  config comment and `ai/CONTRACT.md` now say an empty folder still serves cached JPEG bytes.
+- Tests: asset route tests insert `created_at` from `env.svc.briefing_assets.clock()`, query cache pruning, language
+  key and pruning on `fetch` without Pillow in `test_briefing_assets.py`, and the cached repeat in
+  `test_briefing_resolve.py` makes no new API requests.
+- Verified: targeted briefing tests (154 passed), `uv run ruff check`, `sh scripts/check.sh --base origin/main`
+  ended `check: pass`.
 
 ## 2027-01-01 (UTB-3869: prune keeps only the version each paired TV runs now)
 
@@ -81,6 +94,13 @@
 - Parity: backend-only pure module, nothing calls it yet; no client change.
 - Verified: `cd ai-backend && uv run pytest -q tests/test_cut_brief.py` (20 passed),
   `uv run ruff check`, `uv run ruff format --check`, `sh scripts/check.sh --base origin/main`.
+## 2027-01-01 (UTB-1161 fix round 1: slot resolution, Wikipedia lookup, cached asset route)
+
+- Fixes from review r0 of PR #693: `BriefingResolver` chains the Wikipedia/Commons search, candidate choice and `AssetStore.fetch`; `briefing_writer.py` fills every slot query from the model reply (image/gallery/cover slots) with the stored asset's id, origin, credit and licence, lists the id in `assets`, and leaves an unresolved slot without an asset for the typographic fallback; `app.py` constructs the store and resolver and passes them to the writer; `GET /v1/me/briefings/{briefing_id}/assets/{asset_id}` serves the cached JPEG bytes for an asset listed in the owner's briefing.
+- `WikipediaResolver` searches articles (`generator=search`, namespace 0, `pageimages` original/name) and reads each lead picture's licence, author and size from its Commons file info; Commons file search remains the fallback.
+- `AssetStore.data` and `stored_for` prune expired rows on read, HTML entities are unescaped before tag stripping in credit/licence, the missing-imageinfo test uses the formatversion=2 list shape, the fixture docstring says the Commons answer is hand-written, and GIF/WebP paths are covered in the store and resolver tests.
+- Tests: `test_briefing_resolve.py` (Wikipedia lookup, Commons file info, escaped markup, GIF/WebP candidates, slot-to-stored-picture chain and cached repeat), `test_briefing_assets.py` (GIF/WebP kept, prune on `data` and `stored_for`), `test_briefing_writer.py` (slot fill, unresolved fallback, prompt types, POST route fills slots), `test_briefing_schema.py` (asset route owner, listing, other user, 404/400/auth); `test_rd_proxy_audit.py` lists `WikipediaResolver._get`.
+- Check: `sh scripts/check.sh --base origin/main` ends `check: pass` (239 of 258 backend test files run; lint and format clean).
 
 ## 2026-12-31 (UTB-1099-8: cuts, watched cuts, picture descriptions and the accurate writer run under named routes)
 
@@ -3124,6 +3144,15 @@
 - Known, not from this change: `tests/test_server_settings.py::test_every_research_field_has_a_schema_entry_or_is_a_secret_pointer` fails on `origin/main` too (UTB-1115 entry).
 - Live model: `scripts/briefing_live.py` is for the owner by hand; it was not run here (no model endpoint or search engine in this worktree).
 - Not in G3: the TV host, template, media fill, presence and the phone. The phone and TV do not read briefings yet.
+## 2026-12-09 (UTB-1161: G4a picture store and G4b Commons resolver for briefings)
+
+- Cause: a briefing slot needs a real, licensed picture with its credit, kept on the server, never hot-linked. Nothing did that: the research picture route serves only URLs the research recorded, from a memory cache.
+- Now: `briefing_resolve.py` asks Commons once per slot query (licence and author from `extmetadata`, size floor, raster types only, rank order, no repeats). `briefing_assets.py` fetches a chosen picture through the guarded client, sniffs it, re-encodes it as a JPEG with the metadata dropped, resizes the longest side to `[briefing] asset_max_side`, dedupes by the sha256 of the kept bytes and keeps it for `asset_keep_days`.
+- Schema: additive `briefing_assets` (with `data` BLOB) and `briefing_resolved` (source url to asset). `[briefing]` config section with eight `asset_*` fields.
+- Not built here: the page compiler that picks a candidate and the typographic fallback (G3a), the web-image resolver (G4c), clip finder (G4d), AI illustrations (G4e), the person-slot rule (G4e). The G1 schema is on `conduktor/UTB-1117`, not on main; the picture fields follow its slot shape (`origin`, `credit`, `license`).
+- Tests: `tests/test_briefing_assets.py` (21 cases: JPEG and PNG kept, resize and no upscale, EXIF dropped, dedupe, repeat source not fetched, text and error answers refused, a BMP that Pillow can decode refused by the sniff, declared and streamed size caps, minimum side, pixel cap, broken body, private address, prune at `asset_keep_days`, refetch after prune, no Pillow); `tests/test_briefing_resolve.py` (17 cases; hand-written Commons-shaped answer in `fixtures/briefing/commons/search-harbour.json` (not a recorded API answer; to be replaced by a recording): licence, author with HTML stripped, no-licence, SVG, too small and repeat dropped; request shape; empty, error, non-JSON and private-address answers); `tests/test_config.py` (the `[briefing]` example matches the defaults).
+- Found while testing: the request asked for `formatversion=1` but the parser expected the list shape of version 2; the request now asks for version 2 and the fixture uses it.
+- Found while testing: the host is pinned to its IP for the connection, so a test that checks the request URL sees the IP; the tests check the `Host` header instead.
 
 ## 2026-12-08 (UTB-1115: G0a general questions with no TV)
 

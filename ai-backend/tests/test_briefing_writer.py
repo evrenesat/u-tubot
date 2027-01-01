@@ -11,6 +11,7 @@ import pytest
 from tests.conftest import anon_client
 from tests.researchmode_world import World, make_cfg, services
 from utubot.briefing import MODES, BriefingStore, problems
+from utubot.briefing_assets import StoredAsset
 from utubot.briefing_writer import (
     BadRequest,
     BriefingFailed,
@@ -105,7 +106,7 @@ def web() -> World:
 
 
 def build(
-    web: World, *, replies: list | None = None, **briefing
+    web: World, *, replies: list | None = None, pictures=None, **briefing
 ) -> tuple[BriefingWriter, ScriptedModel]:
     cfg = make_cfg()
     cfg.briefing = BriefingConfig(**briefing)
@@ -114,7 +115,7 @@ def build(
     model = ScriptedModel(cfg)
     if replies is not None:
         model.replies = replies
-    writer = BriefingWriter(cfg, ModelAdapter(model), store, search, fetcher)
+    writer = BriefingWriter(cfg, ModelAdapter(model), store, search, fetcher, pictures=pictures)
     return writer, model
 
 
@@ -368,3 +369,125 @@ async def test_route_writer_failure_is_a_502_with_a_plain_reason(env, monkeypatc
     posted = await env.client.post("/v1/me/briefings", json={"subject": SUBJECT})
     assert posted.status_code == 502
     assert "no pages could be read" in posted.text
+
+
+class FakePictures:
+    def __init__(self, stored: StoredAsset | None) -> None:
+        self.stored = stored
+        self.queries: list[tuple[str, str]] = []
+
+    async def resolve(self, query: str, language: str = "en") -> StoredAsset | None:
+        self.queries.append((query, language))
+        if query == "harbour bridge photo":
+            return self.stored
+        return None
+
+
+def media_reply(query: str = "harbour bridge photo") -> dict:
+    return {
+        "title": "Harbour bridge",
+        "pages": [
+            {"type": "cover", "animation": "fade", "title": "Harbour bridge"},
+            {
+                "type": "image",
+                "animation": "ken-burns",
+                "caption": "The bridge",
+                "slots": [{"query": query, "alt": "The harbour bridge"}],
+            },
+            {"type": "text", "animation": "fade", "body": "It opened in 1932 [1]."},
+            {
+                "type": "numbers",
+                "animation": "count-up",
+                "title": "Facts",
+                "items": [{"value": "503", "label": "metres"}],
+            },
+            {"type": "sources", "animation": "fade", "title": "Sources"},
+        ],
+    }
+
+
+async def test_a_slot_query_is_resolved_and_its_asset_listed(web):
+    stored = StoredAsset(
+        id="asset-one",
+        width=800,
+        height=600,
+        bytes=1234,
+        origin="commons",
+        credit="Jane Photographer",
+        license="CC BY-SA 4.0",
+        page_url="https://commons.example/wiki/File:Bridge.jpg",
+    )
+    pictures = FakePictures(stored)
+    writer, _ = build(web, replies=[media_reply()], pictures=pictures)
+    doc = await writer.write("owner", SUBJECT, "en", "quick")
+    assert problems(doc) == []
+    assert pictures.queries == [("harbour bridge photo", "en")]
+    assert doc["assets"] == ["asset-one"]
+    slot = doc["pages"][1]["slots"][0]
+    assert slot["asset_id"] == "asset-one"
+    assert slot["origin"] == "commons"
+    assert slot["credit"] == "Jane Photographer"
+    assert slot["license"] == "CC BY-SA 4.0"
+    assert slot["alt"] == "The harbour bridge"
+
+
+async def test_an_unresolved_slot_stays_valid_without_an_asset(web):
+    writer, _ = build(web, replies=[media_reply("no picture found")], pictures=FakePictures(None))
+    doc = await writer.write("owner", SUBJECT, "en", "quick")
+    assert problems(doc) == []
+    assert doc["assets"] == []
+    slot = doc["pages"][1]["slots"][0]
+    assert slot["asset_id"] is None
+    assert slot["origin"] == "commons"
+    assert slot["credit"] == "Wikimedia Commons"
+    assert slot["license"] is None
+
+
+async def test_the_writer_prompt_offers_image_and_gallery_pages_with_slot_queries(web):
+    writer, model = build(web)
+    await writer.write("owner", SUBJECT, "en", "quick")
+    system = model.calls[-1]["messages"][0]["content"]
+    assert "- image:" in system and "- gallery:" in system
+    assert '"query"' in system and '"alt"' in system
+
+
+async def test_the_post_route_fills_the_slots_and_lists_the_asset(env, monkeypatch):
+    stored = StoredAsset(
+        id="asset-one",
+        width=800,
+        height=600,
+        bytes=1234,
+        origin="commons",
+        credit="Jane Photographer",
+        license="CC BY-SA 4.0",
+        page_url="https://commons.example/wiki/File:Bridge.jpg",
+    )
+
+    async def plan(subject, language):
+        return ["harbour bridge"]
+
+    async def read(queries):
+        return [{"number": 1, "url": PAGE_URL, "title": "The story", "text": BODY}]
+
+    async def ask(messages):
+        return media_reply()
+
+    async def resolve(query, language="en"):
+        return stored
+
+    monkeypatch.setattr(env.svc.briefing_writer, "_plan", plan)
+    monkeypatch.setattr(env.svc.briefing_writer, "_read", read)
+    monkeypatch.setattr(env.svc.briefing_writer, "_ask", ask)
+    monkeypatch.setattr(env.svc.briefing_resolver, "resolve", resolve)
+    monkeypatch.setattr(env.svc.cfg.researchmode, "enabled", True)
+    monkeypatch.setattr(env.svc.cfg.researchmode.search, "url", "http://searx.example/search")
+    posted = await env.client.post(
+        "/v1/me/briefings", json={"subject": SUBJECT, "language": "en", "mode": "quick"}
+    )
+    assert posted.status_code == 201, posted.text
+    got = await env.client.get(f"/v1/me/briefings/{posted.json()['id']}")
+    assert got.status_code == 200
+    doc = got.json()
+    assert problems(doc) == []
+    assert doc["assets"] == ["asset-one"]
+    assert doc["pages"][1]["slots"][0]["asset_id"] == "asset-one"

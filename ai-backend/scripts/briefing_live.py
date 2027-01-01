@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from utubot.briefing import BriefingStore, problems  # noqa: E402
+from utubot.briefing_assets import AssetStore  # noqa: E402
+from utubot.briefing_resolve import BriefingResolver  # noqa: E402
 from utubot.briefing_writer import BriefingFailed, BriefingWriter  # noqa: E402
 from utubot.config import load_config  # noqa: E402
 from utubot.db import Database  # noqa: E402
@@ -40,7 +42,12 @@ async def run(cfg, subject: str, language: str, mode: str) -> dict:
     llm = LLMClient(cfg, db=db)
     research = ResearchStore(db)
     writer = BriefingWriter(
-        cfg, llm, store, SearchService(cfg, research), PageFetcher(cfg, research)
+        cfg,
+        llm,
+        store,
+        SearchService(cfg, research),
+        PageFetcher(cfg, research),
+        pictures=BriefingResolver(cfg.briefing, AssetStore(cfg.briefing, db)),
     )
     try:
         doc = await writer.write(LIVE_USER, subject, language, mode)

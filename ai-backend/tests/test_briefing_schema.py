@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import OTHER_TOKEN
+from tests.conftest import OTHER_TOKEN, anon_client
 from utubot.briefing import Briefing, BriefingInvalid, BriefingStore, check, problems
 from utubot.cli import main
 from utubot.config import BriefingConfig
@@ -497,3 +497,86 @@ def test_stored_document_is_the_checked_one(env):
 def test_the_published_json_schema_is_the_code():
     schema = Path(__file__).resolve().parents[2] / "ai" / "briefing.schema.json"
     assert json.loads(schema.read_text(encoding="utf-8")) == Briefing.model_json_schema()
+
+
+async def test_the_asset_route_serves_the_cached_picture_bytes_for_its_owner(env):
+    jpeg = b"\xff\xd8\xff" + b"\x00" * 40
+    env.svc.briefings.save("owner", doc_with(five_pages(), id="asset-route", assets=["asset-one"]))
+    env.svc.db.execute(
+        "INSERT INTO briefing_assets(id,mime,width,height,bytes,origin,credit,license,page_url,data,"
+        "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            "asset-one",
+            "image/jpeg",
+            800,
+            600,
+            len(jpeg),
+            "commons",
+            "Jane",
+            "CC0",
+            "",
+            jpeg,
+            env.svc.briefing_assets.clock(),
+        ],
+    )
+    got = await env.client.get("/v1/me/briefings/asset-route/assets/asset-one")
+    assert got.status_code == 200, got.text
+    assert got.content == jpeg
+    assert got.headers["content-type"] == "image/jpeg"
+
+
+async def test_the_asset_route_refuses_an_asset_not_listed_in_the_briefing(env):
+    jpeg = b"\xff\xd8\xff" + b"\x00" * 40
+    env.svc.briefings.save("owner", doc_with(five_pages(), id="asset-route"))
+    env.svc.db.execute(
+        "INSERT INTO briefing_assets(id,mime,width,height,bytes,origin,credit,license,page_url,data,"
+        "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            "asset-one",
+            "image/jpeg",
+            800,
+            600,
+            len(jpeg),
+            "commons",
+            "Jane",
+            "CC0",
+            "",
+            jpeg,
+            env.svc.briefing_assets.clock(),
+        ],
+    )
+    got = await env.client.get("/v1/me/briefings/asset-route/assets/asset-one")
+    assert got.status_code == 404
+
+
+async def test_the_asset_route_is_per_user_and_refuses_a_missing_briefing(env):
+    jpeg = b"\xff\xd8\xff" + b"\x00" * 40
+    env.svc.briefings.save("owner", doc_with(five_pages(), id="asset-route", assets=["asset-one"]))
+    env.svc.db.execute(
+        "INSERT INTO briefing_assets(id,mime,width,height,bytes,origin,credit,license,page_url,data,"
+        "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            "asset-one",
+            "image/jpeg",
+            800,
+            600,
+            len(jpeg),
+            "commons",
+            "Jane",
+            "CC0",
+            "",
+            jpeg,
+            env.svc.briefing_assets.clock(),
+        ],
+    )
+    other = await env.client.get(
+        "/v1/me/briefings/asset-route/assets/asset-one",
+        headers={"Authorization": f"Bearer {OTHER_TOKEN}"},
+    )
+    assert other.status_code == 404
+    missing = await env.client.get("/v1/me/briefings/no-briefing/assets/asset-one")
+    assert missing.status_code == 404
+    invalid = await env.client.get("/v1/me/briefings/asset-route/assets/bad!id")
+    assert invalid.status_code == 400
+    anon = await anon_client(env).get("/v1/me/briefings/asset-route/assets/asset-one")
+    assert anon.status_code in (401, 403)

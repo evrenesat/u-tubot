@@ -1078,6 +1078,8 @@ Which pages go to the browser (UTB-1656): `[research] browser_read_hosts` lists 
 
 The main web UI has a Research page (nav "Research") with the sessions (one per video, film or day of other questions; newest first, searchable by question, 20 a page). A session shows every entry in order: question, mode, time, the About line, the answer as the phone shows it (spoilers stay hidden until tapped), the sources and the steps (collapsed), and links to the video. "Copy as Markdown" and "Download .md" use `GET /v1/me/research/sessions/{id}.md`; one entry is `GET /v1/me/research/{id}.md`. Both are `text/markdown`, need a signed-in user and only show that user's entries. Contract: `ai/CONTRACT.md` ("Research as Markdown").
 
+Briefing pictures (`ai/CONTRACT.md`, "Briefing pictures", UTB-1161, G4a and G4b): `src/utubot/briefing_resolve.py` finds a picture for a slot on Wikipedia or Wikimedia Commons (licence and author from the API), `src/utubot/briefing_assets.py` fetches it once, re-encodes it as a JPEG (metadata dropped), resizes its longest side to `[briefing] asset_max_side` and keeps it for `asset_keep_days`; the writer fills each slot query and `GET /v1/me/briefings/{briefing_id}/assets/{asset_id}` serves the cached bytes. Needs the `watched` extra (Pillow); without it no picture is kept. Config: `[briefing]` in `config.example.toml`.
+
 ## Watch along
 
 Plan: `ai/CONTRACT.md` ("Watch along"). A persona watches the video or film the TV plays with the viewer on the phone page (`/phone/#/w`). Off by default:

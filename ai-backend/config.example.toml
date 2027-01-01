@@ -476,10 +476,6 @@ max_tokens = 2000
 
 # Films: the transcript of a film cut is its subtitles, found by IMDb id on a Stremio subtitles
 # add-on. Only the IMDb id, season/episode and the stream's file name and size are sent.
-# [briefing]                      # TV briefings (G1): kept per user
-# keep_days = 30
-# view_ttl_s = 60                 # how long a TV's view token for one briefing lives (POST /v1/device/briefings/{id}/view)
-# assets_dir = ""                 # folder of stored briefing asset files; empty means no asset files are served
 
 # [reports]                       # crash reports and player logs the TVs upload
 # keep_days = 30
@@ -1271,6 +1267,26 @@ command_verbs = ["play", "pause", "stop", "summarize", "summarise", "explain", "
 # The ledger is always on; `keep_days` only bounds the table (the sweep drops failures older than it).
 [ledger]
 keep_days = 90
+
+# Briefings for the TV (POST /v1/me/briefings): kept per user for keep_days; pictures
+# (src/utubot/briefing_assets.py) are fetched once, re-encoded as JPEG (metadata dropped), kept for asset_keep_days.
+[briefing]
+keep_days = 30
+default_mode = "accurate"
+search_queries = 4
+max_pages = 12
+source_chars = 4000
+write_deadline_s = 300.0
+view_ttl_s = 60                 # how long a TV's view token for one briefing lives (POST /v1/device/briefings/{id}/view)
+assets_dir = ""                 # folder of stored briefing asset files; empty serves cached JPEG bytes from the asset store
+asset_fetch_timeout_s = 10.0
+asset_fetch_max_bytes = 10485760
+asset_max_redirects = 3
+asset_max_side = 1920          # the longest side after resizing; never upscaled
+asset_max_pixels = 40000000    # a picture larger than this is refused before decoding
+asset_keep_days = 30
+asset_min_side = 480           # a picture whose shorter side is smaller is refused
+asset_search_limit = 8         # candidates a resolver reads per slot
 
 # Voice playback boundary candidates (src/utubot/playback/candidates.py). Pure functions over the stored transcript.
 [playback]

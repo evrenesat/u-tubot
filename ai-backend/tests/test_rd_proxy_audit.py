@@ -38,6 +38,18 @@ RD_CAPABLE = {
 }
 
 NOT_REAL_DEBRID = {
+    (
+        "briefing_assets.py",
+        "AssetStore._download",
+    ): "a briefing picture from the open web, never a film",
+    (
+        "briefing_resolve.py",
+        "CommonsResolver._get",
+    ): "Wikimedia Commons picture search, never a film",
+    (
+        "briefing_resolve.py",
+        "WikipediaResolver._get",
+    ): "Wikipedia and Wikimedia Commons picture lookup, never a film",
     ("castlist.py", "_get_json"): "the cast services (TMDB, Wikidata and Commons), never a film",
     ("captions/engines.py", "OpenAIEngine._ask"): "speech engine on the model host",
     ("engine_claim.py", "EngineClaimClient.ask"): "the engine claim service",

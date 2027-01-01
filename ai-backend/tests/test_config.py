@@ -26,3 +26,17 @@ def test_cast_example_documents_every_key():
     text = (Path(__file__).resolve().parents[1] / "config.example.toml").read_text()
     for name in CastConfig.model_fields:
         assert f"# {name} =" in text, name
+
+
+def test_briefing_example_matches_defaults():
+    import tomllib
+    from pathlib import Path
+
+    from utubot.config import BriefingConfig
+
+    example = Path(__file__).resolve().parents[1] / "config.example.toml"
+    section = tomllib.loads(example.read_text())["briefing"]
+    defaults = BriefingConfig().model_dump()
+    assert set(section) == set(defaults)
+    for key, value in section.items():
+        assert defaults[key] == value, key

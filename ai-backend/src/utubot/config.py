@@ -698,7 +698,9 @@ class ReportsConfig(BaseModel):
 class BriefingConfig(BaseModel):
     """Briefings for the TV (`/v1/me/briefings`), kept per user for `keep_days`. The writer (`briefing_writer.py`)
     searches the open web for `search_queries` queries, reads at most `max_pages` pages and gives the model
-    at most `source_chars` characters of each."""
+    at most `source_chars` characters of each. Pictures (`[briefing]`, `src/utubot/briefing_assets.py`) are
+    fetched once, re-encoded as a JPEG with their longest side at most `asset_max_side`, kept for
+    `asset_keep_days` and never served from their source."""
 
     keep_days: int = Field(30, ge=1)
     default_mode: Literal["quick", "accurate", "deep"] = "accurate"
@@ -710,6 +712,14 @@ class BriefingConfig(BaseModel):
     view_ttl_s: float = Field(60.0, gt=0)
     # folder of the stored briefing asset files; empty means no asset files are served
     assets_dir: str = ""
+    asset_fetch_timeout_s: float = Field(10.0, gt=0)
+    asset_fetch_max_bytes: int = Field(10 * 1024 * 1024, ge=1024)
+    asset_max_redirects: int = Field(3, ge=0)
+    asset_max_side: int = Field(1920, ge=64)
+    asset_max_pixels: int = Field(40_000_000, ge=1)
+    asset_keep_days: int = Field(30, ge=1)
+    asset_min_side: int = Field(480, ge=1)
+    asset_search_limit: int = Field(8, ge=1)
 
 
 SCREEN_HISTORY_KEEP_S = 2 * 60 * 60

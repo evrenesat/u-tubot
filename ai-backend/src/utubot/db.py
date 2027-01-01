@@ -432,6 +432,18 @@ CREATE TABLE IF NOT EXISTS film_subtitle_sync(
   confidence TEXT NOT NULL DEFAULT 'low', anchors INTEGER NOT NULL DEFAULT 0,
   windows INTEGER NOT NULL DEFAULT 0, median_error_ms INTEGER NOT NULL DEFAULT 0,
   updated_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(file_key, subtitle_sha));
+CREATE TABLE IF NOT EXISTS briefing_assets(
+  id TEXT PRIMARY KEY, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+  bytes INTEGER NOT NULL, origin TEXT NOT NULL, credit TEXT NOT NULL DEFAULT '',
+  license TEXT NOT NULL DEFAULT '', page_url TEXT NOT NULL DEFAULT '', data BLOB NOT NULL,
+  created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS briefing_assets_created ON briefing_assets(created_at);
+CREATE TABLE IF NOT EXISTS briefing_resolved(
+  source_url TEXT PRIMARY KEY, asset_id TEXT NOT NULL, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS briefing_queries(
+  query TEXT NOT NULL, language TEXT NOT NULL, asset_id TEXT NOT NULL,
+  created_at REAL NOT NULL, PRIMARY KEY(query, language));
+CREATE INDEX IF NOT EXISTS briefing_queries_created ON briefing_queries(created_at);
 """
 
 TASTE_META_COLUMNS = {
