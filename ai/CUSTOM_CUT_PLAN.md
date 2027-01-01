@@ -1,7 +1,6 @@
 # Custom director's cut by voice (plan)
 
-Status: draft 3, 2026-12-31. Step 1 findings from code; emulator baseline deferred to checkpoint 1 (owner
-acceptance requested).
+Status: draft 4, 2027-01-01. Step 1 findings from code and emulator baseline (recorded below).
 Scope: one-press custom cut description by voice on the TV (TV microphone; the remote's own mic key belongs to
 Google assistant and is not relied on, `ai/VOICE_CONTROL_PLAN.md:102-104`) or phone, coordinated
 by a stronger engine, follow-up versions, inbox naming, and extension parity.
@@ -16,7 +15,9 @@ Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Dire
 
 - One press from the player and from a video's menu starts "Describe the cut by voice…"; the TV microphone
   (the remote's own mic key belongs to Google assistant and is not relied on) or the phone microphone records,
-  the recognised words are shown, and you can say more to correct them before building.
+  the recognised words are shown in an editable box, and you can say more to add to them before building: a
+  further recording appends the new words to the words already shown (never wipes them) on the TV, the phone
+  web sheet and the native phone app.
 - A described cut goes through a coordinator on a stronger engine: it turns your words into a cut brief
   (keep, drop, target length, order, picture needed), chooses tools (transcript, scene descriptions),
   builds, checks the result against the brief and repairs it once. It asks at most one short question,
@@ -24,11 +25,13 @@ Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Dire
   sheets, the build waits for the answer, and if nobody answers before the server's wait limit it proceeds
   with the coordinator's stated default assumption, recorded in the cut. Dismissing cancels the build.
 - The coordinator engine has its own setting on the server's model page, separate from the presets,
-  named by role (a tier alias). Its default is chosen by measuring the usual `[llm.cuts]` engine and the
-  named stronger local aliases (`glm-5.3-flash`, `vision`/`utubot-vision`, and `deepseek-v4.1-flash` where
-  time allows; earlier `heavy`/`heavy-alt`/`light` if still served) on described requests in
-  `scripts/cut_bench.py`, reporting quality and time; the measured default is recorded in
-  `config.example.toml`, `docs/server.md` and `ai-backend/fixtures/cuts/CHOICE-<date>-director.md`.
+  named by role (a tier alias), and it ships configured: the Director card is on the model page without
+  the owner adding a table, and described cuts run on it out of the box. Its default is chosen by
+  measuring the usual `[llm.cuts]` engine and the named stronger local aliases (`glm-5.3-flash`,
+  `vision`/`utubot-vision`, and `deepseek-v4.1-flash` where time allows; earlier `heavy`/`heavy-alt`/`light`
+  if still served) on described requests in `scripts/cut_bench.py`, reporting quality and time; the
+  measured default alias ships in `config.py`, `config.example.toml`, `docs/server.md` and
+  `ai-backend/fixtures/cuts/CHOICE-<date>-director.md`.
 - A finished cut can be followed up ("shorter", "keep the interview part") from its ready cut on the TV,
   phone or extension; each follow-up is a new version (`cut_version`) linked to its parent and every
   version is kept.
@@ -39,12 +42,19 @@ Related: `ai/CUT_MODES_PLAN.md`, `ai/FILM_CUTS_PLAN.md`, `ai/CONTRACT.md` ("Dire
 
 ## Assumptions made (reviewer/owner can change)
 
-- Setting: `[llm.cuts_director]` task (feature `cuts_director`, role label "Director (described cuts)") on
-  the existing model page/feature override plumbing; presets keep `[llm.cuts]`. The task defaults are
-  `reasoning_effort = "medium"` and `max_tokens = 4000`; `model` is the measured default alias (or the
-  configured `[llm.cuts]` alias until measured).
+- Setting: `[llm.cuts_director]` is a configured task `LLMConfig.cuts_director: LLMTask` (not optional
+  `None`), feature `cuts_director`, role label "Director (described cuts)", on the existing model
+  page/feature override plumbing; presets keep `[llm.cuts]`. Its task defaults are
+  `reasoning_effort = "medium"` and `max_tokens = 4000` (the LLMTask defaults applied when the table
+  names only `model`); its `model` is the measured director alias shipped as the default in `config.py`
+  and `config.example.toml`, so the Director card is always listed on the model page and described cuts
+  always run on `cuts_director` without the owner adding a table. There is no `None` task and no
+  fallback to `[llm.cuts]`.
 - Default engine is selected from a measured `scripts/cut_bench.py` run over described requests, not
-  guessed; until measured, the configured `[llm.cuts]` engine is the safe fallback.
+  guessed. Checkpoint 3 runs the measurement and records the pick in
+  `fixtures/cuts/CHOICE-<date>-director.md`, `config.py`, `config.example.toml` and `docs/server.md`;
+  until that run, the shipped default alias is `glm-5.3-flash`, the best-quality local alias in
+  `CHOICE-2026-11-29.md`, and checkpoint 3 replaces it with the described-request pick.
 - At most one question is part of the coordinator response; no question when the brief is unambiguous. The
   question and its default assumption ride on the cut request card/document, are answered with
   `PUT /v1/cut-requests/{id} {"answer"}` while `state="asking"`, and a timeout proceeds with the default
@@ -77,16 +87,15 @@ but no cut-request UI/routes, so today its microphone is not wired to cuts.
 There is no one-press entry from the player/video menu directly to voice: it is a row inside the cuts menu
 ("Describe by voice…"), and on TV "Describe on phone…" only opens a QR waiting sheet; phone voice lives on
 the browser sheet. Emulator check: `adb` and AVDs `tv`, `tablet` exist on this host, but no emulator instance
-was running at write time; the emulator baseline is deferred to checkpoint 1 (owner acceptance requested)
-and checkpoint 1 runs these paths on the emulator with `scripts/emulator_mock_backend.py`, including the
-failure cases (speech busy, no captions, no picture), extending the mock backend for `/v1/speech` if needed,
-and records the result.
+was running at write time. The emulator baseline was run on the `tv` AVD with
+`scripts/emulator_mock_backend.py` (and its `/v1/speech` and `/__mock/cuts?fail=` controls) and its findings
+are recorded in section 1.7 below.
 
 ### 1.2 Current described-cut build
 
 - A prompt is stored on `cut_requests.prompt`; `CutService._instruction` returns it as the task text
-  (`cuts.py:3772`). `CutService._label` returns `row["prompt"]` for described cuts (`cuts.py:3802`), and
-  `cut_document` stores it as `label[:80]` (`cuts.py:1411`). `cuts_model` uses `[llm.cuts]` (`cuts.py:107`).
+  (`cuts.py:3786`). `CutService._label` returns `row["prompt"]` for described cuts (`cuts.py:3815`), and
+  `cut_document` stores it as `label[:80]` (`cuts.py:1425`). `cuts_model` uses `[llm.cuts]` (`cuts.py:108`).
 - Quick path: one transcript-only model pass with `[llm.cuts]` (`CUT_SYSTEM`, no reasoning effort by
   default), `parse_cut_answer`, optional target from `parse_length_intent`, `finalize_parts`. There is no
   coordinator/brief, no tool choice, no check against the owner's words, and no semantic result-vs-brief
@@ -94,9 +103,9 @@ and records the result.
   rank retry (`choose_problem`), Watched does not.
 - Watched path (`watch/service.py`) does have scene descriptions via `[llm.cuts_vision]` and an editor
   pass on `[llm.cuts]`, but still no brief/coordinator, no result-vs-brief check, and picture is chosen by
-  mode rather than by what the words need. Its `_ask_watched` (`watch/service.py:610-735`) has the same
+  mode rather than by what the words need. Its `_ask_watched` (`watch/service.py:612`) has the same
   format repair round and target-length retry as Quick; Quick's `_ask_parsed`/`_ask_parts`
-  (`cuts.py:4067-4118,4124-4165`) perform one format repair and one target-length retry (plus Quick's
+  (`cuts.py:4071`, `cuts.py:4140`) perform one format repair and one target-length retry (plus Quick's
   rank retry); neither path checks the result semantically against the owner's brief.
 - "Your cuts" (`cuts.py` `own_cuts`, `rename_own_cut`) keys described cuts by `prompt_key` and keeps a
   name from the first words; it does not keep versions or follow-ups. A follow-up prompt today creates a
@@ -108,13 +117,15 @@ and records the result.
 - Engine busy: speech MSG_BUSY; cut `LLMError` message; coordinator must say its own busy reason.
 - No captions: `needs_transcript`, transcript wait, "This transcript has no timed speech to cut."
 - No picture data: Quick ignores picture; Watched unavailable without `[llm.cuts_vision]`/Pillow or fails
-  on download/describe and offers Quick. Coordinator choosing picture tool must handle absent picture with
-  a plain reason and fall back to transcript when the brief allows it.
+  on download/describe and offers Quick (the server's real wording is `NOT_CONFIGURED`, `NOT_INSTALLED`,
+  `Watched could not describe the video: ... Use Quick instead.` or `This video has no speech or picture
+  to cut.`; the mock's `fail=no_picture` stages the last of these). Coordinator choosing picture tool must
+  handle absent picture with a plain reason and fall back to transcript when the brief allows it.
 - Inbox today (`cuts.py:_finish` -> `inbox.add`) uses `KIND_CUT` with `title` = the video title and
-  `label` = `doc["label"]`; for described cuts `_label` returns the prompt (`cuts.py:3802`) and
-  `cut_document` truncates it to 80 chars (`cuts.py:1411`), so the label already carries the owner's
+  `label` = `doc["label"]`; for described cuts `_label` returns the prompt (`cuts.py:3815`) and
+  `cut_document` truncates it to 80 chars (`cuts.py:1425`), so the label already carries the owner's
   description (truncated). Only the renamed own-cut name (`cut_names`) is unused, `prompt_key` is null for
-  cuts (`inbox.py:149`, `ai/CONTRACT.md:1174-1183`), `title` is the video title, and described cuts are not
+  cuts (`inbox.py:149`, `ai/CONTRACT.md:1184`), `title` is the video title, and described cuts are not
   marked as "asked for on purpose" differently from presets.
 - No coordinator engine setting, no measured default in `scripts/cut_bench.py`, no follow-up versions.
 
@@ -175,7 +186,7 @@ and records the result.
   `mode`); the request card from `GET /v1/cuts/{id}` / `GET /v1/cut-requests` and the cut document add
   `parent_request_id`, `root_key`, `cut_version` (plus `parent_cut_key` on the document, and the additive
   cut document `brief`). The cut document's existing `"version": CUT_DOC_VERSION` stays the document schema
-  version (`cuts.py:139,1407`, `ai/CONTRACT.md:816`); the chain version is `cut_version`, never `version`.
+  version (`cuts.py:153,1421`, `ai/CONTRACT.md:820`); the chain version is `cut_version`, never `version`.
   `GET /v1/own-cuts` groups entries by `root_key` and stays additive: each entry keeps the old top-level
   fields (`key` = `root_key`, `name`, `prompt`, `state`, `request_id`, `video_id`, `titles`, `updated_at`,
   and `title`/`duration_s`/`stage`/`progress`/`ahead`/`error`/`mode`/`kept_s`/`parts`/`cut` when present)
@@ -215,19 +226,25 @@ and records the result.
 
 ### 1.6 Coordinator engine setting, model page and measured default
 
-- Config and plumbing: `LLMConfig.cuts_director: LLMTask | None = None` (task defaults
-  `reasoning_effort = "medium"`, `max_tokens = 4000`, `model` = the measured default alias or the
-  configured `[llm.cuts]` alias until measured); `FEATURE_KEYS` gains `"cuts_director"`; `_tag_features`
-  tags a configured `cuts_director` task with feature `"cuts_director"`; `feature_model` /
-  `feature_fallback` / `feature_configured` cover it through `FEATURE_KEYS`. `admin.js` adds
-  `FEATURE_LABELS["cuts_director"] = "Director (described cuts)"` and
+- Config and plumbing: `LLMConfig.cuts_director: LLMTask = LLMTask(model=<measured director alias>,
+  reasoning_effort="medium", max_tokens=4000, feature="cuts_director")` is a configured task, never
+  optional `None`. The shipped `model` is the measured director alias recorded in
+  `fixtures/cuts/CHOICE-<date>-director.md` (until the described measurement runs, `glm-5.3-flash` from
+  `CHOICE-2026-11-29.md`; checkpoint 3 replaces it with the measured pick); `reasoning_effort = "medium"`
+  and `max_tokens = 4000` are its LLMTask defaults, so an owner's `[llm.cuts_director]` table that names
+  only `model` keeps them. `FEATURE_KEYS` gains `"cuts_director"`; `_tag_features` tags the configured
+  `cuts_director` task with feature `"cuts_director"`; `feature_model` / `feature_fallback` /
+  `feature_configured` cover it through `FEATURE_KEYS`. Because the task is configured out of the box,
+  the model page lists the Director card and `feature_configured("cuts_director")` is true without the
+  owner adding a table; described cuts always run on `cuts_director`, with no fallback to `[llm.cuts]`.
+  `admin.js` adds `FEATURE_LABELS["cuts_director"] = "Director (described cuts)"` and
   `FEATURE_HINTS["cuts_director"] = "Coordinating described cuts: brief, tools, build, check and repair."`.
-  `config.example.toml` adds a commented `[llm.cuts_director]` table with the measured default alias note,
-  `reasoning_effort = "medium"`, `max_tokens = 4000` and the measurement source, plus
-  `[cuts] question_wait_s = 60`. `docs/server.md` adds `[llm.cuts_director]` to the `[llm]` task list and
-  Director's cuts "Choosing the model", adds `question_wait_s` to the `[cuts]` paragraph, and names the
-  feature on the model page. `ai/CONTRACT.md` adds `cuts_director` to the feature list (`FEATURE_KEYS`
-  paragraph; listed only once configured, like `cuts`/`cuts_vision`) and to feature model resolution at
+  `config.example.toml` ships the configured `[llm.cuts_director]` table (`model = "<measured alias>"`,
+  `reasoning_effort = "medium"`, `max_tokens = 4000`, measurement source) and `[cuts] question_wait_s = 60`.
+  `docs/server.md` adds `[llm.cuts_director]` to the `[llm]` task list and Director's cuts "Choosing the
+  model", adds `question_wait_s` to the `[cuts]` paragraph, and names the feature on the model page.
+  `ai/CONTRACT.md` adds `cuts_director` to the feature list (`FEATURE_KEYS` paragraph; listed as a
+  configured task like `summary`/`answer`, not only once configured) and to feature model resolution at
   checkpoint 6.
 - Measured default: run `ai-backend/scripts/cut_bench.py` (the actual runner behind `utubot/cutbench.py`)
   against the usual `[llm.cuts]` alias (today `utubot-local`: Bonsai on XTX, Ornith on Mac fallback) and
@@ -239,24 +256,27 @@ and records the result.
   them. The cloud `utubot` (Lithos) alias is reference only with `--allow-cloud`, never a default (owner
   local rule). The bench measures described requests with the coordinator task defaults (`medium` reasoning,
   `max_tokens` 4000) and reports quality and time; the pick is recorded in
-  `ai-backend/fixtures/cuts/CHOICE-<date>-director.md`, `config.example.toml` and `docs/server.md`. Until
-  the run, `[llm.cuts_director]` falls back to the configured `[llm.cuts]` alias.
+  `ai-backend/fixtures/cuts/CHOICE-<date>-director.md`, `config.py`, `config.example.toml` and
+  `docs/server.md`. The measured default ships as the configured `cuts_director` task (see above), not
+  as a commented example the owner must add.
 - Script/report update: `ai-backend/src/utubot/cutbench.py` adds described-request fixtures (prompt
   descriptions with hand-marked must-keep/must-skip spans and brief expectations) and a scorer for the
-  coordinator brief/build/check/repair path; `ai-backend/scripts/cut_bench.py` gains a described-request
-  mode (e.g. `--described`) and task options for the coordinator task (alias, reasoning, max_tokens) so it
-  can run described requests, compares usual vs stronger engines, and writes the quality/time JSON report.
-- Tests: `ai-backend/tests/test_feature.py` covers `cuts_director` listed once configured, feature override
-  and reset, unknown feature refusal, alias validation; `ai-backend/tests/test_config.py` covers
-  `cuts_director` feature tagging and `question_wait_s` validation; `ai-backend/tests/test_cutbench.py`
-  covers described fixtures/scorer/report.
+  coordinator brief/build/check/repair path reusing `cut_brief.py`'s prompts and parsers; `ai-backend/scripts/cut_bench.py`
+  gains a described-request mode (e.g. `--described`) and task options for the coordinator task (alias,
+  reasoning, max_tokens) so it can run described requests, compares usual vs stronger engines, and
+  writes the quality/time JSON report.
+- Tests: `ai-backend/tests/test_feature.py` covers `cuts_director` always listed/configured out of the box
+  with its task defaults, feature override and reset, unknown feature refusal, alias validation;
+  `ai-backend/tests/test_config.py` covers `cuts_director` feature tagging and `question_wait_s`
+  validation; `ai-backend/tests/test_cutbench.py` covers described fixtures/scorer/report.
 
 ## 2. Library survey (reuse, no new runtime dependency expected)
 
 | Existing piece | What it gives | Use in this work |
 |---|---|---|
 | `llm.py` (`LLMTask`, `LLMClient`, `effective_model`, `chain`, `features.override_for`, `STUDIO_RECORDER`, session affinity, cost/time) | Per-task alias/provider/reasoning/max_tokens/fallback; feature override on model page; measured calls and studio recorder plumbing | New `[llm.cuts_director]` task/feature, coordinator calls with own model and reasoning; record quality/time |
-| `studio.py` (`Studio`, `step`; `cuts.py:57` imports `Studio, step`) | Studio steps, call recording, run/cost/time attribution | Coordinator steps and measured coordinator calls |
+| `studio.py` (`Studio`, `step`; `cuts.py:58` imports `Studio, step`) | Studio steps, call recording, run/cost/time attribution | Coordinator steps and measured coordinator calls |
+| `cut_brief.py` on `origin/main` (UTB-3870 / PR #1180: `CutBrief`, `BRIEF_SYSTEM`, `CHECK_SYSTEM`, `parse_brief`, `brief_messages`, `brief_instruction`, `check_messages`, `parse_check`) | Pure brief/check module (no model call, no DB, no `cuts.py` import): parses and validates the brief JSON, builds the brief/check messages and parses the check answer | Reuse directly in the coordinator and the bench scorer instead of writing a second brief/check implementation in `cuts.py`; keep the shipped prompts and parsers the same in code and bench |
 | `config.py` (`FEATURE_KEYS`, `CutsConfig`, `LLMConfig._tag_features`, model settings catalog) | Role/tier task config, feature tagging, validation, settings page metadata | Add `cuts_director` role alias/task, `FEATURE_KEYS` and tagging, `cuts.question_wait_s`, default selection/report, validation |
 | `admin.js` (`FEATURE_LABELS`, `FEATURE_HINTS`) | Model page feature cards and role labels | Add "Director (described cuts)" label/hint for `cuts_director` |
 | `cuts.py` (`CutEngine`, `build_units`, `serialize_units`, `parse_cut_answer`, `finalize_parts`, `cut_document`, `CutService`, cache keys, `_finish`, inbox) | Transcript units, cut document, cache, jobs, inbox | Brief/tool/build/check/repair pipeline, parent context, follow-up request chain, own-cut naming |
@@ -281,20 +301,24 @@ Cut tab timing (checkpoint 16 / R2) and the `custom-cut-voice` row names the Inb
 
 1. **Emulator + baseline check**: run the three Describe paths on emulator with mock backend and record
    what works/fails (nothing heard, speech busy, no captions, no picture), extending the mock backend for
-   `/v1/speech` if needed. Commit findings to DEVLOG/plan. Deferred from Step 1 until owner acceptance
-   (owner card in fix r2); if accepted, this is the first build checkpoint.
-2. **Coordinator engine + brief/tools/build/check/repair** in `cuts.py`: add `[llm.cuts_director]` role
-   config (task defaults `medium`/4000), `FEATURE_KEYS`/`_tag_features`, `admin.js` labels/hints,
-   `config.example.toml` table, `docs/server.md` feature/model docs, contract feature list; add
-   `cuts.question_wait_s` in `config.py` and `config.example.toml`; described requests only run coordinator
-   (presets unchanged); brief has keep/drop/target/order/picture_needed; tool choice transcript/scene;
+   `/v1/speech` if needed. Commit findings to DEVLOG/plan. Baseline findings are in section 1.7; this
+   checkpoint repeats the walk against the built checkpoints' changes.
+2. **Coordinator engine + brief/tools/build/check/repair** in `cuts.py`: add `[llm.cuts_director]` as a
+   configured task (not optional; shipped measured default alias, task defaults `medium`/4000),
+   `FEATURE_KEYS`/`_tag_features`, `admin.js` labels/hints, configured `config.example.toml` table,
+   `docs/server.md` feature/model docs, contract feature list; add `cuts.question_wait_s` in `config.py` and
+   `config.example.toml`; reuse `ai-backend/src/utubot/cut_brief.py` (`CutBrief`, `BRIEF_SYSTEM`,
+   `CHECK_SYSTEM`, `parse_brief`, `brief_messages`, `brief_instruction`, `check_messages`, `parse_check`)
+   for the brief and check instead of a second implementation inside `cuts.py`; described requests only run
+   coordinator (presets unchanged); brief has keep/drop/target/order/picture_needed; tool choice transcript/scene;
    build via existing cut engine; check against brief and repair once; at most one optional question with
    the 1.4 wire fields, answer route, `asking` wait/timeout-default/dismiss behavior and client surfaces;
    failures plain. Add feature override/validation tests and coordinator tests.
 3. **Measured default in `scripts/cut_bench.py`**: add described-request fixtures/scorer in `cutbench.py`
-   and `--described`/coordinator task options in `scripts/cut_bench.py`, run usual vs stronger candidate
-   aliases, report quality/time in JSON and `fixtures/cuts/CHOICE-<date>-director.md`, set the documented
-   default in `config.example.toml` and `docs/server.md`; tests for scorer/report.
+   reusing `cut_brief.py`'s prompts/parsers and `--described`/coordinator task options in
+   `scripts/cut_bench.py`, run usual vs stronger candidate aliases, report quality/time in JSON and
+   `fixtures/cuts/CHOICE-<date>-director.md`, set the shipped default alias in `config.py`,
+   `config.example.toml` and `docs/server.md`; tests for scorer/report.
 4. **Follow-up versions + inbox naming**: implement the 1.5 parent/version columns (`parent_request_id`,
    `root_key`, `cut_version`, `brief`), parent lookup with `404`/`400` refusals, coordinator parent context,
    routes, additive `own-cuts` top-level fields + `versions` groups, cache/identity rules and client entry
@@ -302,8 +326,10 @@ Cut tab timing (checkpoint 16 / R2) and the `custom-cut-voice` row names the Inb
    `prompt_key` root_key, `title` video title and `label` described name/own-cut name, rename updates
    existing Inbox rows; tests.
 5. **One-press voice from player and video menu + phone mic**: add direct player/menu entry, TV mic and
-   phone (web + native app) recording, recognised text shown and corrected by saying more, plus the
-   question answer and follow-up entry surfaces; failures surfaced; tests (Java unit + backend tests).
+   phone (web + native app) recording, recognised text shown in an editable box, and corrected by saying
+   more: each further recording appends the new words to the shown transcript (never replaces/clears it)
+   on TV, phone web and native phone; plus the question answer and follow-up entry surfaces; failures
+   surfaced; tests (Java unit + backend tests) cover the append behavior on TV and phone web/native.
 6. **Contract/docs + parity + verification**: update `ai/CONTRACT.md` endpoints/fields (question, answer,
    parent/`cut_version`, brief, Inbox `intentional` and `prompt_key` for described cuts, feature
    `cuts_director`), extension parity rows (`custom-cut-voice`, `cut-model` at checkpoint 16/R2), DEVLOG;
@@ -318,5 +344,7 @@ Cut tab timing (checkpoint 16 / R2) and the `custom-cut-voice` row names the Inb
 - Bench fixtures are invented; measurement must report both quality and time and be repeatable offline.
 - Version chain must not overwrite older cuts; cache keys need `root_key`/`cut_version` identity and the
   cut document's schema `version` stays untouched.
-- Voice correction flow must preserve the transcript box on TV/phone and never send before confirmation.
-- Emulator baseline deferred to checkpoint 1 needs owner acceptance before build starts.
+- Voice correction flow must preserve the transcript box on TV/phone and never send before confirmation;
+  a further recording appends to the shown words on every surface instead of wiping them.
+- Emulator baseline findings in section 1.7 must stay valid after checkpoint 1 re-runs the walk on the
+  built changes.

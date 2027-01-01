@@ -110,7 +110,7 @@ CUT_PRESETS = [
 CUTS_CONFIG = {"delay": 8.0, "watched_delay": 20.0, "stage": "model", "fail": None}
 CUT_FAILURES = {
     "no_captions": "This transcript has no timed speech to cut.",
-    "no_picture": "No picture data is available for this video.",
+    "no_picture": "This video has no speech or picture to cut.",
     "busy": "The model service is busy; try again.",
 }
 SPEECH_CONFIG = {"configured": True, "mode": "ok", "text": "Keep the interview part and drop the ads."}

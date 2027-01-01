@@ -114,7 +114,7 @@
   also rank retry), neither semantic repair; the stale `cut-model` parity row is tied to checkpoint 16/R2 and
   the contract's Cut-tab line updated; the emulator baseline deferral to checkpoint 1 is recorded as awaiting
   owner acceptance (owner card).
-- Status: draft 3, no runtime code yet; checkpoint 1 is the emulator baseline run once deferral is accepted.
+- Status: draft 4, no runtime code yet on this branch; `ai-backend/src/utubot/cut_brief.py` already exists on `origin/main` (UTB-3870 / PR #1180), so checkpoint 2 reuses its brief/check module; the emulator baseline is recorded in the plan (section 1.7).
 - Verified: `sh scripts/check.sh --base origin/main` -> `check: pass` (docs only, no heavy step); backend tests
   passed with one flaky `test_asr_engines` retry.
 

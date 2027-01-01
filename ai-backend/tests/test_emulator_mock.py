@@ -411,7 +411,7 @@ def test_cut_failure_control_fails_a_described_build(mock):
     ).json()
     doc = mock.get(f"/v1/cuts/{created['request_id']}").json()
     assert (
-        doc["state"] == "failed" and doc["error"] == "No picture data is available for this video."
+        doc["state"] == "failed" and doc["error"] == "This video has no speech or picture to cut."
     )
     assert doc["fallback"] == {"mode": "quick", "state": "none"}
     mock.get("/__mock/cuts?fail=busy")
