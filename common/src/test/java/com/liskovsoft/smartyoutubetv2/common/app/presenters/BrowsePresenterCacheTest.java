@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.common.app.presenters;
 
 import android.app.Activity;
+import android.os.SystemClock;
 
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
@@ -17,6 +18,7 @@ import com.liskovsoft.smartyoutubetv2.common.prefs.HomeRowsData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.WatchLaterData;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotBrowseCache;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMergeGate;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 
@@ -42,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.reactivex.Observable;
@@ -86,6 +89,7 @@ public class BrowsePresenterCacheTest {
 
     @After
     public void tearDown() throws Exception {
+        UtubotMergeGate.onKeyDown(0);
         mCache.invalidate();
         setChannelUploadsPresenter(null);
         BrowsePresenter.unhold();
@@ -229,6 +233,57 @@ public class BrowsePresenterCacheTest {
         assertEquals(0, mView.errors);
         assertTrue(mView.hasGroup(9_700, LIKED_MUSIC, 6));
         assertEquals(VideoGroup.ACTION_MERGE, mView.lastGroup(9_700).getAction());
+    }
+
+    @Test
+    public void theRefreshWaitsWhileHeMoves() throws Exception {
+        BrowseSection section = musicSection();
+        String target = "target0";
+
+        seed(section, Collections.singletonList(group(section, LIKED_MUSIC, 0, 9_700, target, "other")), now() - 20 * MINUTE, true);
+        PublishSubject<List<MediaGroup>> rows = PublishSubject.create();
+        putMapping("mRowMapping", MediaGroup.TYPE_MUSIC, rows);
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_MUSIC);
+        setField("mCurrentVideo", mCache.groups(section, identity()).get(0).getVideos().get(0));
+        UtubotMergeGate.onKeyDown(SystemClock.elapsedRealtime());
+        rows.onNext(Collections.singletonList(mediaGroup(LIKED_MUSIC, 6, "target")));
+        rows.onComplete();
+
+        assertFalse(mView.hasGroup(9_700, LIKED_MUSIC, 6));
+
+        ShadowLooper.idleMainLooper(4, TimeUnit.SECONDS);
+
+        assertEquals(0, mView.errors);
+        assertTrue(mView.hasGroup(9_700, LIKED_MUSIC, 6));
+        assertEquals(VideoGroup.ACTION_MERGE, mView.lastGroup(9_700).getAction());
+        List<VideoGroup> cached = mCache.groups(section, identity());
+        assertNotNull(cached);
+        assertEquals(1, cached.size());
+        assertEquals(LIKED_MUSIC, cached.get(0).getTitle());
+        assertEquals(6, cached.get(0).getVideos().size());
+    }
+
+    @Test
+    public void leavingTheSectionDropsAWaitingMerge() throws Exception {
+        BrowseSection section = musicSection();
+        String target = "target0";
+
+        seed(section, Collections.singletonList(group(section, LIKED_MUSIC, 0, 9_700, target, "other")), now() - 20 * MINUTE, true);
+        PublishSubject<List<MediaGroup>> rows = PublishSubject.create();
+        putMapping("mRowMapping", MediaGroup.TYPE_MUSIC, rows);
+        putMapping("mRowMapping", MediaGroup.TYPE_HISTORY, Observable.just(Collections.emptyList()));
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_MUSIC);
+        setField("mCurrentVideo", mCache.groups(section, identity()).get(0).getVideos().get(0));
+        UtubotMergeGate.onKeyDown(SystemClock.elapsedRealtime());
+        rows.onNext(Collections.singletonList(mediaGroup(LIKED_MUSIC, 6, "target")));
+        rows.onComplete();
+
+        mPresenter.onSectionFocused(MediaGroup.TYPE_HISTORY);
+        ShadowLooper.idleMainLooper(4, TimeUnit.SECONDS);
+
+        assertFalse(mView.hasGroup(9_700, LIKED_MUSIC, 6));
     }
 
     @Test
@@ -578,7 +633,7 @@ public class BrowsePresenterCacheTest {
     }
 
     @Test
-    public void cachedGridRefreshRestoresTheFocusedCard() throws Exception {
+    public void aBackgroundGridRefreshMergesTheGrid() throws Exception {
         BrowseSection section = sectionOf(MediaGroup.TYPE_SUBSCRIPTIONS);
         String target = "target0";
 
@@ -589,11 +644,28 @@ public class BrowsePresenterCacheTest {
         setField("mCurrentVideo", mCache.groups(section, identity()).get(0).getVideos().get(0));
 
         updateCurrentSection();
-        awaitFocusedCard(target);
+        awaitGroup(9_000, "Subscriptions", 15);
 
         assertEquals(0, mView.errors);
         assertTrue(mView.hasGroup(9_000, "Subscriptions", 15));
-        assertTrue(mView.hasSelected(target));
+        assertEquals(VideoGroup.ACTION_MERGE, mView.lastGroup(9_000).getAction());
+        assertFalse(mView.hasSelected(target));
+    }
+
+    @Test
+    public void theRefreshButtonStillReplacesTheGrid() throws Exception {
+        BrowseSection section = sectionOf(MediaGroup.TYPE_SUBSCRIPTIONS);
+
+        seed(section, Collections.singletonList(group(section, "Subscriptions", -1, 9_000, "old")), now() - 20 * MINUTE, true);
+        putMapping("mGridMapping", MediaGroup.TYPE_SUBSCRIPTIONS,
+                Observable.just(mediaGroup("Subscriptions", 15, "new", MediaGroup.TYPE_SUBSCRIPTIONS)));
+        setField("mCurrentSection", section);
+
+        mPresenter.refreshCurrentSection();
+        awaitGroup(9_000, "Subscriptions", 15);
+
+        assertEquals(0, mView.errors);
+        assertEquals(VideoGroup.ACTION_REPLACE, mView.lastGroup(9_000).getAction());
     }
 
     @Test

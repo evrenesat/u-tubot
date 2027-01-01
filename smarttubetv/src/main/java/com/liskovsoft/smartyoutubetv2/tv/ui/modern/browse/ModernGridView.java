@@ -28,7 +28,9 @@ import com.liskovsoft.smartyoutubetv2.tv.adapter.VideoGroupObjectAdapter;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernStyle;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernTheme;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.common.ModernTiles;
+import com.liskovsoft.smartyoutubetv2.tv.ui.browse.video.GridFragmentHelper;
 import com.liskovsoft.smartyoutubetv2.tv.ui.modern.widgets.ModernVideoCard;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRowMerge;
 import com.liskovsoft.smartyoutubetv2.tv.util.ViewUtil;
 
 
@@ -220,6 +222,11 @@ public class ModernGridView extends FrameLayout implements ModernSection {
             return;
         } else if (action == VideoGroup.ACTION_SYNC) {
             mAdapter.sync(group);
+            return;
+        }
+
+        if (action == VideoGroup.ACTION_MERGE && !isEmpty() && !mStale) {
+            GridFragmentHelper.mergeShown(mAdapter, group, mGridView, UtubotRowMerge.MAX_GRID_VIDEOS);
             return;
         }
 

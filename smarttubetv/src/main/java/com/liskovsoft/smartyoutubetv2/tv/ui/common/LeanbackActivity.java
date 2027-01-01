@@ -2,6 +2,7 @@ package com.liskovsoft.smartyoutubetv2.tv.ui.common;
 
 import android.annotation.SuppressLint;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.EditText;
@@ -11,6 +12,7 @@ import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotPanelController;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.ContextKeys;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMergeGate;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotRemoteTester;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSearchRoute;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
@@ -136,6 +138,8 @@ public abstract class LeanbackActivity extends MotherActivity {
     @SuppressLint("RestrictedApi")
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) { UtubotMergeGate.onKeyDown(SystemClock.elapsedRealtime()); }
+
         Log.d(TAG, event);
 
         if (UtubotRemoteTester.onKeyEvent(event)) {
