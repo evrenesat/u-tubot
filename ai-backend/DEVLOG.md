@@ -1,3 +1,13 @@
+## 2027-01-01 (UTB-3869: prune keeps only the version each paired TV runs now)
+
+- `src/utubot/appsync.py`: `paired_tv_versions(db)` now returns the `app_version` of the newest report
+  (`received_at`, then `id`) per `(user, device_id)` instead of every version ever reported, ignoring empty or
+  NULL versions; no age limit, so a switched-off TV keeps its version. `prune_old_versions` unchanged.
+- `tests/test_appsync.py`: `test_prune_keeps_the_newest_report_of_each_paired_tv` — dev1 reports 0.2.0 then
+  0.2.1, dev2 reports 0.1.0, `keep_versions=1`, release 0.3.0 synced: 0.1.0, 0.2.1 and 0.3.0 stay, 0.2.0 and
+  0.2.2 are removed.
+- Verified: `uv run pytest -q tests/test_appsync.py` (65 passed).
+
 ## 2026-12-31 (UTB-1099-8: cuts, watched cuts, picture descriptions and the accurate writer run under named routes)
 
 - `src/utubot/llm_routes.py`: `ROUTE_CUTS`, `ROUTE_WATCHED_CUT`, `ROUTE_FRAMES`, `ROUTE_VISION`,

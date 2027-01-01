@@ -616,9 +616,18 @@ def prune_old_versions(
 
 
 def paired_tv_versions(db: Database) -> set[str]:
-    """The set of app versions each paired TV currently reports (from the device reports table)."""
+    """The app version of the newest report (by received_at, then id) of each (user, device_id).
+
+    Reports with an empty or NULL app_version are ignored; there is no age limit, so a device that has been
+    switched off for a long time still keeps its own version.
+    """
     rows = db.all(
-        "SELECT DISTINCT app_version FROM device_reports WHERE app_version IS NOT NULL AND app_version != ''"
+        "SELECT app_version FROM ("
+        "SELECT app_version, ROW_NUMBER() OVER ("
+        "PARTITION BY user, device_id ORDER BY received_at DESC, id DESC"
+        ") AS rn FROM device_reports"
+        " WHERE app_version IS NOT NULL AND app_version != ''"
+        ") WHERE rn = 1"
     )
     return {str(row["app_version"]) for row in rows}
 

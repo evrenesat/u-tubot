@@ -872,6 +872,42 @@ def test_prune_keeps_the_versions_each_paired_tv_runs(tmp_path, github, monkeypa
     assert "u-tubot_0.2.2_arm64-v8a.apk" not in names
 
 
+def test_prune_keeps_the_newest_report_of_each_paired_tv(tmp_path, github, monkeypatch):
+    # A paired TV's older report must not keep an old APK alive: only the version each device runs now counts.
+    cfg = make_cfg(tmp_path, keep_versions=1)
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    for version in ("0.1.0", "0.2.0", "0.2.1", "0.2.2"):
+        (app_dir / f"u-tubot_{version}_arm64-v8a.apk").write_bytes(b"old")
+    from utubot.db import Database
+
+    db = Database(cfg.db_path)
+    db.execute(
+        "INSERT INTO device_reports(user, device_id, device_name, received_at, app_version, size, body) "
+        "VALUES(?,?,?,?,?,?,?)",
+        ["owner", "dev1", "Den TV", 1700000000.0, "0.2.0", 0, b""],
+    )
+    db.execute(
+        "INSERT INTO device_reports(user, device_id, device_name, received_at, app_version, size, body) "
+        "VALUES(?,?,?,?,?,?,?)",
+        ["owner", "dev1", "Den TV", 1700000100.0, "0.2.1", 0, b""],
+    )
+    db.execute(
+        "INSERT INTO device_reports(user, device_id, device_name, received_at, app_version, size, body) "
+        "VALUES(?,?,?,?,?,?,?)",
+        ["owner", "dev2", "Buero TV", 1600000000.0, "0.1.0", 0, b""],
+    )
+    db.close()
+    github.add_release("0.3.0", 3000)
+    sync(cfg, github)
+    names = {p.name for p in app_dir.iterdir()}
+    assert "u-tubot_0.1.0_arm64-v8a.apk" in names  # kept: dev2 runs it now
+    assert "u-tubot_0.2.1_arm64-v8a.apk" in names  # kept: dev1 runs it now
+    assert "u-tubot_0.2.0_arm64-v8a.apk" not in names  # dev1 moved past it
+    assert "u-tubot_0.2.2_arm64-v8a.apk" not in names
+    assert "u-tubot_0.3.0_universal.apk" in names
+
+
 def test_prune_runs_on_an_up_to_date_sync_and_reports_removals(tmp_path, github, monkeypatch):
     # The second sync is up-to-date, but it must still prune old APKs.
     cfg = make_cfg(tmp_path, keep_versions=1)
