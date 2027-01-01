@@ -3785,11 +3785,13 @@ cuts, budgets and consent stay on the user). Profile-scoped tables are keyed by 
 (no row moves), `<user>#<profile id>` for the others; profile-scoped tables include progress, states, inbox, research, screen asks, voice
 history, briefings and taste. The TV's YouTube account is a link key computed server-side: `HMAC(server key, lower(email))` when the
 account has an email, else the fallback `HMAC(server key, int id + name)` when there is no email; a signed-out account with neither has
-no link key. It never selects a server user. The three additive tables planned for B1 are `profiles`, `profile_links` and
-`profile_devices`, plus the nullable additive column `cut_requests.profile_key` carrying the requesting profile into the U cut job
-(`cut_choices` is written under the profile key, `cut_last_presets` stays on the bare user). That column is one schema change beyond the
-three named tables: a B1 acceptance or migration check written against "only the three additive tables" must also allow it. Take-over idempotency is kept in
-`profiles.copied_from` (the sorted comma-joined source keys of all anonymous profiles of the user) and `profiles.copied_at`. B1 writes none of the three tables and adds no non-null `profile_key`; a device
+no link key. It never selects a server user. B1's migration adds exactly the three additive tables `profiles`, `profile_links` and
+`profile_devices` and moves no rows; B1 writes none of them and adds no other table or column. The nullable additive column
+`cut_requests.profile_key` carrying the requesting profile into the U cut job (`cut_choices` is written under the profile key,
+`cut_last_presets` stays on the bare user) is added later with the profile switch in B2a/B3a, not in B1; when it exists, `cuts.create`
+stores the requesting profile key in `profile_key` for a viewer request (the bare user name for the default profile, `<user>#<profile id>`
+otherwise), and background/server-created jobs store NULL. Take-over idempotency is kept in
+`profiles.copied_from` (the sorted comma-joined source keys of all anonymous profiles of the user) and `profiles.copied_at`. A device
 with no `profile_devices` row uses the default profile (bare user name). A phone is set to one profile; a device's profile never comes
 from a parameter. The `X-Utubot-Profile` request header carries a profile id (not a name) and takes precedence over the device's stored
 profile for that request only; an unknown id or a profile of another user is 404. The `GET /v1/me` response gains a `profile` field
