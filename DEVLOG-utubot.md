@@ -3708,3 +3708,9 @@
 - A pass records the stored update state when it starts, before it writes Checking, Available, Downloading or Ready, and `mayInstallInPass(stateAtStart, stateNow)` consults that start state: an Installing or AwaitingConfirm state blocks the whole pass. A queued Install tap or two successive taps during an automatic install no longer re-runs the check and opens another installer prompt.
 - `UpdatePolicyTest.aPassStartingDuringAnInstallCannotInstallAfterItRewritesTheState` pins the ordering where the state is overwritten to Checking or Ready while an install is running or awaiting confirm.
 - Check: `sh scripts/check.sh --base origin/main --heavy` ends `check: pass` (`phone-unit-tests`).
+
+## 2026-12-31 (UTB-3827: the phone build's version code is already above the installed 20)
+
+- Why nothing changes: the numbers moved after this task was written. `phone/app/build.gradle.kts` no longer hardcodes `versionCode = 9` / `versionName = "0.3.6"`; since PR #1019 (C8, `584dc67a4`) it reads the one line in `phone/phone.version` (`0.4.0`) and derives `versionCode = major * 10000 + minor * 100 + patch` = 400, with `-PphoneVersionName` / `UTUBOT_VERSION_NAME` as overrides. `VersionSourceTest` pins the app's name and code to that file.
+- Checked: `/root/code/temp/phone-preview/utubot-phone-0.3.16.apk` reads `versionCode='20' versionName='0.3.16'`, the highest code in `/root/code/temp/phone-preview/MANIFEST.md` is 19 (0.3.15), so a build from main at 0.4.0 / 400 is already newer than the installed phone builds and installs over them.
+- No number change: setting 0.3.17 / 21 would downgrade `phone/phone.version` from 0.4.0; the acceptance (code above 20) already holds. `phone/app/build.gradle.kts` and `phone/phone.version` stay untouched.
