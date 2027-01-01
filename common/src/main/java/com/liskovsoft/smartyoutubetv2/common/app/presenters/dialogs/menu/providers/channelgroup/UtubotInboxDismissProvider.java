@@ -9,11 +9,12 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.BrowsePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter.VideoMenuCallback;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.providers.ContextMenuProvider;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utils.AppDialogUtil;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 
-import java.util.Collections;
+import java.util.List;
 
 /**
  * The "Hide" entry of an Inbox tile (long-press). Hides the result on the server (a read-only flag, the item can be
@@ -32,8 +33,11 @@ public class UtubotInboxDismissProvider extends ContextMenuProvider {
     @Override
     public void onClicked(Video item, VideoMenuCallback callback) {
         AppDialogUtil.showConfirmationDialog(getContext(), getContext().getString(R.string.utubot_inbox_dismiss_confirm), () -> {
-            // Best-effort: hide the item on the server and locally
-            RxHelper.execute(UtubotManager.instance(getContext()).dismissInbox(Collections.singletonList(item.inboxId)));
+            // Best-effort: hide all the video's results on the server and the row locally
+            List<Long> ids = UtubotInboxSection.resultIds(item);
+            if (!ids.isEmpty()) {
+                RxHelper.execute(UtubotManager.instance(getContext()).dismissInbox(ids));
+            }
             BrowsePresenter.instance(getContext()).removeItem(item);
         });
     }

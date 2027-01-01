@@ -5,6 +5,9 @@ import android.view.KeyEvent;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 
 import org.junit.Before;
@@ -14,11 +17,15 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -30,6 +37,7 @@ import static org.junit.Assert.assertTrue;
 public class UtubotInboxNavigationControllerTest {
     private static final String CUT = "aaaaaaaaaaa";
     private static final String RESEARCH = "bbbbbbbbbbb";
+    private static final String CAPTIONS = "ddddddddddd";
     private static final String PLAIN = "ccccccccccc";
     private Context mContext;
     private TestController mController;
@@ -41,6 +49,7 @@ public class UtubotInboxNavigationControllerTest {
         UtubotUiHost.setResumedHost(null);
         UtubotUiHost.setPlayerScreen(false);
         drainRequests();
+        resetCaptions();
         mController = new TestController();
         mController.attach(mContext);
     }
@@ -64,6 +73,59 @@ public class UtubotInboxNavigationControllerTest {
         remember(Arrays.asList(cutTile(CUT, 3), current), current);
 
         assertTrue("the previous key moves to the previous cut neighbour", mController.onKeyDown(KeyEvent.KEYCODE_CHANNEL_UP));
+    }
+
+    @Test
+    public void aStepToAGroupedResearchTileShowsItsFirstResultNotItsPanel() {
+        Video current = groupedTile(CUT, 3, InboxKind.CUT, groupedItem(4, InboxKind.SUMMARY, CUT));
+        Video next = groupedTile(RESEARCH, 2, InboxKind.RESEARCH, groupedItem(5, InboxKind.SUMMARY, RESEARCH));
+        remember(Arrays.asList(current, next), current);
+
+        assertTrue("the next key moves to the grouped research tile", mController.onKeyDown(KeyEvent.KEYCODE_MEDIA_NEXT));
+        UtubotOpenRequests.Request request = UtubotUiHost.take();
+
+        assertTrue("the grouped tile opens its research result", request != null && request.kind == UtubotOpenRequests.Kind.ANSWER);
+        assertSame(next, request.video);
+    }
+
+    @Test
+    public void aStepToAGroupedSummaryTileRequestsItsPrimaryPromptKey() {
+        Video current = groupedTile(CUT, 3, InboxKind.CUT, groupedItem(4, InboxKind.SUMMARY, CUT));
+        Video next = groupedTile(RESEARCH, 2, InboxKind.SUMMARY, groupedItem(5, InboxKind.SUMMARY, RESEARCH));
+        next.inboxVideo.results.get(0).promptKey = "builtin/takeaways";
+        remember(Arrays.asList(current, next), current);
+
+        assertTrue("the next key moves to the grouped summary tile", mController.onKeyDown(KeyEvent.KEYCODE_MEDIA_NEXT));
+        UtubotOpenRequests.Request request = UtubotUiHost.take();
+
+        assertTrue("the grouped tile opens its summary result", request != null && request.kind == UtubotOpenRequests.Kind.SUMMARY);
+        assertSame(next, request.video);
+        assertEquals("builtin/takeaways", request.item.promptKey);
+    }
+
+    @Test
+    public void aStepToAGroupedCutTileOpensTheVideoNotItsPanel() {
+        Video current = groupedTile(RESEARCH, 3, InboxKind.RESEARCH, groupedItem(4, InboxKind.SUMMARY, RESEARCH));
+        Video next = groupedTile(CUT, 2, InboxKind.CUT, groupedItem(5, InboxKind.SUMMARY, CUT));
+        remember(Arrays.asList(current, next), current);
+
+        assertTrue("the next key moves to the grouped cut tile", mController.onKeyDown(KeyEvent.KEYCODE_MEDIA_NEXT));
+
+        assertNull("no side panel request is posted for a grouped tile landed on by a step key", UtubotUiHost.take());
+        assertSame("the landed tile's cut plays", next, PlaybackPresenter.instance(mContext).getVideo());
+    }
+
+    @Test
+    public void aStepToAGroupedCaptionTileOpensTheVideoWithItsCaptionsNotItsPanel() throws Exception {
+        Video current = groupedTile(CUT, 3, InboxKind.CUT, groupedItem(4, InboxKind.SUMMARY, CUT));
+        Video next = groupedTile(CAPTIONS, 2, InboxKind.CAPTIONS, groupedItem(5, InboxKind.SUMMARY, CAPTIONS));
+        remember(Arrays.asList(current, next), current);
+
+        assertTrue("the next key moves to the grouped caption tile", mController.onKeyDown(KeyEvent.KEYCODE_MEDIA_NEXT));
+
+        assertNull("no side panel request is posted for a grouped tile landed on by a step key", UtubotUiHost.take());
+        assertEquals(next.videoId, captionsVideo());
+        assertSame("the landed tile's video plays", next, PlaybackPresenter.instance(mContext).getVideo());
     }
 
     @Test
@@ -110,10 +172,49 @@ public class UtubotInboxNavigationControllerTest {
         return video;
     }
 
+    private static Video groupedTile(String videoId, long primaryId, String primaryKind, InboxItem... extra) {
+        InboxItem primary = groupedItem(primaryId, primaryKind, videoId);
+        List<InboxItem> results = new ArrayList<>();
+        results.add(primary);
+        results.addAll(Arrays.asList(extra));
+
+        InboxVideo tile = new InboxVideo();
+        tile.videoId = videoId;
+        tile.results = results;
+
+        Video video = new Video();
+        video.videoId = videoId;
+        video.inboxVideo = tile;
+        video.inboxKind = primaryKind;
+        video.inboxId = primaryId;
+        return video;
+    }
+
+    private static InboxItem groupedItem(long id, String kind, String videoId) {
+        InboxItem item = new InboxItem();
+        item.id = id;
+        item.kind = kind;
+        item.videoId = videoId;
+        item.resultId = kind.equals(InboxKind.RESEARCH) || kind.equals(InboxKind.CAPTIONS) ? "en" : "cut1";
+        return item;
+    }
+
     private static Video plainTile(String videoId) {
         Video video = new Video();
         video.videoId = videoId;
         return video;
+    }
+
+    private static String captionsVideo() throws Exception {
+        Field field = UtubotCaptionsOpen.class.getDeclaredField("sVideoId");
+        field.setAccessible(true);
+        return (String) field.get(null);
+    }
+
+    private static void resetCaptions() throws Exception {
+        Field field = UtubotCaptionsOpen.class.getDeclaredField("sVideoId");
+        field.setAccessible(true);
+        field.set(null, null);
     }
 
     private static void drainRequests() {

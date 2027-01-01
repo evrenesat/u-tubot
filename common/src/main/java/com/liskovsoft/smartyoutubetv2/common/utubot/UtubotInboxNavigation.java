@@ -5,13 +5,14 @@ import android.view.KeyEvent;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Moving between the Inbox results from an opened one (u-tubot #223): next and previous open the neighbouring tile in the Inbox's order,
- * newest first, and stop at the ends. The landed result is marked read.
+ * Moving between the Inbox tiles from an opened one (u-tubot #223, grouped UTB-3550): next and previous open the neighbouring tile
+ * (video) in the Inbox's order, newest first, and stop at the ends. The landed tile's primary result is marked read.
  */
 public final class UtubotInboxNavigation {
     /** Toward the older results, the order of the list */
@@ -69,10 +70,22 @@ public final class UtubotInboxNavigation {
     }
 
     /**
-     * The Inbox ids to mark read when the tile is landed on: its own id, none for a tile that is not an Inbox result
+     * The Inbox id to mark read when the tile is landed on: the primary result's id (the result the tile opens), none for a tile
+     * that is not an Inbox result or has no id
      */
     public static List<Long> idsToMarkRead(@Nullable Video landed) {
-        return isInboxTile(landed) && landed.inboxId > 0 ? Collections.singletonList(landed.inboxId) : Collections.<Long>emptyList();
+        if (!isInboxTile(landed)) {
+            return Collections.emptyList();
+        }
+
+        InboxItem primary = UtubotInboxSection.primaryResult(landed);
+        long id = primary != null ? primary.id : landed.inboxId;
+
+        if (id <= 0) {
+            return Collections.emptyList();
+        }
+
+        return Collections.singletonList(id);
     }
 
     private static int indexOf(List<Video> tiles, Video current) {

@@ -56,6 +56,15 @@
     <dimen name="modern_tile_thumb_height_row">148.5dp</dimen>
     <dimen name="modern_tile_gap">18dp</dimen>
     <dimen name="modern_tile_clip_room">9dp</dimen>
+    <!-- Inbox dense list (UTB-3550): one row per video, 7 rows fit on a TV screen -->
+    <dimen name="modern_inbox_row_gap">2dp</dimen>
+    <dimen name="modern_inbox_row_padding">9dp</dimen>
+    <dimen name="modern_inbox_row_thumb_width">88dp</dimen>
+    <dimen name="modern_inbox_row_thumb_height">49dp</dimen>
+    <dimen name="modern_inbox_row_title_size">18sp</dimen>
+    <dimen name="modern_inbox_row_meta_size">12sp</dimen>
+    <dimen name="modern_inbox_row_heading_size">15sp</dimen>
+    <dimen name="modern_inbox_unread_size">10dp</dimen>
     <dimen name="modern_tile_text_area">97.5dp</dimen>
     <!-- Hybrid skin: the text area of a card, the title and meta lines (93.5dp measured) and the 8dp bottom padding of its box -->
     <dimen name="modern_tile_text_area_hybrid">101.5dp</dimen>

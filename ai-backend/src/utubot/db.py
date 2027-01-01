@@ -269,8 +269,8 @@ CREATE TABLE IF NOT EXISTS feature_audit(
 CREATE TABLE IF NOT EXISTS inbox(
    id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, video_id TEXT NOT NULL,
    kind TEXT NOT NULL, result_id TEXT NOT NULL DEFAULT '', prompt_key TEXT, title TEXT,
-   length_s INTEGER, label TEXT, thumbnail TEXT, created_at REAL NOT NULL, read_at REAL, dismissed INTEGER
-   NOT NULL DEFAULT 0, dismissed_at REAL);
+   length_s INTEGER, label TEXT, thumbnail TEXT, channel TEXT, created_at REAL NOT NULL, read_at REAL,
+   dismissed INTEGER NOT NULL DEFAULT 0, dismissed_at REAL);
 CREATE INDEX IF NOT EXISTS inbox_user ON inbox(user, dismissed, created_at DESC);
 CREATE TABLE IF NOT EXISTS device_voice(
   device_id TEXT PRIMARY KEY, user TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
@@ -558,6 +558,8 @@ CUT_REQUEST_SESSION_COLUMNS = {"session_id": "TEXT"}
 # The extension version a paired browser last reported and when it did (UTB-1641). Empty on a TV, on the
 # phone and on a browser that has not called this server since the revision added the columns.
 DEVICE_TOKEN_COLUMNS = {"ext_version": "TEXT NOT NULL DEFAULT ''", "ext_seen_at": "REAL"}
+# The channel name carried with an inbox result (UTB-3550): additive, null on rows written before it.
+INBOX_COLUMNS = {"channel": "TEXT"}
 DEVICE_REPORT_COLUMNS = {"app_flavor": "TEXT NOT NULL DEFAULT ''"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
@@ -633,6 +635,7 @@ class Database:
         self._add_missing_columns("cut_requests", CUT_REQUEST_BACKGROUND_COLUMNS)
         self._add_missing_columns("cut_requests", CUT_REQUEST_SESSION_COLUMNS)
         self._add_missing_columns("device_tokens", DEVICE_TOKEN_COLUMNS)
+        self._add_missing_columns("inbox", INBOX_COLUMNS)
         self._add_missing_columns("device_reports", DEVICE_REPORT_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.

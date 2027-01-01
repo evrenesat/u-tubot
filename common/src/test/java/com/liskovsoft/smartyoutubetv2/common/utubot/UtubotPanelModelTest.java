@@ -403,6 +403,18 @@ public class UtubotPanelModelTest {
     }
 
     @Test
+    public void viewStartsWithThePromptOfTheChosenInboxResultWithoutPinningIt() {
+        mSource.sessionPrompt = "builtin/short";
+
+        mView.show(video("aaaaaaaaaaa", "First"), SECOND_PROMPT);
+
+        assertEquals(SECOND_PROMPT, mSource.last().promptKey);
+        assertEquals(SECOND_PROMPT, lastState().selectedKey);
+        assertEquals("TL;DR", lastState().promptLabel);
+        assertEquals("builtin/short", mSource.sessionPrompt);
+    }
+
+    @Test
     public void viewPreviewCancelsTheLoadingOfThePromptLeftAndIgnoresItsLateAnswer() {
         mView.show(video("aaaaaaaaaaa", "First"));
         Call first = mSource.last();

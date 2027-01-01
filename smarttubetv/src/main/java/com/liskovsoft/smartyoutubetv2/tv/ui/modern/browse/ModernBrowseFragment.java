@@ -789,6 +789,10 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         Context context = requireContext();
 
         switch (section.getType()) {
+            case BrowseSection.TYPE_LIST:
+                ModernInboxListView list = new ModernInboxListView(context, mPresenter);
+                list.setMessage(section.getMessage());
+                return list;
             case BrowseSection.TYPE_ROW:
                 return new ModernRowsView(context, mPresenter, mCardPresenter);
             case BrowseSection.TYPE_GRID:

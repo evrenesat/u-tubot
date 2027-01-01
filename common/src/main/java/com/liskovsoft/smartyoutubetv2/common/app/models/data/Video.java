@@ -22,6 +22,7 @@ import com.liskovsoft.sharedutils.helpers.MessageHelpers;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
 import com.liskovsoft.smartyoutubetv2.common.misc.AiSListManager;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AiSListFilterData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
@@ -60,6 +61,8 @@ public final class Video {
     public String utubotMark; // the label of the u-tubot mark or null (see UtubotManager)
     public String inboxKind; // the kind of an Inbox section tile (see UtubotInboxSection), or null for a normal card
     public long inboxId; // the inbox item id, so a tile can be marked read or dismissed (see UtubotInboxSection)
+    public InboxVideo inboxVideo; // the grouped Inbox tile: all results of one video, pending work and its date
+    public boolean inboxAlsoLookedAt; // the grouped Inbox tile sits in the quieter "also looked at" part (see UtubotInboxSection)
     public String shelfState; // the state of a Later section tile (see UtubotLaterSection), or null for a normal card
     public boolean shelfSummary; // a ready Later tile has a summary (see UtubotLaterSection)
     public boolean shelfCaptions; // a ready Later tile has HQ captions (see UtubotLaterSection)
@@ -984,6 +987,8 @@ public final class Video {
         video.durationMs = durationMs;
         video.inboxKind = inboxKind;
         video.inboxId = inboxId;
+        video.inboxVideo = inboxVideo;
+        video.inboxAlsoLookedAt = inboxAlsoLookedAt;
         video.shelfState = shelfState;
         video.shelfSummary = shelfSummary;
         video.shelfCaptions = shelfCaptions;

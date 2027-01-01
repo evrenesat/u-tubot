@@ -282,13 +282,21 @@ public class UtubotPanelModel {
      * Starts loading for the video, whatever was loading before is dropped
      */
     public void show(Video video) {
+        show(video, null);
+    }
+
+    /**
+     * Starts loading for the video with the named prompt in the Summary view (an Inbox result chosen from the side panel),
+     * else the session prompt; the panel ignores the key
+     */
+    public void show(Video video, @Nullable String promptKey) {
         if (video == null || video.videoId == null) {
             return;
         }
 
         cancel();
         mVideo = video;
-        mSelectedKey = mMode == Mode.VIEW ? mSource.getSessionPrompt() : null;
+        mSelectedKey = mMode == Mode.VIEW ? (promptKey != null ? promptKey : mSource.getSessionPrompt()) : null;
         loadPrompts();
     }
 

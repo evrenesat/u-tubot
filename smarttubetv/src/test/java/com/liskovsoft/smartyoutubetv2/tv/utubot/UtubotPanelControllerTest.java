@@ -7,12 +7,17 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ListView;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmsBrowse;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenReporter;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
@@ -32,6 +37,7 @@ import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -39,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -571,6 +578,227 @@ public class UtubotPanelControllerTest {
         assertTrue(mController.dispatchKeyEvent(down(KeyEvent.KEYCODE_MEDIA_NEXT)));
         idle(0);
         assertSame(tiles.get(1), mController.overlayVideo());
+    }
+
+    /**
+     * Grouped tiles of summary, cut and research results on one group, newest first, as the grouped Inbox builds them
+     */
+    private static List<Video> groupedInboxTiles() {
+        List<Video> tiles = new ArrayList<>();
+        tiles.add(groupedTile("ccccccccccc", groupedItem(30, InboxKind.SUMMARY, "ccccccccccc"), groupedItem(31, InboxKind.SUMMARY, "ccccccccccc")));
+        tiles.add(groupedTile("bbbbbbbbbbb", groupedItem(20, InboxKind.CUT, "bbbbbbbbbbb"), groupedItem(21, InboxKind.SUMMARY, "bbbbbbbbbbb")));
+        tiles.add(groupedTile("aaaaaaaaaaa", groupedItem(10, InboxKind.RESEARCH, "aaaaaaaaaaa"), groupedItem(11, InboxKind.SUMMARY, "aaaaaaaaaaa")));
+        VideoGroup.from(tiles);
+
+        return tiles;
+    }
+
+    private static Video groupedTile(String videoId, InboxItem primary, InboxItem... rest) {
+        List<InboxItem> results = new ArrayList<>();
+        results.add(primary);
+        results.addAll(Arrays.asList(rest));
+
+        InboxVideo tile = new InboxVideo();
+        tile.videoId = videoId;
+        tile.results = results;
+
+        Video video = video(videoId, "Result " + primary.id);
+        video.inboxVideo = tile;
+        video.inboxKind = primary.kind;
+        video.inboxId = primary.id;
+
+        return video;
+    }
+
+    private static InboxItem groupedItem(long id, String kind, String videoId) {
+        InboxItem item = new InboxItem();
+        item.id = id;
+        item.kind = kind;
+        item.videoId = videoId;
+        item.resultId = kind.equals(InboxKind.RESEARCH) ? "en" : "kw-x";
+        return item;
+    }
+
+    /**
+     * One grouped tile with five results of one video, deliberate results first as the backend sends them
+     */
+    private static Video fiveResultTile() {
+        InboxItem cut = groupedItem(10, InboxKind.CUT, "aaaaaaaaaaa");
+        cut.label = "Only the demo";
+        cut.lengthS = 302;
+        InboxItem research = groupedItem(11, InboxKind.RESEARCH, "aaaaaaaaaaa");
+        research.resultId = "en";
+        InboxItem captions = groupedItem(12, InboxKind.CAPTIONS, "aaaaaaaaaaa");
+        captions.resultId = "de";
+        InboxItem summary = groupedItem(13, InboxKind.SUMMARY, "aaaaaaaaaaa");
+        summary.label = "TL;DR";
+        summary.promptKey = "builtin/tldr";
+        InboxItem otherSummary = groupedItem(14, InboxKind.SUMMARY, "aaaaaaaaaaa");
+        otherSummary.label = "Key takeaways";
+        otherSummary.promptKey = "builtin/takeaways";
+        List<InboxItem> results = Arrays.asList(cut, research, captions, summary, otherSummary);
+
+        InboxVideo inboxVideo = new InboxVideo();
+        inboxVideo.videoId = "aaaaaaaaaaa";
+        inboxVideo.title = "A video";
+        inboxVideo.results = results;
+
+        Video video = video("aaaaaaaaaaa", "A video");
+        video.inboxVideo = inboxVideo;
+        video.inboxKind = cut.kind;
+        video.inboxId = cut.id;
+        VideoGroup.from(Collections.singletonList(video));
+
+        return video;
+    }
+
+    private static ListView inboxList(UtubotSummaryOverlay overlay) {
+        return (ListView) overlay.findViewById(R.id.utubot_overlay_list);
+    }
+
+    @Test
+    public void openingAGroupedTileListsItsFiveResultsInTheSidePanel() {
+        resume();
+        Video tile = fiveResultTile();
+
+        UtubotUiHost.request(UtubotOpenRequests.Kind.INBOX, tile);
+        idle(0);
+
+        assertTrue("the side panel stays open", overlay().isOpen());
+        assertTrue("the panel lists results, not prompts", overlay().isInbox());
+        assertSame(tile, mController.overlayVideo());
+        ListView list = inboxList(overlay());
+        assertEquals(5, list.getAdapter().getCount());
+        List<String> labels = new ArrayList<>();
+        for (int i = 0; i < list.getAdapter().getCount(); i++) {
+            labels.add((String) list.getAdapter().getItem(i));
+        }
+        List<String> expected = new ArrayList<>();
+        for (InboxItem item : tile.inboxVideo.results) {
+            expected.add(UtubotInboxSection.resultLabel(mActivity, item));
+        }
+        assertEquals(expected, labels);
+        assertEquals("Director's cut \u00b7 Only the demo \u00b7 5:02", labels.get(0));
+        assertEquals("Summary \u00b7 TL;DR", labels.get(3));
+    }
+
+    @Test
+    public void choosingASummaryResultFromTheSidePanelOpensThatResult() {
+        resume();
+        Video tile = fiveResultTile();
+
+        UtubotUiHost.request(UtubotOpenRequests.Kind.INBOX, tile);
+        idle(0);
+        assertTrue("the third item is the summary with prompt builtin/tldr", inboxList(overlay()).performItemClick(null, 3, 3));
+        idle(0);
+
+        assertFalse("the result list is replaced by the summary view", overlay().isInbox());
+        assertTrue(overlay().isOpen());
+        assertSame(tile, mController.overlayVideo());
+        assertEquals("builtin/tldr", mController.overlayPromptKey());
+    }
+
+    @Test
+    public void choosingACutResultFromTheSidePanelClosesItAndOpensTheVideo() {
+        resume();
+        Video tile = fiveResultTile();
+
+        UtubotUiHost.request(UtubotOpenRequests.Kind.INBOX, tile);
+        idle(0);
+        assertTrue(inboxList(overlay()).performItemClick(null, 0, 0));
+        idle(0);
+
+        assertFalse("the panel closes for a cut result", overlay().isOpen());
+        assertSame("the chosen tile plays", tile, PlaybackPresenter.instance(mActivity).getVideo());
+    }
+
+    @Test
+    public void stepKeysToAGroupedCutTileCloseTheViewAndOpenTheVideoNotItsPanel() {
+        resume();
+        List<Video> tiles = groupedInboxTiles();
+        openInboxResult(tiles.get(0));
+
+        assertTrue("the next key moves to the grouped cut tile", mController.dispatchKeyEvent(down(KeyEvent.KEYCODE_MEDIA_NEXT)));
+        mController.dispatchKeyEvent(up(KeyEvent.KEYCODE_MEDIA_NEXT));
+        idle(0);
+
+        assertFalse("the view closes for a cut result", overlay().isOpen());
+        assertNull("the side panel is not requested for a grouped tile landed on by a step key", UtubotUiHost.take());
+        assertSame("the landed tile's cut plays", tiles.get(1), PlaybackPresenter.instance(mActivity).getVideo());
+    }
+
+    @Test
+    public void stepKeysToAGroupedResearchTileShowItsAnswerWithoutItsPanel() {
+        resume();
+        List<Video> tiles = groupedInboxTiles();
+        openInboxResult(tiles.get(1));
+
+        assertTrue("the next key moves to the grouped research tile", mController.dispatchKeyEvent(down(KeyEvent.KEYCODE_MEDIA_NEXT)));
+        mController.dispatchKeyEvent(up(KeyEvent.KEYCODE_MEDIA_NEXT));
+        idle(0);
+
+        assertTrue("the answer stays open", overlay().isOpen());
+        assertSame(tiles.get(2), mController.overlayVideo());
+        assertNull("the side panel is not requested for a grouped tile landed on by a step key", UtubotUiHost.take());
+    }
+
+    @Test
+    public void aSummaryRequestForAGroupedTileShowsItsPrimaryPromptKey() {
+        resume();
+        InboxItem summary = groupedItem(20, InboxKind.SUMMARY, "bbbbbbbbbbb");
+        summary.promptKey = "builtin/takeaways";
+        Video tile = groupedTile("bbbbbbbbbbb", summary);
+        VideoGroup.from(Collections.singletonList(tile));
+
+        UtubotUiHost.request(UtubotOpenRequests.Kind.SUMMARY, tile, UtubotInboxSection.primaryResult(tile));
+        idle(0);
+
+        assertSame(tile, mController.overlayVideo());
+        assertEquals("builtin/takeaways", mController.overlayPromptKey());
+    }
+
+    @Test
+    public void stepKeysToAGroupedSummaryTileShowItsPrimaryPromptKey() {
+        resume();
+        List<Video> tiles = new ArrayList<>();
+        tiles.add(groupedTile("ccccccccccc", groupedItem(30, InboxKind.CUT, "ccccccccccc")));
+        InboxItem summary = groupedItem(20, InboxKind.SUMMARY, "bbbbbbbbbbb");
+        summary.promptKey = "builtin/takeaways";
+        tiles.add(groupedTile("bbbbbbbbbbb", summary));
+        VideoGroup.from(tiles);
+
+        openInboxResult(tiles.get(0));
+
+        assertTrue("the next key moves to the grouped summary tile", mController.dispatchKeyEvent(down(KeyEvent.KEYCODE_MEDIA_NEXT)));
+        mController.dispatchKeyEvent(up(KeyEvent.KEYCODE_MEDIA_NEXT));
+        idle(0);
+
+        assertSame(tiles.get(1), mController.overlayVideo());
+        assertEquals("builtin/takeaways", mController.overlayPromptKey());
+    }
+
+    @Test
+    public void theHintSaysToMoveBetweenVideosForGroupedInboxTiles() {
+        resume();
+        List<Video> tiles = groupedInboxTiles();
+        openInboxResult(tiles.get(0));
+
+        assertEquals("Next or previous: move between videos", overlay().hintText());
+    }
+
+    @Test
+    public void stepKeysStopAtTheEndsForGroupedInboxTiles() {
+        resume();
+        List<Video> tiles = groupedInboxTiles();
+        openInboxResult(tiles.get(0));
+
+        assertFalse("the newest tile has no previous", mController.dispatchKeyEvent(down(KeyEvent.KEYCODE_MEDIA_PREVIOUS)));
+        assertSame(tiles.get(0), mController.overlayVideo());
+
+        openInboxResult(tiles.get(2));
+
+        assertFalse("the oldest tile has no next", mController.dispatchKeyEvent(down(KeyEvent.KEYCODE_MEDIA_NEXT)));
+        assertSame(tiles.get(2), mController.overlayVideo());
     }
 
     private UtubotSummaryOverlay overlay() {

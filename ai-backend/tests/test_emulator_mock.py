@@ -365,6 +365,28 @@ def test_processed_items_empty_failure_and_limit(mock):
     assert mock.get("/v1/processed?limit=0").status_code == 400
 
 
+def test_inbox_videos_groups_deliberate_rows_and_summary_only_rows(mock):
+    body = mock.get("/v1/inbox/videos?limit=50").json()
+    assert len(body["videos"]) == 7 and len(body["also_looked_at"]) == 2
+    assert body["unread"] == 3
+    nasa = next(t for t in body["videos"] if t["video_id"] == "abcdefghijk")
+    assert nasa["title"] == "What NASA Found On Ganymede"
+    assert len(nasa["results"]) == 5
+    assert [r["kind"] for r in nasa["results"]][0] == "cut"
+    long_tile = body["videos"][0]
+    assert [p["kind"] for p in long_tile["pending"]] == ["cut", "captions"]
+    assert all("__mock/thumb/" in t["thumbnail"] for t in body["videos"])
+    assert mock.get("/__mock/inbox?state=empty").json()["state"] == "empty"
+    assert mock.get("/v1/inbox/videos").json() == {"videos": [], "also_looked_at": [], "unread": 0}
+    mock.get("/__mock/inbox?state=fail")
+    assert mock.get("/v1/inbox/videos").status_code == 500
+    mock.get("/__mock/inbox?state=items")
+    assert mock.get("/v1/inbox/videos?limit=0").status_code == 400
+    assert mock.post("/v1/inbox/read-all").json() == {"ok": True}
+    thumb = mock.get("/__mock/thumb/abcdefghijk.png")
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/png"
+
+
 def test_the_continue_route_serves_a_film_and_a_series_with_an_etag(mock):
     first = mock.get("/v1/films/continue")
     assert first.status_code == 200, first.text

@@ -17,6 +17,9 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPanelModel.Action;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotPanelModel.Phase;
@@ -45,6 +48,9 @@ public class UtubotSummaryOverlay extends FrameLayout {
 
         /** OK on a prompt: kept for the session */
         void onPick(String key);
+
+        /** OK on one of an Inbox video's results: opens that result */
+        void onInboxPick(Video tile, InboxItem item);
     }
 
     private final TextView mTitle;
@@ -52,6 +58,7 @@ public class UtubotSummaryOverlay extends FrameLayout {
     private final TextView mRetry;
     private final TextView mStatus;
     private final LinearLayout mListColumn;
+    private final TextView mListTitle;
     private final ListView mList;
     private final PromptAdapter mAdapter;
     private final UtubotPageScrollView mScroll;
@@ -60,6 +67,10 @@ public class UtubotSummaryOverlay extends FrameLayout {
     private final List<String> mKeys = new ArrayList<>();
     private Listener mListener;
     private boolean mIsAnswer;
+    /** The view lists an Inbox video's results instead of the prompts (UTB-3550) */
+    private boolean mIsInbox;
+    private Video mInboxTile;
+    private final List<InboxItem> mInboxItems = new ArrayList<>();
     private Action mAction = Action.NONE;
     /** The view was just opened and its first answer hasn't come yet */
     private boolean mIsFirstAnswerPending;
@@ -129,9 +140,9 @@ public class UtubotSummaryOverlay extends FrameLayout {
 
         mListColumn = new LinearLayout(context);
         mListColumn.setOrientation(LinearLayout.VERTICAL);
-        TextView listTitle = text(R.color.utubot_panel_label, R.dimen.utubot_overlay_status_size);
-        listTitle.setText(R.string.utubot_view_prompts);
-        mListColumn.addView(listTitle, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        mListTitle = text(R.color.utubot_panel_label, R.dimen.utubot_overlay_status_size);
+        mListTitle.setText(R.string.utubot_view_prompts);
+        mListColumn.addView(mListTitle, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         mList = new ListView(context);
         mList.setId(R.id.utubot_overlay_list);
         mList.setDivider(null);
@@ -152,7 +163,12 @@ public class UtubotSummaryOverlay extends FrameLayout {
             }
         });
         mList.setOnItemClickListener((parent, view, position, id) -> {
-            if (mListener != null && position < mKeys.size()) {
+            if (mListener == null) {
+                return;
+            }
+            if (mIsInbox && position < mInboxItems.size()) {
+                mListener.onInboxPick(mInboxTile, mInboxItems.get(position));
+            } else if (!mIsInbox && position < mKeys.size()) {
                 mListener.onPick(mKeys.get(position));
             }
         });
@@ -194,9 +210,15 @@ public class UtubotSummaryOverlay extends FrameLayout {
      */
     void open(boolean isAnswer) {
         mIsAnswer = isAnswer;
+        mIsInbox = false;
+        mInboxTile = null;
+        mInboxItems.clear();
         mKeys.clear();
         mAdapter.setItems(new ArrayList<>(), null);
         mListColumn.setVisibility(isAnswer ? GONE : VISIBLE);
+        mListTitle.setText(R.string.utubot_view_prompts);
+        mScroll.setVisibility(VISIBLE);
+        mList.setNextFocusRightId(R.id.utubot_overlay_text);
         mScroll.setNextFocusLeftId(isAnswer ? NO_ID : R.id.utubot_overlay_list);
         mHint.setText(isAnswer ? R.string.utubot_view_answer_hint : R.string.utubot_view_hint);
         mText.setText("");
@@ -205,6 +227,44 @@ public class UtubotSummaryOverlay extends FrameLayout {
         mRetry.setVisibility(GONE);
         mAction = Action.NONE;
         mIsFirstAnswerPending = true;
+        mBoundPhase = null;
+        mIndicator.setActive(false);
+        setVisibility(VISIBLE);
+        restoreFocus();
+    }
+
+    /**
+     * Shows the Inbox video's side panel: every result of the video in the list, choosing one opens it
+     */
+    void openInbox(Video tile) {
+        mIsAnswer = false;
+        mIsInbox = true;
+        mInboxTile = tile;
+        mInboxItems.clear();
+        List<String> labels = new ArrayList<>();
+        if (tile != null && tile.inboxVideo != null && tile.inboxVideo.results != null) {
+            for (InboxItem item : tile.inboxVideo.results) {
+                if (item != null) {
+                    mInboxItems.add(item);
+                    labels.add(UtubotInboxSection.resultLabel(getContext(), item));
+                }
+            }
+        }
+        mKeys.clear();
+        mAdapter.setItems(labels, null);
+        mListColumn.setVisibility(VISIBLE);
+        mListTitle.setText(R.string.utubot_inbox_results);
+        mScroll.setVisibility(GONE);
+        mList.setNextFocusRightId(NO_ID);
+        mScroll.setNextFocusLeftId(NO_ID);
+        mHint.setText(R.string.utubot_inbox_panel_hint);
+        mHint.setVisibility(VISIBLE);
+        mTitle.setText(tile != null && tile.title != null ? tile.title : "");
+        mStatus.setText(tile != null && tile.secondTitle != null ? tile.secondTitle.toString() : "");
+        mText.setText("");
+        mRetry.setVisibility(GONE);
+        mAction = Action.NONE;
+        mIsFirstAnswerPending = false;
         mBoundPhase = null;
         mIndicator.setActive(false);
         setVisibility(VISIBLE);
@@ -230,6 +290,11 @@ public class UtubotSummaryOverlay extends FrameLayout {
         setVisibility(GONE);
         mIndicator.setActive(false);
         mText.setText("");
+        mIsInbox = false;
+        mInboxTile = null;
+        mInboxItems.clear();
+        mScroll.setVisibility(VISIBLE);
+        mList.setNextFocusRightId(R.id.utubot_overlay_text);
     }
 
     boolean isOpen() {
@@ -238,6 +303,10 @@ public class UtubotSummaryOverlay extends FrameLayout {
 
     boolean isAnswer() {
         return mIsAnswer;
+    }
+
+    boolean isInbox() {
+        return mIsInbox;
     }
 
     void bind(State state) {
@@ -377,7 +446,7 @@ public class UtubotSummaryOverlay extends FrameLayout {
      * when the screen below took it
      */
     void restoreFocus() {
-        (mIsAnswer || mKeys.isEmpty() ? mScroll : mList).requestFocus();
+        (mIsInbox ? mList : mIsAnswer || mKeys.isEmpty() ? mScroll : mList).requestFocus();
     }
 
     private static LinearLayout.LayoutParams below(int gap) {

@@ -12,6 +12,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.CutRequest;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Me;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptSet;
@@ -1461,6 +1462,22 @@ public class UtubotClient {
         }
 
         return parse(() -> UtubotParser.parseInbox(send(authorized(url), 0)));
+    }
+
+    /**
+     * The caller's results grouped one tile per video (`GET /v1/inbox/videos`): deliberate videos first, summary-only
+     * videos below, each with all its results and pending work. Cheap, it starts nothing
+     *
+     * @param limit how many videos, 1 to 200; 0 for the backend's default
+     */
+    public InboxVideoList inboxVideos(int limit) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/inbox/videos");
+
+        if (limit > 0) {
+            url.addQueryParameter("limit", String.valueOf(limit));
+        }
+
+        return parse(() -> UtubotParser.parseInboxVideos(send(authorized(url), 0)));
     }
 
     /**

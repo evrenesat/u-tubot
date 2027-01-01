@@ -54,7 +54,7 @@ public final class UtubotInboxOpen {
         String kind = item != null ? item.kind : video.inboxKind;
 
         if (InboxKind.SUMMARY.equals(kind)) {
-            UtubotUiHost.request(UtubotOpenRequests.Kind.SUMMARY, video);
+            UtubotUiHost.request(UtubotOpenRequests.Kind.SUMMARY, video, item);
             return;
         }
 
@@ -72,6 +72,13 @@ public final class UtubotInboxOpen {
     }
 
     public static void open(Context context, Video video) {
+        // A grouped Inbox row opens its side panel listing every result of the video; choosing one opens it.
+        if (video != null && video.inboxVideo != null) {
+            UtubotUiHost.request(UtubotOpenRequests.Kind.INBOX, video);
+            return;
+        }
+
+        // An older backend's flat result tile (one result per row) keeps opening that result directly
         if (opensAsFilm(context, video, null)) {
             return;
         }

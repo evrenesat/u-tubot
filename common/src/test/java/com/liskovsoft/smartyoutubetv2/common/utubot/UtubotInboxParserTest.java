@@ -3,6 +3,9 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxPending;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -74,6 +77,46 @@ public class UtubotInboxParserTest {
         assertEquals("en", research.resultId);
         assertEquals(-1, research.lengthS);
         assertNull(research.thumbnail);
+    }
+
+    @Test
+    public void parsesTheGroupedInboxOneTilePerVideo() throws Exception {
+        String grouped = "{\"unread\":1,\"videos\":[{\"video_id\":\"abcdefghijk\",\"title\":\"A video\",\"channel\":\"A channel\"," +
+                "\"thumbnail\":\"https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg\",\"length_s\":754,\"created_at\":1763900000.0," +
+                "\"unread\":true,\"results\":[" + CUT + "," + SUMMARY + "],\"pending\":[{\"kind\":\"cut\",\"state\":\"processing\"," +
+                "\"progress\":0.7,\"label\":\"Only the demo\",\"mode\":\"quick\",\"updated_at\":1763899000.0}]}]," +
+                "\"also_looked_at\":[{\"video_id\":\"bcdefghijkl\",\"title\":\"A summary video\",\"created_at\":1763890000.0," +
+                "\"unread\":true,\"results\":[" + SUMMARY + "],\"pending\":[]}]}";
+
+        InboxVideoList list = UtubotParser.parseInboxVideos(grouped);
+
+        assertEquals(1, list.unread);
+        assertEquals(1, list.videos.size());
+        InboxVideo tile = list.videos.get(0);
+        assertEquals("abcdefghijk", tile.videoId);
+        assertEquals("A video", tile.title);
+        assertEquals("A channel", tile.channel);
+        assertEquals(754, tile.lengthS);
+        assertTrue(tile.unread);
+        assertEquals(2, tile.results.size());
+        assertEquals(InboxKind.CUT, tile.results.get(0).kind);
+        assertEquals(1, tile.pending.size());
+        InboxPending pending = tile.pending.get(0);
+        assertEquals(InboxKind.CUT, pending.kind);
+        assertEquals("processing", pending.state);
+        assertEquals(0.7f, pending.progress, 0.001f);
+        assertEquals("Only the demo", pending.label);
+
+        assertEquals(1, list.alsoLookedAt.size());
+        assertEquals("bcdefghijkl", list.alsoLookedAt.get(0).videoId);
+    }
+
+    @Test
+    public void anEmptyGroupedInboxHasNoTilesAndNoUnread() throws Exception {
+        InboxVideoList list = UtubotParser.parseInboxVideos("{}");
+        assertTrue(list.videos.isEmpty());
+        assertTrue(list.alsoLookedAt.isEmpty());
+        assertEquals(0, list.unread);
     }
 
     @Test

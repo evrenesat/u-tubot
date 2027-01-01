@@ -17,7 +17,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCaptionStore;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutNotices;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotDiskCache;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
-import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
@@ -235,10 +235,11 @@ public class BrowsePresenterInboxBadgeTest {
         map.put(UtubotProcessedSection.ID, observable);
     }
 
-    private static InboxList list(int unread) {
-        InboxList list = new InboxList();
+    private static InboxVideoList list(int unread) {
+        InboxVideoList list = new InboxVideoList();
         list.unread = unread;
-        list.items = new ArrayList<>();
+        list.videos = new ArrayList<>();
+        list.alsoLookedAt = new ArrayList<>();
         return list;
     }
 

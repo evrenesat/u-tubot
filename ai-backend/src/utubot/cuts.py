@@ -3873,6 +3873,7 @@ class CutService:
                 length_s=int(round(doc.get("duration_ms", 0) / 1000.0)) or None,
                 label=doc.get("label"),
                 thumbnail=thumbnail_for(meta, row["video_id"]),
+                channel=meta.get("channel"),
             )
         now = time.time()
         self.db.execute(

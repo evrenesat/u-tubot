@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/modern_inbox_row_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="@dimen/modern_inbox_row_gap"
+    android:background="@drawable/modern_settings_row_bg"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:orientation="vertical"
+    android:paddingStart="@dimen/modern_inbox_row_padding"
+    android:paddingTop="3dp"
+    android:paddingEnd="@dimen/modern_inbox_row_padding"
+    android:paddingBottom="3dp">
+
+    <TextView
+        android:id="@+id/modern_inbox_heading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="2dp"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:singleLine="true"
+        android:textColor="@color/modern_text_header_unfocused"
+        android:textSize="@dimen/modern_inbox_row_heading_size"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/modern_inbox_thumb"
+            android:layout_width="@dimen/modern_inbox_row_thumb_width"
+            android:layout_height="@dimen/modern_inbox_row_thumb_height"
+            android:background="@drawable/modern_thumb_placeholder"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/modern_inbox_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:textColor="@color/modern_text_primary"
+                android:textSize="@dimen/modern_inbox_row_title_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/modern_inbox_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:textColor="@color/modern_text_secondary"
+                android:textSize="@dimen/modern_inbox_row_meta_size" />
+
+            <TextView
+                android:id="@+id/modern_inbox_ready"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:textColor="@color/modern_text_secondary"
+                android:textSize="@dimen/modern_inbox_row_meta_size" />
+        </LinearLayout>
+
+        <View
+            android:id="@+id/modern_inbox_unread"
+            android:layout_width="@dimen/modern_inbox_unread_size"
+            android:layout_height="@dimen/modern_inbox_unread_size"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/utubot_unread_dot" />
+    </LinearLayout>
+</LinearLayout>

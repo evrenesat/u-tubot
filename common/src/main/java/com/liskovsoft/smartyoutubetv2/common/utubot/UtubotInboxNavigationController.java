@@ -56,7 +56,7 @@ public class UtubotInboxNavigationController extends BasePlayerController {
             return false;
         }
 
-        UtubotInboxOpen.open(getContext(), landed);
+        UtubotInboxOpen.open(getContext(), landed, UtubotInboxSection.primaryResult(landed));
 
         return true;
     }

@@ -472,6 +472,12 @@ Auth via header, or `?token=` for players that cannot set headers.
 
 ### `GET /v1/inbox?limit=50`
 `{"items":[InboxItem],"unread":N}` (see [Inbox](#inbox-addendum-2026-11-26)); default `limit` 50,
+range 1..200, `400` outside the range. The flat view stays unchanged for older clients; new clients
+read the grouped view below.
+
+### `GET /v1/inbox/videos?limit=50`
+`{"videos":[InboxVideo],"also_looked_at":[InboxVideo],"unread":N}` (see
+[Inbox grouped by video](#inbox-grouped-by-video-addendum-2026-12-30-utb-3550)); default `limit` 50,
 range 1..200, `400` outside the range.
 
 ### `POST /v1/inbox/read`
@@ -1202,6 +1208,58 @@ leaving the video.
 /v1/inbox/read-all` marks all the caller's items read; `POST /v1/inbox/dismiss` `{"ids":[...]}`
 (`{"ok":true}`) hides them (a read-only flag — the item can be created again later). All three
 affect only the caller's items; another user's rows are untouched.
+
+## Inbox grouped by video (addendum, 2026-12-30, UTB-3550)
+
+The Inbox folds every ready result of one video into one tile: one row per video on the TV, and the same grouped answer for
+the web and the extension. Grouping happens on read, so rows already stored fold at once with nothing to clean up. The old
+flat `GET /v1/inbox` answer above stays unchanged, so clients that predate grouping keep working.
+
+`GET /v1/inbox/videos?limit=50` (auth required; default 50, 1..200, `400` outside the range) returns:
+
+```json
+{"videos":[{"video_id":"dQw4w9WgXcQ","title":"...","channel":"...","thumbnail":"https://...",
+            "length_s":754,"created_at":1763900000.0,"unread":true,
+            "results":[{"id":3,"video_id":"dQw4w9WgXcQ","kind":"cut","result_id":"cut1",
+                        "prompt_key":null,"title":"...","length_s":754,"label":"Only the demo",
+                        "thumbnail":"https://...","created_at":1763900000.0,"read":false}, ...],
+            "pending":[{"kind":"cut","state":"processing","progress":0.7,"label":"Only the demo",
+                        "mode":"quick","updated_at":1763899000.0}]}],
+ "also_looked_at":[InboxVideo],
+ "unread":3}
+```
+
+- **One tile per video.** `videos` holds the tiles with at least one deliberate result (`cut`, `research`, `captions`) or
+  deliberate work still being made (a viewer's pending cut, a pending explicit `captions` job, or an interactive `transcript`
+  job), newest result first; `also_looked_at` holds the tiles that only have quick `summary` results (and no deliberate
+  pending work), newest result first. A background/server cut (`background=1`), a background captions regen job
+  (`trigger.via = "regen"`) or a passive auto-transcript job does not make a summary tile deliberate. `limit` caps the videos
+  across both parts, taking deliberate tiles first.
+- **Deliberate first, summaries below.** Each tile's `results` are its non-dismissed inbox rows, deliberate kinds first and
+  quick `summary` results below (newest first within each). `created_at` is the newest result's time: it dates the tile and
+  sorts it.
+- **Unread.** A tile's `unread` is true when any of its results is unread (`read` false). The top-level `unread` counts the
+  deliberate tiles with at least one unread deliberate result: quick summaries never raise the unread number, and pending
+  deliberate work does not raise it either (it is not a ready result). Read state is still per user and shared across clients.
+- **Title, channel, length.** `title`/`channel`/`thumbnail`/`length_s` come from the cached metadata (`video_meta`) when it
+  has them, else from the newest result carrying one; `channel` is also stored on new inbox rows (additive `inbox.channel`).
+  The thumbnail falls back to YouTube's standard `mqdefault.jpg` URL, as before.
+- **What is still being made.** `pending` lists that video's queued/running jobs (`captions`, `transcript`) and
+  waiting/needs-transcript/building cuts, each with `state` (`waiting` or `processing`), `progress` (0..1), `label` (a cut's
+  prompt or preset id, a caption job's language) and `mode` for cuts. It is read-only from the same slow-pipeline rows the
+  Later shelf reads; videos with only pending work and no ready result are still Later's, not Inbox's. The tile's deliberate
+  classification reads a pending cut's `background` (only the viewer's own counts), a job's kind/priority and its queued
+  trigger (a `captions` job counts only when it is explicit, not the server's `regen` job), but those flags are not carried
+  in `pending`.
+- **Dismiss all.** Dismissing a tile sends all its result ids to the existing `POST /v1/inbox/dismiss`: the tile leaves. A new
+  result for that video later inserts a new row and brings the tile back, unread. Choosing a result marks that result read
+  through `POST /v1/inbox/read`; opening the Inbox still marks all results read.
+- **Next/previous (TV).** From an opened Inbox result, the media next/previous and channel down/up keys move between the tiles
+  in the Inbox's order (deliberate videos first, then also looked at, newest first within each), stop at the ends, open the
+  landed tile's primary result (a summary or research result shows its view, a cut or captions opens the video) and mark that
+  primary result read. The Summary view's hint says the keys move between videos.
+- **Glance stays out.** The passive panel request (`prompt=panel`, the hover glance) never writes an inbox result; only an
+  explicit request (`summary` without `panel`, `insight`, a cut, ready captions) does.
 
 ## Later shelf (addendum, 2026-11-30, issue 16)
 

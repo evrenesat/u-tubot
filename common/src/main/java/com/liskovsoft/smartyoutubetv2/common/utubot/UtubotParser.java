@@ -31,6 +31,9 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxPending;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfGroup;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfVideo;
@@ -780,19 +783,7 @@ public final class UtubotParser {
                     continue;
                 }
 
-                InboxItem item = new InboxItem();
-                item.id = itemJson.optLong("id", 0);
-                item.videoId = videoId;
-                item.kind = itemJson.optString("kind", null);
-                item.resultId = optString(itemJson, "result_id");
-                item.promptKey = optString(itemJson, "prompt_key");
-                item.title = optString(itemJson, "title");
-                item.lengthS = itemJson.optInt("length_s", UtubotModels.UNKNOWN);
-                item.label = optString(itemJson, "label");
-                item.thumbnail = optString(itemJson, "thumbnail");
-                item.createdAt = itemJson.optDouble("created_at", 0);
-                item.read = itemJson.optBoolean("read", false);
-                parsed.add(item);
+                parsed.add(parseInboxItem(itemJson));
             }
 
             list.items = parsed;
@@ -801,6 +792,117 @@ public final class UtubotParser {
         list.unread = json.optInt("unread", 0);
 
         return list;
+    }
+
+    /**
+     * The grouped inbox (`GET /v1/inbox/videos`): one tile per video, deliberate videos first, summary-only videos below
+     */
+    public static InboxVideoList parseInboxVideos(String body) throws JSONException {
+        JSONObject json = new JSONObject(body);
+        InboxVideoList list = new InboxVideoList();
+        list.videos = parseInboxVideos(json.optJSONArray("videos"));
+        list.alsoLookedAt = parseInboxVideos(json.optJSONArray("also_looked_at"));
+        list.unread = json.optInt("unread", 0);
+
+        return list;
+    }
+
+    private static List<InboxVideo> parseInboxVideos(@Nullable JSONArray array) {
+        List<InboxVideo> parsed = new ArrayList<>();
+
+        if (array == null) {
+            return parsed;
+        }
+
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject tileJson = array.optJSONObject(i);
+
+            if (tileJson == null) {
+                continue;
+            }
+
+            String videoId = tileJson.optString("video_id", null);
+
+            if (videoId == null) {
+                continue;
+            }
+
+            InboxVideo tile = new InboxVideo();
+            tile.videoId = videoId;
+            tile.title = optString(tileJson, "title");
+            tile.channel = optString(tileJson, "channel");
+            tile.thumbnail = optString(tileJson, "thumbnail");
+            tile.lengthS = tileJson.optInt("length_s", UtubotModels.UNKNOWN);
+            tile.createdAt = tileJson.optDouble("created_at", 0);
+            tile.unread = tileJson.optBoolean("unread", false);
+            tile.results = parseInboxResults(tileJson.optJSONArray("results"));
+            tile.pending = parseInboxPending(tileJson.optJSONArray("pending"));
+            parsed.add(tile);
+        }
+
+        return parsed;
+    }
+
+    private static List<InboxItem> parseInboxResults(@Nullable JSONArray array) {
+        List<InboxItem> parsed = new ArrayList<>();
+
+        if (array == null) {
+            return parsed;
+        }
+
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject itemJson = array.optJSONObject(i);
+
+            if (itemJson != null) {
+                parsed.add(parseInboxItem(itemJson));
+            }
+        }
+
+        return parsed;
+    }
+
+    private static List<InboxPending> parseInboxPending(@Nullable JSONArray array) {
+        List<InboxPending> parsed = new ArrayList<>();
+
+        if (array == null) {
+            return parsed;
+        }
+
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject pendingJson = array.optJSONObject(i);
+
+            if (pendingJson == null) {
+                continue;
+            }
+
+            InboxPending pending = new InboxPending();
+            pending.kind = pendingJson.optString("kind", null);
+            pending.state = pendingJson.optString("state", null);
+            pending.progress = (float) pendingJson.optDouble("progress", 0);
+            pending.label = optString(pendingJson, "label");
+            pending.mode = optString(pendingJson, "mode");
+            pending.updatedAt = pendingJson.optDouble("updated_at", 0);
+            parsed.add(pending);
+        }
+
+        return parsed;
+    }
+
+    private static InboxItem parseInboxItem(JSONObject itemJson) {
+        InboxItem item = new InboxItem();
+        item.id = itemJson.optLong("id", 0);
+        item.videoId = itemJson.optString("video_id", null);
+        item.kind = itemJson.optString("kind", null);
+        item.resultId = optString(itemJson, "result_id");
+        item.promptKey = optString(itemJson, "prompt_key");
+        item.title = optString(itemJson, "title");
+        item.lengthS = itemJson.optInt("length_s", UtubotModels.UNKNOWN);
+        item.label = optString(itemJson, "label");
+        item.thumbnail = optString(itemJson, "thumbnail");
+        item.createdAt = itemJson.optDouble("created_at", 0);
+        item.read = itemJson.optBoolean("read", false);
+
+        return item;
     }
 
     //endregion

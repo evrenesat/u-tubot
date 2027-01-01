@@ -1701,6 +1701,7 @@ def create_app(
                 title=meta_dict.get("title"),
                 length_s=meta_dict.get("duration_s"),
                 thumbnail=thumbnail_for(meta_dict, video_id),
+                channel=meta_dict.get("channel"),
             )
         record_result_failure("insight", video_id, result, request, user)
         return note_transcript_use(request, user, video_id, result, "insight")
@@ -1825,6 +1826,7 @@ def create_app(
                 length_s=meta_dict.get("duration_s"),
                 label=resolved.label,
                 thumbnail=thumbnail_for(meta_dict, video_id),
+                channel=meta_dict.get("channel"),
             )
         record_result_failure("summary", video_id, result, request, user)
         return note_transcript_use(
@@ -1950,6 +1952,7 @@ def create_app(
                         length_s=meta.get("duration_s"),
                         label=track.get("label"),
                         thumbnail=thumbnail_for(meta, video_id),
+                        channel=meta.get("channel"),
                     )
         return status
 
@@ -2031,6 +2034,15 @@ def create_app(
         """The caller's AI results, newest first, each with its unread flag and how many are unread."""
         items, unread = svc.inbox.list(user.name, limit)
         return {"items": items, "unread": unread}
+
+    @app.get("/v1/inbox/videos")
+    async def inbox_videos(
+        limit: int = Query(JOBS_LIMIT_DEFAULT, ge=1, le=JOBS_LIMIT_MAX),
+        user: UserConfig = Depends(current_user),
+    ):
+        """The caller's AI results folded one tile per video, deliberate results first, summaries below."""
+        videos, unread = svc.inbox.list_videos(user.name, limit)
+        return {**videos, "unread": unread}
 
     @app.post("/v1/inbox/read")
     async def inbox_read(body: InboxIds, user: UserConfig = Depends(current_user)):

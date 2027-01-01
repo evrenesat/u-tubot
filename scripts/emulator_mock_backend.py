@@ -86,8 +86,10 @@ import argparse
 import hashlib
 import json
 import re
+import struct
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -162,6 +164,7 @@ ASSESS_CONFIG = {"verdicts": {}, "delay": 0.0, "fail": 0}
 DEFAULT_PROMPT_KEY = "builtin/tldr"
 IMPORTED_SETS = {}
 PROCESSED_CONFIG = {"state": "items"}
+INBOX_CONFIG = {"state": "items"}
 VOICE_CONSENT_VERSION = 1
 VOICE_CONSENT_TEXT = ["Voice control listens only while you hold Talk.", "No audio is stored.",
                       "The text of each command is kept for the retention you choose."]
@@ -252,6 +255,140 @@ def processed_items():
         "cuts": [],
     }
     return {"videos": [first, second]}
+
+
+def thumb_png(video_id):
+    """A small made-up thumbnail PNG for the mock's Inbox and Processed cards (no real service)."""
+    width, height = 96, 54
+    palette = [(58, 72, 92), (74, 68, 96), (62, 86, 78), (96, 76, 58), (70, 82, 104), (88, 62, 70)]
+    color = palette[sum(ord(c) for c in video_id) % len(palette)]
+    rows = b"".join(b"\x00" + bytes(color) * width for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def inbox_videos():
+    """Made-up grouped Inbox tiles for the emulator checks: deliberate rows first, summary-only rows below."""
+    now = time.time()
+    base = Handler.base_url or f"http://10.0.2.2:{PORT}"
+    thumb = f"{base}/__mock/thumb/{{}}.png"
+    next_id = [1]
+
+    def result(video_id, kind, result_id, created, title, length_s, label=None, prompt_key=None, read=False):
+        item = {
+            "id": next_id[0],
+            "video_id": video_id,
+            "kind": kind,
+            "result_id": result_id,
+            "prompt_key": prompt_key,
+            "title": title,
+            "length_s": length_s,
+            "label": label,
+            "thumbnail": thumb.format(video_id),
+            "created_at": created,
+            "read": read,
+        }
+        next_id[0] += 1
+        return item
+
+    def tile(video_id, title, channel, length_s, results, pending):
+        return {
+            "video_id": video_id,
+            "title": title,
+            "channel": channel,
+            "thumbnail": thumb.format(video_id),
+            "length_s": length_s,
+            "created_at": max(r["created_at"] for r in results),
+            "unread": any(not r["read"] for r in results),
+            "results": sorted(results, key=lambda r: (r["kind"] == "summary", -r["created_at"])),
+            "pending": pending,
+        }
+
+    def pending(kind, state, progress, label=None, mode=None, updated_at=None):
+        return {"kind": kind, "state": state, "progress": progress, "label": label, "mode": mode,
+                "updated_at": updated_at or now}
+
+    vid_long = "dQw4w9WgXcQ"
+    long_results = [
+        result(vid_long, "cut", "cut1", now - 600, "The Long Voyage", 720, label="Only the interviews"),
+        result(vid_long, "summary", "builtin/tldr", now - 300, "The Long Voyage", 720, label="TL;DR", prompt_key="builtin/tldr"),
+    ]
+    long_pending = [
+        pending("cut", "processing", 0.7, label="Only the interviews", mode="watched", updated_at=now - 30),
+        pending("captions", "waiting", 0.0, label="en", updated_at=now - 20),
+    ]
+
+    vid_nasa = "abcdefghijk"
+    nasa_results = [
+        result(vid_nasa, "cut", "cut2", now - 7200, "What NASA Found On Ganymede", 2890, label="Highlights in 5 min"),
+        result(vid_nasa, "summary", "builtin/tldr", now - 7100, "What NASA Found On Ganymede", 2890, label="TL;DR", prompt_key="builtin/tldr", read=True),
+        result(vid_nasa, "summary", "builtin/takeaways", now - 7000, "What NASA Found On Ganymede", 2890, label="Key takeaways", prompt_key="builtin/takeaways", read=True),
+        result(vid_nasa, "summary", "builtin/worth-it", now - 6900, "What NASA Found On Ganymede", 2890, label="Worth watching?", prompt_key="builtin/worth-it", read=True),
+        result(vid_nasa, "summary", "builtin/eli-new", now - 6800, "What NASA Found On Ganymede", 2890, label="Explain like I'm new", prompt_key="builtin/eli-new", read=True),
+    ]
+
+    vid_gta = "bcdefghijkl"
+    gta_results = [
+        result(vid_gta, "cut", "cut3", now - 86400 + 100, "I Tested How Good GTA 6 Police", 1050, label="No filler"),
+        result(vid_gta, "research", "en", now - 86400 + 200, "I Tested How Good GTA 6 Police", 1050, read=True),
+        result(vid_gta, "captions", "de", now - 86400 + 300, "I Tested How Good GTA 6 Police", 1050, label="German (u·tubot)", read=True),
+        result(vid_gta, "summary", "builtin/tldr", now - 86400 + 400, "I Tested How Good GTA 6 Police", 1050, label="TL;DR", prompt_key="builtin/tldr", read=True),
+        result(vid_gta, "summary", "builtin/takeaways", now - 86400 + 500, "I Tested How Good GTA 6 Police", 1050, label="Key takeaways", prompt_key="builtin/takeaways", read=True),
+        result(vid_gta, "summary", "builtin/worth-it", now - 86400 + 600, "I Tested How Good GTA 6 Police", 1050, label="Worth watching?", prompt_key="builtin/worth-it", read=True),
+    ]
+    gta_pending = [pending("captions", "processing", 0.4, label="tr", updated_at=now - 10)]
+
+    vid_clock = "cdefghijklm"
+    clock_results = [
+        result(vid_clock, "captions", "tr", now - 2 * 86400, "How a Clock Works", 1330, label="Turkish (u·tubot)", read=True),
+    ]
+    clock_pending = [pending("transcript", "waiting", 0.0, updated_at=now - 40)]
+
+    vid_glass = "defghijklmn"
+    glass_results = [
+        result(vid_glass, "cut", "cut4", now - 3 * 86400, "Glass Orchard trailer", 252, label="Trailer", read=True),
+    ]
+
+    vid_paper = "efghijklmno"
+    paper_results = [
+        result(vid_paper, "research", "en", now - 4 * 86400, "Paper Moons ending", 7420, read=True),
+    ]
+
+    vid_harbour = "fghijklmnop"
+    harbour_results = [
+        result(vid_harbour, "cut", "cut5", now - 5 * 86400, "Harbour Lights S1E1", 2700, label="No filler", read=True),
+    ]
+
+    vid_camera = "ghijklmnopq"
+    camera_results = [
+        result(vid_camera, "summary", "builtin/tldr", now - 6 * 86400, "Old Camera Review", 860, label="TL;DR", prompt_key="builtin/tldr", read=True),
+        result(vid_camera, "summary", "builtin/takeaways", now - 6 * 86400 + 10, "Old Camera Review", 860, label="Key takeaways", prompt_key="builtin/takeaways", read=True),
+    ]
+
+    vid_gta_trailer = "hijklmnopqr"
+    trailer_results = [
+        result(vid_gta_trailer, "summary", "builtin/tldr", now - 7 * 86400, "GTA 6 Police trailer", 70, label="TL;DR", prompt_key="builtin/tldr", read=True),
+    ]
+
+    videos = [
+        tile(vid_long, "The Long Voyage", "Night Harbour", 720, long_results, long_pending),
+        tile(vid_nasa, "What NASA Found On Ganymede", "Deep Space", 2890, nasa_results, []),
+        tile(vid_gta, "I Tested How Good GTA 6 Police", "Game Lab", 1050, gta_results, gta_pending),
+        tile(vid_clock, "How a Clock Works", "Maker Films", 1330, clock_results, clock_pending),
+        tile(vid_glass, "Glass Orchard trailer", "Film Channel", 252, glass_results, []),
+        tile(vid_paper, "Paper Moons ending", "Film Channel", 7420, paper_results, []),
+        tile(vid_harbour, "Harbour Lights S1E1", "Series Channel", 2700, harbour_results, []),
+    ]
+    also = [
+        tile(vid_camera, "Old Camera Review", "Retro Tech", 860, camera_results, []),
+        tile(vid_gta_trailer, "GTA 6 Police trailer", "Game Lab", 70, trailer_results, []),
+    ]
+    unread = sum(1 for t in videos if any(not r["read"] and r["kind"] != "summary" for r in t["results"]))
+    return {"videos": videos, "also_looked_at": also, "unread": unread}
 
 
 def summary(video_id, prompt, hints):
@@ -949,6 +1086,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if playback_route(self, "POST", url.path, json.loads(body or b"{}"), parse_qs(url.query)):
             return
+        if url.path in ("/v1/inbox/read", "/v1/inbox/read-all", "/v1/inbox/dismiss"):
+            return self.send_json({"ok": True})
         if url.path == "/v1/prompts/import":
             return self.send_json(import_prompt_set(json.loads(body or b"{}").get("url", "")))
         if url.path == "/v1/prompts/refresh":
@@ -1240,6 +1379,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/__mock/processed":
             PROCESSED_CONFIG["state"] = q.get("state", ["items"])[0]
             return self.send_json(PROCESSED_CONFIG)
+        if path == "/__mock/inbox":
+            INBOX_CONFIG["state"] = q.get("state", ["items"])[0]
+            return self.send_json(INBOX_CONFIG)
+        if path.startswith("/__mock/thumb/"):
+            body = thumb_png(path[len("/__mock/thumb/"):].replace(".png", ""))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/__mock/ratings":
             if "on" in q:
                 FILMS_CONFIG["scores"] = q["on"][0] != "0"
@@ -1421,6 +1571,32 @@ class Handler(BaseHTTPRequestHandler):
             if PROCESSED_CONFIG["state"] == "empty":
                 return self.send_json({"videos": []})
             return self.send_json(processed_items())
+        if path == "/v1/inbox":
+            limit = int(q.get("limit", ["50"])[0] or 50)
+            if limit < 1 or limit > 200:
+                return self.send_json({"error": "limit must be 1 to 200"}, 400)
+            if INBOX_CONFIG["state"] == "fail":
+                return self.send_json({"error": "the inbox request failed"}, 500)
+            if INBOX_CONFIG["state"] == "empty":
+                return self.send_json({"items": [], "unread": 0})
+            body = inbox_videos()
+            items = []
+            for tile in body["videos"] + body["also_looked_at"]:
+                items.extend(tile["results"])
+            items.sort(key=lambda r: -r["created_at"])
+            return self.send_json({"items": items[:limit], "unread": sum(1 for r in items if not r["read"])})
+        if path == "/v1/inbox/videos":
+            limit = int(q.get("limit", ["50"])[0] or 50)
+            if limit < 1 or limit > 200:
+                return self.send_json({"error": "limit must be 1 to 200"}, 400)
+            if INBOX_CONFIG["state"] == "fail":
+                return self.send_json({"error": "the inbox request failed"}, 500)
+            if INBOX_CONFIG["state"] == "empty":
+                return self.send_json({"videos": [], "also_looked_at": [], "unread": 0})
+            body = inbox_videos()
+            videos = body["videos"][:limit]
+            also = body["also_looked_at"][:max(0, limit - len(videos))]
+            return self.send_json({"videos": videos, "also_looked_at": also, "unread": body["unread"]})
         if path == "/v1/cut-requests":
             with CUT_LOCK:
                 docs = [cut_request_doc(r) for r in reversed(list(CUT_REQUESTS.values()))]

@@ -7,6 +7,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.prefs.HomeRowsData;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxPending;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
 
 import org.junit.After;
 import org.junit.Before;
@@ -98,6 +101,77 @@ public class UtubotBrowseCacheTest {
         assertNotNull(replayed.releaseFacts);
         assertEquals("Eternal.Sunshine.mkv|74200", replayed.releaseFacts.releaseKey());
         assertEquals("tt0338013", replayed.releaseFacts.progressId);
+    }
+
+    @Test
+    public void aGroupedInboxTileKeepsItsResultsPendingWorkAndKindOnDisk() {
+        BrowseSection section = section(BrowseSection.TYPE_LIST, "Inbox");
+        Video video = new Video();
+        video.videoId = "aaa";
+        video.title = "A video";
+        video.author = "A channel";
+        video.badge = "12:00";
+        video.secondTitle = "Your cut: Only the demo · 12 min, 2 summaries · Cut building · 70%";
+        InboxVideo tile = new InboxVideo();
+        tile.videoId = "aaa";
+        tile.title = "A video";
+        tile.channel = "A channel";
+        tile.thumbnail = "https://example.invalid/aaa.jpg";
+        tile.lengthS = 720;
+        tile.createdAt = 1_000_000;
+        tile.unread = true;
+        InboxItem cut = new InboxItem();
+        cut.id = 3;
+        cut.videoId = "aaa";
+        cut.kind = "cut";
+        cut.resultId = "cut1";
+        cut.label = "Only the demo";
+        cut.createdAt = 1_000_000;
+        InboxItem summary = new InboxItem();
+        summary.id = 4;
+        summary.videoId = "aaa";
+        summary.kind = "summary";
+        summary.resultId = "builtin/tldr";
+        summary.promptKey = "builtin/tldr";
+        summary.label = "TL;DR";
+        summary.read = true;
+        summary.createdAt = 999_000;
+        tile.results = java.util.Arrays.asList(cut, summary);
+        InboxPending pending = new InboxPending();
+        pending.kind = "cut";
+        pending.state = "processing";
+        pending.progress = 0.7f;
+        pending.label = "Only the demo";
+        pending.mode = "quick";
+        pending.updatedAt = 999_500;
+        tile.pending = Collections.singletonList(pending);
+        video.inboxVideo = tile;
+        video.inboxAlsoLookedAt = true;
+        video.inboxKind = "cut";
+        video.inboxId = 3;
+        VideoGroup group = VideoGroup.from(Collections.singletonList(video), section, -1);
+
+        new UtubotBrowseCache(mRoot).save(section, Collections.singletonList(group), IDENTITY, 1_000_000);
+
+        Video replayed = new UtubotBrowseCache(mRoot).groups(section, IDENTITY).get(0).getVideos().get(0);
+
+        assertEquals("cut", replayed.inboxKind);
+        assertTrue(replayed.inboxAlsoLookedAt);
+        assertEquals(3, replayed.inboxId);
+        assertNotNull(replayed.inboxVideo);
+        assertEquals("aaa", replayed.inboxVideo.videoId);
+        assertEquals("A channel", replayed.inboxVideo.channel);
+        assertEquals(720, replayed.inboxVideo.lengthS);
+        assertTrue(replayed.inboxVideo.unread);
+        assertEquals(2, replayed.inboxVideo.results.size());
+        assertEquals("cut", replayed.inboxVideo.results.get(0).kind);
+        assertEquals("cut1", replayed.inboxVideo.results.get(0).resultId);
+        assertEquals("builtin/tldr", replayed.inboxVideo.results.get(1).promptKey);
+        assertTrue(replayed.inboxVideo.results.get(1).read);
+        assertEquals(1, replayed.inboxVideo.pending.size());
+        assertEquals("processing", replayed.inboxVideo.pending.get(0).state);
+        assertEquals(0.7f, replayed.inboxVideo.pending.get(0).progress, 0.001);
+        assertEquals("quick", replayed.inboxVideo.pending.get(0).mode);
     }
 
     @Test

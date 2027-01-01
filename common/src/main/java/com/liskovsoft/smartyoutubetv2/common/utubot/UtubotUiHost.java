@@ -5,6 +5,7 @@ import android.os.SystemClock;
 import androidx.annotation.Nullable;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -69,7 +70,11 @@ public final class UtubotUiHost {
     }
 
     public static void request(UtubotOpenRequests.Kind kind, Video video) {
-        sRequests.post(kind, video, SystemClock.uptimeMillis());
+        request(kind, video, null);
+    }
+
+    public static void request(UtubotOpenRequests.Kind kind, Video video, @Nullable InboxItem item) {
+        sRequests.post(kind, video, item, SystemClock.uptimeMillis());
         Host host = sResumedHost;
 
         if (host != null) {

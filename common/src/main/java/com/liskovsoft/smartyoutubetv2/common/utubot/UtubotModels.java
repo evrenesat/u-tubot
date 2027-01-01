@@ -804,9 +804,56 @@ public final class UtubotModels {
         }
     }
 
-    /** The answer of `GET /v1/inbox`: the items newest first and the caller's unread count */
+    /** The answer of the old `GET /v1/inbox`: the flat items newest first and the caller's unread count */
     public static final class InboxList {
         public List<InboxItem> items = Collections.emptyList();
+        public int unread;
+
+        public int unreadCount() {
+            return unread;
+        }
+    }
+
+    /** A slow-pipeline piece still being made for an Inbox video (`cut`, `captions`, `transcript`) */
+    public static final class InboxPending {
+        public String kind;
+        /** `waiting` or `processing` */
+        public String state;
+        public float progress;
+        @Nullable public String label;
+        @Nullable public String mode;
+        public double updatedAt;
+    }
+
+    /**
+     * One tile of the grouped Inbox (`GET /v1/inbox/videos`): all results of one video, the newest result dating it,
+     * unread if any result is unread, and what is still being made for the video with its progress.
+     */
+    public static final class InboxVideo {
+        public String videoId;
+        @Nullable public String title;
+        @Nullable public String channel;
+        @Nullable public String thumbnail;
+        public int lengthS = UNKNOWN;
+        /** The newest result's time, seconds since the epoch */
+        public double createdAt;
+        /** Any of its results is unread */
+        public boolean unread;
+        /** Deliberate results first, quick summaries below */
+        public List<InboxItem> results = Collections.emptyList();
+        /** Still being made: queued/running jobs and waiting/building cuts */
+        public List<InboxPending> pending = Collections.emptyList();
+
+        public boolean isUnread() {
+            return unread;
+        }
+    }
+
+    /** The grouped answer of `GET /v1/inbox/videos`: deliberate videos first, summary-only videos below */
+    public static final class InboxVideoList {
+        public List<InboxVideo> videos = Collections.emptyList();
+        public List<InboxVideo> alsoLookedAt = Collections.emptyList();
+        /** Number of deliberate tiles with an unread deliberate result; summaries never raise it */
         public int unread;
 
         public int unreadCount() {

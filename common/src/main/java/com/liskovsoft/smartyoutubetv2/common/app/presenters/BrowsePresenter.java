@@ -86,6 +86,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotLaterSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMergeGate;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotProcessedOpen;
@@ -137,7 +138,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private final Map<Integer, Callable<List<SettingsItem>>> mSettingsGridMapping;
     private final Map<Integer, Callable<List<Video>>> mLocalGridMappings;
     private final Map<Integer, Observable<ProcessedList>> mProcessedMapping;
-    private final Map<Integer, Observable<InboxList>> mInboxMapping;
+    private final Map<Integer, Observable<InboxVideoList>> mInboxMapping;
     private final Map<Integer, Observable<ShelfList>> mLaterMapping;
     private final Map<Integer, BrowseSection> mSectionsMapping;
     private final AppDataSourceManager mDataSourcePresenter;
@@ -484,7 +485,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private void initInboxMapping() {
         if (UtubotSettings.isBuiltIn()) {
             mInboxMapping.put(UtubotInboxSection.ID,
-                    UtubotManager.instance(getContext()).inboxObserve(UtubotInboxSection.LIMIT));
+                    UtubotManager.instance(getContext()).inboxVideosObserve(UtubotInboxSection.LIMIT));
         }
     }
 
@@ -538,7 +539,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
              mSectionsMapping.put(UtubotProcessedSection.ID, processed);
 
              BrowseSection inbox = new BrowseSection(UtubotInboxSection.ID,
-                     getContext().getString(R.string.utubot_inbox_title), BrowseSection.TYPE_GRID, R.drawable.icon_playlist);
+                     getContext().getString(R.string.utubot_inbox_title), BrowseSection.TYPE_LIST, R.drawable.icon_playlist);
              inbox.setMessage(getContext().getString(R.string.utubot_inbox_message));
              mSectionsMapping.put(UtubotInboxSection.ID, inbox);
 
@@ -1718,6 +1719,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             case BrowseSection.TYPE_SHORTS_GRID:
             case BrowseSection.TYPE_ROW:
             case BrowseSection.TYPE_MULTI_GRID:
+            case BrowseSection.TYPE_LIST:
                 return true;
             default:
                 return false;
@@ -1868,6 +1870,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         switch (section.getType()) {
             case BrowseSection.TYPE_GRID:
             case BrowseSection.TYPE_SHORTS_GRID:
+            case BrowseSection.TYPE_LIST:
                 if (mGridMapping.containsKey(section.getId())) {
                     Observable<MediaGroup> group = mGridMapping.get(section.getId());
                     updateVideoGrid(section, group, section.isAuthOnly());
@@ -2945,7 +2948,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        Observable<InboxList> inbox = mInboxMapping.get(section.getId());
+        Observable<InboxVideoList> inbox = mInboxMapping.get(section.getId());
 
         if (inbox == null) {
             return;
@@ -3115,8 +3118,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * is open (the results are on the screen the user is looking at). The old guard returned before setting the badge whenever the
      * Inbox was open, which was the only time this ran, so the badge never showed.
      */
-    private void updateInboxBadge(BrowseSection section, InboxList list) {
-        if (getView() == null || list == null || list.items == null) {
+    private void updateInboxBadge(BrowseSection section, InboxVideoList list) {
+        if (getView() == null || list == null) {
             return;
         }
 
@@ -3152,7 +3155,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         mInboxBadgeLastRefreshMs = System.currentTimeMillis();
 
         BrowseSection inboxSection = findSectionById(UtubotInboxSection.ID);
-        Observable<InboxList> inbox = (inboxSection == null) ? null : mInboxMapping.get(UtubotInboxSection.ID);
+        Observable<InboxVideoList> inbox = (inboxSection == null) ? null : mInboxMapping.get(UtubotInboxSection.ID);
         if (getView() == null || inbox == null || inboxSection == null) {
             return;
         }

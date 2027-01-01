@@ -77,6 +77,14 @@ public class ModernBrowseFragmentSidebarTest {
         assertFalse(method.contains("onSidebarSectionEntered"));
     }
 
+    /** The modern Inbox list shows its section message like the grid does */
+    @Test
+    public void theInboxListShowsItsSectionMessage() throws Exception {
+        String method = method(source(), "private ModernSection createSection(BrowseSection section)");
+        assertTrue("TYPE_LIST builds the dense Inbox list", method.contains("new ModernInboxListView(context, mPresenter)"));
+        assertTrue("the list gets the section message", method.contains("list.setMessage(section.getMessage())"));
+    }
+
     @Test
     public void theFragmentSaysItHidesUnusedSections() throws Exception {
         assertTrue(method(source(), "public boolean hidesUnusedSections()")

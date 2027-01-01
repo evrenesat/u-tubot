@@ -2,6 +2,8 @@ package com.liskovsoft.smartyoutubetv2.common.utubot;
 
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideo;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 
 import org.junit.After;
 import org.junit.Before;
@@ -51,6 +53,11 @@ public class UtubotInboxClientTest {
                 mBody.set(request.body);
             }
 
+            if (request.path.equals("/v1/inbox/videos")) {
+                return new TinyHttpServer.Response(200, "{\"unread\":1,\"videos\":[{\"video_id\":\"dQw4w9WgXcQ\",\"title\":\"A video\"," +
+                        "\"channel\":\"A channel\",\"thumbnail\":\"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg\",\"length_s\":240," +
+                        "\"created_at\":1763900000.0,\"unread\":true,\"results\":[" + ITEM + "],\"pending\":[]}],\"also_looked_at\":[]}");
+            }
             return new TinyHttpServer.Response(200, "{\"unread\":1,\"items\":[" + ITEM + "]}");
         });
     }
@@ -80,6 +87,23 @@ public class UtubotInboxClientTest {
         assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", item.thumbnail);
         assertEquals(1763900000.0, item.createdAt, 0.0);
         assertTrue(list.unread > 0);
+        assertEquals("limit=50", mQuery.get());
+        assertEquals("Bearer " + TOKEN, mAuth.get());
+    }
+
+    @Test
+    public void inboxVideosReadsTheGroupedTilesWithTheirToken() throws IOException {
+        InboxVideoList list = new UtubotClient(base(), TOKEN).inboxVideos(50);
+
+        assertEquals(1, list.unread);
+        assertEquals(1, list.videos.size());
+        InboxVideo tile = list.videos.get(0);
+        assertEquals("dQw4w9WgXcQ", tile.videoId);
+        assertEquals("A video", tile.title);
+        assertEquals("A channel", tile.channel);
+        assertEquals(240, tile.lengthS);
+        assertTrue(tile.unread);
+        assertEquals(1, tile.results.size());
         assertEquals("limit=50", mQuery.get());
         assertEquals("Bearer " + TOKEN, mAuth.get());
     }

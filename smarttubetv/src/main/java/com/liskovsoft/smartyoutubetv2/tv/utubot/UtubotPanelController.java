@@ -25,9 +25,11 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotAnswerModel;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotCutFocus;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxNavigation;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxOpen;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotInboxSection;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotKeys;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotManager;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotMenu;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxItem;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxKind;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Prompt;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotOpenRequests;
@@ -42,6 +44,7 @@ import com.liskovsoft.smartyoutubetv2.tv.R;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -355,6 +358,11 @@ public class UtubotPanelController implements UtubotUiHost.Host {
                 mViewModel.pin(key);
                 MessageHelpers.showMessage(mActivity, mActivity.getString(R.string.utubot_view_prompt_kept, labelOf(key)));
             }
+
+            @Override
+            public void onInboxPick(Video tile, InboxItem item) {
+                openInboxResult(tile, item);
+            }
         });
         content.addView(mOverlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -441,7 +449,9 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         }
 
         if (request.kind == UtubotOpenRequests.Kind.SUMMARY) {
-            openSummary(request.video);
+            openSummary(request.video, tilesOf(request.video), summaryPromptKey(request.item));
+        } else if (request.kind == UtubotOpenRequests.Kind.INBOX) {
+            openInbox(request.video);
         } else {
             openAnswer(request.video);
         }
@@ -449,17 +459,53 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         return true;
     }
 
+    /**
+     * The Inbox video's side panel: every result of that video, choosing one opens it
+     */
+    private void openInbox(Video tile) {
+        beginOverlay();
+        mOverlayVideo = tile;
+        mOverlayTiles = null;
+        mOverlay.openInbox(tile);
+    }
+
+    /**
+     * Opens one result chosen from the Inbox video's side panel: the result is marked read and opened where it stands
+     */
+    private void openInboxResult(Video tile, InboxItem item) {
+        if (tile == null || item == null) {
+            return;
+        }
+
+        if (item.id > 0) {
+            RxHelper.execute(mManager.readInbox(Collections.singletonList(item.id)));
+        }
+
+        if (InboxKind.SUMMARY.equals(item.kind)) {
+            openSummary(tile, tilesOf(tile), summaryPromptKey(item));
+        } else if (InboxKind.RESEARCH.equals(item.kind)) {
+            openAnswer(tile);
+        } else {
+            closeOverlay(false);
+            UtubotInboxOpen.open(mActivity, tile, item);
+        }
+    }
+
     private void openSummary(Video video) {
         openSummary(video, tilesOf(video));
     }
 
     private void openSummary(Video video, @Nullable List<Video> tiles) {
+        openSummary(video, tiles, null);
+    }
+
+    private void openSummary(Video video, @Nullable List<Video> tiles, @Nullable String promptKey) {
         beginOverlay();
         mOverlayVideo = video;
         mOverlayTiles = tiles;
         mOverlay.open(false);
         mOverlay.showInboxHint(inboxHasNeighbour(video, tiles));
-        mViewModel.show(video);
+        mViewModel.show(video, promptKey);
     }
 
     private void openAnswer(Video video) {
@@ -509,12 +555,12 @@ public class UtubotPanelController implements UtubotUiHost.Host {
         }
 
         if (InboxKind.SUMMARY.equals(landed.inboxKind)) {
-            openSummary(landed, mOverlayTiles);
+            openSummary(landed, mOverlayTiles, summaryPromptKey(UtubotInboxSection.primaryResult(landed)));
         } else if (InboxKind.RESEARCH.equals(landed.inboxKind)) {
             openAnswer(landed, mOverlayTiles);
         } else {
             closeOverlay(false);
-            UtubotInboxOpen.open(mActivity, landed);
+            UtubotInboxOpen.open(mActivity, landed, UtubotInboxSection.primaryResult(landed));
         }
     }
 
@@ -535,6 +581,31 @@ public class UtubotPanelController implements UtubotUiHost.Host {
     @VisibleForTesting
     Video overlayVideo() {
         return mOverlayVideo;
+    }
+
+    /**
+     * The prompt key the Summary view shows, null when none is up (for tests)
+     */
+    @Nullable
+    @VisibleForTesting
+    String overlayPromptKey() {
+        return mViewModel != null ? mViewModel.getSelectedKey() : null;
+    }
+
+    /**
+     * The prompt key a summary result names: its prompt key, else its result id, null for a result that names neither
+     */
+    @Nullable
+    private static String summaryPromptKey(@Nullable InboxItem item) {
+        if (item == null) {
+            return null;
+        }
+
+        if (item.promptKey != null && !item.promptKey.trim().isEmpty()) {
+            return item.promptKey.trim();
+        }
+
+        return item.resultId != null && !item.resultId.trim().isEmpty() ? item.resultId.trim() : null;
     }
 
     private void beginOverlay() {

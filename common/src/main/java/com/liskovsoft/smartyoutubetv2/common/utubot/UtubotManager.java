@@ -21,6 +21,7 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.OwnCuts;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Insight;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ProcessedList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxList;
+import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.InboxVideoList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.ShelfList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.PromptList;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotModels.Summary;
@@ -1251,6 +1252,15 @@ public class UtubotManager implements UtubotPanelModel.Source, UtubotAnswerModel
      */
     public Observable<InboxList> inboxObserve(int limit) {
         return cancellable(client -> client.inbox(limit));
+    }
+
+    /**
+     * The caller's results grouped one tile per video, for the Inbox section (see {@link UtubotInboxSection}). Cancelled with the section
+     *
+     * @param limit how many videos, 1 to 200; 0 for the backend's default
+     */
+    public Observable<InboxVideoList> inboxVideosObserve(int limit) {
+        return cancellable(client -> client.inboxVideos(limit));
     }
 
     /**
