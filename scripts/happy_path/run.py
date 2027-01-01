@@ -357,6 +357,12 @@ def step_3_play():
     else:
         key("DPAD_CENTER", pause=0)
     player_up("film")
+    if TOUCH:
+        deadline = time.time() + 15
+        while droid.top_activity() != "ModernPlaybackActivity" and time.time() < deadline:
+            time.sleep(0.5)
+        if droid.top_activity() != "ModernPlaybackActivity":
+            raise StepFailed("the player screen is not clear (top: %s)" % droid.top_activity())
     back_to("FilmDetailsActivity")
     back_once("ModernBrowseActivity", "the film details page")  # UTB-1258: the next step opens the film afresh, as a viewer would
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
