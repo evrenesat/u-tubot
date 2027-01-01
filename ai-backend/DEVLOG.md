@@ -1,3 +1,9 @@
+## 2027-01-01 (UTB-4007: public-catalogue rows and search are already on main)
+
+- Why: the fix is on main through PR #1196 (`358a32e02`): `stremio_catalogs.py` reads `[films] meta_url`'s `/manifest.json` when no Stremio auth key is stored, `stremio_routes.py` serves its rows, pages and search (`connected: true`), and connecting or removing Stremio drops the cached rows. Verified against origin/main; no source is reimplemented here.
+- This branch adds `tests/test_films_public_catalogue.py`: rows, pages and search from a fake public catalogue at `[films] meta_url` without Stremio, a Stremio account keeping its collection rows and search, and a Real-Debrid token and add-on address still delivered to a TV without Stremio.
+- `config.example.toml`: the `meta_url` comment names the public catalogue rows and search too.
+
 ## 2027-01-01 (UTB-4007: Films rows and search without a Stremio account)
 
 - `stremio_catalogs.py`: for an account without a Stremio login, the rows and the search come from the public
