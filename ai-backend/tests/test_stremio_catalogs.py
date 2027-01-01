@@ -191,6 +191,19 @@ async def test_an_account_without_stremio_gets_the_public_catalogue(env):
     assert library["connected"] is False and library["continue"] == []
 
 
+async def test_refresh_reads_the_public_catalogue_again(env):
+    fake = Stremio()
+    env.svc.stremio_transport = fake.transport()
+    env.svc.stremio_resolver = public
+    await env.client.get("/v1/films/catalogs")
+    before = len(fake.requests)
+    await env.client.get("/v1/films/catalogs")
+    assert len(fake.requests) == before, "the second read is the cache"
+    await env.client.post("/v1/films/catalogs/refresh")
+    await env.client.get("/v1/films/catalogs")
+    assert len(fake.requests) == before + 1
+
+
 async def test_connecting_stremio_replaces_the_public_rows_at_once(env):
     fake = Stremio()
     env.svc.stremio_transport = fake.transport()

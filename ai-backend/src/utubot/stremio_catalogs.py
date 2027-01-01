@@ -322,6 +322,7 @@ class FilmsCatalogs:
     def refresh(self, user: str) -> None:
         """Drop what is cached for the user: the rows are read again at the next request."""
         self._rows.pop(user, None)
+        self._public = None
         for key in [k for k in self._pages if k[0] == user]:
             del self._pages[key]
 
