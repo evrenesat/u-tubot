@@ -131,7 +131,7 @@ Route groups that read a P table (B0 grouping; every module is named so B1 can c
 | `/v1/inbox`, `/v1/inbox/videos`, `/v1/inbox/read`, `/v1/inbox/read-all`, `/v1/inbox/dismiss`, `GET /v1/videos/{video_id}/insight`, `GET /v1/videos/{video_id}/summary`, `GET /v1/videos/{video_id}/captions` | `app.py` l.2029-2065 (the five inbox routes; `/v1/inbox/videos` is UTB-3550's, `svc.inbox.list_videos(user.name, limit)`), l.1678 (insight; `svc.inbox.add` l.1696), l.1780 (summary; add l.1819), l.1927 (captions; add l.1946); `inbox.py`; `cuts.py` `_finish` l.3858 (`inbox.add` l.3867, ready cut) | `inbox` | P; every producer adds under the profile key, not `user.name` or the U `cut_requests.user`; cuts' ready cut uses `cut_requests.profile_key` (section 2.1a) |
 | `/v1/voice/commands*`, `/v1/me/playback*` | `voice.py`, `playback/routes.py` | `voice_commands` (history; retention is U in `user_voice`) | P |
 | `/v1/me/screen/ask*` | `screens.py` | `screen_asks` | P |
-| `/v1/me` (GET) | `app.py` l.1133 | none; gains the `profile` field (B1) | none |
+| `/v1/me` (GET) | `app.py` l.1132 | none; gains the `profile` field (B1) | none |
 | `/v1/processed`, `/v1/shelf` | `app.py` l.2013, l.2021; `processed.py`, `shelf.py` | `jobs` (A; `jobs.user` owner), `cut_requests` (U), `summaries` (no user column) | U |
 | `/v1/device/screen` (POST) | `screens.py` l.1674 | `screen_state`, `screen_history` (U; keyed by device) | U |
 | cuts (`cut_choices`), settings, policy, budgets, secrets, providers, voice consent, studio, batch, verdicts, `/v1/me/voice*`, `/v1/me/screen` and `screen_state`/`screen_history` | `cuts.py`, `app.py` (`GET /v1/videos/{video_id}/cuts` l.2089, reading `cut_choices` via `cuts.py` l.1633/2744; `PUT /v1/videos/{video_id}/cut-choice` l.2223), `settings*.py`, `userproviders.py`, `voice.py`, `screens.py`, `studio*.py`, `batch.py`, `assess.py` | the U tables of section 1.2; `cut_choices` is P; `cut_requests` is U with `profile_key` carrying the requesting profile; `cut_last_presets` stays U; `film_prefs.progress_conflict` stays U | U (except `cut_choices`) |
@@ -417,7 +417,7 @@ Procedure (B1 runbook, in `docs/server.md`):
    them: the default profile is implicit (no `profiles` row, sections 6.1 and 8); `profile_devices` is written only when a device is assigned
    a profile (B2a or B3a), `profile_links` only when an account is linked (B2a).
 6. The isolation tests (section 7) run on a copy of the live database before step 4, and on the backup in CI-like form.
-7. Rollback: revert the code. The three tables and the nullable `cut_requests.profile_key` column stay and are ignored by the older code (the repo's rule, `docs/server.md` l.1237-1240).
+7. Rollback: revert the code. The three tables and the nullable `cut_requests.profile_key` column stay and are ignored by the older code (the repo's rule, `docs/server.md` l.1240-1243).
    No database step is needed because no row was written. If the owner wants the tables gone, `DROP TABLE` is a separate, manual step.
 
 What B1 does NOT touch: `user_secrets` (the AAD binds the user name, `secretstore.py` l.165), `users.toml`, sessions, device tokens,
