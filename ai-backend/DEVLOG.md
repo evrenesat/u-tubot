@@ -33,6 +33,13 @@
 - Assumption: the brief length changes only the local build target, not the stored version/cache
   key (as the task specifies), so a cut built with a brief-target length is still keyed by the
   request words and the director model.
+## 2027-01-01 (UTB-3599 r5: emulator changelog history around the debug build)
+
+- `scripts/emulator_mock_backend.py`: `GET /v1/changelog?kind=app|backend` answers fixed newest-first histories with constant epoch-second dates; app has six versions around the installed debug build `0.3.0-dev`, with `0.2.9` empty and the other five carrying features/fixes/other lines; backend has two deploys with one fixes line each and `current` `"mock"`; app `current` is null. The `/__mock/changelog` control and `CHANGELOG_INSTALLED` are removed, and blank query values are kept only inside the changelog route.
+- `tests/test_emulator_mock.py`: both kinds (six and two entries newest first), 400 for `kind=x` and blank `kind`, and the app list under `tv_compare` with exactly two non-empty versions above and two below `0.3.0-dev`; the control test is removed.
+- Tests: `uv run pytest -q tests/test_emulator_mock.py` (26 passed).
+- Emulator check: the emulator check follows after the merge on UTB-3551.
+- Verified: `sh scripts/check.sh --base origin/main` → `check: pass`.
 
 ## 2027-01-01 (UTB-3871: custom cut by voice, step B: the director engine setting and test model)
 
@@ -101,6 +108,31 @@
 - `AssetStore.data` and `stored_for` prune expired rows on read, HTML entities are unescaped before tag stripping in credit/licence, the missing-imageinfo test uses the formatversion=2 list shape, the fixture docstring says the Commons answer is hand-written, and GIF/WebP paths are covered in the store and resolver tests.
 - Tests: `test_briefing_resolve.py` (Wikipedia lookup, Commons file info, escaped markup, GIF/WebP candidates, slot-to-stored-picture chain and cached repeat), `test_briefing_assets.py` (GIF/WebP kept, prune on `data` and `stored_for`), `test_briefing_writer.py` (slot fill, unresolved fallback, prompt types, POST route fills slots), `test_briefing_schema.py` (asset route owner, listing, other user, 404/400/auth); `test_rd_proxy_audit.py` lists `WikipediaResolver._get`.
 - Check: `sh scripts/check.sh --base origin/main` ends `check: pass` (239 of 258 backend test files run; lint and format clean).
+## 2027-01-01 (UTB-3599 r4: prescribed changelog fixture, blank kind and route-accurate `current`)
+
+- `scripts/emulator_mock_backend.py`: the installed control replaces only the middle entry of the prescribed
+  `0.9.3`–`0.8.9` app history, keeping the empty `0.9.0` changes list; `GET` uses `parse_qs(..., keep_blank_values=True)`
+  so `kind=` answers 400; app `current` is `null` and backend `current` is the mock build version `2026.12.30`.
+- `tests/test_emulator_mock.py`: `test_changelog_installed_control_renames_the_middle_version` pins the middle-row
+  replacement with `installed=0.3.0-dev` and the empty `0.9.0` entry; `kind=` and both `current` fields are asserted.
+- Tests: `uv run pytest -q tests/test_emulator_mock.py` (25 passed); `sh scripts/check.sh --base origin/main` →
+  `check: pass`.
+
+## 2027-01-01 (UTB-3599 r3: emulator changelog control rebuilds around the installed row)
+
+- `scripts/emulator_mock_backend.py`: the installed control now rebuilds five app versions around the installed
+  version (two newer, installed in the middle, two older) via `changelog_app_versions`, so the TV sorts the installed
+  row third for any value. Both kinds return the task's literal `current: "0.3.9+mock"`. The default list without the
+  control stays `0.9.3` through `0.8.9` with the empty `0.9.0` entry.
+- `tests/test_emulator_mock.py`: the control test uses `installed=0.3.0-dev` and checks both the control answer and a
+  later `GET /v1/changelog?kind=app`, exercising the renaming and its persistence.
+- Tests: `uv run pytest -q tests/test_emulator_mock.py` (25 passed); `sh scripts/check.sh --base origin/main` →
+  `check: pass`.
+
+## 2026-12-31 (UTB-3599 r2: emulator changelog fixture and response reconciliation)
+
+- Restored the prescribed app history `0.9.3` through `0.8.9`, with an empty `0.9.0` entry and the installed control replacing only the middle row. Kept epoch-second timestamps and the real route's `current` values (app `null`, backend build version); the task's literal `0.3.9+mock` example is inconsistent with that contract.
+- Tests: `uv run pytest -q tests/test_emulator_mock.py` (25 passed); `sh scripts/check.sh --base origin/main` and `--heavy` pass (no heavy step needed).
 
 ## 2026-12-31 (UTB-1099-8: cuts, watched cuts, picture descriptions and the accurate writer run under named routes)
 

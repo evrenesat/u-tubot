@@ -6,6 +6,7 @@
 The emulator reaches the host as 10.0.2.2. Point the app at it with Import setup (`10.0.2.2:18790`) or write the stored settings
 (see docs/development.md, "Checking the TV app on an emulator"). It serves `/setup.json`, `POST /v1/pair`, `/v1/me`, `/v1/assess`
 (every video "none"), `/v1/prompts`, summaries, insights, transcripts, and `/app/update.json` plus the files of `--static` under `/app/`.
+The version history is served by `GET /v1/changelog?kind=app|backend` (default `backend`).
 
 The state of the summaries is changed while it runs:
 
@@ -835,6 +836,17 @@ def take_staged(path):
         return answer
 
 
+CHANGELOG_APP_VERSIONS = ("0.3.2", "0.3.1", "0.3.0-dev", "0.2.9", "0.2.8", "0.2.7")
+CHANGELOG_APP_TIMES = (
+    1798675200,
+    1798588800,
+    1798502400,
+    1798416000,
+    1798329600,
+    1798243200,
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "mock"
     protocol_version = "HTTP/1.1"
@@ -1133,6 +1145,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         return self.send_json({"error": "not found"}, 404)
 
+    def changelog_payload(self, kind):
+        if kind == "backend":
+            entries = [
+                {
+                    "kind": "backend",
+                    "version": "2026.12.30",
+                    "at": 1798588800,
+                    "commit": "",
+                    "changes": [
+                        {"group": "fixes", "text": "Fixed: backend deploy 2026.12.30", "pr": None}
+                    ],
+                },
+                {
+                    "kind": "backend",
+                    "version": "2026.12.29",
+                    "at": 1798502400,
+                    "commit": "",
+                    "changes": [
+                        {"group": "fixes", "text": "Fixed: backend deploy 2026.12.29", "pr": None}
+                    ],
+                },
+            ]
+            return {"kind": kind, "current": "mock", "entries": entries}
+
+        entries = []
+        for version, at in zip(CHANGELOG_APP_VERSIONS, CHANGELOG_APP_TIMES, strict=True):
+            changes = [] if version == "0.2.9" else [
+                {"group": "features", "text": f"New: {version} features", "pr": None},
+                {"group": "fixes", "text": f"Fixed: {version} fixes", "pr": None},
+                {"group": "other", "text": f"Changed: {version} changes", "pr": None},
+            ]
+            entries.append(
+                {"kind": "app", "version": version, "at": at, "commit": "", "changes": changes}
+            )
+        return {"kind": kind, "current": None, "entries": entries}
+
     def do_GET(self):
         url = urlparse(self.path)
         record_request(self)
@@ -1358,6 +1406,12 @@ class Handler(BaseHTTPRequestHandler):
                                    "admin": False, "prime": klass == "prime", "class": klass, **voice_me()})
         if path == "/v1/prompts":
             return self.send_json(prompt_list())
+        if path == "/v1/changelog":
+            kind_q = parse_qs(url.query, keep_blank_values=True)
+            kind = kind_q.get("kind", ["backend"])[0]
+            if kind not in ("app", "backend"):
+                return self.send_json({"error": "kind must be app or backend"}, 400)
+            return self.send_json(self.changelog_payload(kind))
         if path == "/v1/processed":
             limit = int(q.get("limit", ["50"])[0] or 50)
             if limit < 1 or limit > 200:

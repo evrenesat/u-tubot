@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import re
 import socket
 import subprocess
 import sys
 import time
+from functools import cmp_to_key
 from pathlib import Path
 
 import httpx
@@ -85,6 +87,71 @@ def mock():
         yield server
     finally:
         server.close()
+
+
+def tv_number(part: str) -> int:
+    try:
+        return int(part)
+    except ValueError:
+        return 0
+
+
+def tv_compare(a: str, b: str) -> int:
+    left = re.split(r"[.+-]", a)
+    right = re.split(r"[.+-]", b)
+    for i in range(max(len(left), len(right))):
+        x = tv_number(left[i]) if i < len(left) else 0
+        y = tv_number(right[i]) if i < len(right) else 0
+        if x != y:
+            return -1 if x < y else 1
+    return 0
+
+
+def test_changelog_serves_both_kinds_newest_first(mock):
+    for kind, count in (("app", 6), ("backend", 2)):
+        response = mock.get(f"/v1/changelog?kind={kind}")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["kind"] == kind
+        assert len(payload["entries"]) == count
+        times = [entry["at"] for entry in payload["entries"]]
+        assert all(isinstance(value, int) and not isinstance(value, bool) for value in times)
+        assert times == sorted(times, reverse=True)
+        for entry in payload["entries"]:
+            assert entry["kind"] == kind
+            assert entry["commit"] == ""
+            assert all(change["pr"] is None for change in entry["changes"])
+    app = mock.get("/v1/changelog?kind=app").json()
+    assert app["current"] is None
+    backend = mock.get("/v1/changelog").json()
+    assert backend["kind"] == "backend"
+    assert backend["current"] == "mock"
+    assert all(
+        len(entry["changes"]) == 1 and entry["changes"][0]["group"] == "fixes"
+        for entry in backend["entries"]
+    )
+    assert mock.get("/v1/changelog?kind=x").status_code == 400
+    assert mock.get("/v1/changelog?kind=").status_code == 400
+
+
+def test_changelog_app_history_surrounds_the_debug_build(mock):
+    entries = mock.get("/v1/changelog?kind=app").json()["entries"]
+    versions = [entry["version"] for entry in entries]
+    assert versions == ["0.3.2", "0.3.1", "0.3.0-dev", "0.2.9", "0.2.8", "0.2.7"]
+    assert entries[3]["changes"] == []
+    for entry in entries[:3] + entries[4:]:
+        assert [change["group"] for change in entry["changes"]] == ["features", "fixes", "other"]
+    ordered = sorted(
+        entries, key=cmp_to_key(lambda a, b: tv_compare(a["version"], b["version"])), reverse=True
+    )
+    assert [entry["version"] for entry in ordered] == versions
+    debug_index = versions.index("0.3.0-dev")
+    above = ordered[:debug_index]
+    below = ordered[debug_index + 1 :]
+    assert sum(bool(entry["changes"]) for entry in above) == 2
+    assert sum(bool(entry["changes"]) for entry in below) == 2
+    assert all(tv_compare(entry["version"], "0.3.0-dev") > 0 for entry in above)
+    assert all(tv_compare(entry["version"], "0.3.0-dev") < 0 for entry in below)
 
 
 def test_request_log_records_a_request_without_header_values(mock):

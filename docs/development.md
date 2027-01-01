@@ -165,6 +165,7 @@ The panel, the Summary view and the updates are checked on an Android TV emulato
 `scripts/emulator_mock_backend.py`, which stands in for the backend (summaries in every state, transcripts, `/app/update.json`). Its
 `/__mock/set` URL picks the state, including the server's own wording (`message`, `estimate`, `retry_after`) and `auto_transcribe`, the
 automatic policy that starts a transcription itself (see the script's header).
+The mock serves the version history around `0.3.0-dev`, the version a debug build installs.
 Unit tests cover the logic (`UtubotPanelModelTest`, `PanelCoordinatorTest`, `UtubotPanelControllerTest`, ...); the emulator shows what
 they can't: the real skins, focus and the framework's own refocusing.
 

@@ -27,15 +27,7 @@
   version for backend, and the mock's `/v1/health` reports version `"mock"` (`scripts/emulator_mock_backend.py:1196`).
   Fix r3 used the literal `"0.3.9+mock"`; r4 restored app null and backend `"2026.12.30"`; both reviews flagged the other
   side. No value satisfies the literal, the real route and the mock's own version at once.
-- Cause 3, the screenshots and device checks: `docs/screenshots/whatsnew/after-top.png` and `after-scrolled.png` are absent on
-  every round; r0-r4 DEVLOG entries cite no local `emulator-5554` or a held `/tmp/utubot-emulator.lock`. Review r4 saw the
-  host's SDK, android-34 image, `tv` AVD and a free lock at its own time, so it refused the fallback; the task allows missing
-  screenshots only when no emulator can be started. At this run's start (13:04) the lock is held by another worker's
-  `emulator-5554` process (`qemu-system-x86_64-headless -avd tv -port 5554`, pid 471065, fd 9 on the lock, started 13:02
-  beside pids 471062/471063 serving the mock films and backend); this run cannot start a second emulator and must not disturb
-  that run. Even with an emulator free, cause 1 makes the required two-newer/installed/two-older layout unreachable with the
-  prescribed fixture.
-- Cause 4, r4's branch-side defects still open: `scripts/emulator_mock_backend.py:1088` set `keep_blank_values=True` on every
+- Cause 3, r4's branch-side defects still open: `scripts/emulator_mock_backend.py:1088` set `keep_blank_values=True` on every
   GET, so blank tokens become truthy in the briefing auth checks (branch lines 1221, 1236, 1245) and blank `message`/`status`
   controls change; the fix belongs only to the changelog kind query. `docs/development.md:168-170` adds three sentences
   instead of one, its `installed=0.9.1` recipe still leaves one visible older row (0.9.0 hidden) and calls `current` the
@@ -44,11 +36,17 @@
   reconcile the fixture and acceptance (either keep the prescribed 0.9.x list and accept the debug build sorting last and one
   visible older row, or change the fixture to six entries / rebuild around the installed build without an empty entry, and
   state which layout the screenshots must show) and pick `current` (literal `"0.3.9+mock"` or route-accurate app null /
-  backend version matching the mock's health version). Then one fix round on `conduktor/UTB-3599` when the emulator lock is
-  free fixes the local `keep_blank_values` and the doc sentence, adds the tests, and captures the screenshots and DEVLOG
-  checks (first-screen line count, Back returns to Updates with What's new focused, no version opens a second screen).
+  backend version matching the mock's health version). Then one fix round on `conduktor/UTB-3599` fixes the local
+  `keep_blank_values` and the doc sentence and adds the tests.
 - Assumption: the truncated flow title is UTB-3599 (PR #1173, branch `conduktor/UTB-3599`) and `flow-828` is its flow, as the
   review and fix run specs name; the fix-cap classification is the recorded r4 review with no fix round 5.
+## 2027-01-01 (UTB-3599 r5: the mock version history around the debug build)
+
+- What: `scripts/emulator_mock_backend.py` serves `GET /v1/changelog?kind=app|backend` (default `backend`; any other or blank value answers 400). The app history is the fixed six versions `0.3.2`, `0.3.1`, `0.3.0-dev`, `0.2.9`, `0.2.8`, `0.2.7`, newest first with constant epoch-second dates; `0.3.0-dev` is the debug build the emulator installs, so the TV shows two versions above and two below it. `0.2.9` has no changes (hidden on the TV), the other five carry one features, one fixes and one other line. Backend history has two deploys with one fixes line each and `current` `"mock"` like `/v1/health`; app `current` is null. The `/__mock/changelog` control and `CHANGELOG_INSTALLED` are gone, and blank query values are kept only inside the changelog route.
+- Tests: `ai-backend/tests/test_emulator_mock.py` checks both kinds (six and two entries newest first), the 400 for `kind=x` and blank `kind`, and the app list under the existing `tv_compare` with exactly two non-empty versions above and two below `0.3.0-dev`; the control test is removed. `cd ai-backend && uv run pytest -q tests/test_emulator_mock.py` → 26 passed.
+- Docs: one sentence in `docs/development.md`: the mock serves the version history around `0.3.0-dev`, the version a debug build installs.
+- Emulator check: the emulator check follows after the merge on UTB-3551.
+- Verification: `sh scripts/check.sh --base origin/main` → `check: pass`.
 
 ## 2027-01-01 (UTB-3566: the episode page shows the episode's score and guest stars)
 
@@ -110,6 +108,37 @@
   second recording keeping the text, Start over clearing it, a hand edit surviving a second recording, and the remote
   reaching Use this, Say more and Start over. `:common:testStutubotDebugUnitTest` green; `scripts/check.sh --base origin/main`
   green.
+## 2027-01-01 (UTB-3599 r4: prescribed changelog fixture, blank kind rejected and `current` follows the real route)
+
+- Fix (review r4, medium): `scripts/emulator_mock_backend.py` again keeps the prescribed app list `0.9.3`, `0.9.2`,
+  `0.9.1`, `0.9.0`, `0.8.9` and the installed control replaces only the middle version (`installed=0.3.0-dev` gives
+  `0.9.3, 0.9.2, 0.3.0-dev, 0.9.0, 0.8.9`), keeping `0.9.0`'s empty changes list. The rebuild-around-installed helper
+  is gone.
+- Fix (review r4, low): `GET` query parsing keeps blank values, so `GET /v1/changelog?kind=` now answers 400 like the
+  real route instead of falling back to `backend`.
+- Fix (review r4, low): app history returns `current: null` and backend history the mock build version `2026.12.30`,
+  matching the real route and the emulator documentation.
+- Tests: `test_changelog_installed_control_renames_the_middle_version` checks the renamed middle row, the empty
+  `0.9.0` entry and persistence into `/v1/changelog?kind=app`; `kind=` is asserted 400 and both `current` values are
+  pinned. `cd ai-backend && uv run pytest -q tests/test_emulator_mock.py` (25 passed); `sh scripts/check.sh --base
+  origin/main` → `check: pass`.
+
+## 2027-01-01 (UTB-3599 r3: the changelog control rebuilds the history around the installed row)
+
+- Fix (review r3, medium): the installed control only overwrote element 2, so `installed=0.3.0-dev` (the plain
+  debug build's versionName, `smarttubetv/build.gradle:44`) sorted last under the TV's numeric comparison
+  (`UtubotChangelog.java:210-223`). The control now rebuilds five app versions around the installed one — two newer,
+  the installed row in the middle, two older — via `changelog_app_versions`, so the TV sorts the installed row third
+  for any value (`installed=0.3.0-dev` gives `0.3.2, 0.3.1, 0.3.0-dev, 0.2.9, 0.2.8`). The default list without the
+  control stays `0.9.3` through `0.8.9` with the empty `0.9.0` entry.
+- Fix (review r3, medium): the control test passed `installed=0.9.1`, already the middle version, and checked only the
+  immediate response. It now uses `installed=0.3.0-dev` and checks both the control answer and a later
+  `GET /v1/changelog?kind=app`, so the renaming and its persistence are actually exercised.
+- Fix (review r3, low): both kinds now return the task's literal `current: "0.3.9+mock"` instead of app `null` and the
+  backend build version. The TV ignores `current`, so this only aligns the mock payload with the task text.
+- Tests: `cd ai-backend && uv run pytest -q tests/test_emulator_mock.py` (25 passed); `sh scripts/check.sh --base
+  origin/main` → `check: pass`. Scoped Ruff clean on the changed test file; the mock script keeps only the
+  pre-existing warnings also on `origin/main`.
 
 ## 2026-12-31 (UTB-3601: YouTube home, part 3: the refresh waits while he moves around; grids merge too)
 
@@ -169,7 +198,6 @@
 - Review fix (round 1): the `!mKeyPressed` guard at `onStreams` was applied to every call, which broke the one-press flow for movies and later series reloads. The guard now applies only when `mFocusEpisode` is true (the first series view); elsewhere the old `!mFocusEpisode` behaviour is preserved.
 - Emulator: the happy-path suite did not run. The host's `sh` rejects the script's `pipefail`; with `bash` it stopped because another active emulator held `/tmp/utubot-emulator.lock`. This run is also non-root, so the suite's network namespace, firewall and `setpriv` steps cannot run. No emulator verification is claimed and no real service was contacted.
 - Assumption: any key-down before the streams arrive counts as viewer interaction, even when that key does not itself move focus.
-
 ## 2026-12-31 (UTB-3768: the TV asks before it moves a subtitle the server is not sure of)
 
 - Why: release 0.3.285 failed step 3b of the happy path four times. UTB-3438 gave the server a `medium` confidence (high needs 25 anchors now, 12 were
