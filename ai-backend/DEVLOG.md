@@ -7,6 +7,24 @@
   0.2.1, dev2 reports 0.1.0, `keep_versions=1`, release 0.3.0 synced: 0.1.0, 0.2.1 and 0.3.0 stay, 0.2.0 and
   0.2.2 are removed.
 - Verified: `uv run pytest -q tests/test_appsync.py` (65 passed).
+## 2027-01-01 (UTB-3870: custom cut by voice, step A: the pure brief module)
+
+- `src/utubot/cut_brief.py`: new pure module with frozen `CutBrief` (`reading`, `keep`, `drop`,
+  `target_s`, `needs_picture`), limits `MAX_KEEP`/`MAX_DROP` 6 entries of `MAX_ENTRY_CHARS` 160 and
+  `MAX_READING_CHARS` 240; `BRIEF_SYSTEM` and `CHECK_SYSTEM` without the phrase `director's cut`;
+  `brief_messages` (system + user JSON-only prompt, cut only removes parts in order, `target_s` null
+  unless a length was named, no invented wishes); `parse_brief` (validates object, non-empty reading,
+  non-empty lists or length; trims, drops empty entries, clamps, invalid `target_s` becomes None);
+  `brief_instruction` (viewer words first unchanged, then `Understood as:`, optional `Keep:` and
+  `Leave out:`, no length line); `check_messages` clipping lines to `CHECK_LINE_CHARS` 160 and lists
+  to `CHECK_MAX_LINES` 400 by evenly spaced selection; `parse_check` returning None for ok or any
+  malformed answer and the problem clipped to 300 characters.
+- Tests: `tests/test_cut_brief.py` — limits/frozen brief, prompt prefixes and forbidden phrase,
+  message shape and rules with Dutch words, parse trimming/clamping/length-only/bad data/bad target,
+  instruction order and omitted empty lists, both clipping limits, check ok/problem/malformed.
+- Parity: backend-only pure module, nothing calls it yet; no client change.
+- Verified: `cd ai-backend && uv run pytest -q tests/test_cut_brief.py` (20 passed),
+  `uv run ruff check`, `uv run ruff format --check`, `sh scripts/check.sh --base origin/main`.
 
 ## 2026-12-31 (UTB-1099-8: cuts, watched cuts, picture descriptions and the accurate writer run under named routes)
 
