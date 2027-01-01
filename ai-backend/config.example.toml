@@ -471,6 +471,8 @@ max_tokens = 2000
 # add-on. Only the IMDb id, season/episode and the stream's file name and size are sent.
 # [briefing]                      # TV briefings (G1): kept per user
 # keep_days = 30
+# view_ttl_s = 60                 # how long a TV's view token for one briefing lives (POST /v1/device/briefings/{id}/view)
+# assets_dir = ""                 # folder of stored briefing asset files; empty means no asset files are served
 
 # [reports]                       # crash reports and player logs the TVs upload
 # keep_days = 30
@@ -917,6 +919,11 @@ max_tokens = 2000
 # command_poll_max_ms = 25000    # a TV's long poll of GET /v1/device/commands is held at most this long
 # command_keep_s = 600           # a command's record is kept this long, so a late ack still lands
 # command_arg_chars = 200        # a text argument of a command (a search query) is at most this long
+# tv_waker_url = ""              # the host's TV waker (POST /wake?tv=, placeholder http://127.0.0.1:8942); empty sends without a wake
+# tv_waker_token_env = "TV_WAKER_TOKEN"  # env var holding the waker bearer token (vault item `tv-waker-token`)
+# tv_waker_wake_path = "/wake"
+# tv_waker_timeout_s = 8.0       # one wake call is given up past this
+# tv_waker_names = {}            # paired device name -> the waker's short TV name (e.g. "Living room TV" = "tcl")
 
 # Web settings (ai/WEB_SETTINGS_PLAN.md): the Settings page, the schema route and the TV's settings sync.
 # Off: the routes answer 404 and clients see nothing new.

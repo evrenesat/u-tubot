@@ -434,6 +434,35 @@ def test_a_watched_cut_document_carries_its_shape():
     assert doc["kept_ms"] < doc["duration_ms"]
 
 
+def test_the_mock_serves_the_briefing_template_and_its_fixture(mock):
+    page = mock.get("/briefing/")
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert 'src="/ui/briefing/js/main.js"' in page.text
+    assert "script-src 'self'" in page.headers["content-security-policy"]
+    js = mock.get("/ui/briefing/js/main.js")
+    assert js.status_code == 200 and js.headers["content-type"] == "text/javascript"
+    fixture = mock.get("/ui/briefing/fixtures/demo.json")
+    assert fixture.status_code == 200 and fixture.json()["title"].startswith("Dunes")
+    picture = mock.get("/ui/briefing/fixtures/img/dune.png")
+    assert picture.status_code == 200 and picture.headers["content-type"] == "image/png"
+    assert mock.get("/ui/briefing/../app.py").status_code == 404
+
+
+def test_the_mock_serves_a_briefing_by_id_with_a_view_token(mock):
+    token = mock.post(
+        "/v1/device/briefings/demo-briefing-01/view", headers={"Authorization": "Bearer x"}
+    )
+    assert token.status_code == 200 and token.json()["url"].startswith("/b/demo-briefing-01?token=")
+    assert mock.get("/b/demo-briefing-01").status_code == 401
+    page = mock.get("/b/demo-briefing-01?token=utbv_emulator")
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert mock.get("/v1/me/briefings/demo-briefing-01").status_code == 401
+    doc = mock.get("/v1/me/briefings/demo-briefing-01?token=utbv_emulator")
+    assert doc.status_code == 200 and doc.json()["id"] == "demo-briefing-01"
+    asset = mock.get("/v1/me/briefings/demo-briefing-01/assets/cover-1?token=utbv_emulator")
+    assert asset.status_code == 200 and asset.headers["content-type"] == "image/jpeg"
+
+
 def test_a_mock_preset_state_is_per_mode():
     mock = load_mock()
 

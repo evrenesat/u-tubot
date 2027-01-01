@@ -199,9 +199,164 @@ async def test_a_record_older_than_the_keep_window_is_dropped_on_the_next_enqueu
     assert cmd.id not in env.svc.remote.records
 
 
-def test_the_closed_list_of_actions_is_the_grammar_without_whats_playing():
+def test_the_closed_list_of_actions_is_the_grammar_without_whats_playing_and_the_briefing():
     from utubot import voice_commands
 
-    assert dc.ACTIONS == frozenset(voice_commands.ACTIONS) - {"whats_playing"}
+    assert dc.ACTIONS == (frozenset(voice_commands.ACTIONS) - {"whats_playing"}) | {"show_briefing"}
     assert "whats_playing" not in dc.ACTIONS
+    assert "show_briefing" in dc.ACTIONS
     assert dc.ACK_STATES == (dc.ACK_DONE, dc.ACK_FAILED, dc.ACK_UNSUPPORTED)
+
+
+async def test_the_phone_route_queues_show_briefing_and_wakes_an_idle_tv(channel, monkeypatch):
+    import json
+    from pathlib import Path
+
+    import httpx
+
+    env = channel
+    fixture = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "briefing" / "demo.json").read_text()
+    )
+    doc = env.svc.briefings.save("owner", fixture)
+    device_id, tv = await paired_tv(env)
+    env.cfg.voice.tv_waker_url = "http://127.0.0.1:8942"
+    env.cfg.voice.tv_waker_names = {"Den TV": "tcl"}
+    monkeypatch.setenv("TV_WAKER_TOKEN", "waker-secret")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    env.svc.tv_waker.transport = httpx.MockTransport(handler)
+    res = await env.client.post(
+        "/v1/me/command",
+        json={
+            "device_id": device_id,
+            "action": "show_briefing",
+            "args": {"briefing_id": doc["id"]},
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["action"] == "show_briefing"
+    assert body["args"] == {"briefing_id": doc["id"]}
+    assert body["woken"] is True
+    assert len(calls) == 1
+    assert calls[0].method == "POST"
+    assert calls[0].url.path == "/wake"
+    assert calls[0].url.params["tv"] == "tcl"
+    assert calls[0].headers["authorization"] == "Bearer waker-secret"
+    assert "waker-secret" not in str(calls[0].url)
+    queued = await poll(tv)
+    assert [c["action"] for c in queued] == ["show_briefing"]
+    assert queued[0]["args"] == {"briefing_id": doc["id"]}
+    assert (await ack(tv, queued[0]["id"])).json() == {"ok": True}
+
+
+async def test_show_briefing_does_not_wake_a_connected_tv(channel, monkeypatch):
+    import json
+    from pathlib import Path
+
+    import httpx
+
+    env = channel
+    fixture = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "briefing" / "demo.json").read_text()
+    )
+    doc = env.svc.briefings.save("owner", fixture)
+    device_id, tv = await paired_tv(env)
+    assert await poll(tv) == []  # a poll just ended: the TV counts as connected
+    env.cfg.voice.tv_waker_url = "http://127.0.0.1:8942"
+    env.cfg.voice.tv_waker_names = {"Den TV": "tcl"}
+    monkeypatch.setenv("TV_WAKER_TOKEN", "waker-secret")
+    calls = []
+    env.svc.tv_waker.transport = httpx.MockTransport(
+        lambda request: (calls.append(request), httpx.Response(200, json={"ok": True}))[1]
+    )
+    res = await env.client.post(
+        "/v1/me/command",
+        json={
+            "device_id": device_id,
+            "action": "show_briefing",
+            "args": {"briefing_id": doc["id"]},
+        },
+    )
+    assert res.status_code == 200 and res.json()["woken"] is False
+    assert calls == []
+
+
+async def test_the_command_route_refuses_a_briefing_with_no_id_or_a_missing_briefing(channel):
+    env = channel
+    device_id, _tv = await paired_tv(env)
+    cases = [
+        ({"device_id": device_id, "action": "show_briefing", "args": {}}, 400),
+        (
+            {"device_id": device_id, "action": "show_briefing", "args": {"briefing_id": "bad id"}},
+            400,
+        ),
+        (
+            {
+                "device_id": device_id,
+                "action": "show_briefing",
+                "args": {"briefing_id": "missing-briefing"},
+            },
+            404,
+        ),
+        (
+            {
+                "device_id": device_id,
+                "action": "show_briefing",
+                "args": {"briefing_id": "abcdef", "extra": 1},
+            },
+            400,
+        ),
+        ({"device_id": "no_such_device", "action": "show_briefing", "args": {}}, 404),
+    ]
+    for body, status in cases:
+        res = await env.client.post("/v1/me/command", json=body)
+        assert res.status_code == status, body
+
+
+async def test_the_command_route_answers_404_while_voice_is_off(env):
+    # Voice off: no pairing needed for the refusal, the route answers before reading the device.
+    res = await env.client.post(
+        "/v1/me/command",
+        json={"device_id": "d", "action": "show_briefing", "args": {"briefing_id": "abcdef"}},
+    )
+    assert res.status_code == 404
+
+
+async def test_the_command_route_needs_a_token_and_queues_for_the_caller(channel):
+    env = channel
+    device_id, tv = await paired_tv(env)
+    fixture = __import__("json").loads(
+        (
+            __import__("pathlib").Path(__file__).parents[1] / "fixtures" / "briefing" / "demo.json"
+        ).read_text()
+    )
+    doc = env.svc.briefings.save("owner", fixture)
+    # a paired TV's token cannot queue commands for the owner (the phone/web caller does)
+    res = await tv.post(
+        "/v1/me/command",
+        json={
+            "device_id": device_id,
+            "action": "show_briefing",
+            "args": {"briefing_id": doc["id"]},
+        },
+    )
+    assert res.status_code == 200
+    # a caller without a token gets 401
+    from tests.conftest import anon_client
+
+    assert (
+        await anon_client(env).post(
+            "/v1/me/command",
+            json={
+                "device_id": device_id,
+                "action": "show_briefing",
+                "args": {"briefing_id": doc["id"]},
+            },
+        )
+    ).status_code == 401

@@ -1,0 +1,193 @@
+{
+  "title": "Dunes: a short briefing",
+  "subject": "Desert dunes",
+  "language": "en",
+  "pages": [
+    {
+      "type": "cover",
+      "kicker": "Briefing · Geography",
+      "heading": "Dunes",
+      "text": "Sand that moves, sings and is older than the rock under it.",
+      "slot": {
+        "query": "dunes at dusk",
+        "asset": {
+          "url": "/ui/briefing/fixtures/img/dune.png",
+          "alt": "Test artwork (u·tubot, generated locally)",
+          "credit": "Test artwork (u·tubot, generated locally)",
+          "origin": "generated"
+        }
+      }
+    },
+    {
+      "type": "text",
+      "heading": "How a dune is made",
+      "pull": "Wind is the only sculptor that works in one direction for years.",
+      "text": "A dune starts where wind drops its load of sand behind an obstacle. The grain stops, and the next grain stops on it.\n\nOver years the crest moves downwind while the windward face stays low and firm. Most dunes migrate a few metres each year.\n\nSand grains are rounded by repeated collisions, which is why desert sand looks finer and more uniform than river sand."
+    },
+    {
+      "type": "quote",
+      "text": "The desert does not hold still, it only moves slowly enough to look still.",
+      "credit": "Placeholder quote (fixture)"
+    },
+    {
+      "type": "image",
+      "heading": "Crest at evening",
+      "text": "Low light shows every ripple.",
+      "slot": {
+        "asset": {
+          "url": "/ui/briefing/fixtures/img/ember.png",
+          "alt": "Test artwork (ember)",
+          "credit": "Test artwork (ember), not a photograph",
+          "origin": "real"
+        }
+      }
+    },
+    {
+      "type": "image",
+      "heading": "A slot with no picture",
+      "text": "When no picture fits, the page keeps its words and no image is shown.",
+      "slot": {
+        "query": "unresolved slot"
+      }
+    },
+    {
+      "type": "gallery",
+      "heading": "Five landforms",
+      "slots": [
+        {
+          "asset": {
+            "url": "/ui/briefing/fixtures/img/moss.png",
+            "alt": "Test artwork (moss)",
+            "credit": "Test artwork (moss)",
+            "origin": "real"
+          }
+        },
+        {
+          "asset": {
+            "url": "/ui/briefing/fixtures/img/ridge.png",
+            "alt": "Test artwork (ridge)",
+            "credit": "Test artwork (ridge)",
+            "origin": "real"
+          }
+        },
+        {
+          "asset": {
+            "url": "/ui/briefing/fixtures/img/sea.png",
+            "alt": "Test artwork (sea)",
+            "credit": "Test artwork (sea)",
+            "origin": "real"
+          }
+        },
+        {
+          "asset": {
+            "url": "/ui/briefing/fixtures/img/paper.png",
+            "alt": "Test artwork (paper)",
+            "credit": "Test artwork (paper)",
+            "origin": "real"
+          }
+        },
+        {
+          "query": "no asset here"
+        },
+        {
+          "asset": {
+            "url": "/ui/briefing/fixtures/img/dune.png",
+            "alt": "Test artwork (dune)",
+            "credit": "Test artwork (dune)",
+            "origin": "real"
+          }
+        }
+      ]
+    },
+    {
+      "type": "numbers",
+      "heading": "In numbers",
+      "items": [
+        {
+          "value": "000 m",
+          "label": "Placeholder figure"
+        },
+        {
+          "value": "00 m",
+          "label": "Placeholder figure"
+        },
+        {
+          "value": "00 %",
+          "label": "Placeholder figure"
+        },
+        {
+          "value": "0 %",
+          "label": "Placeholder figure"
+        }
+      ]
+    },
+    {
+      "type": "timeline",
+      "heading": "Over one wind season",
+      "items": [
+        {
+          "when": "Spring",
+          "text": "Gusts shift the crest and rebuild the lee slope."
+        },
+        {
+          "when": "Summer",
+          "text": "Dry sand moves fastest; crests sharpen."
+        },
+        {
+          "when": "Autumn",
+          "text": "Storms bring coarse grains up the windward face."
+        },
+        {
+          "when": "Winter",
+          "text": "Damp sand binds, and the shape is held until spring."
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "heading": "Watch a dune move",
+      "text": "A clip from the film archive, played in the TV player.",
+      "video": {
+        "title": "Dune migration, time-lapse",
+        "youtube_id": "demoVideo01",
+        "start_s": 12
+      }
+    },
+    {
+      "type": "related",
+      "heading": "Related on the TV",
+      "items": [
+        {
+          "kind": "Film",
+          "title": "Placeholder film"
+        },
+        {
+          "kind": "Video",
+          "title": "Placeholder video"
+        },
+        {
+          "kind": "Film",
+          "title": "Placeholder series"
+        }
+      ]
+    },
+    {
+      "type": "sources",
+      "heading": "Sources",
+      "items": [
+        {
+          "title": "Placeholder source 1",
+          "note": "Fixture only, no real citation"
+        },
+        {
+          "title": "Placeholder source 2",
+          "note": "Fixture only, no real citation"
+        },
+        {
+          "title": "Placeholder source 3",
+          "note": "Fixture only, no real citation"
+        }
+      ]
+    }
+  ]
+}

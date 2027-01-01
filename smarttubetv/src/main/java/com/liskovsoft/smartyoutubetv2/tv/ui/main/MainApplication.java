@@ -24,6 +24,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.SearchView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SettingsCardsView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SignInView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.SplashView;
+import com.liskovsoft.smartyoutubetv2.common.app.views.UtubotBriefingView;
 import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
 import com.liskovsoft.smartyoutubetv2.common.app.views.WebBrowserView;
 import com.liskovsoft.smartyoutubetv2.common.diagnostics.AppExits;
@@ -47,6 +48,7 @@ import com.liskovsoft.smartyoutubetv2.tv.ui.settingscards.SettingsCardsActivity;
 import com.liskovsoft.smartyoutubetv2.tv.ui.signin.SignInActivity;
 import com.liskovsoft.smartyoutubetv2.tv.ui.webbrowser.WebBrowserActivity;
 import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotAppHooks;
+import com.liskovsoft.smartyoutubetv2.tv.utubot.UtubotBriefingActivity;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import org.conscrypt.Conscrypt;
@@ -158,6 +160,7 @@ public class MainApplication extends MultiDexApplication implements Configuratio
         registry.addView(QrCodeView.class, QrCodeActivity.class, false);
         registry.addView(KeywordWordsView.class, KeywordWordsActivity.class, false);
         registry.addView(ReleaseNotesView.class, ReleaseNotesActivity.class, false);
+        registry.addView(UtubotBriefingView.class, UtubotBriefingActivity.class, false);
         registry.addView(SettingsCardsView.class, SettingsCardsActivity.class, false);
         registry.init(this);
     }

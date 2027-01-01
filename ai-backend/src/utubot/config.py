@@ -703,6 +703,10 @@ class BriefingConfig(BaseModel):
     max_pages: int = Field(12, ge=1, le=40)
     source_chars: int = Field(4000, ge=500, le=20000)
     write_deadline_s: float = Field(300.0, gt=0)
+    # how long a TV's view token for one briefing lives (POST /v1/device/briefings/{id}/view)
+    view_ttl_s: float = Field(60.0, gt=0)
+    # folder of the stored briefing asset files; empty means no asset files are served
+    assets_dir: str = ""
 
 
 SCREEN_HISTORY_KEEP_S = 2 * 60 * 60
@@ -1734,6 +1738,15 @@ class VoiceConfig(BaseModel):
     command_poll_max_ms: int = Field(25_000, ge=0)
     command_keep_s: float = Field(600.0, gt=0)
     command_arg_chars: int = Field(200, ge=1)
+    # the TV waker of the host (`GET /state?tv=`, `POST /wake?tv=`): the wake call before a briefing is sent to an idle TV.
+    # Unset `tv_waker_url` sends without a wake; the bearer token comes from the env var named by `tv_waker_token_env`
+    # (the vault item `tv-waker-token` supplies it through `vault-run`).
+    tv_waker_url: str = ""
+    tv_waker_token_env: str = "TV_WAKER_TOKEN"
+    tv_waker_wake_path: str = "/wake"
+    tv_waker_timeout_s: float = Field(8.0, gt=0)
+    # paired device name -> the waker's short TV name (`tv-tcl` -> `tcl`)
+    tv_waker_names: dict[str, str] = Field(default_factory=dict)
 
 
 WORDS_REAL_MIN_SHARE = 0.9
@@ -2512,6 +2525,10 @@ class Config(BaseModel):
         """The shared secret the live server sends with `X-Utubot-Client: realtime`; unset means no separate bucket."""
         env = self.security.realtime_secret_env
         return (os.environ.get(env) or None) if env else None
+
+    def tv_waker_token(self) -> str | None:
+        env = self.voice.tv_waker_token_env
+        return ((os.environ.get(env) or "").strip() or None) if env else None
 
     def api_key(self, provider: str) -> str | None:
         env = self.llm.providers[provider].api_key_env

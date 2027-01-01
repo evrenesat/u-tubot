@@ -83,6 +83,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+REPO = Path(__file__).resolve().parents[1]
+BRIEFING_UI = REPO / "ai-backend" / "src" / "utubot" / "web" / "ui" / "briefing"
+BRIEFING_FIXTURE = REPO / "ai-backend" / "fixtures" / "briefing" / "demo.json"
+BRIEFING_ASSETS = REPO / "ai-backend" / "fixtures" / "briefing" / "assets"
+BRIEFING_UI_TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json",
+                     ".png": "image/png", ".jpg": "image/jpeg"}
+MOCK_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+            "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 DEFAULT_MESSAGE = "No captions. Transcribe the audio in the background?"
 DEFAULT_DELAYED_ERROR = "YouTube is slowing us down, trying again shortly"
 DEFAULT_ESTIMATE_S = 240
@@ -741,6 +749,18 @@ class Handler(BaseHTTPRequestHandler):
         token = (self.headers.get("Authorization") or "").strip()
         return "prime" if token == "Bearer utb_emulator_prime" else "normal"
 
+    def send_bytes(self, body, content_type, cache_control="no-cache"):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", cache_control)
+        self.send_header("Content-Security-Policy", MOCK_CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def send_json(self, obj, code=200, etag=None, cache_control=None):
         body = json.dumps(obj).encode()
 
@@ -796,6 +816,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if films_route(self, "POST", url.path, body, parse_qs(url.query)):
             return
+        m = re.match(r"/v1/device/briefings/([A-Za-z0-9_-]{6,64})/view$", url.path)
+        if m:
+            if not self.headers.get("Authorization"):
+                return self.send_json({"error": "unauthorized"}, 401)
+            return self.send_json({"token": "utbv_emulator", "expires_in_s": 60,
+                                   "url": f"/b/{m.group(1)}?token=utbv_emulator"})
         if url.path == "/v1/pair":
             return self.send_json({"token": "utb_emulator", "user": self.user_name})
         if url.path == "/v1/assess":
@@ -1135,6 +1161,37 @@ class Handler(BaseHTTPRequestHandler):
             return
         if voice_route(self, "GET", path, {}, q):
             return
+        if path == "/briefing/":
+            return self.send_bytes((BRIEFING_UI / "index.html").read_bytes(), "text/html")
+        m = re.match(r"/b/([A-Za-z0-9_-]{6,64})$", path)
+        if m:
+            if not q.get("token"):
+                return self.send_json({"error": "invalid or expired view token"}, 401)
+            return self.send_bytes((BRIEFING_UI / "index.html").read_bytes(), "text/html")
+        if path.startswith("/ui/briefing/"):
+            rel = path[len("/ui/briefing/"):]
+            root = BRIEFING_UI.resolve()
+            target = (BRIEFING_UI / rel).resolve()
+            if root not in target.parents or not target.is_file():
+                return self.send_json({"error": "not found"}, 404)
+            media = BRIEFING_UI_TYPES.get(target.suffix)
+            if media is None:
+                return self.send_json({"error": "not found"}, 404)
+            return self.send_bytes(target.read_bytes(), media)
+        m = re.match(r"/v1/me/briefings/([A-Za-z0-9_-]{6,64})/assets/([A-Za-z0-9_-]{1,64})$", path)
+        if m:
+            if not (self.headers.get("Authorization") or q.get("token")):
+                return self.send_json({"error": "unauthorized"}, 401)
+            for suffix, media in ((".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".png", "image/png")):
+                target = BRIEFING_ASSETS / (m.group(2) + suffix)
+                if target.is_file():
+                    return self.send_bytes(target.read_bytes(), media, cache_control="no-store")
+            return self.send_json({"error": "not found"}, 404)
+        m = re.match(r"/v1/me/briefings/([A-Za-z0-9_-]{6,64})$", path)
+        if m:
+            if not (self.headers.get("Authorization") or q.get("token")):
+                return self.send_json({"error": "unauthorized"}, 401)
+            return self.send_bytes(BRIEFING_FIXTURE.read_bytes(), "application/json", cache_control="no-store")
         if path == "/v1/health":
             return self.send_json({"ok": True, "version": "mock"})
         if path.startswith("/media/") and self.media_dir:

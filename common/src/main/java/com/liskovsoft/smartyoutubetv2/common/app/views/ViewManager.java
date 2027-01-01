@@ -186,6 +186,14 @@ public class ViewManager {
     }
 
     public void startParentView(Activity activity) {
+        Class<? extends Activity> topActivity = getTopActivity();
+
+        if (topActivity == null || !topActivity.isInstance(activity)) {
+            // The activity never resumed (so it is not on the stack yet) or another screen is above it: finishing it leaves
+            // the screen that is actually on top as it is instead of popping it and launching its parent.
+            return;
+        }
+
         if (isFilmPlayer(activity)) {
             // The films screen that opened the player is under it: finishing the player shows it. The player still leaves the stack, or
             // startView takes it for the screen on top and never opens the next film (#300).

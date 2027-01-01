@@ -44,7 +44,7 @@ from .auth import (
 )
 from .autocuts import AutoCuts
 from .batch import BatchQueue
-from .briefing import BriefingStore, install_briefing_routes
+from .briefing import BriefingStore, BriefingViews, install_briefing_routes
 from .briefing_writer import BriefingWriter, install_briefing_writer_routes
 from .captions import events
 from .captions.asr import ASRBackend, make_asr
@@ -177,6 +177,7 @@ from .taste_profile import TasteService
 from .taste_routes import install_taste_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
+from .tv_waker import TvWaker
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
 from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
@@ -315,7 +316,9 @@ class Services:
     user_providers: UserProviders
     device_reports: Any = None
     briefings: Any = None
+    briefing_views: Any = None
     briefing_writer: Any = None
+    tv_waker: Any = None
     device_settings: Any = None
     server_settings: Any = None
     screens: Any = None
@@ -449,6 +452,8 @@ def build_services(
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
         briefings=BriefingStore(cfg.briefing, db),
+        briefing_views=BriefingViews(cfg.briefing),
+        tv_waker=TvWaker(cfg),
         screens=ScreenStore(cfg, db),
         stremio_transport=stremio_transport,
         stremio_resolver=stremio_resolver,
@@ -972,6 +977,14 @@ def create_app(
     @app.get("/phone")
     async def phone_redirect():
         return RedirectResponse("/phone/", status_code=307)
+
+    @app.get("/briefing/")
+    async def briefing_page():
+        """The briefing template (static; the briefing JSON it loads needs the session)."""
+        return HTMLResponse(
+            (UI_DIR / "briefing" / "index.html").read_text(),
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/manifest.webmanifest")
     async def web_manifest():

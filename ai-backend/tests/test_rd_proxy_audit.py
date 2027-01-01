@@ -67,6 +67,7 @@ NOT_REAL_DEBRID = {
     ("status.py", "UpdatesStatus._fetch"): "the update feed of this project",
     ("taste_meta.py", "TasteMeta._get"): "title facts from the meta service",
     ("transcripts.py", "YoutubeFetcher._download_track"): "YouTube caption track",
+    ("tv_waker.py", "TvWaker.wake"): "the TV waker on the owner's host, never a film",
     (
         "urlguard.py",
         "_GuardedGet.__init__",

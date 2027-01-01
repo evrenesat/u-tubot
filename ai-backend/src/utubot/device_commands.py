@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .config import UserConfig, VoiceConfig
 from .voice import VOICE_OFF
@@ -53,8 +53,11 @@ ACTIONS = frozenset(
         "back",
         "home",
         "subtitles",
+        "show_briefing",
     }
 )
+SHOW_BRIEFING = "show_briefing"
+BRIEFING_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 ACK_DONE = "done"
 ACK_FAILED = "failed"
 ACK_UNSUPPORTED = "unsupported"
@@ -252,6 +255,14 @@ class AckBody(BaseModel):
     state: str
 
 
+class CommandBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str
+    action: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
 def install_device_command_routes(app: FastAPI, d: Deps) -> None:
     svc = d.svc
     cfg = svc.cfg
@@ -302,3 +313,42 @@ def install_device_command_routes(app: FastAPI, d: Deps) -> None:
         except DeviceCommandError as exc:
             fail(exc)
         return {"ok": True}
+
+    @app.post("/v1/me/command")
+    async def device_command_enqueue(
+        body: CommandBody,
+        user: UserConfig = Depends(current_user),
+    ):
+        """Queue one command for a device of the caller; a briefing to an idle TV wakes it through the host's waker
+        before the command is queued (`POST /v1/device/commands/{id}/ack` is the TV's answer)."""
+        on()
+        if not remote.owned(user.name, body.device_id):
+            raise HTTPException(404, "unknown device")
+        if body.action == SHOW_BRIEFING:
+            try:
+                args = remote.check_args(body.args)
+            except DeviceCommandError as exc:
+                fail(exc)
+            if set(args) != {"briefing_id"}:
+                raise HTTPException(400, "show_briefing takes only briefing_id")
+            briefing_id = args["briefing_id"]
+            if not isinstance(briefing_id, str) or not BRIEFING_ID_RE.match(briefing_id):
+                raise HTTPException(400, "show_briefing needs a briefing_id")
+            if svc.briefings.get(user.name, briefing_id) is None:
+                raise HTTPException(404, "no such briefing")
+        woken = False
+        if body.action == SHOW_BRIEFING and not remote.connected(body.device_id):
+            device_name = next(
+                (
+                    d["device"]
+                    for d in svc.auth.list_devices(user.name)
+                    if d["id"] == body.device_id
+                ),
+                "",
+            )
+            woken = await svc.tv_waker.wake(device_name)
+        try:
+            cmd = remote.enqueue(user.name, body.device_id, body.action, body.args)
+        except DeviceCommandError as exc:
+            fail(exc)
+        return {**cmd.frame(remote.clock()), "woken": woken}

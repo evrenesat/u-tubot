@@ -157,6 +157,22 @@ public class UtubotClient {
     }
 
     /**
+     * A short-lived view token for one briefing (`POST /v1/device/briefings/{id}/view`): the token, how long it lives and
+     * the viewer path the server suggests. The TV builds its own address from the token and its base (`UtubotBriefingPage`).
+     */
+    public static final class BriefingView {
+        public final String token;
+        public final int expiresInS;
+        public final String url;
+
+        public BriefingView(String token, int expiresInS, String url) {
+            this.token = token;
+            this.expiresInS = expiresInS;
+            this.url = url;
+        }
+    }
+
+    /**
      * The Continue watching list with what to cache for the next re-validation (`GET /v1/films/continue`).
      * On a 304 {@link #notModified} is true and {@link #body} is null (the client keeps its stored copy);
      * on a fresh answer {@link #body} is the JSON to store, {@link #etag} the one to send next time.
@@ -338,6 +354,50 @@ public class UtubotClient {
      */
     public void postDeviceScreen(String body) throws IOException {
         send(builder(SCREEN_PATH, true).post(RequestBody.create(body, JSON)), SCREEN_TIMEOUT_MS);
+    }
+
+    /**
+     * A paired TV asks for a view token for one of its user's briefings (`POST /v1/device/briefings/{id}/view`). The token
+     * is bound to this TV and the briefing and expires after the server's view TTL.
+     */
+    public BriefingView briefingView(String briefingId, int timeoutMs) throws IOException {
+        if (!UtubotBriefingPage.isBriefingId(briefingId)) {
+            throw new IOException("Bad briefing id");
+        }
+
+        return parse(() -> {
+            JSONObject answer = new JSONObject(send(
+                    authorized(urlBuilder("/device/briefings/" + briefingId + "/view")).post(json(new JSONObject())), timeoutMs));
+            return new BriefingView(answer.optString("token", ""), answer.optInt("expires_in_s", 0), answer.optString("url", ""));
+        });
+    }
+
+    /**
+     * The commands queued for this paired TV (`GET /v1/device/commands?wait_ms=`): the long poll is held up to `waitMs` and
+     * answers at once when a command arrives.
+     */
+    public List<UtubotDeviceCommand> deviceCommands(int waitMs) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/device/commands");
+
+        if (waitMs > 0) {
+            url.addQueryParameter("wait_ms", String.valueOf(waitMs));
+        }
+
+        return parse(() -> UtubotDeviceCommand.parseList(send(authorized(url), waitMs + LONG_POLL_SLACK_MS)));
+    }
+
+    /**
+     * Answers one command this TV was handed (`POST /v1/device/commands/{id}/ack`): done, failed or unsupported.
+     */
+    public void ackDeviceCommand(String commandId, String state, int timeoutMs) throws IOException {
+        if (commandId == null || !commandId.matches("[A-Za-z0-9_-]{1,64}")) {
+            throw new IOException("Bad command id");
+        }
+
+        parse(() -> send(
+                authorized(urlBuilder("/device/commands/" + commandId + "/ack"))
+                        .post(json(new JSONObject().put("state", state))),
+                timeoutMs));
     }
 
     /**

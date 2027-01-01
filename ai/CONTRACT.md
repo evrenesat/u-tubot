@@ -2996,6 +2996,21 @@ columns nullable: a fresh override has no `from`, a reset has no `to`).
 Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
 `Referrer-Policy: no-referrer`; `/v1/*` answers are `Cache-Control: no-store`.
 
+## Briefing template (addendum, UTB-1118, checkpoint G2a)
+
+A briefing is a fixed 1920x1080 stage of pages, drawn by plain HTML, CSS and ES modules at `GET /briefing/`
+(static; the page policy applies, no inline code, no CDN). Assets: `/ui/briefing/*`. The template renders any briefing
+JSON that matches the G1 shape: `{id, title, subject, language, pages[]}`, page types `cover, text, quote, image, gallery,
+numbers, timeline, video, related, sources`, each with its own fields; a media slot is `{query, asset_id?, origin, credit,
+license?, alt}` and a slot's `asset_id` is resolved through `/v1/me/briefings/{id}/assets/{asset_id}` (same-origin only;
+any other address is dropped). A slot with no usable asset falls back to a typographic block.
+The loader takes the briefing id from the `?id=` query or from the `/b/<id>` view path, and the view token from the
+`?token=` query; it fetches `/v1/me/briefings/{id}` and its pictures `/v1/me/briefings/{id}/assets/{asset_id}` with that
+token. `GET /briefing/` and `GET /b/{briefing_id}?token=` serve this template (`/b/` checks the view token and the
+briefing, see "Briefings: the TV view"). The static fixture `/ui/briefing/fixtures/demo.json` is shown only with
+`?demo=1`, and with neither an id nor the flag the page says the briefing could not be loaded. Keys: Right, Down, Enter
+and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home and End jump to the ends.
+
 ## Phone updates (addendum, 2026-12-02, UTB-750)
 
 - Feed: `GET /app/phone.json`, public, no auth, `Cache-Control: no-cache`. Shape:
@@ -3290,25 +3305,42 @@ both sides.
   or a command no poll of that device took is `404`, a state outside the three is `400`. Acking the same state
   again is `{"ok":true}` and leaves the record as it is; acking another state is `409`. A command past its
   expiry still records its ack and is kept marked late.
-- Actions are the closed list of the grammar without `whats_playing` (a question): `play`, `pause`,
+- Actions are the closed list of the grammar without `whats_playing` (a question), plus `show_briefing`: `play`, `pause`,
   `resume`, `seek`, `restart`, `stop`, `next_episode`, `previous_episode`, `next_part`, `previous_part`,
-  `search`, `open_title`, `back`, `home`, `subtitles`. An argument is a plain, finite value (`str`, `int`,
+  `search`, `open_title`, `back`, `home`, `subtitles`, `show_briefing`. An argument is a plain, finite value (`str`, `int`,
   `float`, `bool`), a text at most `[voice] command_arg_chars` (200) and never an address (the shapes the
   grammar refuses in a transcript: `://`, `www.` or a digit-dot-digit, anywhere in the text); the arguments
   together stay under `[voice] max_args_bytes` (4096). Anything else is `400` — `413` when they are too large —
   and a command for a device the user does not own is `404`.
+- `POST /v1/me/command` `{"device_id","action","args"}` queues one command for a device of the caller and answers
+  the queued frame `{"id","action","args","expires_ms"}` plus `"woken"` (`true|false`). Behind `[voice] enabled`
+  (else `404`), the caller needs a token (phone/web/config token or a paired TV's own token; an anonymous call is
+  `401`); unknown body fields are `400`, an action outside the closed list is `400`, a device the caller does not
+  own is `404`. `show_briefing` takes only `{"briefing_id"}`: the id matches `[A-Za-z0-9_-]{6,64}` and is one of
+  the caller's stored briefings, else `400` / `404`. When `show_briefing` is queued for a device that is not
+  connected (no poll open or ended within 30 s), the backend calls the host TV waker before queueing:
+  `POST <tv_waker_url>/<tv_waker_wake_path>?tv=<short name>` with `Authorization: Bearer <token>` where the short
+  name comes from `[voice] tv_waker_names` (paired device name -> waker name, case-folded) and the token from the
+  env var named by `tv_waker_token_env`. The waker's address, token and failure are never logged; an unset waker
+  or a failed wake still queues the command and reports `"woken": false`.
 - A command expires `[voice] command_ttl_s` (10) after it was made and is **sent once**: the poll that hands
   it over removes it, so a reconnect never replays it. Its record is kept `command_keep_s` (600) and then
   dropped. The queues live in the backend process's memory: one process holds them and a restart drops what
   is at most ten seconds old, which is the intended behaviour.
-- Not part of this step: the phone route that queues a command (`POST /v1/me/command`, the grammar, the
-  choice between two TVs and the wait for the ack), the `mode=execute` change of
-  `POST /v1/me/playback/resolve`, the phone page and the TV's executor. Nothing puts a command in a queue yet.
+- Built here: `POST /v1/me/command` and the TV waker (`tv_waker.py`), and on the TV side `UtubotDeviceCommandsRunner`
+  (the long poll, the main-thread execution and the ack) and `UtubotCommandExecutor` (`show_briefing` opens the
+  briefing screen through `UtubotBriefingOpen` and acks `done`, a missing/unsafe id or expired command `failed`,
+  any other action `unsupported`). Not built here: the phone page that sends the command, the choice between two
+  TVs, the wait for the ack, and the `mode=execute` change of `POST /v1/me/playback/resolve`.
 - Tests: `ai-backend/tests/test_device_commands.py` (a fake TV's long poll answered in under a second, the
   send-once and expiry rules, the ack and its refusals — including a command no poll took and a second ack with
-  another state — and that one user's TV never gets another's command).
-- Clients: no client change here. The TV app's watcher and the phone's command page are the later steps; the
-  extension's side stays the `voice-control` row of the plan's parity matrix.
+  another state — that one user's TV never gets another's command, the closed action list with `show_briefing`, the
+  phone route queueing and waking an idle TV, no wake for a connected TV, its refusals and voice-off `404`);
+  `common/.../UtubotCommandExecutorTest` and `UtubotDeviceCommandTest`.
+- Config: `[voice] tv_waker_url` (`""`, empty sends without a wake), `tv_waker_token_env` (`"TV_WAKER_TOKEN"`),
+  `tv_waker_wake_path` (`"/wake"`), `tv_waker_timeout_s` (`8.0`), `tv_waker_names` (`{}`).
+- Clients: the TV app polls, executes and acks `show_briefing` (see "Briefings: the TV view"); the phone page and
+  the extension's `voice-control` side remain later checkpoints.
 
 ### Link measurement and the stream choice (addendum, 2026-12-08, UTB-1120)
 
@@ -3581,11 +3613,19 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 - Validation: the first error is named by its path with the page type tag dropped, for example `pages.1.slots.0.alt`. Unknown fields are refused. `utubot briefing-check <file>` prints each problem with its path and exits 0 (valid), 1 (invalid) or 2 (not JSON).
 - JSON schema: `ai/briefing.schema.json`, generated from `utubot.briefing.Briefing` (pydantic); a test fails when it drifts from the code. `briefing.problems(doc)` lists every problem. The fixture `ai-backend/fixtures/briefing/demo.json` (with its placeholder images under `fixtures/briefing/assets/`) has every page type and validates; a quick fixture `ai-backend/tests/fixtures/briefing/quick.json` validates too.
 - Storage: table `briefings(user, id, json, created_at)`, kept for `[briefing] keep_days` (default 30) from the time it was stored; older rows are pruned on each write and read. Another user's briefing is a 404.
-- Endpoints (bearer auth, the viewer's own briefings only):
+- Endpoints (bearer/cookie auth, the viewer's own briefings only; a briefing view token `?token=` also authenticates the document and asset routes for its own briefing):
   - `GET /v1/me/briefings` -> `{"briefings": [{id, title, subject, mode, language, created_at, private, page_count}]}`, newest first, at most 50.
-  - `GET /v1/me/briefings/{id}` -> the document; 404 `{"error":"no such briefing"}` for an unknown id or another user's.
-- Clients: the TV app and the browser extension show no briefing yet. The TV presentation (G2 to G5) and the extension side come with their checkpoints; the parity row `briefing` in `ai/BROWSER_EXTENSION_PLAN.md` is the extension's side until then.
-- Config: `[briefing] keep_days` (default 30).
+  - `GET /v1/me/briefings/{id}` -> the document; 404 `{"error":"no such briefing"}` for an unknown id or another user's; an invalid or expired view token is 401.
+  - `GET /v1/me/briefings/{id}/assets/{asset_id}` -> one stored picture (`slot.asset_id`): the file `<asset_id>.jpg|.jpeg|.png|.webp` in `[briefing] assets_dir`, `Cache-Control: no-store`; an invalid asset id is 400, a missing briefing/asset/file or empty `assets_dir` is 404, an invalid/expired token is 401.
+- Clients: the TV app shows a briefing in `UtubotBriefingActivity` (the WebView template opened by the `show_briefing` command through `UtubotDeviceCommandsRunner` / `UtubotBriefingOpen`, and the debug harness for the fixture); the browser extension shows no briefing yet (the parity row `briefing` in `ai/BROWSER_EXTENSION_PLAN.md`).
+- Config: `[briefing] keep_days` (default 30), `view_ttl_s` (default 60), `assets_dir` (default `""`, empty serves no asset files).
+
+### Briefings: the TV view (addendum, 2026-12-09, G5a/G5c)
+
+- `POST /v1/device/briefings/{briefing_id}/view` (paired TV only; the device id comes from the device token) -> `{"token":"utbv_...","expires_in_s":<ttl>,"url":"/b/{briefing_id}?token=<token>"}`. A config token or browser session is 403 "the briefing view is for a paired TV", an unknown or another user's briefing is 404 and no token is minted. The token is bound to the user, the device and the briefing, kept only as its SHA-256, expires `[briefing] view_ttl_s` after minting and is not single-use (the page fetches the document and its pictures with it).
+- `GET /b/{briefing_id}?token=` is the viewer URL the TV's WebView opens; it resolves the view token for that briefing (401 invalid/expired), checks the briefing exists (404), and serves the static template HTML (`Cache-Control: no-cache`) unchanged. The template reads the id from the `/b/<id>` path and the token from the query, then fetches `GET /v1/me/briefings/{id}?token=` and `GET /v1/me/briefings/{id}/assets/{asset_id}?token=` on the same origin. Without a token the document and asset routes still use the bearer/cookie session.
+- The TV side: `UtubotBriefingActivity` opens the template in a full-screen WebView (a briefing id asks the view token first and loads `/b/{id}?token=`, no id opens `/briefing/?demo=1` for the debug harness); a second `show_briefing` (`onNewIntent`) replaces the old WebView/token and loads the new id; only the backend's own origin loads, a renderer that dies closes the screen, and Back returns to the screen that opened it. `UtubotBriefingOpen` opens the screen from the current screen when one is up (same task), else from the application context with a new task; `UtubotDeviceCommandsRunner` calls it for `show_briefing`.
+- Tests: `ai-backend/tests/test_briefing_view.py` (mint, page, token-authenticated document/assets, binding and expiry, paired-TV and ownership refusals, missing token), `tests/js/briefing.test.mjs` (the `/b/<id>` path with its token loads the document and pictures), `common/.../UtubotBriefingPageTest`.
 
 ### Briefing document (G1)
 

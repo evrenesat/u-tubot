@@ -7,12 +7,16 @@ adds the checks across fields and names each problem by its path. Stored per use
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import secrets
 import time
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -67,6 +71,16 @@ PAGE_TYPES = frozenset(
         "sources",
     }
 )
+VIEW_TOKEN_PREFIX = "utbv_"
+VIEW_TOKEN_BYTES = 24
+BRIEFING_UI = Path(__file__).parent / "web" / "ui" / "briefing"
+ASSET_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+ASSET_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 MARKUP_START = re.compile(r"</?[A-Za-z!][^<>]*")
 
@@ -335,17 +349,115 @@ class BriefingStore:
         )
 
 
+class BriefingViews:
+    """Short-lived view tokens a paired TV asks for (`POST /v1/device/briefings/{id}/view`), bound to the user, the
+    device and one briefing. Only the SHA-256 of the token is kept; a token expires `BriefingConfig.view_ttl_s` after
+    it was made and is not single-use (the page fetches the document and its pictures with it)."""
+
+    def __init__(self, cfg: BriefingConfig, clock=time.monotonic):
+        self.cfg = cfg
+        self.clock = clock
+        self.records: dict[str, dict[str, Any]] = {}
+
+    def _prune(self, now: float) -> None:
+        for key in [k for k, rec in self.records.items() if rec["expires"] <= now]:
+            del self.records[key]
+
+    def create(self, user: str, device_id: str, briefing_id: str) -> tuple[str, float]:
+        now = self.clock()
+        self._prune(now)
+        token = VIEW_TOKEN_PREFIX + secrets.token_urlsafe(VIEW_TOKEN_BYTES)
+        self.records[hashlib.sha256(token.encode()).hexdigest()] = {
+            "user": user,
+            "device_id": device_id,
+            "briefing_id": briefing_id,
+            "created": now,
+            "expires": now + self.cfg.view_ttl_s,
+        }
+        return token, self.cfg.view_ttl_s
+
+    def resolve(self, token: str | None, briefing_id: str) -> str | None:
+        """The user the token belongs to, when it is alive and bound to this briefing."""
+        if not token:
+            return None
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        now = self.clock()
+        self._prune(now)
+        rec = self.records.get(digest)
+        if rec is None or rec["briefing_id"] != briefing_id:
+            return None
+        return rec["user"]
+
+
 def install_briefing_routes(app: FastAPI, d: Any) -> None:
     svc = d.svc
+    cfg = svc.cfg
     current_user = d.current_user
+
+    async def briefing_user(request: Request, briefing_id: str, token: str | None = Query(None)):
+        """The bearer/cookie caller of the briefing routes, or a valid view token bound to this briefing."""
+        if token:
+            name = svc.briefing_views.resolve(token, briefing_id)
+            user = svc.auth.user_config(name) if name is not None else None
+            if user is None:
+                raise HTTPException(401, "invalid or expired view token")
+            return user
+        return await current_user(request)
 
     @app.get("/v1/me/briefings")
     async def briefings_list(user=Depends(current_user)):
         return {"briefings": svc.briefings.list(user.name)}
 
     @app.get("/v1/me/briefings/{briefing_id}")
-    async def briefing_get(briefing_id: str, user=Depends(current_user)):
+    async def briefing_get(briefing_id: str, user=Depends(briefing_user)):
         doc = svc.briefings.get(user.name, briefing_id)
         if doc is None:
             raise HTTPException(404, "no such briefing")
         return doc
+
+    @app.get("/v1/me/briefings/{briefing_id}/assets/{asset_id}")
+    async def briefing_asset(briefing_id: str, asset_id: str, user=Depends(briefing_user)):
+        """One stored picture of the briefing (`slot.asset_id`): a file in `[briefing] assets_dir` named by the id."""
+        if not ASSET_ID_RE.match(asset_id):
+            raise HTTPException(400, "invalid asset id")
+        doc = svc.briefings.get(user.name, briefing_id)
+        if doc is None or asset_id not in doc.get("assets", []):
+            raise HTTPException(404, "no such asset")
+        directory = cfg.briefing.assets_dir.strip()
+        if not directory:
+            raise HTTPException(404, "no such asset")
+        root = Path(directory).resolve()
+        for suffix, media in ASSET_TYPES.items():
+            target = (root / f"{asset_id}{suffix}").resolve()
+            if root in target.parents and target.is_file():
+                return FileResponse(target, media_type=media, headers={"Cache-Control": "no-store"})
+        raise HTTPException(404, "no such asset")
+
+    @app.post("/v1/device/briefings/{briefing_id}/view")
+    async def briefing_view_token(briefing_id: str, request: Request, user=Depends(current_user)):
+        """A paired TV asks for a short-lived view token for one of its user's briefings."""
+        device_id = svc.auth.device_id_of(getattr(request.state, "principal", None))
+        if device_id is None:
+            raise HTTPException(403, "the briefing view is for a paired TV")
+        doc = svc.briefings.get(user.name, briefing_id)
+        if doc is None:
+            raise HTTPException(404, "no such briefing")
+        token, ttl = svc.briefing_views.create(user.name, device_id, briefing_id)
+        return {
+            "token": token,
+            "expires_in_s": ttl,
+            "url": f"/b/{briefing_id}?token={token}",
+        }
+
+    @app.get("/b/{briefing_id}")
+    async def briefing_view_page(briefing_id: str, token: str | None = Query(None)):
+        """The briefing viewer URL the TV's WebView opens with its view token; serves the static template page."""
+        name = svc.briefing_views.resolve(token, briefing_id)
+        if name is None:
+            raise HTTPException(401, "invalid or expired view token")
+        if svc.briefings.get(name, briefing_id) is None:
+            raise HTTPException(404, "no such briefing")
+        return HTMLResponse(
+            (BRIEFING_UI / "index.html").read_text(),
+            headers={"Cache-Control": "no-cache"},
+        )

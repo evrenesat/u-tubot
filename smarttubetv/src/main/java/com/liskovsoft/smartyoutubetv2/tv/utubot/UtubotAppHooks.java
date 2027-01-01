@@ -85,6 +85,7 @@ public final class UtubotAppHooks {
         UtubotProgressConflictDialog.wake();
 
         UtubotCutNotices.instance(application).install();
+        UtubotDeviceCommandsRunner.start(application);
         // Crash reports and the player's event log, sent to the backend while nothing plays (see ReportUploader)
         UtubotPlayerLog.init(application);
         AnrWatchdog.start(application);
