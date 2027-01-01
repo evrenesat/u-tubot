@@ -495,6 +495,7 @@ def sync_step():
     card_match = lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == SYNC_FILM_TITLE][:1]
     if TOUCH:
         go_to_films()
+        card_into_view(SYNC_FILM_TITLE)
         wait_for("the %s card" % SYNC_FILM_TITLE, card_match, timeout=15)
         touch_activate(card_match, "the %s card" % SYNC_FILM_TITLE)
     else:
