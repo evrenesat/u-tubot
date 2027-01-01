@@ -3,8 +3,11 @@ from __future__ import annotations
 import pytest
 
 from tests.test_cuts_api import VID, set_transcript, wait_ready
+from tests.test_cuts_longvideo import LongVideoModel
 from utubot.config import LLMTask
+from utubot.cut_brief import CHECK_SYSTEM
 from utubot.cuts import CutService
+from utubot.llm import LLMBusyError
 from utubot.prompts import CUT_PRESET_INSTRUCTIONS
 
 
@@ -127,3 +130,92 @@ class TestDirectorIdentity:
         assert cuts_env.svc.cuts._ready_cut(VID, FIRST_PROMPT) is not None
         cuts_env.cfg.llm.cuts_director = LLMTask(model="directormodel", feature="cuts_director")
         assert cuts_env.svc.cuts._ready_cut(VID, FIRST_PROMPT) is None
+
+
+class TestDirectorCheck:
+    async def test_a_problem_rebuilds_the_cut_once_with_the_problem(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        cuts_env.llm.cut_answers = [
+            {
+                "parts": [{"from": 2, "to": 4, "label": "First"}],
+                "summary": "First cut.",
+                "kept_s": 15,
+            },
+            {
+                "parts": [{"from": 2, "to": 6, "label": "Second"}],
+                "summary": "Second cut.",
+                "kept_s": 25,
+            },
+        ]
+        cuts_env.llm.check_answers = [{"ok": False, "problem": "The long dialogue is still kept."}]
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert len(cuts_env.llm.check_calls) == 1
+        assert len(cuts_env.llm.cut_calls) == 2
+        assert (
+            "A check of the first cut found: The long dialogue is still kept."
+            in cuts_env.llm.cut_calls[1]
+        )
+        assert doc["cut"]["parts"][0]["label"] == "Second"
+        check_user = cuts_env.llm.check_calls[0]
+        kept, dropped = check_user.split("Lines left out of the cut:")
+        assert "#2 [" in kept and "#4 [" in kept
+        assert "#1 [" in dropped and "#5 [" in dropped
+
+    async def test_a_check_that_is_ok_leaves_one_cut_call(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        cuts_env.llm.check_answers = [{"ok": True, "problem": ""}]
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert len(cuts_env.llm.check_calls) == 1
+        assert len(cuts_env.llm.cut_calls) == 1
+
+    async def test_a_refused_rebuild_leaves_the_first_cut_ready(self, cuts_env):
+        set_transcript(cuts_env.fetcher)
+        bad = {"parts": [{"from": 40, "to": 99}]}
+        cuts_env.llm.cut_answers = [
+            {
+                "parts": [{"from": 2, "to": 4, "label": "First"}],
+                "summary": "First cut.",
+                "kept_s": 15,
+            },
+            bad,
+            bad,
+        ]
+        cuts_env.llm.check_answers = [{"ok": False, "problem": "The long dialogue is still kept."}]
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert doc["cut"]["parts"][0]["label"] == "First"
+        assert len(cuts_env.llm.check_calls) == 1
+        log = cuts_env.svc.jobs.events.list(doc["job_id"])
+        assert any(e["stage"] == "model" and e["status"] == "warn" for e in log)
+
+    async def test_a_busy_check_leaves_the_first_cut_ready(self, cuts_env, monkeypatch):
+        set_transcript(cuts_env.fetcher)
+        build_answer(cuts_env)
+        llm = cuts_env.svc.cuts.llm
+        original = llm.chat_json
+
+        async def busy_check(task, messages, **kwargs):
+            if messages[0]["content"].startswith(CHECK_SYSTEM):
+                raise LLMBusyError("The model is busy.")
+            return await original(task, messages, **kwargs)
+
+        monkeypatch.setattr(llm, "chat_json", busy_check)
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert doc["cut"]["parts"][0]["label"] == "The demo"
+        assert len(cuts_env.llm.cut_calls) == 1
+        log = cuts_env.svc.jobs.events.list(doc["job_id"])
+        assert any(e["stage"] == "model" and e["status"] == "warn" for e in log)
+
+    async def test_a_transcript_that_does_not_fit_one_pass_gets_no_check_call(self, cuts_env):
+        set_transcript(cuts_env.fetcher, n=120, seconds_each=5.0)
+        cuts_env.cfg.cuts.max_input_tokens = 1500
+        cuts_env.cfg.cuts.map_chunk_tokens = 1500
+        cuts_env.llm.cut_answer = LongVideoModel()
+        doc = await describe(cuts_env, FIRST_PROMPT)
+        assert doc["state"] == "ready", doc
+        assert len(cuts_env.llm.brief_calls) == 1
+        assert cuts_env.llm.check_calls == []

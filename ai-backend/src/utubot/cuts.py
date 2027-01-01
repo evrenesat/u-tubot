@@ -29,7 +29,7 @@ from .captions import events
 from .captions.jobs import JobQueue
 from .classes import NORMAL, PRIME, bind_class, highest, normalize_class, unbind_class
 from .config import WATCHED_MODES, Config, CutsConfig, LLMTask
-from .cut_brief import brief_instruction, brief_messages, parse_brief
+from .cut_brief import brief_instruction, brief_messages, check_messages, parse_brief, parse_check
 from .cutalign import AlignRefused, fit_cues, map_ranges
 from .db import (
     MAX_CHANNEL_ID_CHARS,
@@ -3712,6 +3712,51 @@ class CutService:
                 target_s,
                 klass=build_class,
             )
+            if brief is not None and self.engine.fits(
+                prepared["units"],
+                prepared["chapters"],
+                prepared["meta"],
+                instruction,
+                target_s,
+            ):
+                kept_lines: list[str] = []
+                dropped_lines: list[str] = []
+                for u in prepared["units"]:
+                    middle_ms = (u.start + u.end) * 500.0
+                    if any(p.start_ms <= middle_ms <= p.end_ms for p in parts):
+                        kept_lines.append(unit_line(u))
+                    else:
+                        dropped_lines.append(unit_line(u))
+                problem: str | None = None
+                try:
+                    with step("Director: check the cut"):
+                        check_data = await self.llm.chat_json(
+                            director,
+                            check_messages(row["prompt"], brief, kept_lines, dropped_lines),
+                            priority=INTERACTIVE,
+                            deadline_s=self.cfg.cuts.model_deadline_s,
+                            read_timeout_s=self.cfg.cuts.model_read_timeout_s,
+                            klass=build_class(),
+                            feature="cuts_director",
+                        )
+                    problem = parse_check(check_data)
+                except (LLMBusyError, LLMError, ValueError) as exc:
+                    log.warning("cuts director check failed: %s", exc)
+                    trace.emit(STAGE_MODEL, events.WARN, message=str(exc))
+                if problem:
+                    retry_instruction = instruction + "\nA check of the first cut found: " + problem
+                    try:
+                        data, parts = await self.engine.pick_parts(
+                            prepared["units"],
+                            prepared["chapters"],
+                            prepared["meta"],
+                            retry_instruction,
+                            target_s,
+                            klass=build_class(),
+                        )
+                    except (LLMError, LLMBusyError, CutRefused) as exc:
+                        log.warning("cuts director rebuild failed: %s", exc)
+                        trace.emit(STAGE_MODEL, events.WARN, message=str(exc))
             with events.stage(STAGE_CHECKING):
                 guard, guard_max = keep_guards(self.cfg.cuts, prepared["preset_id"], target_s)
                 parts, _kept_s = finalize_parts(
