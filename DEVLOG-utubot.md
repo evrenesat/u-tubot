@@ -1,3 +1,42 @@
+## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
+
+- Why: UTB-3994 is a find-and-fix on the stuck flow card `flow-841` ("Profiles B0: inventory and design note (no code change)"),
+  which carries task UTB-1107, PR #660 and branch `conduktor/UTB-1107` at head `d21352286`; the stuck record is the fix cap
+  (four fix rounds, one extra round budget used), so no fix round 5 ran.
+- Branch state: against merge base `321ac25e8` the branch carries 3 files (`docs/PROFILES_PLAN.md`, `ai/CONTRACT.md`,
+  `DEVLOG-utubot.md`); accept round 4 (run 7337) ran `scripts/check.py --gate` green in 105 s; review round 4 (runs 7344 and
+  7374) returned CHANGES REQUESTED. The work is on `conduktor/UTB-1107`, not on main, and the accept gate is green.
+- Cause 1, the anchor loop: fix round 4 (run 7293, commit `d21352286`) re-anchored the note to merge-base `1d68da01b`
+  (`origin/main` `7dc50b8e4`). Rebase round 4 (run 7325) then replayed the branch onto `origin/main` `321ac25e8` (UTB-3550,
+  UTB-3976, UTB-3873 and UTB-1161; `origin/main` is now `8dc8ad31d`, which adds only UTB-3989's TV app files, backend
+  unchanged). Review round 4 therefore found the base claim, the route counts and the line anchors stale: at `321ac25e8`
+  the counts are 239 decorators / 176 `Depends(current_user)` / 275 `user.name` places, not 238/176/274, because UTB-3550
+  added `GET /v1/inbox/videos` (`app.py:2038`, `svc.inbox.list_videos(user.name, limit)`); `app.py` shifted (`authenticated`
+  777, `current_user` 800, `/v1/me` 1132, `/briefing/` 986, insight 1678/1696, summary 1780/1819, captions 1927/1946,
+  `/v1/processed` 2013, `/v1/shelf` 2021, cuts 2089, cut-choice 2223, inbox routes 2029-2064); `db.py` (watchalong 593,
+  `progress_conflict` 486), `briefing.py` (`BriefingStore` 320-352, `BriefingViews` 354, `briefing_user` 399, routes
+  409/413/420/447/463), `briefing_writer.py` 302, `cuts.py` (`_finish` 3858, `inbox.add` 3867, `cut_choices` 1633/2744)
+  and `docs/server.md` (1243/1361/1240-1243) shifted too. So every fix round that anchored to the then merge-base was
+  invalidated by the next rebase before review; no fix round 5 ran at the cap.
+- Cause 2, the two minor findings still open in review round 4: the take-over collision rule did not define
+  `film_prefs.subtitle_json` across multiple anonymous sources (that column has no timestamp to break a tie), and the
+  note's `cut_requests.profile_key` column goes beyond the task's three named additive tables (it is nullable, allowed by
+  the repo additive rule, and moves no row, but the acceptance wording had to be reconciled).
+- Fix round 5 did run on `conduktor/UTB-1107`: run 7380 (UTB-3998) committed and pushed `e786232b7` and `808bc73ab`
+  to `origin/conduktor/UTB-1107`. `e786232b7` re-anchors the note to `321ac25e8` (counts 239/176/275, `/v1/inbox/videos`
+  named, the stale anchors updated, the deterministic `subtitle_json` merge defined and `cut_requests.profile_key`
+  reconciled); `808bc73ab` carries the matching `DEVLOG-utubot.md` and `ai/CONTRACT.md` edits. Run 7380 was stopped at
+  the time limit (exit 143) before writing `temp/pr-body-r5.md` (its recorded `pr_body_error`), after the commits were
+  pushed; the 900 selected backend tests passed in 183 s and the earlier failure was a `-n 4` flake.
+- Conclusion: no main repo change can clear this loop; all findings are in the docs-only files on `conduktor/UTB-1107`,
+  and landing the same note on main from this find-and-fix branch would duplicate it and conflict with PR #660. The
+  conductor should carry accept and review on the pushed head `808bc73ab` and supply the PR body the stopped run did
+  not write; nothing on this branch touches `docs/PROFILES_PLAN.md` or `ai/CONTRACT.md`. This DEVLOG entry gives the
+  task branch a diff of its own, so the run delivers.
+- Tests: `sh scripts/check.sh --base origin/main` on this branch passed (`no-secrets` step, docs-only).
+- Assumption: the stuck flow card is UTB-1107's B0 note (flow-841 carries UTB-1107, PR #660) and the fix-cap record is the
+  review round 4 runs 7344/7374 after accept run 7337, as the run records name.
+
 ## 2027-01-01 (UTB-3989: the selected Inbox row is readable and the side list keeps the name Inbox)
 
 - The dense Inbox row's text follows the focus onto the white selection: the title uses `modern_pill_text`, the meta and ready lines the new `modern_inbox_meta` selector (focused `modern_text_on_light_secondary`, otherwise `modern_text_secondary`) and the heading the new `modern_inbox_heading` selector (focused `modern_text_on_light_secondary`, otherwise `modern_text_header_unfocused`). Both inner layouts and the four TextViews carry `duplicateParentState` so the row's focus state reaches the text.
