@@ -1,7 +1,8 @@
 # u·tubot profiles: inventory and design (checkpoint B0, UTB-1107)
 
-Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of `origin/main` (`b78634e90`) of the
-u-tubot repo, the sibling `MediaServiceCore` checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
+Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the PR merge-base `b78634e90` against
+`origin/main` of the u-tubot repo (`origin/main` was `6145151b6` at the B0 review and is `7a30ef22a` at this fix round; the inventory facts
+below are from the merge-base), the sibling `MediaServiceCore` checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
 (`ai/VOICE_CONTROL_PLAN.md`) with `realtime/internal/intent/tools.go`. Source of the plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md`
 (r2) and its review (section 7 is the build list). Paths below are relative to `ai-backend/src/utubot/` unless they start with a repo folder.
 
@@ -16,11 +17,12 @@ account fields is recorded in section 3.6. The open TV checks are listed there t
   `<user>#<profile id>`. Shared TV settings, stream keys, cuts, budgets and consent stay on the user.
 - The YouTube account the TV reports is a link key, never an authentication decision. Its stable form is an HMAC of the lower-cased email
   when the email is present, else the requested fallback: an HMAC of the account's int id plus name. A signed-out account with neither
-  name nor email has no link key; the TV asks once (section 3.2) and keeps its anonymous profile (section 6.1) until the user answers.
-- The TV keeps its progress, states, subtitle prefs and outbox per TV, not per account. Those stores must be partitioned by profile
-  before B2b enables a switch (section 4).
-- B1's migration adds three tables (`profiles`, `profile_links`, `profile_devices`) and moves no rows. Backup, integrity check and counts
-  are part of the procedure (section 5).
+  name nor email has no link key; the TV asks once (section 3.2) and keeps its current/default profile until the user answers; B2a/B3a
+  assigns the anonymous profile when the answer is "use no profile" (section 6.1).
+- The TV keeps its progress, continue list, states, subtitle prefs, per-series stream choices and outbox per TV, not per account. Those
+  stores must be partitioned by profile before B2b enables a switch (section 4).
+- B1's migration adds three tables (`profiles`, `profile_links`, `profile_devices`) and moves no rows; B1 writes none of them either.
+  Backup, integrity check and counts are part of the procedure (section 5).
 
 ## 1. Inventory: every per-user table (`db.SCHEMA` plus watchalong)
 
@@ -39,7 +41,7 @@ Classification: **P** = profile-scoped (a profile's own watching and choices), *
 | `film_prefs` (l.338) | `stremio_sync` flag, `synced_at`, `last_json`, `subtitle_json`, `progress_conflict` (l.473) | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | **P with one U column**: `subtitle_json` and the Stremio fields are P (Stremio-bound); `progress_conflict` is U (the per-user conflict rule, `film_progress.py` l.425), stays on the bare user key and is never copied into a profile |
 | `film_stream_prefs` (l.342) | the stream chosen per series | `film_stream_prefs.py`, `film_state_routes.py` | P (a viewing choice) |
 | `films_library` (l.299) | the Stremio library snapshot, one JSON per user | `stremio_library.py`, `stremio_routes.py` | **P, Stremio-bound**: never copied (section 6) |
-| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py`, `shelf.py`, `app.py` | P (plan says inbox is per profile) |
+| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py`, `app.py` | P (plan says inbox is per profile) |
 | `research_tasks` (l.378) | research questions and answers | `research.py`, `research_sessions.py`, `watchalong/session.py` | P; `id` is AUTOINCREMENT |
 | `research_sessions` (l.385) | the session per subject | `research_routes.py`, `research_sessions.py`, `research.py` | P; `id` is AUTOINCREMENT |
 | `research_urls` (l.393) | URL dedupe per user | `research.py` | P (per task); `task_id` follows `research_tasks.id` |
@@ -103,9 +105,10 @@ The plan said "about 55"; the taste tables and the 5 watchalong tables make the 
 ### 1.4 Routes that read the user (the resolver's call sites)
 
 `ai-backend/src/utubot/app.py` `current_user` (l.790) and `authenticated` (l.767) resolve the `UserConfig`. Counted in the top-level
-`src/utubot/*.py` route modules: 233 route decorators (`@app.get/post/put/delete`), 175 `Depends(current_user)` dependencies (one of them
-`current_user_or_query`), and `user.name` in 263 places across 19 modules. `watchalong/routes.py` and `playback/routes.py` add more. The web
-UI (`web/`) reaches the same routes through a cookie session.
+`src/utubot/*.py` modules: 233 route decorators (`@app.get/post/put/delete`) across 19 modules, 175 `Depends(current_user)` dependencies
+(one of them `current_user_or_query`), and `user.name` in 267 places across 22 top-level modules (259 of them in the 19 decorator modules;
+`auth.py`, `research.py` and `webauth.py` add the other 8). `watchalong/routes.py` and `playback/routes.py` add more. The web UI (`web/`)
+reaches the same routes through a cookie session.
 
 Route groups that read a P table (B0 grouping; every module is named so B1 can check the list against `app.routes`):
 
@@ -122,13 +125,16 @@ Route groups that read a P table (B0 grouping; every module is named so B1 can c
 | `/v1/voice/commands*`, `/v1/me/playback*` | `voice.py`, `playback/routes.py` | `voice_commands` (history; retention is U in `user_voice`) | P |
 | `/v1/me/screen/ask*` | `screens.py` | `screen_asks` | P |
 | `/v1/me` (GET) | `app.py` l.1114 | none; gains the `profile` field (B1) | none |
+| `/v1/processed`, `/v1/shelf` | `app.py` l.1992, l.2000; `processed.py`, `shelf.py` | `jobs` (A; `jobs.user` owner), `cut_requests` (U), `summaries` (no user column) | U |
+| `/v1/device/screen` (POST) | `screens.py` l.1674 | `screen_state`, `screen_history` (U; keyed by device) | U |
 | cuts (`cut_choices`), settings, policy, budgets, secrets, providers, voice consent, studio, batch, verdicts, `/v1/me/voice*`, `/v1/me/screen` and `screen_state`/`screen_history` | `cuts.py`, `settings*.py`, `userproviders.py`, `voice.py`, `screens.py`, `studio*.py`, `batch.py`, `assess.py` | the U tables of section 1.2; `cut_choices` is P; `film_prefs.progress_conflict` stays U | U (except `cut_choices`) |
 
-Modules that touch a P table without being a route are the B1 risk: `stremio_sync.py`, `film_continue.py`, `film_episodes.py`, `shelf.py`,
+Modules that touch a P table without being a route are the B1 risk: `stremio_sync.py`, `film_continue.py`, `film_episodes.py`,
 `watchalong/session.py`, `research.py`, `research_sessions.py`, `briefing.py`, `briefing_writer.py`, `taste_profile.py` and `cuts.py`.
 They take the profile key as an explicit argument, not from a request, so B1 threads the key through them as well as through the routes.
 The per-route list (233 decorators) is generated from `app.routes` in B1 and checked by the isolation test (section 7, item 2).
-`watchalong/routes.py` touches only the watchalong U tables of section 1.3a.
+`watchalong/routes.py` touches only the watchalong U tables of section 1.3a. `shelf.py` reads the U `jobs` and `cut_requests` tables and
+only imports the `THUMBNAIL_URL` constant from `inbox.py`; it touches no P table.
 
 ## 2. Data-key design
 
