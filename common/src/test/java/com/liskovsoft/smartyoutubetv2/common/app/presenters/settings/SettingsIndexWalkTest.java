@@ -2,8 +2,11 @@ package com.liskovsoft.smartyoutubetv2.common.app.presenters.settings;
 
 import android.content.Context;
 
+import com.liskovsoft.mediaserviceinterfaces.oauth.Account;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionCategory;
+import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.OptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
@@ -19,6 +22,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -147,6 +151,103 @@ public class SettingsIndexWalkTest {
     public void homeRowsAreUpdatedOnlyOutsideTheWalk() {
         assertFalse(MainUISettingsPresenter.shouldUpdateHomeRows(true));
         assertTrue(MainUISettingsPresenter.shouldUpdateHomeRows(false));
+    }
+
+    /**
+     * The walk records only from the thread that set the recorder: a dialog or a card a second thread shows meanwhile
+     * reaches neither the recorder nor the index
+     */
+    @Test
+    public void dialogAndCardsFromAnotherThreadDuringTheWalkAreNotRecorded() throws InterruptedException {
+        AppDialogPresenter dialogs = AppDialogPresenter.instance(mContext);
+        SettingsCardsPresenter cards = SettingsCardsPresenter.instance(mContext);
+        List<String> dialogTitles = Collections.synchronizedList(new ArrayList<>());
+        boolean[] cardsWalked = {false};
+        dialogs.setRecorder((title, categories, nested, prefix) ->
+                dialogTitles.add(title != null ? title.toString() : ""));
+        cards.setRecorder(section -> {
+            cardsWalked[0] = true;
+            section.getItems(mContext);
+        });
+        SettingsCardsPresenter.Cards otherCards = new SettingsCardsPresenter.Cards() {
+            @Override
+            public String getTitle(Context context) {
+                return "Shown from another thread";
+            }
+
+            @Override
+            public List<SettingsItem> getItems(Context context) {
+                cardsWalked[0] = true;
+                return Collections.emptyList();
+            }
+        };
+        Thread other = new Thread(() -> {
+            try {
+                dialogs.showDialog("Shown from another thread");
+                cards.show(otherCards);
+            } catch (Throwable ignored) {
+            }
+        });
+        other.start();
+        other.join();
+        dialogs.setRecorder(null);
+        cards.setRecorder(null);
+
+        assertEquals(0, dialogTitles.size());
+        assertFalse(cardsWalked[0]);
+        assertFalse(dialogs.isRecording());
+    }
+
+    @Test
+    public void accountsDialogIsRecordedWithoutAvatarsWhileWalking() {
+        AppDialogPresenter dialogs = AppDialogPresenter.instance(mContext);
+        List<String> titles = new ArrayList<>();
+        List<String> rows = new ArrayList<>();
+        int[] avatarRequests = {0};
+        dialogs.setRecorder((title, categories, nested, prefix) -> {
+            titles.add(title != null ? title.toString() : "");
+            for (OptionCategory category : categories) {
+                for (OptionItem option : category.options) {
+                    if (option.getTitle() != null) {
+                        rows.add(option.getTitle().toString());
+                    }
+                }
+            }
+        });
+        try {
+            AccountSettingsPresenter.instance(mContext).showAccounts(Arrays.asList(
+                    new StubAccount("Alice", "alice@example.com", avatarRequests),
+                    new StubAccount("Bob", "bob@example.com", avatarRequests)));
+        } finally {
+            dialogs.setRecorder(null);
+        }
+
+        assertEquals(1, titles.size());
+        assertEquals(0, avatarRequests[0]);
+        assertTrue(rows.toString(), rows.stream().anyMatch(row -> row.contains("Alice")));
+        assertTrue(rows.toString(), rows.stream().anyMatch(row -> row.contains("Bob")));
+    }
+
+    private static final class StubAccount implements Account {
+        private final String mName;
+        private final String mEmail;
+        private final int[] mAvatarRequests;
+
+        StubAccount(String name, String email, int[] avatarRequests) {
+            mName = name;
+            mEmail = email;
+            mAvatarRequests = avatarRequests;
+        }
+
+        @Override public int getId() { return 0; }
+        @Override public String getName() { return mName; }
+        @Override public String getEmail() { return mEmail; }
+        @Override public String getAvatarImageUrl() { mAvatarRequests[0]++; return null; }
+        @Override public boolean isSelected() { return false; }
+        @Override public boolean isEmpty() { return false; }
+        @Override public String getProfileName() { return mName; }
+        @Override public String getSharedProfileName() { return null; }
+        @Override public boolean hasChannel() { return true; }
     }
 
     @Test
