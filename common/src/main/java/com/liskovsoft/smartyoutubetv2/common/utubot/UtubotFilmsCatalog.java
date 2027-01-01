@@ -46,9 +46,20 @@ public class UtubotFilmsCatalog {
         public final String runtime;
         public final String plot;
         public final List<Episode> episodes;
+        public final List<String> genres;
+        public final List<String> cast;
+        public final List<String> director;
+        public final List<String> writer;
 
         public Item(String type, String id, String name, String year, String poster, String background, String rating, String runtime, String plot,
                     List<Episode> episodes) {
+            this(type, id, name, year, poster, background, rating, runtime, plot, episodes,
+                    java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                    java.util.Collections.emptyList(), java.util.Collections.emptyList());
+        }
+
+        public Item(String type, String id, String name, String year, String poster, String background, String rating, String runtime, String plot,
+                    List<Episode> episodes, List<String> genres, List<String> cast, List<String> director, List<String> writer) {
             this.type = type;
             this.id = id;
             this.name = name;
@@ -59,6 +70,10 @@ public class UtubotFilmsCatalog {
             this.runtime = runtime;
             this.plot = plot;
             this.episodes = episodes;
+            this.genres = genres == null ? java.util.Collections.emptyList() : genres;
+            this.cast = cast == null ? java.util.Collections.emptyList() : cast;
+            this.director = director == null ? java.util.Collections.emptyList() : director;
+            this.writer = writer == null ? java.util.Collections.emptyList() : writer;
         }
 
         public boolean isSeries() {
@@ -272,7 +287,47 @@ public class UtubotFilmsCatalog {
 
         return new Item(type.isEmpty() ? fallbackType : type, text(meta, "id"), text(meta, "name"), year,
                 text(meta, "poster"), text(meta, "background"), text(meta, "imdbRating"),
-                runtimeText(text(meta, "runtime")), text(meta, "description"), episodes);
+                runtimeText(text(meta, "runtime")), text(meta, "description"), episodes,
+                names(meta, "genres", "genre"), names(meta, "cast"), names(meta, "director"), names(meta, "writer"));
+    }
+
+    /** A list of names from the catalogue: entries are strings or objects with a {@code name}; empty entries are dropped */
+    private static List<String> names(JSONObject object, String... keys) {
+        List<String> names = new ArrayList<>();
+
+        for (String key : keys) {
+            if (!object.has(key) || object.isNull(key)) {
+                continue;
+            }
+
+            Object value = object.opt(key);
+
+            if (value instanceof JSONArray) {
+                JSONArray array = (JSONArray) value;
+
+                for (int i = 0; i < array.length(); i++) {
+                    addName(names, array.opt(i));
+                }
+            } else {
+                addName(names, value);
+            }
+        }
+
+        return names;
+    }
+
+    private static void addName(List<String> names, Object value) {
+        String name = "";
+
+        if (value instanceof String) {
+            name = ((String) value).trim();
+        } else if (value instanceof JSONObject) {
+            name = text((JSONObject) value, "name").trim();
+        }
+
+        if (!name.isEmpty()) {
+            names.add(name);
+        }
     }
 
     /** The first of the given keys the object carries as a string, "" when it carries none of them. A key that is there with JSON

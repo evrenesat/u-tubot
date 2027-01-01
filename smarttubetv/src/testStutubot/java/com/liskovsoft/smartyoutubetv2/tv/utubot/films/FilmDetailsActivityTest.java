@@ -21,6 +21,8 @@ import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenShare;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotScreenState;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotSettings;
 
+import org.json.JSONObject;
+
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -57,8 +59,8 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * What the series details screen shows (UTB-1255): the series' name, facts and plot, the season buttons, the episode cards with their
- * number, short title and air date and runtime line, the "Episode details" block of the selected episode under those pickers, and the
- * streams area. The item is handed to the screen the way its own load hands it over; the catalogue address is one nothing listens on, so
+ * number, short title and air date and runtime line, the selected episode in the header beside the poster, the series block under the
+ * streams, and the streams area. The item is handed to the screen the way its own load hands it over; the catalogue address is one nothing listens on, so
  * no test contacts a service.
  */
 @RunWith(RobolectricTestRunner.class)
@@ -337,13 +339,28 @@ public class FilmDetailsActivityTest {
         return null;
     }
 
-    /** The still of the details block: the first view of the row under its header, and only when there is one */
-    private static ImageView stillOf(View detail) {
-        ViewGroup group = (ViewGroup) detail;
-        View row = group.getChildCount() > 1 ? group.getChildAt(1) : null;
+    /** The still of the episode header: the first image in it, and only when there is one */
+    private static ImageView stillOf(View header) {
+        List<View> all = new ArrayList<>();
+        collect(header, all);
 
-        return row instanceof LinearLayout && ((LinearLayout) row).getChildCount() > 0
-                && ((LinearLayout) row).getChildAt(0) instanceof ImageView ? (ImageView) ((LinearLayout) row).getChildAt(0) : null;
+        for (View view : all) {
+            if (view instanceof ImageView) {
+                return (ImageView) view;
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean hasText(View root, String part) {
+        for (String text : textsOf(root)) {
+            if (text.contains(part)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     @Test
@@ -351,7 +368,7 @@ public class FilmDetailsActivityTest {
         FilmDetailsActivity activity = openSeries(1, 2);
 
         assertTrue("the episode the card named is the one selected",
-                textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+                hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
         assertEquals("pick: tt1000001 S01E02 reason=card", pickLog());
     }
 
@@ -359,7 +376,7 @@ public class FilmDetailsActivityTest {
     public void nothingKnownOpensTheFirstAiredEpisode() throws Exception {
         FilmDetailsActivity activity = openSeries(0, 0);
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Arrival"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Arrival"));
         assertEquals("pick: tt1000001 S01E01 reason=first", pickLog());
     }
 
@@ -368,7 +385,7 @@ public class FilmDetailsActivityTest {
         mark(1, 2);
         FilmDetailsActivity activity = openSeries(9, 9);
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
         assertEquals("pick: tt1000001 S01E03 reason=after_marks", pickLog());
     }
 
@@ -377,7 +394,7 @@ public class FilmDetailsActivityTest {
         mark(1, 2);
         FilmDetailsActivity activity = openSeries(1, 2);
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
         assertEquals("pick: tt1000001 S01E03 reason=card_finished_next", pickLog());
     }
 
@@ -386,7 +403,7 @@ public class FilmDetailsActivityTest {
         progress(1, 2, 30_000, 60_000, 200);
         FilmDetailsActivity activity = openSeries();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
         assertEquals("pick: tt1000001 S01E02 reason=resume", pickLog());
     }
 
@@ -395,7 +412,7 @@ public class FilmDetailsActivityTest {
         progress(1, 3, 60_000, 60_000, 100);
         FilmDetailsActivity activity = openSeries();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Tide Line"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Tide Line"));
         assertEquals("pick: tt1000001 S02E01 reason=next", pickLog());
     }
 
@@ -404,7 +421,7 @@ public class FilmDetailsActivityTest {
         progress(2, 1, 60_000, 60_000, 100);
         FilmDetailsActivity activity = openSeries();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Tide Line"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Tide Line"));
         assertEquals("pick: tt1000001 S02E01 reason=finished_last", pickLog());
     }
 
@@ -414,7 +431,7 @@ public class FilmDetailsActivityTest {
         mark(1, 2);
         FilmDetailsActivity activity = openSeries();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
         assertEquals("pick: tt1000001 S01E03 reason=after_marks", pickLog());
     }
 
@@ -424,7 +441,7 @@ public class FilmDetailsActivityTest {
         mark(1, 2);
         FilmDetailsActivity activity = openSeries();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
         assertEquals("pick: tt1000001 S01E03 reason=after_marks", pickLog());
     }
 
@@ -437,7 +454,7 @@ public class FilmDetailsActivityTest {
         }
         FilmDetailsActivity activity = openSeries();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Harbour"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Harbour"));
         assertEquals("pick: tt1000001 S02E02 reason=finished_last", pickLog());
     }
 
@@ -448,7 +465,8 @@ public class FilmDetailsActivityTest {
         FilmDetailsActivity activity = openSeries(empty, 0, 0);
 
         assertNull(field(activity, "mEpisode"));
-        assertEquals(View.GONE, ((View) field(activity, "mEpisodeDetail")).getVisibility());
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeHeader")).contains("Harbour Lights"));
+        assertFalse(hasText((View) field(activity, "mEpisodeHeader"), "S1 E1"));
         assertNull(pickLog());
     }
 
@@ -467,11 +485,11 @@ public class FilmDetailsActivityTest {
         progress(2, 2, 30_000, 60_000, 100);
         FilmDetailsActivity activity = openSeries(1, 2);
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
 
         clickText((View) field(activity, "mSeasonSlot"), "Season 2");
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Harbour"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Harbour"));
     }
 
     @Test
@@ -517,12 +535,14 @@ public class FilmDetailsActivityTest {
     public void theDetailsBlockOfTheSelectedEpisodeSitsUnderTheEpisodePickers() throws Exception {
         FilmDetailsActivity activity = openSeries();
         ViewGroup content = (ViewGroup) field(activity, "mContent");
-        List<String> texts = textsOf((ViewGroup) field(activity, "mEpisodeDetail"));
+        View header = (View) field(activity, "mEpisodeHeader");
+        List<String> texts = textsOf((ViewGroup) header);
 
-        assertTrue("the docs put the block under the pickers", content.indexOfChild((View) field(activity, "mEpisodeSlot"))
-                < content.indexOfChild((View) field(activity, "mEpisodeDetail")));
-        assertTrue(texts.contains("Episode details"));
-        assertTrue(texts.contains("Arrival"));
+        assertTrue("the episode header is beside the poster above the pickers",
+                content.indexOfChild((View) header.getParent()) < content.indexOfChild((View) field(activity, "mEpisodeSlot")));
+        assertFalse("the separate Episode details block is gone", texts.contains("Episode details"));
+        assertTrue(texts.contains("Harbour Lights"));
+        assertTrue(texts.contains("S1 E1 · Arrival"));
         assertTrue(texts.contains("Mar 1, 2020  |  45 min"));
         assertTrue(texts.contains("The harbour wakes before the ships do."));
     }
@@ -530,13 +550,13 @@ public class FilmDetailsActivityTest {
     @Test
     public void theStillIsLoadedOnlyFromAnHttpsAddress() throws Exception {
         FilmDetailsActivity activity = openSeries();
-        assertNotNull("the https still of the first episode", stillOf((ViewGroup) field(activity, "mEpisodeDetail")));
+        assertNotNull("the https still of the first episode", stillOf((View) field(activity, "mEpisodeHeader")));
 
         cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E3").performClick();
-        LinearLayout detail = (LinearLayout) field(activity, "mEpisodeDetail");
+        LinearLayout header = (LinearLayout) field(activity, "mEpisodeHeader");
 
-        assertTrue(textsOf(detail).contains("Signal"));
-        assertNull("the http still of the third episode", stillOf(detail));
+        assertTrue(hasText(header, "Signal"));
+        assertNull("the http still of the third episode", stillOf(header));
     }
 
     @Test
@@ -544,11 +564,89 @@ public class FilmDetailsActivityTest {
         FilmDetailsActivity activity = openSeries();
         cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E2").performClick();
 
-        List<String> texts = textsOf((LinearLayout) field(activity, "mEpisodeDetail"));
+        List<String> texts = textsOf((LinearLayout) field(activity, "mEpisodeHeader"));
 
-        assertTrue(texts.contains("Low Light"));
+        assertTrue(texts.contains("S1 E2 · Low Light"));
         assertTrue(texts.contains("Apr 2, 2020  |  65 min"));
         assertTrue(texts.contains("Second night."));
+    }
+
+    @Test
+    public void theHeaderNamesTheSeasonTheEpisodeAndItsName() throws Exception {
+        FilmDetailsActivity activity = openSeries(2, 1);
+        List<String> texts = textsOf((LinearLayout) field(activity, "mEpisodeHeader"));
+
+        assertTrue(texts.contains("Harbour Lights"));
+        assertTrue(texts.contains("S2 E1 · Tide Line"));
+    }
+
+    @Test
+    public void anEpisodeWithoutADescriptionShowsThePlainLine() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E3").performClick();
+
+        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeHeader"))
+                .contains("No description for this episode in the catalogue."));
+    }
+
+    @Test
+    public void theSeriesBlockListsCastAndGenresFromTheCatalogueAnswer() throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt1000001\",\"type\":\"series\",\"name\":\"Harbour Lights\","
+                + "\"releaseInfo\":\"2020\",\"runtime\":\"45 min\",\"imdbRating\":\"8.6\","
+                + "\"description\":\"A small port town and the people who keep its lights on.\","
+                + "\"genres\":[\"Drama\",\"Adventure\"],"
+                + "\"cast\":[\"Alice\",\"Bob\",\"Carol\",\"Dan\",\"Eve\",\"Frank\",\"Grace\",\"Heidi\",\"Ivan\",\"Judy\"],"
+                + "\"director\":[\"Dana\"],\"writer\":[\"Wren\"],\"videos\":["
+                + "{\"season\":1,\"episode\":1,\"title\":\"Episode 1: Arrival\"}]}");
+        mAddonServer = new LocalServer(path -> "{\"meta\":" + meta + "}");
+        UtubotFilmsCatalog.Item item = new UtubotFilmsCatalog(mAddonServer.url()).meta("series", SERIES);
+        FilmDetailsActivity activity = openSeries(item, 0, 0);
+        List<String> texts = textsOf((LinearLayout) field(activity, "mSeriesBlock"));
+
+        assertTrue(texts.contains("Series"));
+        assertTrue(texts.contains("2020  |  45 min  |  IMDb 8.6"));
+        assertTrue(texts.contains("A small port town and the people who keep its lights on."));
+        assertTrue(texts.contains("Cast: Alice, Bob, Carol, Dan, Eve, Frank, Grace, Heidi"));
+        assertTrue(texts.contains("Genres: Drama, Adventure"));
+        assertTrue(texts.contains("Director: Dana"));
+    }
+
+    @Test
+    public void theSeriesBlockShowsNoCastOrGenresLineWhenTheCatalogueHasNone() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        List<String> texts = textsOf((LinearLayout) field(activity, "mSeriesBlock"));
+
+        assertTrue(texts.contains("Series"));
+        assertFalse("no cast line without cast", hasText((View) field(activity, "mSeriesBlock"), "Cast:"));
+        assertFalse("no genres line without genres", hasText((View) field(activity, "mSeriesBlock"), "Genres:"));
+        assertFalse("no director line without director", hasText((View) field(activity, "mSeriesBlock"), "Director:"));
+    }
+
+    @Test
+    public void theSeriesInfoButtonMovesTheFocusToTheSeriesBlock() throws Exception {
+        FilmDetailsActivity activity = openSeries();
+        mController.visible();
+        ShadowLooper.idleMainLooper();
+
+        clickText((View) field(activity, "mContent"), "Series info");
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(((View) field(activity, "mSeriesBlock")).isFocused());
+    }
+
+    @Test
+    public void aFilmKeepsItsOwnPage() throws Exception {
+        FilmDetailsActivity activity = openMovie();
+        List<String> texts = textsOf((ViewGroup) field(activity, "mContent"));
+
+        assertTrue(texts.contains("The Last Harbour"));
+        assertTrue(texts.contains("2021  |  120 min  |  IMDb 7.9"));
+        assertTrue(texts.contains("A film of the port."));
+        assertTrue(texts.contains("Streams"));
+        assertFalse(texts.contains("Series"));
+        assertFalse(texts.contains("Series info"));
+        assertFalse(hasText((View) field(activity, "mContent"), "Cast:"));
+        assertNull(field(activity, "mSeriesBlock"));
     }
 
     @Test
@@ -603,12 +701,12 @@ public class FilmDetailsActivityTest {
     @Test
     public void aFinishedEpisodeOnResumeSelectsTheNextEpisodeAndThePlayLabelNamesIt() throws Exception {
         FilmDetailsActivity activity = openSeries(1, 2);
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
 
         progress(1, 2, 60_000, 60_000, 200);
         mController.pause().resume();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
         UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
         assertEquals(1, selected.season);
         assertEquals(3, selected.number);
@@ -622,12 +720,12 @@ public class FilmDetailsActivityTest {
     @Test
     public void anEpisodeStartedElsewhereOnResumeSelectsItAndThePlayLabelReadsResume() throws Exception {
         FilmDetailsActivity activity = openSeries(seriesWithFourthEpisode(), 1, 2);
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
 
         progress(1, 4, 600_000, 3_600_000, 200);
         mController.pause().resume();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Beacon"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Beacon"));
         UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
         assertEquals(1, selected.season);
         assertEquals(4, selected.number);
@@ -644,11 +742,11 @@ public class FilmDetailsActivityTest {
     public void aResumeWithNoProgressChangeKeepsAHandPickedEpisode() throws Exception {
         FilmDetailsActivity activity = openSeries();
         cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E3").performClick();
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
 
         mController.pause().resume();
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Signal"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Signal"));
         UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
         assertEquals(1, selected.season);
         assertEquals(3, selected.number);
@@ -657,11 +755,11 @@ public class FilmDetailsActivityTest {
     @Test
     public void aPressOnTheOpenSeasonKeepsTheSelectedEpisode() throws Exception {
         FilmDetailsActivity activity = openSeries(1, 2);
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
 
         clickText((View) field(activity, "mSeasonSlot"), "Season 1");
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
         UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
         assertEquals(1, selected.season);
         assertEquals(2, selected.number);
@@ -672,11 +770,11 @@ public class FilmDetailsActivityTest {
     public void aPressOnAnotherSeasonWithAStartedEpisodeSelectsThatEpisode() throws Exception {
         progress(2, 2, 30_000, 60_000, 100);
         FilmDetailsActivity activity = openSeries(1, 2);
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Low Light"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Low Light"));
 
         clickText((View) field(activity, "mSeasonSlot"), "Season 2");
 
-        assertTrue(textsOf((LinearLayout) field(activity, "mEpisodeDetail")).contains("Harbour"));
+        assertTrue(hasText((View) field(activity, "mEpisodeHeader"), "Harbour"));
         UtubotFilmsCatalog.Episode selected = (UtubotFilmsCatalog.Episode) field(activity, "mEpisode");
         assertEquals(2, selected.season);
         assertEquals(2, selected.number);

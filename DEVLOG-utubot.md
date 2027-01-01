@@ -1,3 +1,23 @@
+## 2027-01-01 (UTB-3562: the series page leads with the selected episode; the series sits below the streams)
+
+- Why: owner 30 Dec, "clicking on play, it ends up playing the first episode of the series instead of the current episode" and "if I am playing a series,
+  the screen should be about the episode ... as rich as possible"; review of UTB-3554 finding 12. The episode block was the fourth block of the page,
+  its description was cut to 4 lines, and the page showed no cast or genres although the catalogue answer already carries them.
+- Change: `UtubotFilmsCatalog.parseItem` reads the series' `genres` (or `genre`), `cast`, `director` and `writer` as lists of names (strings or objects
+  with `name`, empty entries dropped) and `Item` carries them through a second constructor; the old constructor keeps empty lists so every caller
+  compiles. `FilmDetailsActivity` for a series puts the selected episode in the header beside the poster: series name small, "S1 E4 · Signal" as the
+  title, "air date | runtime", description up to 8 lines (or "No description for this episode in the catalogue." when the catalogue has none), the https
+  still, then Play, Cuts, Series info and the state chips. The separate "Episode details" block is gone. A "Series" block under the streams carries the
+  facts line, scores, series plot, and "Cast: …" (first 8 names), "Genres: …" and "Director: …" when known; Series info moves the focus to it. A film
+  keeps its page.
+- Tests: `UtubotFilmsCatalogTest` adds the name-list reading (strings, objects with `name`, `genre` fallback, missing/null lists, old constructor).
+  `FilmDetailsActivityTest` rewrites the two block tests for the header and adds the header season/episode/name, the no-description line, the Series
+  block cast/genres/director from a catalogue answer (and none when absent), Series info focus, and the unchanged film page. `:common:testStutubotDebugUnitTest
+  --tests '*UtubotFilmsCatalogTest'` and `:smarttubetv:testStutubotDebugUnitTest --tests '*FilmDetailsActivityTest'` green.
+- Emulator: screenshot `docs/screenshots/films/series-episode-page.png` from the tv AVD with `scripts/emulator_mock_films.py` and
+  `scripts/emulator_mock_backend.py`, opening Harbour Lights from the Films row (the mock catalogue has no cast or genres, so those lines are absent
+  there); before is `docs/screenshots/films/series-details-before.png`. No real service was contacted.
+- Assumption: names are joined with ", "; cast shows the first 8 names; the series plot keeps its 4-line cap; writer is read and carried but not shown.
 ## 2026-12-31 (UTB-3601: YouTube home, part 3: the refresh waits while he moves around; grids merge too)
 
 - What: a background refresh of a rows or grid section (`ACTION_MERGE`) no longer arrives while the viewer is pressing keys,

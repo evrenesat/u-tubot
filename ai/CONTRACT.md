@@ -2577,11 +2577,19 @@ extension opens the phone page, row `phone-research`).
   themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads the new fields (`score`, `score_source`, `votes`,
   `guest_stars`) from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
 
-### Episode details on the TV (addendum, 2026-12-20, UTB-1255)
+### Episode details on the TV (addendum, 2026-12-20, UTB-1255; UTB-3562, 2027-01-01)
 
-- The series details screen (`FilmDetailsActivity`) shows, for the selected episode, its name (the card's title without its own "Episode N:"), its air date
-  (`released_ms` as "Mar 1, 2020"), its runtime ("45 min"), a short synopsis (at most 4 lines) and a still, each shown only when the catalogue has it. The episode
-  picker cards carry the same air date and runtime under the title.
+- The series details screen (`FilmDetailsActivity`) leads with the selected episode in the header beside the poster: the series name as a small line, then
+  "S6 E18 · <episode name>" as the title (the card's title without its own "Episode N:"; the season and number are unpadded), the line "air date | runtime"
+  (`released_ms` as "Mar 1, 2020", "45 min"), the episode description up to 8 lines — or the plain line "No description for this episode in the catalogue."
+  when the catalogue has none — the still when the catalogue has one (https only), then Play, Cuts and the state chips. The separate "Episode details" block
+  under the pickers is gone. The episode picker cards carry the same air date and runtime under the title.
+- A "Series" block under the streams shows what the header showed before: the year, runtime and scores line, the score chips, and the series plot, plus
+  "Cast: …" (the first 8 names), "Genres: …" and "Director: …" when the catalogue answer has them. A "Series info" button after Cuts moves the focus to
+  this block. A film keeps its page (title, facts, scores, plot, Play, Cuts and the streams beside the poster).
+- `UtubotFilmsCatalog.parseItem` also reads the series' `genres` (or `genre`), `cast`, `director` and `writer` as lists of names: entries are strings or
+  objects with a `name`, empty entries are dropped; `Item` carries them through its second constructor (the old constructor keeps empty lists), and the
+  screen shows cast, genres and director, never writer. No new request: the catalogue answer already carries them.
 - The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), which stays
   `[[season,number,title,releasedMs],...]`: the episode details are not kept in the prefs (nothing reads them back and the list is never pruned); a list
   an earlier build of this feature stored with details reads as well. The details come from

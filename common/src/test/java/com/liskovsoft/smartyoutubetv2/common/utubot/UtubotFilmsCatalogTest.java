@@ -191,6 +191,41 @@ public class UtubotFilmsCatalogTest {
     }
 
     @Test
+    public void aSeriesCarriesItsGenresCastDirectorAndWriterAsNames() throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\","
+                + "\"genres\":[\"Sci-Fi\",\"Drama\",{\"name\":\"Adventure\"}],"
+                + "\"cast\":[\"Alice\",{\"name\":\"Bob\",\"character\":\"Captain\"},\"\",null],"
+                + "\"director\":[{\"name\":\"Dana\"}],"
+                + "\"writer\":[\"Eve\",\"Frank\"]}");
+
+        Item show = UtubotFilmsCatalog.parseItem(meta, "series");
+
+        assertEquals(Arrays.asList("Sci-Fi", "Drama", "Adventure"), show.genres);
+        assertEquals(Arrays.asList("Alice", "Bob"), show.cast);
+        assertEquals(Arrays.asList("Dana"), show.director);
+        assertEquals(Arrays.asList("Eve", "Frank"), show.writer);
+    }
+
+    @Test
+    public void theGenreKeyWorksAsTheAlternativeOfGenresAndMissingListsAreEmpty() throws Exception {
+        JSONObject meta = new JSONObject("{\"id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\","
+                + "\"genre\":[\"Comedy\"],\"cast\":null}");
+
+        Item show = UtubotFilmsCatalog.parseItem(meta, "series");
+
+        assertEquals(Arrays.asList("Comedy"), show.genres);
+        assertEquals(0, show.cast.size());
+        assertEquals(0, show.director.size());
+        assertEquals(0, show.writer.size());
+
+        Item plain = new Item("movie", "tt1", "One", "2020", "", "", "7.8", "120 min", "Plot", Arrays.asList(new Episode(1, 1, "A")));
+        assertEquals(0, plain.genres.size());
+        assertEquals(0, plain.cast.size());
+        assertEquals(0, plain.director.size());
+        assertEquals(0, plain.writer.size());
+    }
+
+    @Test
     public void aFieldTheCatalogueLeavesNullIsMissingNotTheWordNull() throws Exception {
         Episode episode = episodeOf("{\"season\":1,\"episode\":1,\"title\":\"Pilot\",\"description\":null,\"thumb\":null,\"imdb_id\":null}");
 
