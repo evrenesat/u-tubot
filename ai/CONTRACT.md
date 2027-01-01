@@ -2581,11 +2581,9 @@ extension opens the phone page, row `phone-research`).
   most `[films] episodes_kick_max` (5) background fetches; the rest wait for the daily pass.
 - A failed or empty answer (HTTP error, not JSON, no episode) never replaces a good list: it stores `error` and `fetched_ms`, and keeps
   `ok_ms` and the episodes.
-- Clients: the server half (the route) only. The TV's series screens show the same four catalogue details, and read them from the catalogue answer
-  themselves ("Episode details on the TV" below), as they have done since UTB-772; no client reads the new fields (`score`, `score_source`, `votes`,
-  `guest_stars`) from this route yet. Parity: not applicable to the browser extension (no Continue watching, no film player).
+- Clients: the TV reads this route for the selected episode's synopsis, score with its source and guest stars (`GET /v1/films/episodes/{title_id}/{season}/{episode}`, UTB-3566, "Episode details on the TV" below); it never shows `votes`. The browser extension has no Continue watching and no film player. Parity: not applicable to the browser extension.
 
-### Episode details on the TV (addendum, 2026-12-20, UTB-1255; UTB-3562, 2027-01-01)
+### Episode details on the TV (addendum, 2026-12-20, UTB-1255; UTB-3562 and UTB-3566, 2027-01-01)
 
 - The series details screen (`FilmDetailsActivity`) leads with the selected episode in the header beside the poster: the series name as a small line, then
   "S6 E18 · <episode name>" as the title (the card's title without its own "Episode N:"; the season and number are unpadded), the line "air date | runtime"
@@ -2600,10 +2598,16 @@ extension opens the phone page, row `phone-research`).
   screen shows cast, genres and director, never writer. No new request: the catalogue answer already carries them.
 - The data is the series' episode list the TV already keeps (`UtubotFilmsProgress.rememberEpisodes`, prefs `utubot_films_episodes`), which stays
   `[[season,number,title,releasedMs],...]`: the episode details are not kept in the prefs (nothing reads them back and the list is never pruned); a list
-  an earlier build of this feature stored with details reads as well. The details come from
+  an earlier build of this feature stored with details reads as well. The catalogue details come from
   `UtubotFilmsCatalog.meta("series", id)` (`meta.videos[]` with `description`/`overview`, `released`, `runtime`, `thumb`), the same catalogue the server's
-  `GET /v1/films/episodes/{title_id}` reads; the server keeps the same details too (`film_episodes` columns `synopsis`, `imdb_id`, `runtime_min`, `still`,
-  additive), and no client reads them from that route yet.
+  `GET /v1/films/episodes/{title_id}` reads.
+- The episode page also asks the server for the selected episode (`GET /v1/films/episodes/{title_id}/{season}/{episode}`,
+  `UtubotClient.filmEpisodeDetails`) off the main thread after the page is shown, and again when the selected episode changes. Under the episode's
+  title line it shows the score with its source (`IMDb 8.4` or `TVmaze 7.8`), and under the description `Guest stars: name (role), ...` with the first
+  6 names; when the catalogue left the description empty, the server's non-empty `synopsis` replaces the plain no-description line. The answer lands
+  after the page is drawn and changes only the text of those three views: the focus and the Play and Cuts buttons stay as they are. A missing score
+  (null or 0), source, guest stars or synopsis shows nothing for that value; a failed or unreachable server leaves the catalogue's own description and
+  no score or guest stars. `votes` is not shown. No new endpoint: the route the server already answers.
 - A still is loaded only from an https address with a host (`Episode.httpsOnly`); an http address is not shown, and an address that is not a readable web
   address is dropped without costing the rest of the episode list. The air date is the catalogue's day (UTC), never the device's. No new endpoint and no new
   request: the screen reads what the catalogue answer already carried.

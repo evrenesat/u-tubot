@@ -50,6 +50,34 @@
 - Assumption: the truncated flow title is UTB-3599 (PR #1173, branch `conduktor/UTB-3599`) and `flow-828` is its flow, as the
   review and fix run specs name; the fix-cap classification is the recorded r4 review with no fix round 5.
 
+## 2027-01-01 (UTB-3566: the episode page shows the episode's score and guest stars)
+
+- Why: owner 30 Dec, "if I am playing a series, the screen should be about the episode ... as rich as possible"; review of UTB-3554
+  finding 12. The server's episode list already carries the score with its source, guest stars and a TVmaze-filled synopsis (UTB-3565),
+  and UTB-3562 made the series page lead with the episode, but no client read those fields.
+- Change: `UtubotClient.filmEpisodeDetails` asks `GET /v1/films/episodes/{title_id}/{season}/{episode}` and returns the matching
+  episode's synopsis, score, source and guest stars (`EpisodeDetails`, `GuestStar`); score text is source plus one decimal ("IMDb 8.4",
+  "TVmaze 7.8") and guest text is `Guest stars: name (role), ...`. `FilmDetailsActivity` asks it off the main thread after the page is
+  shown and when the selected episode or season changes, keeping only the answer for the episode still selected. Under the episode's
+  title line it shows the score, under the description the guest stars (first 6 names, role in parentheses when the source names one),
+  and a non-empty server synopsis replaces an empty catalogue description. The update changes only the text of those three views, so the
+  focus and the Play and Cuts buttons stay as they are; a missing score, source, guest stars or synopsis shows nothing, and a failed
+  server leaves the catalogue description and no new lines. No new endpoint.
+- Tests: `FilmDetailsActivityTest` adds five tests (45 in all): all fields with the score and guests under their lines, six names, the
+  seventh left out, and the focus, Play label and Cuts unchanged when the answer lands; missing score and guests show nothing and keep
+  the catalogue description; an HTTP 500 server shows nothing and leaves focus and buttons alone; the server synopsis fills an episode
+  the catalogue left empty after selecting its card; a catalogue description stays untouched when the server synopsis differs. `:smarttubetv:testStutubotDebugUnitTest --tests '*FilmDetailsActivityTest'`
+  green. The emulator mock now answers the episode route (made-up score/source/guest stars) with a test in `test_emulator_mock.py`.
+- Emulator: after is `docs/screenshots/films/series-episode-score-guests.png` from the tv AVD (1920x1080) with
+  `scripts/emulator_mock_films.py` and `scripts/emulator_mock_backend.py`, opening Harbour Lights from the Films row: S1 E4 shows
+  "IMDb 7.9" under the title and the guest stars line under the description with the first six names; before is
+  `docs/screenshots/films/series-episode-page.png` from main (UTB-3562), the same series page without those lines. No real service was
+  contacted.
+- Assumption: a score is shown only when it is above 0 and the source is non-empty; a guest role left empty is shown without
+  parentheses; the server synopsis is applied only when the catalogue description was empty (a non-empty catalogue description stays,
+  even when the server synopsis is shorter); the request is skipped for a film page or a title id that is not an IMDb id.
+- Checks: `sh scripts/check.sh --base origin/main --heavy` green (app-unit-tests and app-preview-manifest); `uv run --offline pytest -q
+  tests/test_emulator_mock.py` 25 passed.
 ## 2027-01-01 (UTB-3562: the series page leads with the selected episode; the series sits below the streams)
 
 - Why: owner 30 Dec, "clicking on play, it ends up playing the first episode of the series instead of the current episode" and "if I am playing a series,

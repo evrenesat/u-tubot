@@ -71,6 +71,7 @@ film in progress and one series on its next episode.
     GET  /v1/films/library                the six titles; PUT /v1/films/states and /v1/films/progress answer "stored"
     GET  /v1/films/continue               the two cards above, with an ETag (a re-validation answers 304)
     GET  /v1/films/ratings?ids=tt..,tt..  {"enabled","items":[...]} for those titles, an error item for any other id
+    GET  /v1/films/episodes/ID/S/E         one series list with the episode's score, source and guest stars (made up)
     GET  /__mock/ratings?on=1|0           the scores on or off; off is what a server without the service's key answers
 
 A failure can be staged for the next answers of one path, so a client's failure lines can be walked without a broken server:
@@ -610,6 +611,38 @@ def continue_answer():
 
 
 CONTINUE_ETAG = '"emulator-continue-1"'
+EPISODE_GUESTS = [
+    {"name": "Mara Holt", "role": "Harbour Master"},
+    {"name": "Jonas Reed", "role": "Lighthouse Keeper"},
+    {"name": "Elin Varga", "role": "Dockhand"},
+    {"name": "Tomas Pike", "role": "Fisherman"},
+    {"name": "Nora Vale", "role": "Signal Operator"},
+    {"name": "Ivo Marsh", "role": "Night Watch"},
+    {"name": "Rhea Calder", "role": "Cartographer"},
+]
+EPISODE_NAMES = ["Arrival", "Low Light", "The Sealed Door", "Signal", "Tide Line", "Afterglow"]
+
+
+def episodes_answer(title_id, season, episode):
+    """The series list the episode page reads (ai/CONTRACT.md, "Episode lists on the server"): made-up score, source and
+    guest stars on every episode, with the catalogue's own names and descriptions; the TVmaze and IMDb services are never
+    contacted."""
+    now = int(time.time() * 1000)
+    episodes = []
+
+    for s in (1, 2, 3):
+        for e, name in enumerate(EPISODE_NAMES, 1):
+            episodes.append({
+                "season": s, "episode": e, "name": "Episode %d: %s" % (e, name), "released_ms": 1583020800000,
+                "synopsis": "The %s of season %d episode %d: what the harbour keeps that night." % (name.lower(), s, e),
+                "imdb_id": "", "runtime_min": 45,
+                "still": "%s/img/e-%s-%d-%d.png" % (FILMS_CONFIG["base"], title_id, s, e),
+                "score": 8.4 if (s, e) == (1, 1) else 7.9, "score_source": "IMDb", "votes": 1234,
+                "guest_stars": EPISODE_GUESTS if (s, e) == (season, episode) else [],
+            })
+
+    return {"title_id": title_id, "fetched_ms": now, "ok_ms": now, "episode_count": len(episodes), "error": "",
+            "episodes": episodes, "cast": []}
 
 
 def films_route(handler, method, path, body, q):
@@ -646,6 +679,10 @@ def films_route(handler, method, path, body, q):
         return True
     if path == "/v1/films/ratings" and method == "GET":
         handler.send_json(ratings_answer(q.get("ids", [""])[0]))
+        return True
+    episode = re.match(r"^/v1/films/episodes/([^/]+)/(\d+)/(\d+)$", path)
+    if episode and method == "GET":
+        handler.send_json(episodes_answer(episode.group(1), int(episode.group(2)), int(episode.group(3))))
         return True
 
     handler.send_json({"error": "not found"}, 404)

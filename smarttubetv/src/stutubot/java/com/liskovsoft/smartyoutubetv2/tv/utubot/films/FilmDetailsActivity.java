@@ -74,6 +74,8 @@ public class FilmDetailsActivity extends Activity {
     static final String EXTRA_POSTER = "poster";
     private static final String TAG = "UtubotFilmDetails";
     private static final int EPISODE_TITLE_TIMEOUT_MS = 8_000;
+    private static final int EPISODE_DETAILS_TIMEOUT_MS = 10_000;
+    private static final int EPISODE_GUEST_LIMIT = 6;
     private static final int BACKDROP_ALPHA = 90;
     private static final int PLOT_LINES = 4;
     private static final int EPISODE_W = 160;
@@ -107,6 +109,17 @@ public class FilmDetailsActivity extends Activity {
     /** The newest progress updatedAt read at the last pick of this series */
     private long mPickAt;
     private Episode mEpisode;
+    /** The server's details of the selected episode (synopsis, score, guest stars), null until they land */
+    private UtubotClient.EpisodeDetails mEpisodeDetails;
+    /** The episode video id mEpisodeDetails belongs to; "" when none */
+    private String mDetailsVideoId = "";
+    /** True once the details request of the current episode finished (success or failure) */
+    private boolean mEpisodeDetailsDone;
+    private TextView mEpisodeScore;
+    private TextView mEpisodePlot;
+    /** True when the header showed the catalogue's plain no-description line, so a server synopsis may fill it */
+    private boolean mEpisodeDescriptionEmpty;
+    private TextView mEpisodeGuests;
     private List<Stream> mStreams = new ArrayList<>();
     /** The stream the viewer picked (in the list or in the Cuts question); Play and Cuts both use it, else the best one */
     private Stream mChosen;
@@ -306,6 +319,8 @@ public class FilmDetailsActivity extends Activity {
         }
 
         mEpisode = chosen;
+        mEpisodeDetails = null;
+        mDetailsVideoId = "";
 
         if (chosen != null) {
             mSeason = chosen.season;
@@ -314,6 +329,7 @@ public class FilmDetailsActivity extends Activity {
         reportDetail();
         buildEpisodePickers();
         loadStreams();
+        loadEpisodeDetails();
         return true;
     }
 
@@ -393,6 +409,8 @@ public class FilmDetailsActivity extends Activity {
             mFocusEpisode = true;
             mSeason = mEpisode != null ? mEpisode.season : 1;
             mPickAt = newestProgressAt(item);
+            mEpisodeDetails = null;
+            mDetailsVideoId = "";
         }
 
         mContent.removeAllViews();
@@ -409,6 +427,7 @@ public class FilmDetailsActivity extends Activity {
 
         reportDetail();
         loadStreams();
+        loadEpisodeDetails();
     }
 
     private void buildHeader(Item item) {
@@ -555,6 +574,11 @@ public class FilmDetailsActivity extends Activity {
         titleView.setPadding(0, FilmsUi.dp(this, 2), 0, 0);
         mEpisodeHeader.addView(titleView);
 
+        mEpisodeScore = FilmsUi.text(this, "", FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
+        mEpisodeScore.setPadding(0, FilmsUi.dp(this, 2), 0, 0);
+        mEpisodeScore.setVisibility(View.GONE);
+        mEpisodeHeader.addView(mEpisodeScore);
+
         StringBuilder facts = new StringBuilder();
         appendFact(facts, episode.airDate());
         appendFact(facts, episode.runtime());
@@ -567,6 +591,7 @@ public class FilmDetailsActivity extends Activity {
         }
 
         String synopsis = episode.synopsis == null ? "" : episode.synopsis.trim();
+        mEpisodeDescriptionEmpty = synopsis.isEmpty();
         TextView plot;
 
         if (synopsis.isEmpty()) {
@@ -579,7 +604,13 @@ public class FilmDetailsActivity extends Activity {
         }
 
         plot.setPadding(0, FilmsUi.dp(this, 4), 0, 0);
+        mEpisodePlot = plot;
         mEpisodeHeader.addView(plot, new LinearLayout.LayoutParams(FilmsUi.dp(this, 640), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        mEpisodeGuests = FilmsUi.text(this, "", FilmsUi.BODY_SP, FilmsUi.TEXT_DIM, false);
+        mEpisodeGuests.setPadding(0, FilmsUi.dp(this, 6), 0, 0);
+        mEpisodeGuests.setVisibility(View.GONE);
+        mEpisodeHeader.addView(mEpisodeGuests, new LinearLayout.LayoutParams(FilmsUi.dp(this, 640), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         String still = Episode.httpsOnly(episode.still);
 
@@ -592,6 +623,78 @@ public class FilmDetailsActivity extends Activity {
             stillParams.topMargin = FilmsUi.dp(this, 8);
             mEpisodeHeader.addView(image, stillParams);
         }
+
+        drawEpisodeDetails();
+    }
+
+    /**
+     * The server's details of the selected episode: the score with its source under the title line, the description
+     * when the catalogue had none, and the guest stars under the description. Only the text of the three views changes
+     * in place: the focus and the Play and Cuts buttons stay as they are. A missing value shows nothing.
+     */
+    private void drawEpisodeDetails() {
+        if (mDestroyed || mEpisode == null || mItem == null || mEpisodeScore == null || mEpisodePlot == null || mEpisodeGuests == null) {
+            return;
+        }
+
+        if (mEpisodeDetails == null || !mEpisode.videoId(mItem.id).equals(mDetailsVideoId)) {
+            return;
+        }
+
+        String score = mEpisodeDetails.scoreText();
+        mEpisodeScore.setText(score);
+        mEpisodeScore.setVisibility(score.isEmpty() ? View.GONE : View.VISIBLE);
+
+        String synopsis = mEpisodeDetails.synopsis.trim();
+
+        if (mEpisodeDescriptionEmpty && !synopsis.isEmpty()) {
+            mEpisodePlot.setText(synopsis);
+            mEpisodePlot.setTextColor(FilmsUi.TEXT);
+            mEpisodePlot.setMaxLines(EPISODE_SYNOPSIS_LINES);
+            mEpisodePlot.setEllipsize(TextUtils.TruncateAt.END);
+            mEpisodePlot.setLineSpacing(0, 1.1f);
+        }
+
+        String guests = mEpisodeDetails.guestStarsText(EPISODE_GUEST_LIMIT);
+        mEpisodeGuests.setText(guests);
+        mEpisodeGuests.setVisibility(guests.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** Asks the server for the selected episode's synopsis, score and guest stars off the main thread; a failed answer shows nothing */
+    private void loadEpisodeDetails() {
+        if (mItem == null || !mItem.isSeries() || mEpisode == null || !mItem.id.startsWith("tt")) {
+            return;
+        }
+
+        final String titleId = mItem.id;
+        final int season = mEpisode.season;
+        final int number = mEpisode.number;
+        final String videoId = mEpisode.videoId(titleId);
+        mEpisodeDetailsDone = false;
+
+        mIo.execute(() -> {
+            UtubotClient.EpisodeDetails arrived = null;
+
+            try {
+                UtubotClient client = new UtubotClient(mSettings.getUrl(), mSettings.getToken());
+                arrived = client.filmEpisodeDetails(titleId, season, number, EPISODE_DETAILS_TIMEOUT_MS);
+            } catch (Exception e) {
+                UtubotFilmLog.failed("film episode details", null, e);
+                Log.w(TAG, "Episode details failed: " + e.getMessage());
+            }
+
+            UtubotClient.EpisodeDetails details = arrived;
+            mHandler.post(() -> {
+                if (mDestroyed || mItem == null || mEpisode == null || !videoId.equals(mEpisode.videoId(mItem.id))) {
+                    return;
+                }
+
+                mEpisodeDetails = details;
+                mDetailsVideoId = videoId;
+                mEpisodeDetailsDone = true;
+                drawEpisodeDetails();
+            });
+        });
     }
 
     /** The series block under the streams: facts, scores, plot and the catalogue's cast, genres and director when known */
@@ -861,10 +964,13 @@ public class FilmDetailsActivity extends Activity {
         mFocusEpisode = false;
         mSeason = season;
         mEpisode = new UtubotSeriesPick(mItem.episodes, 0, 0, known(mItem), System.currentTimeMillis()).pickInSeason(season);
+        mEpisodeDetails = null;
+        mDetailsVideoId = "";
         mPickAt = newestProgressAt(mItem);
         reportDetail();
         buildEpisodePickers();
         loadStreams();
+        loadEpisodeDetails();
     }
 
     /** A press on the open season changes nothing: it only moves the focus to the episode row */
@@ -877,9 +983,12 @@ public class FilmDetailsActivity extends Activity {
     private void selectEpisode(Episode episode) {
         mFocusEpisode = false;
         mEpisode = episode;
+        mEpisodeDetails = null;
+        mDetailsVideoId = "";
         reportDetail();
         buildEpisodePickers();
         loadStreams();
+        loadEpisodeDetails();
     }
 
     private void refreshMarks() {

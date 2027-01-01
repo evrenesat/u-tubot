@@ -245,6 +245,7 @@ extension's tests use these controls (all are local, no real service is contacte
 | `GET /__mock/processed?state=items\|empty\|fail` | `GET /v1/processed?limit=N` answers two canned videos with loopback thumbnails, nothing, or an error |
 | `GET /v1/films/library`, `/v1/films/states`, `/v1/films/progress`, `/v1/films/catalogs`, `/v1/films/ratings?ids=` | the Films section: six made-up titles (posters from `--films`, `scripts/emulator_mock_films.py`), empty states and progress, no Stremio account (no catalog rows), and the made-up scores of a title — the ratings service is never contacted |
 | `GET /v1/films/continue` | the Continue watching row: one film in progress and one series on its next episode, with an ETag (a re-validation answers `304`) |
+| `GET /v1/films/episodes/ID/S/E` | the series episode list the episode page reads: made-up score with its source and guest stars (the TVmaze and IMDb services are never contacted) |
 | `GET /__mock/ratings?on=1\|0` | the scores on or off; off answers what a server without the ratings service's key answers (`{"enabled":false,"items":[]}`), so no score is shown anywhere |
 
 `OPTIONS` answers `405` and is logged. The tests of the controls are in `ai-backend/tests/test_emulator_mock.py`; the TV recipes above

@@ -425,6 +425,20 @@ def test_cut_failure_control_fails_a_described_build(mock):
     assert mock.get(f"/v1/cuts/{created['request_id']}").json()["state"] == "ready"
 
 
+def test_the_episode_route_serves_score_and_guest_stars(mock):
+    got = mock.get("/v1/films/episodes/tt1000001/1/1")
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["title_id"] == "tt1000001"
+    first = next(e for e in body["episodes"] if (e["season"], e["episode"]) == (1, 1))
+    assert first["score"] == 8.4 and first["score_source"] == "IMDb"
+    assert len(first["guest_stars"]) == 7 and first["guest_stars"][0] == {
+        "name": "Mara Holt",
+        "role": "Harbour Master",
+    }
+    assert mock.get("/v1/films/episodes/tt1000001/9/9").json()["episode_count"] == 18
+
+
 def test_a_post_body_is_read_only_by_its_own_route(mock):
     # A body that is not JSON must not stop a POST from reaching its handler (the films router reads no body first)
     assert mock.post("/v1/pair", data=b"not json").status_code == 200

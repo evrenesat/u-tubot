@@ -843,8 +843,8 @@ and cached for `tvmaze_cache_days` (30); guest stars are asked only when an epis
 `/v1/films/episodes/{title_id}/{season}/{episode}`), and a slow or failed ask delays the page by at most `tvmaze_timeout_s`. The IMDb score and votes of the owner's series and
 their episodes come from IMDb's daily files (`[films.ratings] imdb_ratings_url`, `imdb_episode_url`): a daily pass checks free disk
 (`imdb_min_free_bytes`) first, streams both files keeping only rows of series in the owner's lists, deletes the downloads and records the
-error on failure. The TV's series screens show the four catalogue details, but they read them from the catalogue answer itself
-([../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode details on the TV"); no client reads the new fields of this route yet. The
+error on failure. The TV's series screens show the four catalogue details, and ask this route for the selected episode's synopsis, score with its source and guest
+stars ([../ai/CONTRACT.md](../ai/CONTRACT.md), "Episode details on the TV"); `votes` is not shown. The
 list is refreshed when a series progress
 row is written and the list is missing or a day old, and by the daily pass that also refreshes the library. A failed fetch keeps the
 list that was there. Tunables:

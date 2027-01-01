@@ -208,6 +208,70 @@ public class UtubotClient {
         }
     }
 
+    /**
+     * One episode's details the server keeps (`GET /v1/films/episodes/{title_id}/{season}/{episode}`): its synopsis, its
+     * score with the source that gave it and its guest stars. A missing value is empty, score 0 and no guests.
+     */
+    public static final class EpisodeDetails {
+        public final String synopsis;
+        public final double score;
+        public final String scoreSource;
+        public final List<GuestStar> guestStars;
+
+        public EpisodeDetails(String synopsis, double score, String scoreSource, List<GuestStar> guestStars) {
+            this.synopsis = synopsis == null ? "" : synopsis;
+            this.score = score;
+            this.scoreSource = scoreSource == null ? "" : scoreSource;
+            this.guestStars = guestStars == null ? new ArrayList<>() : guestStars;
+        }
+
+        /** The score with its source ("IMDb 8.4", "TVmaze 7.8"), "" when the server names neither */
+        public String scoreText() {
+            if (score <= 0 || scoreSource.isEmpty()) {
+                return "";
+            }
+
+            return scoreSource + " " + String.format(java.util.Locale.US, "%.1f", score);
+        }
+
+        /** "Guest stars: name (role), ..." up to {@code limit} names, "" when there are none */
+        public String guestStarsText(int limit) {
+            StringBuilder line = new StringBuilder();
+            int count = 0;
+
+            for (GuestStar guest : guestStars) {
+                if (guest == null || guest.name.isEmpty() || count >= limit) {
+                    continue;
+                }
+
+                if (line.length() > 0) {
+                    line.append(", ");
+                }
+
+                line.append(guest.name);
+
+                if (!guest.role.isEmpty()) {
+                    line.append(" (").append(guest.role).append(")");
+                }
+
+                count++;
+            }
+
+            return count == 0 ? "" : "Guest stars: " + line;
+        }
+    }
+
+    /** One guest star of an episode: the actor and the role, the role empty when the source names none */
+    public static final class GuestStar {
+        public final String name;
+        public final String role;
+
+        public GuestStar(String name, String role) {
+            this.name = name == null ? "" : name;
+            this.role = role == null ? "" : role;
+        }
+    }
+
     private final String mBaseUrl;
     private final String mToken;
     private final Set<Call> mCalls = ConcurrentHashMap.newKeySet();
@@ -477,6 +541,59 @@ public class UtubotClient {
         addFilmSubtitleFacts(url, film);
 
         return send(authorized(url), timeoutMs);
+    }
+
+    /**
+     * The details of one episode of a series (`GET /v1/films/episodes/{title_id}/{season}/{episode}`): its synopsis,
+     * score with its source and guest stars. The route answers the series' whole list; the episode asked for is returned,
+     * null when the list names no such episode.
+     */
+    @Nullable
+    public EpisodeDetails filmEpisodeDetails(String imdb, int season, int episode, int timeoutMs) throws IOException {
+        HttpUrl.Builder url = urlBuilder("/films/episodes").addPathSegment(imdb)
+                .addPathSegment(String.valueOf(season)).addPathSegment(String.valueOf(episode));
+
+        return parse(() -> {
+            JSONArray list = new JSONObject(send(authorized(url), timeoutMs)).optJSONArray("episodes");
+
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+
+                if (item != null && item.optInt("season", 0) == season && item.optInt("episode", 0) == episode) {
+                    return parseEpisodeDetails(item);
+                }
+            }
+
+            return null;
+        });
+    }
+
+    private static EpisodeDetails parseEpisodeDetails(JSONObject item) {
+        String synopsis = string(item, "synopsis").trim();
+        double score = item.has("score") && !item.isNull("score") ? item.optDouble("score", 0) : 0;
+
+        if (Double.isNaN(score) || Double.isInfinite(score) || score <= 0 || score > 10) {
+            score = 0;
+        }
+
+        String source = string(item, "score_source").trim();
+        List<GuestStar> guests = new ArrayList<>();
+        JSONArray stars = item.optJSONArray("guest_stars");
+
+        for (int i = 0; stars != null && i < stars.length(); i++) {
+            JSONObject star = stars.optJSONObject(i);
+            String name = star == null ? "" : string(star, "name").trim();
+
+            if (!name.isEmpty()) {
+                guests.add(new GuestStar(name, star == null ? "" : string(star, "role").trim()));
+            }
+        }
+
+        return new EpisodeDetails(synopsis, score, source, guests);
+    }
+
+    private static String string(JSONObject object, String key) {
+        return object.has(key) && !object.isNull(key) ? object.optString(key, "") : "";
     }
 
     /** The name of one episode from the server (the meta add-on or its cache); "" when neither has one */

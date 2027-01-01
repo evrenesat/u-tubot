@@ -363,6 +363,66 @@ public class FilmDetailsActivityTest {
         return false;
     }
 
+    /** The child index of the first TextView of a header whose text contains {@code part}, -1 when there is none */
+    private static int indexOfText(LinearLayout parent, String part) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+
+            if (child instanceof TextView && ((TextView) child).getText().toString().contains(part)) {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static void awaitEpisodeDetails(FilmDetailsActivity activity) throws Exception {
+        long deadline = System.currentTimeMillis() + 8_000;
+
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper();
+
+            if ((Boolean) field(activity, "mEpisodeDetailsDone")) {
+                return;
+            }
+
+            Thread.sleep(20);
+        }
+
+        throw new AssertionError("the episode details did not arrive");
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
+    }
+
+    /** The server's episode-list answer for one episode: the selected episode carries the given synopsis, score, source and guest stars */
+    private static String episodeAnswer(int season, int episode, String name, String synopsis, String scoreJson, String source,
+                                        String guestsJson) {
+        return "{\"title_id\":\"" + SERIES + "\",\"fetched_ms\":1,\"ok_ms\":1,\"episode_count\":1,\"error\":\"\","
+                + "\"episodes\":[{\"season\":" + season + ",\"episode\":" + episode + ",\"name\":\"" + name + "\","
+                + "\"released_ms\":" + MAR_1 + ",\"synopsis\":\"" + synopsis + "\",\"imdb_id\":\"\",\"runtime_min\":45,\"still\":\"\","
+                + "\"score\":" + scoreJson + ",\"score_source\":\"" + source + "\",\"votes\":null,\"guest_stars\":" + guestsJson
+                + "}],\"cast\":[]}";
+    }
+
+    private static String sevenGuestStars() {
+        StringBuilder list = new StringBuilder("[");
+
+        for (int i = 1; i <= 7; i++) {
+            if (i > 1) {
+                list.append(",");
+            }
+
+            list.append("{\"name\":\"Guest ").append(i).append("\",\"role\":\"Role ").append(i).append("\"}");
+        }
+
+        return list.append("]").toString();
+    }
+
     @Test
     public void aCardThatNamesTheEpisodeOpensThatEpisode() throws Exception {
         FilmDetailsActivity activity = openSeries(1, 2);
@@ -845,6 +905,169 @@ public class FilmDetailsActivityTest {
     }
 
     @Test
+    public void theEpisodePageShowsTheScoreWithItsSourceAndTheGuestStars() throws Exception {
+        mBackendServer = new LocalServer(path -> {
+            if (path.startsWith("/v1/films/episodes/")) {
+                sleep(200);
+                return episodeAnswer(1, 1, "Episode 1: Arrival", "The harbour wakes before the ships do.",
+                        "8.4", "IMDb", sevenGuestStars());
+            }
+
+            return "{\"enabled\":false,\"items\":[]}";
+        });
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setUrl(mBackendServer.url());
+        settings.setToken("test");
+        FilmDetailsActivity activity = openSeries();
+        mController.visible();
+        ShadowLooper.idleMainLooper();
+        setCachedStream(activity);
+        call(activity, "onStreams", List.class, field(activity, "mStreams"));
+        ShadowLooper.idleMainLooper();
+        TextView play = (TextView) field(activity, "mPlay");
+        TextView cuts = (TextView) field(activity, "mCuts");
+        assertTrue(play.isFocused());
+        String playText = play.getText().toString();
+        boolean cutsEnabled = cuts.isEnabled();
+
+        awaitEpisodeDetails(activity);
+        ShadowLooper.idleMainLooper();
+
+        LinearLayout header = (LinearLayout) field(activity, "mEpisodeHeader");
+        List<String> texts = textsOf(header);
+        assertTrue(texts.contains("IMDb 8.4"));
+        assertTrue(texts.contains("Guest stars: Guest 1 (Role 1), Guest 2 (Role 2), Guest 3 (Role 3), Guest 4 (Role 4), "
+                + "Guest 5 (Role 5), Guest 6 (Role 6)"));
+        assertFalse("the seventh guest star is left out", hasText(header, "Guest 7"));
+        int titleIndex = indexOfText(header, "S1 E1 · Arrival");
+        int scoreIndex = indexOfText(header, "IMDb 8.4");
+        int descriptionIndex = indexOfText(header, "The harbour wakes before the ships do.");
+        int guestsIndex = indexOfText(header, "Guest stars:");
+        assertTrue("the score is under the title line", scoreIndex > titleIndex && scoreIndex < descriptionIndex);
+        assertTrue("the guest stars are under the description", guestsIndex > descriptionIndex);
+        assertTrue("the arriving details leave the focus alone", play.isFocused());
+        assertEquals("the arriving details leave the Play label alone", playText, play.getText().toString());
+        assertEquals("the arriving details leave Cuts alone", cutsEnabled, cuts.isEnabled());
+    }
+
+    @Test
+    public void aMissingEpisodeScoreAndGuestStarsShowNothing() throws Exception {
+        mBackendServer = new LocalServer(path -> {
+            if (path.startsWith("/v1/films/episodes/")) {
+                return episodeAnswer(1, 1, "Episode 1: Arrival", "", "null", "", "[]");
+            }
+
+            return "{\"enabled\":false,\"items\":[]}";
+        });
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setUrl(mBackendServer.url());
+        settings.setToken("test");
+        FilmDetailsActivity activity = openSeries();
+
+        awaitEpisodeDetails(activity);
+        ShadowLooper.idleMainLooper();
+
+        LinearLayout header = (LinearLayout) field(activity, "mEpisodeHeader");
+        assertFalse("no score line without a score", hasText(header, "IMDb"));
+        assertFalse("no guest stars line without guests", hasText(header, "Guest stars:"));
+        assertEquals(View.GONE, ((TextView) field(activity, "mEpisodeScore")).getVisibility());
+        assertEquals(View.GONE, ((TextView) field(activity, "mEpisodeGuests")).getVisibility());
+        assertTrue("the catalogue's own description stays", hasText(header, "The harbour wakes before the ships do."));
+    }
+
+    @Test
+    public void aFailedServerShowsNothingAndLeavesTheFocusAndButtonsAlone() throws Exception {
+        mBackendServer = new LocalServer(path -> {
+            if (path.startsWith("/v1/films/episodes/")) {
+                sleep(200);
+                return "{\"error\":\"boom\"}";
+            }
+
+            return "{\"enabled\":false,\"items\":[]}";
+        }, 500);
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setUrl(mBackendServer.url());
+        settings.setToken("test");
+        FilmDetailsActivity activity = openSeries();
+        mController.visible();
+        ShadowLooper.idleMainLooper();
+        setCachedStream(activity);
+        call(activity, "onStreams", List.class, field(activity, "mStreams"));
+        ShadowLooper.idleMainLooper();
+        TextView play = (TextView) field(activity, "mPlay");
+        TextView cuts = (TextView) field(activity, "mCuts");
+        assertTrue(play.isFocused());
+        String playText = play.getText().toString();
+        boolean cutsEnabled = cuts.isEnabled();
+
+        awaitEpisodeDetails(activity);
+        ShadowLooper.idleMainLooper();
+
+        LinearLayout header = (LinearLayout) field(activity, "mEpisodeHeader");
+        assertFalse("no score line when the server fails", hasText(header, "IMDb"));
+        assertFalse("no guest stars line when the server fails", hasText(header, "Guest stars:"));
+        assertTrue("the catalogue's own description stays", hasText(header, "The harbour wakes before the ships do."));
+        assertTrue("a failed server leaves the focus alone", play.isFocused());
+        assertEquals("a failed server leaves the Play label alone", playText, play.getText().toString());
+        assertEquals("a failed server leaves Cuts alone", cutsEnabled, cuts.isEnabled());
+    }
+
+    @Test
+    public void theServerSynopsisFillsAnEpisodeTheCatalogueLeftEmpty() throws Exception {
+        mBackendServer = new LocalServer(path -> {
+            if (path.startsWith("/v1/films/episodes/")) {
+                return "{\"title_id\":\"" + SERIES + "\",\"fetched_ms\":1,\"ok_ms\":1,\"episode_count\":2,\"error\":\"\","
+                        + "\"episodes\":["
+                        + "{\"season\":1,\"episode\":1,\"name\":\"Episode 1: Arrival\",\"released_ms\":" + MAR_1
+                        + ",\"synopsis\":\"\",\"imdb_id\":\"\",\"runtime_min\":45,\"still\":\"\",\"score\":null,"
+                        + "\"score_source\":\"\",\"votes\":null,\"guest_stars\":[]},"
+                        + "{\"season\":1,\"episode\":3,\"name\":\"Episode 3: Signal\",\"released_ms\":0,"
+                        + "\"synopsis\":\"Signal reaches the harbour.\",\"imdb_id\":\"\",\"runtime_min\":0,\"still\":\"\","
+                        + "\"score\":null,\"score_source\":\"\",\"votes\":null,\"guest_stars\":[]}],\"cast\":[]}";
+            }
+
+            return "{\"enabled\":false,\"items\":[]}";
+        });
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setUrl(mBackendServer.url());
+        settings.setToken("test");
+        FilmDetailsActivity activity = openSeries();
+        awaitEpisodeDetails(activity);
+        cardOf((LinearLayout) field(activity, "mEpisodeSlot"), "E3").performClick();
+        awaitEpisodeDetails(activity);
+        ShadowLooper.idleMainLooper();
+
+        LinearLayout header = (LinearLayout) field(activity, "mEpisodeHeader");
+        assertTrue("the server's synopsis replaces the plain no-description line",
+                textsOf(header).contains("Signal reaches the harbour."));
+        assertFalse(hasText(header, "No description for this episode in the catalogue."));
+    }
+
+    @Test
+    public void theServerSynopsisLeavesACatalogueDescriptionPresent() throws Exception {
+        mBackendServer = new LocalServer(path -> {
+            if (path.startsWith("/v1/films/episodes/")) {
+                return episodeAnswer(1, 1, "Episode 1: Arrival", "A shorter server synopsis.", "null", "", "[]");
+            }
+
+            return "{\"enabled\":false,\"items\":[]}";
+        });
+        UtubotSettings settings = UtubotSettings.instance(RuntimeEnvironment.getApplication());
+        settings.setUrl(mBackendServer.url());
+        settings.setToken("test");
+        FilmDetailsActivity activity = openSeries();
+
+        awaitEpisodeDetails(activity);
+        ShadowLooper.idleMainLooper();
+
+        LinearLayout header = (LinearLayout) field(activity, "mEpisodeHeader");
+        assertTrue("the catalogue's own description stays",
+                hasText(header, "The harbour wakes before the ships do."));
+        assertFalse("the server's shorter synopsis does not replace it",
+                hasText(header, "A shorter server synopsis."));
+    }
+
+    @Test
     public void selectedCardPlaysTheCurrentEpisodeWithoutMoreStreamOrTitleRequests() throws Exception {
         progress(1, 1, 30_000, 60_000, 100);
         mAddonServer = new LocalServer(path -> STREAMS);
@@ -878,11 +1101,17 @@ public class FilmDetailsActivityTest {
 
         private final ServerSocket mSocket;
         private final Handler mHandler;
+        private final int mStatus;
         private final List<String> mPaths = new CopyOnWriteArrayList<>();
         private volatile boolean mStopped;
 
         private LocalServer(Handler handler) throws IOException {
+            this(handler, 200);
+        }
+
+        private LocalServer(Handler handler, int status) throws IOException {
             mHandler = handler;
+            mStatus = status;
             mSocket = new ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"));
             Thread thread = new Thread(this::accept, "film-details-test-http");
             thread.setDaemon(true);
@@ -940,7 +1169,8 @@ public class FilmDetailsActivityTest {
                 mPaths.add(path);
                 byte[] body = mHandler.handle(path).getBytes(StandardCharsets.UTF_8);
                 OutputStream out = s.getOutputStream();
-                String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.length
+                String reason = mStatus == 200 ? "OK" : "Error";
+                String head = "HTTP/1.1 " + mStatus + " " + reason + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length
                         + "\r\nConnection: close\r\n\r\n";
                 out.write(head.getBytes(StandardCharsets.UTF_8));
                 out.write(body);
