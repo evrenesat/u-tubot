@@ -126,7 +126,8 @@ to `"none"` and `max_tokens` to 160. `[llm.captions]` also defaults to `reasonin
 translation are JSON over many short strings. `[llm.cuts]` (optional) is the model that builds director's cuts — an explicit alias, no
 default; without the table every cuts route reports "not configured". `[llm.cuts_vision]` (optional) is the vision model for
 Watched mode; without it Watched is unavailable, Quick still works, and every fallback in this table must name the same provider
-because the grids never go elsewhere. `[llm].cloud_aliases` lists the aliases a cloud endpoint serves (`provider:model` or a bare
+because the grids never go elsewhere. `[llm.cuts_director]` (optional) is the director model for cuts you describe: it works out
+what you asked for and checks the finished cut; without it those routes report "not configured". `[llm].cloud_aliases` lists the aliases a cloud endpoint serves (`provider:model` or a bare
 model on the default provider); a route that is `personal` may not use one and a route reaches one only with `cloud_ok = true` — the
 server refuses to start when a route breaks that rule. `[llm.tasks.NAME]` (optional) names a route per model call site (`alias`,
 `fallback`, `priority`, `cloud_ok`, `personal`, `timeout_s`, `max_prompt_tokens`); `priority`, `timeout_s` and `max_prompt_tokens`

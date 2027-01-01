@@ -7,6 +7,8 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 
+from utubot.cut_brief import BRIEF_SYSTEM, CHECK_SYSTEM
+
 DESCRIBE_MARK = "You describe one moment of a video"
 
 
@@ -89,6 +91,18 @@ class MockOpenAI:
         self.cut_answers: list[Any] = []
         self.cut_calls: list[str] = []
         self.cut_followups: list[str] = []  # per cut call: the appended rejection text, or ""
+        # Described-cut brief and check answers: entries are popped per call, else the defaults.
+        self.brief_answer: Any = {
+            "reading": "Keep the part the viewer asked for.",
+            "keep": ["the part asked for"],
+            "drop": [],
+            "target_s": None,
+            "needs_picture": False,
+        }
+        self.brief_answers: list[Any] = []
+        self.brief_calls: list[str] = []
+        self.check_answers: list[Any] = []
+        self.check_calls: list[str] = []
         # Watched describe answers: one per grid in order; a callable gets (user text, images).
         self.describe_answer: Any = None
         self.describe_answers: list[Any] = []
@@ -244,6 +258,16 @@ class MockOpenAI:
             return json.dumps([f"T:{t}" for t in json.loads(user)])
         if "answer a viewer's question" in system:
             return "ANSWER: forty-two"
+        if isinstance(system, str) and system.startswith(BRIEF_SYSTEM):
+            self.brief_calls.append(user)
+            answer = self.brief_answers.pop(0) if self.brief_answers else self.brief_answer
+            return self._wrap(json.dumps(answer))
+        if isinstance(system, str) and system.startswith(CHECK_SYSTEM):
+            self.check_calls.append(user)
+            answer = (
+                self.check_answers.pop(0) if self.check_answers else {"ok": True, "problem": ""}
+            )
+            return self._wrap(json.dumps(answer))
         if "director's cut" in system:
             # The question is the first user message; a repair round only appends to it.
             first_user = next(m["content"] for m in body["messages"] if m["role"] == "user")

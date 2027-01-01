@@ -313,6 +313,7 @@ const FEATURE_LABELS = {
   captions: "Captions",
   cuts: "Cuts",
   cuts_vision: "Watched cuts",
+  cuts_director: "Director (cuts you describe)",
 };
 
 const FEATURE_HINTS = {
@@ -324,6 +325,7 @@ const FEATURE_HINTS = {
   captions: "Automatic translation of caption tracks.",
   cuts: "Building director's cuts from a chosen timeline.",
   cuts_vision: "Watching the video frame by frame to build a cut.",
+  cuts_director: "Works out what you asked for and checks the finished cut.",
 };
 
 function fmtCost(cost) {

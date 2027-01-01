@@ -1,3 +1,23 @@
+## 2027-01-01 (UTB-3871: custom cut by voice, step B: the director engine setting and test model)
+
+- `src/utubot/config.py`: `LLMConfig.cuts_director: LLMTask | None = None`, tagged with feature
+  `cuts_director` in `_tag_features` when configured, and `"cuts_director"` added to `FEATURE_KEYS`;
+  like `cuts_vision`, it is listed on the model page only once configured.
+- `src/utubot/web/ui/js/pages/admin.js`: label "Director (cuts you describe)" and hint "Works out
+  what you asked for and checks the finished cut."
+- `config.example.toml`: commented `[llm.cuts_director]` example table (`model = "heavy"`,
+  `reasoning_effort = "medium"`, `max_tokens = 4000`).
+- `tests/mock_openai.py`: `respond` handles `BRIEF_SYSTEM` and `CHECK_SYSTEM` prompts before the
+  `director's cut` branch, recording user text in `brief_calls`/`check_calls` and answering from
+  `brief_answers`/`check_answers` (popped first) else the default brief and `{"ok": true, "problem": ""}`.
+- Docs: `docs/server.md` (`[llm]` task list) and `ai/CONTRACT.md` (`FEATURE_KEYS` paragraph).
+- Tests: `tests/test_feature.py` — `test_cuts_director_feature_is_listed_only_when_configured` covers
+  absent/configured listing, override and reset.
+- Verified: `cd ai-backend && uv run pytest -q tests/test_feature.py tests/test_config.py
+  tests/test_own_cuts.py` (29 passed), `uv run ruff check`, `uv run ruff format --check`.
+- Assumption: the example `max_tokens` for `cuts_director` is 4000, the value the custom-cut plan names
+  for the coordinator task.
+
 ## 2027-01-01 (UTB-3869: prune keeps only the version each paired TV runs now)
 
 - `src/utubot/appsync.py`: `paired_tv_versions(db)` now returns the `app_version` of the newest report

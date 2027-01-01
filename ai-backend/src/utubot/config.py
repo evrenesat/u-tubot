@@ -108,6 +108,7 @@ class LLMConfig(BaseModel):
     briefing: LLMTask = LLMTask(model="heavy", max_tokens=8000, feature="briefing")
     cuts: LLMTask | None = None
     cuts_vision: LLMTask | None = None
+    cuts_director: LLMTask | None = None
     playback_boundary: LLMTask = LLMTask(model="fast", reasoning_effort="none", max_tokens=300)
     changelog: LLMTask | None = (
         None  # optional plain-words rewrite of the deploy notes (2 s budget)
@@ -203,6 +204,8 @@ class LLMConfig(BaseModel):
             self.cuts = self.cuts.model_copy(update={"feature": "cuts"})
         if self.cuts_vision is not None and self.cuts_vision.feature is None:
             self.cuts_vision = self.cuts_vision.model_copy(update={"feature": "cuts_vision"})
+        if self.cuts_director is not None and self.cuts_director.feature is None:
+            self.cuts_director = self.cuts_director.model_copy(update={"feature": "cuts_director"})
         if self.playback_boundary.feature is None:
             self.playback_boundary = self.playback_boundary.model_copy(
                 update={"feature": "playback_boundary"}
@@ -2021,7 +2024,7 @@ TASK_TRIAGE = "triage"
 TASK_ANALYSIS = "analysis"
 MODEL_TASKS = ("glance", "summary", TASK_ANSWER, TASK_TRIAGE, TASK_ANALYSIS)
 # Every feature the admin can point at a gateway alias. These are the `[llm.<task>]` tables; a
-# feature with no table (cuts, cuts_vision) is only listed once configured (`feature_configured`).
+# feature with no table (cuts, cuts_vision, cuts_director) is only listed once configured (`feature_configured`).
 FEATURE_KEYS = (
     "glance",
     "summary",
@@ -2031,6 +2034,7 @@ FEATURE_KEYS = (
     "captions",
     "cuts",
     "cuts_vision",
+    "cuts_director",
     "playback_boundary",
     "briefing",
 )

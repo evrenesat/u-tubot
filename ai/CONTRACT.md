@@ -2973,7 +2973,7 @@ The context store and the notes use `subject.context_key`; the playhead, the fra
 ### Feature models (admin only)
 
 Each feature a pipeline runs through (`FEATURE_KEYS`: `glance`, `summary`, `answer`, `triage`, `analysis`, `captions`,
-`cuts`, `cuts_vision`; a feature with no `[llm.<task>]` table — `cuts`, `cuts_vision` — is listed once configured) runs on a
+`cuts`, `cuts_vision`, `cuts_director`; a feature with no `[llm.<task>]` table — `cuts`, `cuts_vision`, `cuts_director` — is listed once configured) runs on a
 gateway alias. A call resolves the model as an explicit one (a per-user `models` entry or a prompt's `model`) first, else the
 admin's per-feature override, else the `[llm.<task>]` default in `config.toml`; the override only replaces the default, so a call
 that names a model is routed exactly as before. The choice is server-wide, stored in a `feature_models` row and effective on the

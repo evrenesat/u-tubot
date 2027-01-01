@@ -40,6 +40,29 @@ async def test_admin_features_page_lists_features_and_aliases(env):
     assert set(body["aliases"]) >= {"fast", "worker", "smart", "llama3.1:8b"}
 
 
+async def test_cuts_director_feature_is_listed_only_when_configured(env):
+    r = await env.client.get("/v1/admin/features")
+    features = {f["feature"] for f in r.json()["features"]}
+    assert "cuts_director" not in features
+
+    env.cfg.llm.cuts_director = LLMTask(model="directormodel")
+    r = await env.client.get("/v1/admin/features")
+    features = {f["feature"]: f for f in r.json()["features"]}
+    assert "cuts_director" in features
+    assert features["cuts_director"]["alias"] == "directormodel"
+    assert features["cuts_director"]["overridden"] is False
+
+    r = await env.client.put("/v1/admin/features/cuts_director", json={"alias": NEW_ALIAS})
+    assert r.status_code == 200
+    payload = r.json()
+    assert payload["alias"] == NEW_ALIAS and payload["overridden"] is True
+
+    r = await env.client.delete("/v1/admin/features/cuts_director")
+    assert r.status_code == 200
+    payload = r.json()
+    assert payload["alias"] == "directormodel" and payload["overridden"] is False
+
+
 async def test_set_alias_routes_the_next_call(env):
     # point the analysis feature (served by the insight endpoint) away from its default
     r = await env.client.put("/v1/admin/features/analysis", json={"alias": NEW_ALIAS})

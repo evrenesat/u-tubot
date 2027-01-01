@@ -398,6 +398,13 @@ max_tokens = 2000
 # reasoning_effort = "none"
 # max_tokens = 900
 
+# Described cuts (the viewer's words become a brief, and the finished cut is checked against it).
+# This task is optional; without it the described-cut routes report "not configured".
+# [llm.cuts_director]
+# model = "heavy"                  # the gateway's heavy tier; use any alias your provider serves
+# reasoning_effort = "medium"
+# max_tokens = 4000
+
 # Cuts the server asks for by itself: a film's Trailer when its details open (a per-user switch in
 # Settings, default on) and the presets a channel's rule names for every new video of the channel.
 # [cuts.auto]
