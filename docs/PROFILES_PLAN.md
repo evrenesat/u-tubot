@@ -287,7 +287,7 @@ route out and no YouTube contact. A temporary debug-only harness (removed after 
 
 So on the emulator: `getId()` is 0 for a live API account and reads the stored index from the persisted spec; `getEmail()` is non-null
 when present and null when absent; `isEmpty()` is true for a signed-out account and `getProfileName()` falls back to `anonymous`.
-The real-TV check remains open for B2a (one check each on the TCL and the onn, not done here):
+The real-TV checks remain open for B2a (two checks on each of the TCL and the onn, not done here):
 1. Does `Account.getEmail()` return a non-null email for a signed-in account (Settings > Accounts shows it in `AccountSettingsPresenter`
    l.223 when present)?
 2. Is `getId()` 0 (from the live API) or the stored index (from the persisted spec) after a reboot?
