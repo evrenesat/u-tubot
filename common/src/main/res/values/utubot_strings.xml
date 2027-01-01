@@ -503,7 +503,7 @@
     <string name="utubot_inbox_message">Your videos with ready results: cuts, research, captions and summaries</string>
     <string name="utubot_inbox_empty">No results yet</string>
     <string name="utubot_inbox_failed">Can\'t load the results: %s</string>
-    <string name="utubot_inbox_badge">%d unread</string>
+    <string name="utubot_inbox_badge">Inbox (%d)</string>
     <string name="utubot_inbox_dismiss">Hide video</string>
     <string name="utubot_inbox_dismiss_confirm">Hide this video and all its results from your Inbox? They stay in your results and a new one brings it back.</string>
     <string name="utubot_inbox_also_looked_at">Also looked at</string>

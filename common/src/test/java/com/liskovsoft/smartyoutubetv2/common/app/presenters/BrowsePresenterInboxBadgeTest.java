@@ -97,6 +97,24 @@ public class BrowsePresenterInboxBadgeTest {
     }
 
     @Test
+    public void theBadgeKeepsTheInboxNameWithTheUnreadCount() throws Exception {
+        PublishSubject inbox = subject();
+        putInboxMapping(inbox);
+        putProcessedMapping(Observable.just(new ProcessedList()));
+
+        mPresenter.onSectionFocused(UtubotProcessedSection.ID);
+        inbox.onNext(list(3));
+        ShadowLooper.idleMainLooper();
+
+        assertEquals("Inbox (3)", mView.lastSectionTitle(UtubotInboxSection.ID));
+
+        inbox.onNext(list(0));
+        ShadowLooper.idleMainLooper();
+
+        assertEquals("Inbox", mView.lastSectionTitle(UtubotInboxSection.ID));
+    }
+
+    @Test
     public void aResultReadyWhileWatchingShowsTheBadgeOnTheRail() throws Exception {
         PublishSubject inbox = subject();
         putInboxMapping(inbox);

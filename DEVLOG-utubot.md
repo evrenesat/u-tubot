@@ -1,3 +1,9 @@
+## 2027-01-01 (UTB-3989: the selected Inbox row is readable and the side list keeps the name Inbox)
+
+- The dense Inbox row's text follows the focus onto the white selection: the title uses `modern_pill_text`, the meta and ready lines the new `modern_inbox_meta` selector (focused `modern_text_on_light_secondary`, otherwise `modern_text_secondary`) and the heading the new `modern_inbox_heading` selector (focused `modern_text_on_light_secondary`, otherwise `modern_text_header_unfocused`). Both inner layouts and the four TextViews carry `duplicateParentState` so the row's focus state reaches the text.
+- The rail badge keeps the section name: `utubot_inbox_badge` is `Inbox (%d)` instead of `%d unread`, so the side list shows `Inbox (3)` and `Inbox` when nothing is unread.
+- Tests: `InboxRowPresenterFocusTest` inflates the row and checks the focused and unfocused colours; `BrowsePresenterInboxBadgeTest` checks the literal `Inbox (3)` and `Inbox` titles. `sh scripts/check.sh --base origin/main` → `check: pass`.
+
 ## 2027-01-01 (UTB-3940: flow-828 cannot converge because UTB-3599's fixture and acceptance contradict each other)
 
 - Why: UTB-3940 is a find-and-fix on the stuck flow card `flow-828` ("TV What's new, part 3: test server answer and screenshots"),
