@@ -359,19 +359,42 @@ def test_speech_route_answers_and_failures(mock):
     }
     mock.get("/__mock/speech?configured=0")
     assert mock.get("/v1/me").json()["features"]["speech"] is False
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}).json() == {
-        "error": "Speech is not configured on this server; type the cut instead."
-    }
+    assert mock.post(
+        "/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}
+    ).json() == {"error": "Speech is not configured on this server; type the cut instead."}
     mock.get("/__mock/speech?configured=1&mode=busy")
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}).status_code == 503
+    assert (
+        mock.post(
+            "/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}
+        ).status_code
+        == 503
+    )
     mock.get("/__mock/speech?mode=failed")
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}).status_code == 502
+    assert (
+        mock.post(
+            "/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}
+        ).status_code
+        == 502
+    )
     mock.get("/__mock/speech?mode=empty")
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}).status_code == 400
+    assert (
+        mock.post(
+            "/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}
+        ).status_code
+        == 400
+    )
     mock.get("/__mock/speech?mode=too_large")
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}).status_code == 413
+    assert (
+        mock.post(
+            "/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}
+        ).status_code
+        == 413
+    )
     mock.get("/__mock/speech?mode=ok")
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"", "audio/wav")}).status_code == 400
+    assert (
+        mock.post("/v1/speech", files={"audio": ("recording.wav", b"", "audio/wav")}).status_code
+        == 400
+    )
 
 
 def test_cut_failure_control_fails_a_described_build(mock):
@@ -379,11 +402,17 @@ def test_cut_failure_control_fails_a_described_build(mock):
     mock.get("/__mock/cuts?fail=no_captions&delay=0")
     created = mock.post(f"/v1/videos/{video}/cuts", json={"prompt": "keep the interview"}).json()
     doc = mock.get(f"/v1/cuts/{created['request_id']}").json()
-    assert doc["state"] == "failed" and doc["error"] == "This transcript has no timed speech to cut."
+    assert (
+        doc["state"] == "failed" and doc["error"] == "This transcript has no timed speech to cut."
+    )
     mock.get("/__mock/cuts?fail=no_picture&watched_delay=0")
-    created = mock.post(f"/v1/videos/{video}/cuts", json={"prompt": "keep the interview", "mode": "watched"}).json()
+    created = mock.post(
+        f"/v1/videos/{video}/cuts", json={"prompt": "keep the interview", "mode": "watched"}
+    ).json()
     doc = mock.get(f"/v1/cuts/{created['request_id']}").json()
-    assert doc["state"] == "failed" and doc["error"] == "No picture data is available for this video."
+    assert (
+        doc["state"] == "failed" and doc["error"] == "No picture data is available for this video."
+    )
     assert doc["fallback"] == {"mode": "quick", "state": "none"}
     mock.get("/__mock/cuts?fail=busy")
     created = mock.post(f"/v1/videos/{video}/cuts", json={"prompt": "keep the interview"}).json()
@@ -398,7 +427,12 @@ def test_a_post_body_is_read_only_by_its_own_route(mock):
     # A body that is not JSON must not stop a POST from reaching its handler (the films router reads no body first)
     assert mock.post("/v1/pair", data=b"not json").status_code == 200
     # A multipart speech upload is not JSON either and reaches its own route
-    assert mock.post("/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}).status_code == 200
+    assert (
+        mock.post(
+            "/v1/speech", files={"audio": ("recording.wav", b"RIFF", "audio/wav")}
+        ).status_code
+        == 200
+    )
     # The Stremio account routes are not films routes: the films router does not answer them
     # (an unknown PUT lands on the mock's own catch-all, an unknown POST on its 404)
     assert (
