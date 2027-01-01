@@ -113,8 +113,9 @@ public class ModernInboxListView extends FrameLayout implements ModernSection {
 
         // The rows below it keep their top room and focus ring space
         int offset = topMargin + view.getMeasuredHeight();
-        mList.setPadding(contentLeft, offset + topMargin, mList.getPaddingRight(), mList.getPaddingBottom());
-        mList.setWindowAlignmentOffset(offset + topMargin);
+        LayoutParams listParams = (LayoutParams) mList.getLayoutParams();
+        listParams.topMargin = offset;
+        mList.setLayoutParams(listParams);
     }
 
     @Override

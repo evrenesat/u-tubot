@@ -1,7 +1,15 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse;
 
+import android.app.Activity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.leanback.widget.VerticalGridView;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
@@ -53,7 +61,48 @@ public class ModernInboxListViewTest {
 
         assertTrue("an empty message adds nothing", method.contains("TextUtils.isEmpty(message)"));
         assertTrue("the message is a TextView above the list", method.contains("addView(view, params)"));
-        assertTrue("the rows move below the message", method.contains("mList.setPadding(contentLeft, offset + topMargin"));
+
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        ModernInboxListView view = new ModernInboxListView(activity, null);
+        view.setMessage("text");
+        view.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, 1920, 1080);
+
+        VerticalGridView list = list(view);
+        TextView message = message(view);
+        assertTrue("the list's top is at or below the message", list.getTop() >= message.getBottom());
+    }
+
+    @Test
+    public void withoutAMessageTheListStartsAtTheTop() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        ModernInboxListView view = new ModernInboxListView(activity, null);
+        view.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, 1920, 1080);
+
+        assertTrue(list(view).getTop() == 0);
+    }
+
+    private static VerticalGridView list(ViewGroup root) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (child instanceof VerticalGridView) {
+                return (VerticalGridView) child;
+            }
+        }
+        throw new AssertionError("no list");
+    }
+
+    private static TextView message(ViewGroup root) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (child instanceof TextView) {
+                return (TextView) child;
+            }
+        }
+        throw new AssertionError("no message");
     }
 
     @Test

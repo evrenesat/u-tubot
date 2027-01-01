@@ -145,8 +145,9 @@ public class ModernGridView extends FrameLayout implements ModernSection {
 
         // The tiles below it: their focus ring keeps its room above the first row
         int offset = topMargin + view.getMeasuredHeight();
-        mGridView.setPadding(contentLeft, offset + topMargin, mGridView.getPaddingRight(), mGridView.getPaddingBottom());
-        mGridView.setWindowAlignmentOffset(offset + topMargin);
+        LayoutParams gridParams = (LayoutParams) mGridView.getLayoutParams();
+        gridParams.topMargin = offset;
+        mGridView.setLayoutParams(gridParams);
     }
 
     /**
