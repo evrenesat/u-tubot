@@ -52,8 +52,15 @@ document whose skips sit at 25-45% and 70-85% of the video:
     GET /__mock/cuts?video=ID&state=ready|none|failed[&preset=ID][&duration=MS][&mode=quick|watched]
                                            a ready or failed cut without a request (the TV announces a ready one when the video opens)
                                            `failed&mode=watched` also carries the Quick offer on the preset's Watched state
+    GET /__mock/cuts?fail=no_captions|no_picture|busy|none[&delay=S][&watched_delay=S]
+                                           the next described/preset builds fail with that plain reason (none clears it)
     GET|PUT|DELETE /v1/cut-channels[/CHANNEL_ID]
                                            per-channel defaults; a request's channel_id resolves through them
+
+Speech-to-text for the TV microphone and the phone sheet (`POST /v1/speech`, multipart `audio`), configured by default:
+
+    GET /__mock/speech?configured=0|1&mode=ok|empty|busy|failed|too_large[&text=TEXT]
+                                           the mock's answer to POST /v1/speech and the /v1/me speech features
 
 Films work like the real ones for the checks that need them (ai/CONTRACT.md "Stremio library import", "Scores of a title"
 and "Continue watching on the server"): the made-up library of six titles (posters from `--films`,
@@ -100,7 +107,19 @@ CUT_PRESETS = [
     ("cut-demo", "Only the demo"),
     ("cut-highlights-5", "Highlights in 5 min"),
 ]
-CUTS_CONFIG = {"delay": 8.0, "watched_delay": 20.0, "stage": "model"}
+CUTS_CONFIG = {"delay": 8.0, "watched_delay": 20.0, "stage": "model", "fail": None}
+CUT_FAILURES = {
+    "no_captions": "This transcript has no timed speech to cut.",
+    "no_picture": "No picture data is available for this video.",
+    "busy": "The model service is busy; try again.",
+}
+SPEECH_CONFIG = {"configured": True, "mode": "ok", "text": "Keep the interview part and drop the ads."}
+SPEECH_ERRORS = {
+    "empty": (400, "The recording was empty; try again or type it."),
+    "busy": (503, "Speech service is busy, try again or type it."),
+    "failed": (502, "Speech could not be transcribed, try again or type it."),
+    "too_large": (413, "The recording is too long or too large; try again or type it."),
+}
 # The films of the emulator checks: the made-up titles of scripts/happy_path/fixtures.py, so a poster and its details are the
 # ones the happy-path suite walks. The scores are made up too; the ratings service is never contacted (--films is where the
 # posters come from, scripts/emulator_mock_films.py by default). `/__mock/ratings?on=0` turns the scores off, which is what a
@@ -299,7 +318,7 @@ def cut_state_now(request):
     """The state of a request at this moment: a build that is past its delay is ready"""
     state = request["state"]
     if state in ("waiting", "building") and request.get("ready_at") is not None and time.time() >= request["ready_at"]:
-        return "ready"
+        return "failed" if request.get("fail") else "ready"
     return state
 
 
@@ -688,6 +707,51 @@ def voice_route(handler, method, path, body, q):
     return True
 
 
+def multipart_parts(content_type, body):
+    """The named parts of a multipart/form-data body, or {} when it is not multipart."""
+    m = re.search(r"boundary=([^;]+)", content_type or "")
+    if not m:
+        return {}
+    boundary = m.group(1).strip().strip('"')
+    sep = b"--" + boundary.encode()
+    parts = {}
+    for chunk in body.split(sep)[1:]:
+        if chunk.startswith(b"--"):
+            break
+        if chunk.startswith(b"\r\n"):
+            chunk = chunk[2:]
+        if chunk.endswith(b"\r\n"):
+            chunk = chunk[:-2]
+        head, sep_head, data = chunk.partition(b"\r\n\r\n")
+        if not sep_head:
+            continue
+        name = re.search(rb'name="([^"]+)"', head)
+        if name:
+            parts[name.group(1).decode()] = data
+    return parts
+
+
+def speech_route(handler, path, body, content_type):
+    """POST /v1/speech: multipart audio, the mock's fixed transcript or a staged speech failure."""
+    if path != "/v1/speech":
+        return False
+    if not SPEECH_CONFIG["configured"]:
+        handler.send_json({"error": "Speech is not configured on this server; type the cut instead."}, 503)
+        return True
+    parts = multipart_parts(content_type, body)
+    audio = parts.get("audio") or parts.get("file")
+    if not audio:
+        handler.send_json({"error": SPEECH_ERRORS["empty"][1]}, SPEECH_ERRORS["empty"][0])
+        return True
+    mode = SPEECH_CONFIG["mode"]
+    if mode == "ok":
+        handler.send_json({"text": SPEECH_CONFIG["text"], "language": None})
+        return True
+    status, message = SPEECH_ERRORS.get(mode, SPEECH_ERRORS["failed"])
+    handler.send_json({"error": message}, status)
+    return True
+
+
 def record_request(handler):
     url = urlparse(handler.path)
     if url.path.startswith("/__mock/"):
@@ -796,6 +860,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if films_route(self, "POST", url.path, body, parse_qs(url.query)):
             return
+        if speech_route(self, url.path, body, self.headers.get("Content-Type")):
+            return
         if url.path == "/v1/pair":
             return self.send_json({"token": "utb_emulator", "user": self.user_name})
         if url.path == "/v1/assess":
@@ -885,6 +951,8 @@ class Handler(BaseHTTPRequestHandler):
                 "created_at_epoch": started,
                 "ready_at": None if await_prompt else started + delay,
                 "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
+                "fail": CUTS_CONFIG["fail"],
+                "error": CUT_FAILURES.get(CUTS_CONFIG["fail"]) if CUTS_CONFIG["fail"] else None,
             }
             CUT_REQUESTS[rid] = request
         return self.send_json({"request_id": rid, "state": request["state"]})
@@ -1108,12 +1176,27 @@ class Handler(BaseHTTPRequestHandler):
             if "after" in q:
                 start_captions_job(vid, "running", float(q["after"][0]))
             return self.send_json(captions_answer(vid))
+        if path == "/__mock/speech":
+            if "configured" in q:
+                SPEECH_CONFIG["configured"] = q["configured"][0] not in ("0", "false")
+            if "mode" in q:
+                SPEECH_CONFIG["mode"] = q["mode"][0]
+            if "text" in q:
+                SPEECH_CONFIG["text"] = q["text"][0]
+            return self.send_json(dict(SPEECH_CONFIG))
         if path == "/__mock/cuts":
+            if "fail" in q:
+                fail = q["fail"][0]
+                CUTS_CONFIG["fail"] = None if fail in ("none", "0", "false") else fail
+            if "delay" in q:
+                CUTS_CONFIG["delay"] = float(q["delay"][0])
+            if "watched_delay" in q:
+                CUTS_CONFIG["watched_delay"] = float(q["watched_delay"][0])
             if "video" not in q:
                 with CUT_LOCK:
                     return self.send_json({"delay": CUTS_CONFIG["delay"], "watched_delay": CUTS_CONFIG["watched_delay"],
                                            "stage": CUTS_CONFIG["stage"], "modes": [m["id"] for m in CUT_MODES],
-                                           "requests": len(CUT_REQUESTS)})
+                                           "fail": CUTS_CONFIG["fail"], "requests": len(CUT_REQUESTS)})
             vid = q["video"][0]
             state = q.get("state", ["none"])[0]
             mode = q.get("mode", ["quick"])[0]
@@ -1173,7 +1256,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "not found"}, 404)
         if path == "/v1/me":
             klass = self.user_class()
-            features = {"assess": True, "insight": True, "captions": True, "cuts": True}
+            features = {"assess": True, "insight": True, "captions": True, "cuts": True,
+                        "speech": SPEECH_CONFIG["configured"], "speech_max_s": 50, "speech_long_s": 120}
             if VOICE["enabled"]:
                 features["voice"] = True
             return self.send_json({"user": self.user_name, "policy": {}, "features": features,

@@ -558,7 +558,7 @@ contract is built for both. Exceptions, each with its reason:
   skip over the cut's ranges applies; it comes back when the cut is off or the video has no active cut.
 - The cut model choice (`models`, `model` on `POST /v1/videos/{id}/cuts` and `PUT /v1/cut-requests/{id}`): TV and phone sheet now. The extension
   has the background plumbing (`cuts.request` takes `model`, the list is parsed) but no cut request UI yet, so its Model select is a
-  follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 18.
+  follow-up row in the plan's parity matrix (`cut-model`) that lands with the "Cut" tab in checkpoint 16 (R2 of `plans/extension-later.md`).
 - Watch along (`/v1/me/watch`, `/v1/me/personas`): the phone page only in version 1. The persona watches what the TV plays (a video, a film or episode, another
   titled player) through the screen state the TV already sends and speaks on the phone, so the TV app needs no change and no release; the extension reaches it by opening the phone page
   in a tab, and its row `watch-along` in the plan's parity matrix is the extension side. A persona that speaks on the TV and in the
