@@ -209,6 +209,37 @@
   happy-path script needs root on this host (firewall, chown and `setpriv` as nobody), so it was run from a temp copy without those
   root-only lines and the emulator as this uid with `-dns-server 127.0.0.1`; its first run failed step 3b (the picture stood still after
   the sync), and the second run passed all eight steps, the Films steps included.
+## 2026-12-31 (UTB-3610: UTB-3565's run hit the conductor's time limit; the branch work is complete and green, and a retry would meet the accept limit through config.py)
+
+- Why: UTB-3610 is a find-and-fix on the stuck task UTB-3565 ("Server: description, score and guest stars for every episode, from..."):
+  its run 6360 hit its time limit and was stopped at 00:55 UTC, Conduktor retries it and no new run starts until the cause is fixed.
+- Verified against the rebased branch `conduktor/UTB-3565` (head `ef009f35b`, rebased onto `06fbc7d79`, fix round 1 commits
+  `f35862c05` and `ef009f35b`) and the review-time main `ada4853ae`:
+  - the branch carries the feature in 20 files, 1729 insertions and 85 deletions against `06fbc7d79`;
+    `git merge-tree --write-tree ada4853ae conduktor/UTB-3565` is clean (`8e2d9edfc33c2a3943f85985f40709ff93d196c1`).
+    The earlier snapshot (`cec85cf15` against its merge base `5e918439b`, 19 files/1572 insertions) was superseded by the rebase;
+    its merge-tree against `451892d78` is `e2095d4600aa01393f700edc2ad67bad88c4b902`, not the `e082d562...` first written here.
+  - its tests are green on an export of the rebased branch tree: `tests/test_film_episodes.py` + `tests/test_film_ratings.py`
+    69 passed (65 before fix round 1), `tests/test_rd_proxy_audit.py` + `tests/test_film_continue_routes.py` +
+    `tests/test_db_migrations.py` 46 passed; `uv run ruff check` and `uv run ruff format --check` clean. Run 6360 was stopped
+    mid-implementation (checkpoints every 20 minutes from 22:35 to 00:55 UTC, the last leftovers at 00:55 finishing the
+    work_dir/conftest cleanup and config docs), not on a failed test.
+- The `origin/main` head recorded here at that writing (`68a2df4e5`) has since landed UTB-3565 as squash PR #1154 with the
+  same 20-file, 1729-insertion, 85-deletion change; `git merge-tree --write-tree 68a2df4e5 ef009f35b` is clean
+  (`1c371976f0dcb1f799b478d3a3c66f59b999113c`), so the branch work is no longer waiting on a retry. The finding stands against
+  the rebased branch as above.
+- Cause of the stop: the run passed the conductor's route time limit, a machine matter no repo file changes (as UTB-2659, UTB-2589,
+  UTB-3501). What a retry would meet is also recorded here: main's `check_select.select_backend_tests` on the branch tree `ef009f35b`
+  selects 236 of 254 backend test files (238 when the DEVLOG entry itself is counted, which adds two tests that mention it), 232 of
+  them from `config.py` alone because its import closure reaches nearly every test (102 modules import it directly); the whole suite
+  is the 934.8 s UTB-2735 measured at `-n 4`, and the branch touches app files (links.xml and two Java tests), so the gate splits the
+  4-process budget to `-n 2` and spends its 900 s accept limit on the backend step alone.
+- Conclusion: no repo change is warranted for the give-up itself. The rebased branch was complete work waiting on the conductor
+  and has since landed on main as PR #1154; a retry converges only if the accept budget rises or UTB-3565 is re-scoped (the conductor's call). Narrowing
+  `config.py` selection would be unsound with an import graph, and the repo keeps the soundness-first rule of UTB-2526, UTB-2735,
+  UTB-3249 and UTB-3501. This entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the truncated title is UTB-3565 as the stuck record names it; the accept route's 900 s limit is unchanged since
+  UTB-2735, as nothing in the repo records a change to it.
 
 ## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
 
