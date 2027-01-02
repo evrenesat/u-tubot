@@ -2134,8 +2134,9 @@ All routes take a user token or browser session (a state-changing call from a se
   over `question_max_chars` (1000); 404 for a device that is not theirs; 429 past `max_active` (4) queued or working tasks of one user.
   `spoken_detail` is the spoken-answer level of the task (default `medium`, stored with it): `off` makes no voice ("Server speech" below).
 - `GET /v1/me/research/{id}?after=<seq>&wait_ms=<=25000` (long poll) -> `{"id","question","mode","status":"queued|working|done|failed","error",
-  "steps":[{"seq","kind":"context|vision|search|read|write","text","at"}],"answer":{"spoken","blocks"}|null,"screen","frame_url","created_at",
-  "seconds","cached"}`. `steps` holds only the rows after `after` (seq counts from 1 per task). `answer.spoken` is the text of the
+  "steps":[{"seq","kind":"context|vision|search|read|write","text","at"}],"answer":{"spoken","blocks","notice"}|null,"screen","frame_url","created_at",
+  "seconds","cached"}`. `notice` is null when no page was refused, else `{"sites":["<host>"],"message":"Some pages needed a sign-in"}`
+  (UTB-1027-4). `steps` holds only the rows after `after` (seq counts from 1 per task). `answer.spoken` is the text of the
   level the task was asked with (`spoken_detail`; `off` reads as medium); history and the session tree keep the short line. Held until a step after `after` exists, the task
   finishes, or the wait ends; a finished task answers at once. `screen` is the stored snapshot (a film's stream address is removed). `frame_url`
   is `/v1/me/research/{id}/frame` (the JPEG the vision step looked at) or null. `error` is a fixed public message. `no-store`.
@@ -3280,6 +3281,20 @@ and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home an
   their status and visit count and has a `Mark read` button for each.
 - Clients: backend-only (the phone page and the TV app see nothing new; the extension is not applicable): the admin sees the
   table on the web UI. Tests: `tests/test_research_reading_sites.py`.
+
+### Phone research: sign-in notice in the answer (addendum, UTB-1027-4)
+
+- The answer JSON carries a `notice` field beside `spoken` and `blocks` (in the stored answer only when a site refused;
+  `client_answer` always sends it, null when none). A page read refused with 401, 403 or 429 (`SIGN_IN_STATUSES`), or a
+  browser read behind a sign-in wall, is collected once per site hostname (`site_of`), in the order the pages were read.
+  One or more refused sites make `notice = {"sites":["<host>", ...],"message":"Some pages needed a sign-in"}`; no refused
+  page makes it null. The notice adds no step and does not change the answer text or the blocks: the older per-site text
+  block for a browser sign-in wall stays as before (UTB-1656).
+- Clients: the phone page can show `notice.message` as a banner above the answer, separate from the answer text; the TV
+  has no research UI and the extension is not applicable (`phone-research` row of the parity matrix).
+- Tests: `tests/test_research_notice.py` (a refused page carries the notice with its site and leaves the answer text and
+  steps unchanged; two refused sites are both listed; every page read successfully gives null; a browser sign-in wall
+  also lists its site).
 
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
