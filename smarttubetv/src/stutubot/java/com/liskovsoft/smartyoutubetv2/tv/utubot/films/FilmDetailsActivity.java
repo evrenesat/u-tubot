@@ -11,6 +11,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -22,7 +23,9 @@ import android.widget.TextView;
 
 import com.bumptech.glide.Glide;
 import android.widget.Toast;
+import com.liskovsoft.sharedutils.helpers.Helpers;
 import com.liskovsoft.smartyoutubetv2.common.R;
+import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotFilmDevice;
 import com.liskovsoft.smartyoutubetv2.common.utubot.EpisodeTitle;
 import com.liskovsoft.smartyoutubetv2.common.utubot.UtubotClient;
@@ -84,8 +87,13 @@ public class FilmDetailsActivity extends Activity {
     private static final int EPISODE_STILL_H = 135;
     private static final int EPISODE_SYNOPSIS_LINES = 8;
     private static final int SERIES_CAST_LINES = 8;
+    private static final int EDGE_SLIDE_DP = 32;
+    private static final int EDGE_SLIDE_DISTANCE_DP = 72;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private boolean mEdgeTracking;
+    private float mEdgeStartX;
+    private float mEdgeStartY;
     private final ExecutorService mIo = Executors.newFixedThreadPool(2);
     private UtubotFilmsProgress mProgress;
     private UtubotFilmDevice mDevice;
@@ -386,6 +394,34 @@ public class FilmDetailsActivity extends Activity {
         if (!UtubotFilmsBrowse.goBack(this, getIntent().getStringExtra(UtubotFilmsBrowse.EXTRA_PARENT))) {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            int edge = FilmsUi.dp(this, EDGE_SLIDE_DP);
+            mEdgeTracking = Helpers.isTouchSupported(this) && !Utils.isSystemGestureArrowEnabled(this)
+                    && event.getX() <= edge;
+            mEdgeStartX = event.getX();
+            mEdgeStartY = event.getY();
+        } else if (action == MotionEvent.ACTION_UP) {
+            float dx = event.getX() - mEdgeStartX;
+            float dy = Math.abs(event.getY() - mEdgeStartY);
+            boolean back = mEdgeTracking && dx >= FilmsUi.dp(this, EDGE_SLIDE_DISTANCE_DP) && dx > dy;
+
+            mEdgeTracking = false;
+
+            if (back) {
+                onBackPressed();
+                return true;
+            }
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            mEdgeTracking = false;
+        }
+
+        return super.dispatchTouchEvent(event);
     }
 
     private void onMeta(Item item) {
