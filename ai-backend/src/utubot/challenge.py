@@ -9,11 +9,15 @@ quote takes its time with it, so a claim no line of the video supports never rea
 when he left the statement empty and u·tubot chose the claims itself.
 
 With a statement the claims are the parts of that statement plus the video's lines that bear on it, and `video_silent`
-says the video never spoke about it; without one the main checkable claims of the video are chosen."""
+says the video never spoke about it; without one the main checkable claims of the video are chosen.
+
+Row E3 weighs the evidence of each claim without a model: `rule_verdict` compares the snippets of the neutral and the
+opposite search with the claim's words and returns confirmed, refuted, mixed or insufficient with a confidence."""
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -314,3 +318,131 @@ async def search_evidence(
         opposite = await _query(cfg, search, fetcher, reach, claim.queries[1])
         by_claim[claim.id] = ClaimResults(claim.id, neutral, opposite)
     return ClaimEvidence(by_claim)
+
+
+CONFIRMED = "confirmed"
+REFUTED = "refuted"
+MIXED = "mixed"
+INSUFFICIENT = "insufficient"
+
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "by",
+        "for",
+        "from",
+        "has",
+        "have",
+        "in",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "were",
+        "with",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What code decided about one claim from its evidence, with a confidence and a short summary."""
+
+    claim_id: int
+    verdict: str
+    confidence: float
+    summary: str
+
+
+def _claim_terms(text: str) -> tuple[str, ...]:
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return tuple(dict.fromkeys(word for word in words if word not in _STOPWORDS))
+
+
+def _usable_snippets(query: QueryEvidence) -> tuple[str, ...]:
+    if query.failed:
+        return ()
+    snippets = tuple(hit.snippet.strip() for hit in query.results if hit.ok and hit.snippet.strip())
+    if snippets:
+        return snippets
+    if query.ok and query.snippet.strip():
+        return (query.snippet.strip(),)
+    return ()
+
+
+def _strong_snippets(terms: tuple[str, ...], snippets: tuple[str, ...]) -> int:
+    if not terms:
+        return 0
+    count = 0
+    for snippet in snippets:
+        words = set(re.findall(r"[a-z0-9]+", snippet.lower()))
+        matched = sum(1 for term in terms if term in words)
+        if matched / len(terms) >= 0.5:
+            count += 1
+    return count
+
+
+def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
+    """Weigh one claim's neutral and opposite snippets without a model. A snippet is strong evidence when at least
+    half of the claim's words appear in it; both sides strong is mixed, only the opposite side strong is refuted,
+    only the neutral side strong is confirmed, and no usable or relevant snippet is insufficient."""
+    terms = _claim_terms(claim.text)
+    neutral_snippets = _usable_snippets(evidence.neutral)
+    opposite_snippets = _usable_snippets(evidence.opposite)
+    neutral_strong = _strong_snippets(terms, neutral_snippets)
+    opposite_strong = _strong_snippets(terms, opposite_snippets)
+
+    if not neutral_snippets and not opposite_snippets:
+        return Verdict(
+            claim.id,
+            INSUFFICIENT,
+            0.0,
+            "Both searches failed or returned no usable snippets.",
+        )
+
+    if neutral_strong and opposite_strong:
+        confidence = min(0.6, 0.4 + 0.05 * (neutral_strong + opposite_strong - 2))
+        summary = (
+            f"{neutral_strong} neutral and {opposite_strong} opposite results both bear on the claim; "
+            "the evidence is mixed."
+        )
+        return Verdict(claim.id, MIXED, round(confidence, 2), summary)
+
+    if opposite_strong:
+        confidence = min(0.95, 0.55 + 0.1 * (opposite_strong - 1))
+        confidence = max(0.35, confidence - 0.05 * min(len(neutral_snippets), 2))
+        summary = (
+            f"{opposite_strong} opposite results contradict the claim; "
+            f"{neutral_strong} neutral results support it."
+        )
+        return Verdict(claim.id, REFUTED, round(confidence, 2), summary)
+
+    if neutral_strong:
+        confidence = min(0.95, 0.55 + 0.1 * (neutral_strong - 1))
+        confidence = max(0.35, confidence - 0.05 * min(len(opposite_snippets), 2))
+        summary = (
+            f"{neutral_strong} neutral results support the claim; "
+            f"{opposite_strong} opposite results contradict it."
+        )
+        return Verdict(claim.id, CONFIRMED, round(confidence, 2), summary)
+
+    return Verdict(
+        claim.id,
+        INSUFFICIENT,
+        0.1,
+        "Usable snippets exist but none bears on the claim.",
+    )
