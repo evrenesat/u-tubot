@@ -453,9 +453,11 @@ def touch_player_button(label, what):
     # Modern control bar, in dp: the end pill holds ten compact 30 dp buttons from a 48 dp end margin, Subtitles second from
     # its left; the dock's centre is 448.5 - 30 - 48/2 dp below the row's top, which is the screen's top (ModernVideoPlayerGlue
     # aligns the row at 0). Read the density the app is drawn at instead of assuming the emulator's physical one.
-    px_per_dp = droid.screen_density() / 160.0
+    density = droid.screen_density()
+    px_per_dp = density / 160.0
     x = width - int((48 + (10 - 1.5) * 30) * px_per_dp + 0.5)
     y = int((448.5 - 30 - 48 / 2) * px_per_dp + 0.5)
+    log("%s tap at (%d, %d) from wm density %d dpi" % (label, x, y, density))
     tap(x, y, pause=1.5)
 
 
@@ -746,7 +748,7 @@ def touch_search_text(text):
 
 
 def search_for(text, films=False):
-    """From the main screen (or the Films section): the top bar's Search, the keyboard, the text, Enter."""
+    """From the main screen (or the Films section): the top bar's Search, then the query and the search action (tapped on the on-screen keyboard in touch mode)."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
     if TOUCH:
@@ -836,17 +838,24 @@ def step_7_settings():
 
 
 def step_8_briefing():
-    """A briefing opens full screen with its cover; Right flips to the next page; Back returns to the screen it came from."""
+    """A briefing opens full screen with its cover; Right or a right swipe flips to the next page; Back or an edge swipe returns."""
     shell("am start -n %s/%s" % (PKG, HOME_ACTIVITY))
     wait_for("the main screen", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
     shell("am start -n %s/%s" % (PKG, BRIEFING_HARNESS))
     droid.wait_activity("UtubotBriefingActivity", 15)
     nodes, took = wait_for("the briefing cover", lambda n: has_text(n, "1 / 11") or has_text(n, "Dunes"), timeout=30)
     log("briefing cover after %.1f s" % took)
-    key("right", pause=1.0)
+    if TOUCH:
+        width, height = screen_size()
+        swipe(int(width * 0.25), height // 2, int(width * 0.75), height // 2, 300, pause=1.0)
+    else:
+        key("right", pause=1.0)
     nodes, took = wait_for("the second page", lambda n: has_text(n, "2 / 11"), timeout=10)
     log("second page after %.1f s" % took)
-    key("BACK", pause=1.5)
+    if TOUCH:
+        touch_back(pause=1.5)
+    else:
+        key("BACK", pause=1.5)
     if "UtubotBriefingActivity" in droid.top_activity():
         raise StepFailed("Back did not leave the briefing (top: %s)" % droid.top_activity())
     wait_for("the main screen again", lambda n: text_of(n, "modern_top_bar_search"), timeout=20)
@@ -857,7 +866,7 @@ STEPS = [("1", "app starts to the main screen", step_1_start), ("2", "film card 
          ("3b", "sync a subtitle while the film plays, then undo it", sync_step),
          ("4", "build a cut, play it, Back returns", step_4_cut),
          ("5", "YouTube video opens and plays", step_5_youtube), ("6", "search shows rows", step_6_search),
-         ("7", "settings opens", step_7_settings), ("8", "briefing opens, Right flips, Back returns", step_8_briefing)]
+         ("7", "settings opens", step_7_settings), ("8", "briefing opens, flips, Back returns", step_8_briefing)]
 
 
 def version_of(apk):

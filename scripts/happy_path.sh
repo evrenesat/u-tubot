@@ -192,6 +192,9 @@ adb -s $SERIAL shell settings put global window_animation_scale 0
 adb -s $SERIAL shell settings put global transition_animation_scale 0
 adb -s $SERIAL shell settings put global animator_duration_scale 0
 if [ "$TABLET" = 1 ]; then
+  # The Android TV framework maps the emulator's physical 240 dpi to a density by the display diagonal (329 on 1920x1200).
+  # Force the app to draw at the tablet profile's 240 dpi so the layout and the density-derived touch taps match it.
+  adb -s $SERIAL shell wm density 240
   adb -s $SERIAL shell settings put system accelerometer_rotation 0
   adb -s $SERIAL shell settings put system user_rotation 0
 fi

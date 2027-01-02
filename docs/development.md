@@ -221,9 +221,11 @@ Then start it on its own port and use `-s emulator-5556` on the `adb` calls abov
 ```sh
 . scripts/happy_path/emulator_up.sh
 ( hp_emu_lock && exec emulator -avd tablet -port 5556 -no-window -no-audio -memory 2048 -cores 2 ) &
+adb -s emulator-5556 shell wm density 240
 ```
 
-That is a 10.1" tablet (1920×1200 at 240 dpi, multi-touch).
+That is a 10.1" tablet (1920×1200 at 240 dpi, multi-touch). The Android TV framework maps the emulator's physical 240 dpi to a density by the display
+diagonal (329 on 1920×1200), so `wm density 240` sets the override the app draws at and the tablet layout sees 240 dpi.
 
 ### Mock backend controls
 
@@ -626,7 +628,7 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
 
 ### Happy-path suite (the gate before a release reaches a TV)
 
-`scripts/happy_path.sh <x86 debug apk> [--tablet]` walks the screens a viewer uses, on an emulator, in under 7 minutes (about 5 on p100). Eight steps,
+`scripts/happy_path.sh <x86 debug apk> [--tablet]` walks the screens a viewer uses, on an emulator, in under 7 minutes (about 5 on p100). Nine steps,
 each asserting something visible (uiautomator text, the activity on top, a picture that moves; a screenshot, the screen's texts and the logcat
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
@@ -644,13 +646,15 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
    recorded demo video through the app's player and its position advances: the cassette id is `utubot_demo`, the harness seeds its audio and video into the
    media archive from the suite's local film file, and the stream stub serves those archived bytes (the app cannot fetch YouTube video info offline);
 7. search from Films shows rows for a query: the film from the real backend, the videos from the stub, the category chips;
-8. Settings opens from the rail.
+8. Settings opens from the rail;
+9. a briefing opens full screen with its cover, flips to the next page and Back returns to the screen it came from.
 
 The steps are numbered in `scripts/happy_path/run.py` (`1`, `2`, `3`, `3b`, `4`, …): the subtitle-sync step is `3b`, so `--only 3,3b` runs it.
 
 `--tablet` runs the same steps on a 10-inch tablet profile (1920x1200, density 240, multi-touch, landscape) and drives them with touch taps and swipes:
-the Back gesture is a swipe from the left edge, typing and Enter stay keyboard input, and no D-pad key is sent. The suite creates the `tablet` AVD beside
-the TV one and records `"profile": "tablet-touch"` in the result instead of `"tv-dpad"`.
+the Back gesture is a swipe from the left edge, typing and the search action are tapped on the on-screen keyboard, the briefing flips on a right swipe, and
+no D-pad key is sent. The suite creates the `tablet` AVD beside the TV one, sets the display density override to 240 (the Android TV framework maps the
+emulator's physical 240 dpi to a density by the display diagonal, 329 on 1920x1200) and records `"profile": "tablet-touch"` in the result instead of `"tv-dpad"`.
 
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
 model by the backend tests' mock OpenAI server, `[youtube] offline` with the demo cassette and the archived demo audio/video; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
