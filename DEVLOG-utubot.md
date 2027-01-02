@@ -5,6 +5,39 @@
   yet, went down and never looked above again.
 - `scripts/happy_path/run.py`: `wait_for_card_from_the_top` gives the shelves 8 s to fill, then puts the focus at the top; the way
   down may now take 5 shelves. Which shelf came late is not proven from the logs.
+## 2027-01-02 (UTB-4039: flow-841 stuck again on the profiles B0 note after fix round 6, with five review findings left on the branch)
+
+- Why: UTB-4039 is a find-and-fix on the stuck flow card `flow-841` ("Profiles B0: inventory and design note (no code change)"), which
+  carries task UTB-1107, PR #660 and branch `conduktor/UTB-1107` at head `3508dac19`. The stuck record is the fix cap reached after
+  review round 6 (run 7449) returned CHANGES REQUESTED; accept round 6 (run 7445) had passed the gate in 65 s on the same head, and no
+  fix round 7 ran.
+- Cause 1, the anchor loop again: fix round 6 (run 7431, commit `90c445581`, later rebased to `3508dac19`) re-anchored the note to the
+  then merge-base `33a28ca80` and named the dangling pre-rebase commit `698cb7e86` as the first commit. Rebase moved the branch onto
+  `origin/main` `358a32e02` (PR #1196 on top of UTB-3989, UTB-3994 and UTB-3996); `git merge-base HEAD origin/main` is now `358a32e02`,
+  the first branch commit is `04390efef` with parent `358a32e02`, and `698cb7e86` is not an ancestor of HEAD. The note (`docs/PROFILES_PLAN.md`
+  l.3-6, 109), the branch DEVLOG (l.3, 3232, 3237) and `temp/pr-body-r6.md` still call `33a28ca80` the branch merge-base. The counts
+  (239 decorators / 177 dependencies / 272 `user.name` on post-merge main) and line anchors do match `358a32e02`, so only the base claim
+  and the dangling commit reference are stale.
+- Cause 2, four minor findings still open on `conduktor/UTB-1107` in the docs-only files:
+  - `docs/PROFILES_PLAN.md` l.407 says the three B1 tables are created by `_migrate`; `ai-backend/src/utubot/db.py` runs
+    `executescript(SCHEMA)` before `_migrate` and `_migrate` only calls `_add_missing_columns`, matching the note's own `db.SCHEMA`
+    wording (l.375).
+  - `docs/PROFILES_PLAN.md` l.189 says NULL `cut_requests.profile_key` means a background/server-created job, never a viewer request,
+    while l.196 routes a NULL key to the bare user; rows created before B2a/B3a become NULL when the column is added, and
+    `ai/CONTRACT.md` l.3748-3751 repeats only background jobs store NULL. The wording must cover old viewer rows and NULL as the
+    default profile's bare user key.
+  - `docs/PROFILES_PLAN.md` l.260-261 omits the stored `mProfileName`: `MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/googlecommon/service/oauth/YouTubeAccount.java`
+    l.121-122 returns `mProfileName` when set, else `getNameProfileName()` (l.133-134, spaces to `_`, else `anonymous`).
+  - `docs/PROFILES_PLAN.md` l.109 reads as if the three `mcp_server.py` decorators are added to 239; they are themselves `@app`
+    decorators (`mcp_server.py` l.119, 141, 149) already in the 239 count, with no `@router` decorators there.
+- Conclusion: no main repo change can clear this loop; all findings are in the docs-only files on `conduktor/UTB-1107`, and landing the
+  same note on main from this find-and-fix branch would duplicate it and conflict with PR #660. The conductor should run a fix round 7
+  on `conduktor/UTB-1107` at head `3508dac19`, anchor it to current merge-base/origin/main `358a32e02`, apply the five review findings
+  and rewrite the PR body (the old `temp/pr-body-r6.md` is scratch). Nothing on this branch touches `docs/PROFILES_PLAN.md` or
+  `ai/CONTRACT.md`. This DEVLOG entry gives the task branch a diff of its own, so the run delivers.
+- Tests: docs-only, `sh scripts/check.sh --base origin/main` ends with `check: pass` (heavy Gradle skipped for docs-only).
+- Assumption: flow-841 is UTB-1107's B0 note (PR #660, branch `conduktor/UTB-1107`) and the stuck record is review round 6 run 7449
+  after accept round 6 run 7445, with no fix round 7 because the fix cap was reached.
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
