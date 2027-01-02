@@ -4,12 +4,14 @@
   prompt received: once SplashActivity was gone that was the application context, so Import setup and Pair with code closed
   the menu and then built their field on a context that cannot own a window (`BadTokenException`, swallowed by
   SimpleEditDialog). Settings → Backend works because its context is the live screen under the dialog.
-- Fix: `UtubotPairing.liveContext` keeps an activity context while it is alive, else takes `UtubotScreen.screenContext()`; the
-  prompt and both choices resolve their target through it. Import setup and Pair with code open their field on the screen that
-  is up.
+- Fix: `UtubotPairing.liveContext` keeps an activity context while it is alive, else takes
+  `UtubotScreen.nonDialogScreenContext()` (the last non-dialog screen behind the menu, even while the menu's dialog activity
+  has paused it); the prompt and both choices resolve their target through it. Import setup and Pair with code open their
+  field on the replacement screen, not on the menu's own dialog activity.
 - Tests: `UtubotSetupFlowTest.firstLaunchPrompt_importOpensTheFieldOnTheScreenThatReplacedTheActivity` and
-  `firstLaunchPrompt_pairOpensTheFieldOnTheScreenThatReplacedTheActivity` build the menu on an activity, finish it and bring
-  up the replacement before selecting, and assert the AlertDialog is showing on the replacement with `simple_edit_value`.
+  `firstLaunchPrompt_pairOpensTheFieldOnTheScreenThatReplacedTheActivity` build the menu on an activity, finish it, bring
+  up the replacement, resume the menu's dialog activity and pause the replacement before selecting, and assert the
+  AlertDialog is hosted by the replacement, not the dialog activity, with `simple_edit_value`.
 - Happy path: step 1 of `scripts/happy_path/run.py` now installs from a cleared app (`pm clear`), waits for the first-run
   menu, picks Import setup and waits for the `simple_edit_value` field; then the suite's settings (without the prompt-done
   presets) are seeded and the app restarts to the main screen. `docs/development.md` step 1 follows.
