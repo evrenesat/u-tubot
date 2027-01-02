@@ -56,6 +56,48 @@
 - Tests: docs-only, `sh scripts/check.sh --base origin/main` ends with `check: pass` (heavy Gradle skipped for docs-only).
 - Assumption: flow-841 is UTB-1107's B0 note (PR #660, branch `conduktor/UTB-1107`) and the stuck record is review round 6 run 7449
   after accept round 6 run 7445; fix round 7 landed at head `977f73078`.
+## 2027-01-02 (UTB-4042: flow-866 stuck on stale SettingsScreen screenshot references after the phone search field landed; fix round 4 regenerated them)
+
+- Why: UTB-4042 is a find-and-fix on the stuck flow card `flow-866` ("Review fixes on PR 592 (settings search): search keys too;
+  phone app..."), which carries task UTB-1048, PR #592 and branch `conduktor/UTB-1048`; the stuck record says the last fix round
+  ended without a commit, so at the stuck time (2027-01-02 01:41 UTC) the head stayed unchanged at `a6535bfb6`.
+- Branch state: the current merge base is `1d7b3114e` (UTB-4049); against it the branch carries 30 files, 1555 insertions and
+  202 deletions at its current pushed head `6574177e2` (fix/docs). Against the old merge base `358a32e02` the branch carries
+  57 files, 3318 insertions and 257 deletions. `git merge-tree --write-tree origin/main conduktor/UTB-1048` is clean
+  (`5ee5df4ce1983ccb95c71249dfef1bae2f7ab303` at `6574177e2` with `origin/main` `cb5243078`, UTB-4063; `4a0e425b842c380b580caf64a277bd6e7538caab`
+  with `origin/main` `e5da39d2e`, UTB-1071, the review's fetch). At the DEVLOG commit time (04:21 UTC) `origin/main` was already
+  `1d7b3114e` (UTB-4049 landed at 04:07:22 UTC). The work is on `conduktor/UTB-1048`, not on main, and PR #592 never landed on
+  main.
+- Cause: on head `a6535bfb6`, `cd phone && ./gradlew --no-daemon -PwakewordCache=/tmp/wakeword-cache :app:validateDebugScreenshotTest`
+  fails 4 of 48 tests - `SettingsScreenPreview` and `SettingsScreenSleepNeverPreview` in both night modes report
+  `ImageComparisonAssertionError`. The screen (`SettingsScreen.kt`) gained the search field, the `SettingGroup` blocks and the
+  hidden-state notes in commits after the references were last regenerated, so the four 360 x 3000 dp reference pictures were
+  stale; the phone screenshot check is part of the accept gate's heavy step, and the last fix round that tried to close it ended
+  without a commit, leaving the same head.
+- Fix on `conduktor/UTB-1048`: fix round 4 regenerated those four references
+  (`SettingsScreenPreview_c1c95ece_0.png`, `SettingsScreenPreview_d8df0690_0.png`,
+  `SettingsScreenSleepNeverPreview_c1c95ece_0.png`, `SettingsScreenSleepNeverPreview_d8df0690_0.png`). The branch was replayed
+  onto `1d7b3114e` (UTB-4049) at 04:08:39 UTC, so the fix is reachable through `d0a4717c4` (wip checkpoint, the four PNG blobs
+  and the DEVLOG line), `d62ef2118` (fix/settings, the DEVLOG record) and the current pushed head `6574177e2` (fix/docs). The
+  four PNG blobs are identical in the old unreachable commit `0cf6f3b26` and `6574177e2`, and `SettingsScreen.kt` is unchanged
+  between them. `10a01321f`, `6bb4ff12c`, `0cf6f3b26` and `0bde0a705` exist only as loose objects and are not reachable from
+  any ref; do not review or accept them. On `6574177e2` `validateDebugScreenshotTest` is green (48 tests, 0 failures).
+- Checks on `6574177e2` (the same PNG blobs as `0cf6f3b26`): backend `tests/test_settings_index.py` + `test_settings_search_help.py` + `test_settings_schema.py` +
+  `test_device_settings.py` 102 passed; `node --test tests/js/settings.test.mjs` 38 passed; phone `:app:testDebugUnitTest` green
+  (including `SettingsSearchTest` and `UtubotApiTest`); `:common:testStutubotDebugUnitTest` for `UtubotSettingsSchemaTest` and
+  `UtubotSettingsSyncTest` green; screenshot validation green; merge-tree with `origin/main` (`cb5243078`, UTB-4063) clean.
+- Conclusion: no main repo change is warranted - main already has the phone settings search screen
+  (`phone/app/src/main/java/dev/utubot/phone/ui/SettingsScreen.kt` with the "Search settings" `OutlinedTextField` and
+  `SettingsSearch.search`, plus `SettingsSearch.kt`), and main's `SettingsScreenPreview`/`SettingsScreenSleepNeverPreview`
+  references match main's current screen (last regenerated with main's last SettingsScreen change, `0ab716eaf` on 2026-12-29;
+  `dcce424d3` on 2026-12-31 touched only the ScreenPreviews.kt wake previews, not the SettingsScreen references). The stale
+  references exist only on `conduktor/UTB-1048`, where `SettingsScreen.kt` gained key search, `SettingGroup` blocks and
+  hidden-state notes after main's references were regenerated. The fix is on `conduktor/UTB-1048`; the conductor should accept
+  and review its current pushed head `6574177e2` (the fix replayed through `d0a4717c4`, `d62ef2118` and `6574177e2`), not the
+  old head `a6535bfb6`. This DEVLOG entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the truncated flow title is UTB-1048's task ("Review fixes on PR 592 (settings search): search keys too; phone
+  app...") and `flow-866` carries it; `d0a4717c4`, `d62ef2118` and `6574177e2` were pushed to `conduktor/UTB-1048` after the
+  stuck time; current `origin/main` is `cb5243078` (UTB-4063), and at the review's fetch it was `e5da39d2e` (UTB-1071).
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
