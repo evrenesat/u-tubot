@@ -105,6 +105,13 @@
 - Assumption: the server continue answer carries episode lists as `episodes` (per card or top-level map/array) or `episode_lists`; the parser accepts those shapes, plus `[season,number,title,releasedMs]` tuples, so it works whether the field is on the card or the root. No backend wire change in this slice.
 - Tests: `UtubotFilmsContinueTest` gains three cases (episode data on a card fills the cache and the local fallback next card; a top-level episode map does the same; a stored copy fills the cache when drawn); `UtubotFilmsBrowseTest` gains `twoTvsWithTheSameServerAnswerShareTheEpisodeCache` (same answer, identical cards and both caches filled); `BrowsePresenterFilmsEntryTest` gains `aFreshServerCopySkipsThePerTvEpisodeFetch` (a fresh copy draws the row with zero catalogue meta requests). Targeted `:common:testStutubotDebugUnitTest` for those classes green.
 - Parity: TV only; the browser extension has no Films section or Continue watching (Not applicable, parity matrix row `continue-watching` unchanged).
+## 2027-01-02 (the cut step of the happy path looks for its film from the top)
+
+- Why: the sprint builds 4 and 6 failed at step 4 ("the Paper Moons card is not on the screen") while build 3, with the same TV
+  code, passed. Both screenshots show the focus on the third shelf: `card_into_view` read the screen while a shelf was not there
+  yet, went down and never looked above again.
+- `scripts/happy_path/run.py`: `wait_for_card_from_the_top` gives the shelves 8 s to fill, then puts the focus at the top; the way
+  down may now take 5 shelves. Which shelf came late is not proven from the logs.
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
