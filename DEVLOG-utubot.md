@@ -4051,3 +4051,8 @@
 - The shell bridge `UtubotNative.wakeMode()` answers `on`, `off` or `paused:<end ms>` only to the server origin; `PhoneWebScreen` hands it the current `PhoneViewModel.wakeMode` through `rememberUpdatedState`, beside `wakePhrase()`.
 - The page reads `wakeMode()` like `wakePhrase()`: a pause whose time has passed reads as `on`, and an older app without the call gives nothing so the page keeps today's text. `wakeLabel`/`wakeStateLabel` show `Wake word paused until HH:MM` (local) or `Wake word off` instead of the phrase line; `voiceui` re-asks the state on every draw, so the pause ending shows by itself, and the mic stays enabled in all three states.
 - Tests: `tests/js/onset.test.mjs` (on/off/paused, expired pause reads on, older bridge, label and mic row) and `ShellTest.theBridgeTellsTheWakeModeOnlyToTheServerPage`; `tests/test_phone_release_feed.py` and `:app:testDebugUnitTest` green.
+
+## 2027-01-02 (UTB-4088: the phone voice service stays asleep after a process kill)
+
+- `SleepPersist` keeps the sleeping flag in `utubot_sleep` SharedPreferences; the service writes `true` when the sleep watch enters `Sleeping`, reads it in `onCreate` so a restart restores the asleep state and skips opening the microphone, and clears it on `ACTION_WAKE`, `ACTION_TAP` and shutdown.
+- Tests: `SleepPersistTest` (write/read round-trip, missing key false, clear removes the key), plus `SleepWatchTest`, `MicStatusTest`, `ListeningLauncherTest` and `HubCoexistenceTest` green.

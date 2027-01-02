@@ -73,6 +73,7 @@ class VoiceService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
     }
     @Volatile private var signalSeen = false
+    private var sleepPersist: SleepPersist? = null
     @Volatile private var detector: OpenWakeWordDetector? = null
     private var counts: WakeCountStore? = null
     private var cue: AndroidCue? = null
@@ -111,6 +112,8 @@ class VoiceService : Service() {
     override fun onCreate() {
         super.onCreate()
         VoiceHub.micLog = { Log.i(LOG_TAG, it) }
+        sleepPersist = SleepPersist.open(this)
+        if (sleepPersist?.read() == true) VoiceHub.setSleeping(true)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -126,10 +129,12 @@ class VoiceService : Service() {
             ACTION_PAUSE_USER -> pauseFor(minutes)
             ACTION_RESUME_USER -> pauseCoordinator.resumeNow()
             ACTION_WAKE -> {
+                sleepPersist?.clear()
                 VoiceHub.setSleeping(false)
                 begin("wake")
             }
             ACTION_TAP -> {
+                sleepPersist?.clear()
                 VoiceHub.setSleeping(false)
                 idle.tapStarted()
                 begin("tap")
@@ -421,6 +426,7 @@ class VoiceService : Service() {
             SleepPhase.Active -> notifier.post()
             SleepPhase.Warning -> notifyMessage(SLEEP_WARNING_TEXT, SLEEP_WARNING_MS)
             SleepPhase.Sleeping -> {
+                sleepPersist?.write(true)
                 VoiceHub.setSleeping(true)
                 machine.requestStop("sleep")
                 notifier.post()
@@ -547,6 +553,7 @@ class VoiceService : Service() {
         starting = null
         stopWhenIdle = false
         reopenWhenIdle = false
+        sleepPersist?.clear()
         VoiceHub.setSleeping(false)
         VoiceHub.serviceRunning = false
         VoiceHub.startSent = false
