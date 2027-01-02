@@ -305,6 +305,7 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
                         settings = voiceSettings,
                         appSettings = appSettings,
                         server = pairing?.server.orEmpty(),
+                        token = pairing?.token,
                         onSave = vm::saveVoiceSettings,
                         onSaveApp = vm::saveAppSettings,
                         onForget = { vm.closeSettings(); vm.forget() },
