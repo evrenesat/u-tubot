@@ -6,6 +6,38 @@
 - Branch state at this writing (`origin/main` `7e6464d62`): `origin/conduktor/UTB-1048` is `ed535af0b` (fix r9, run 7746, UTB-4207, pushed at 18:13 UTC: `MIC_SOURCE_HELP` built from `MicSource.entries`, schema `phone.mic_source` description/help carrying the displayed phrases, `MAX_HELP_CHARS` 320, tests and DEVLOG); `origin/conduktor/UTB-1038` is `d29edb828` (flow-907, PR #592, its own review fixes). No main code change beyond the pinning test is warranted because the finding is on the PR branch, and landing the branch feature on main would duplicate PR #607.
 - Tests: `cd ai-backend && uv run pytest -q tests/test_phone_settings_displayed_help.py` passes (2 tests); `sh scripts/check.sh --base origin/main`.
 - Assumption: `flow-866` carries UTB-1048's task and PR #607 (the duplicated task text names PR 592 and branch `conduktor/UTB-1038`); the stuck record is the fix-cap classification and the open finding is the review r8 Microphone source row finding.
+## 2027-01-02 (UTB-4218: flow-802 stuck on the tablet branch's open review r3 findings and failing tablet happy-path step 3b)
+
+- Why: UTB-4218 is a find-and-fix on the stuck flow card `flow-802` ("u-tubot on a 10-inch tablet: find and close what is still missing for touch"),
+  which carries task UTB-3353, PR #1166 and branch `conduktor/UTB-3353`. The stuck record is `flow_card:flow:flow-802`, stuck 2027-01-02T18:37:02Z,
+  just after flow-802 review r3 (run 7744, ended 18:36:34 UTC) returned CHANGES REQUESTED on branch head `25ecc6ec9`.
+- Branch state: `conduktor/UTB-3353` is rebased onto `a6448ca0a` and carries the tablet work at `25ecc6ec9` (`fix/tablet: touch-only briefing step and 240 dpi profile`);
+  accept r3 (run 7713) passed the gate on that head (`check: pass`, 352.859 s). The branch's tablet happy path run in fix r3 (run 7688) on `6e3370a72`
+  FAILED at step 3b: "did not see the Subtitles dialog within 25 s", with the density-derived Subtitles tap at `(1465, 592)` from `wm density` 240 dpi;
+  run 7688 spent the remaining time debugging the control bar and stopped at the 90-minute limit (exit 143) before recapturing screenshots or rerunning the pass.
+- Open review r3 findings (all on `conduktor/UTB-3353`, not on main): (1) High: `docs/screenshots/tablet/01..08` are still drawn at 320 dpi, not the declared
+  240 dpi tablet profile (the logo glyph is 82 px, about 320 dpi, while the 43 dp logo at 240 dpi would be ~62 px; portrait at 600 dp hides the clock and shrinks
+  the search field, unlike the 240 dpi 800 dp profile); recapture all eight at 240 dpi. (2) High: the recorded tablet pass is at unreachable `83d8d4cb9` (eight
+  steps, old density-2 touch drive); no pass of HEAD's nine-step touch-only drive on 240 dpi is recorded; rerun `scripts/happy_path.sh <apk> --tablet` on HEAD and
+  record the commit and result, fixing the drive if it fails. (3) Medium: `scripts/happy_path/run.py:558-559` on the branch still sends `key("up")` in
+  `wait_for_card_from_the_top` without a TOUCH guard (called by step 4), violating "no D-pad key is sent"; use an upward swipe in touch mode.
+  (4) Low: the DEVLOG still says the pass "passed all eight steps" while the suite has nine steps.
+- Fix-stage state: fix r3 had two attempts at the 90-minute limit: run 7467 (ended 02:51:25 UTC with exit 143, no commit; pushed_sha stayed `d2697ca17`) and
+  run 7688 (ended 15:40:46 UTC with exit 143 after committing/pushing `6e3370a72`). After the rebase to `25ecc6ec9`, accept r3 (run 7713, 15:55:46 UTC) passed and
+  review r3 (run 7744) asked for changes; no fix round 4 ran, so the reviewed head `25ecc6ec9` is unchanged and another fix round on that same head cannot
+  clear the open findings. The flow's sprint commits on `devel` (latest `dfd040baa` at 18:36:48) all name `Sprint-Source: conduktor/UTB-3353@d2697ca17`,
+  an unreachable pre-rebase commit (2027-01-01 22:24), not the branch head `25ecc6ec9`; the devel preview therefore lacks the fix r3 changes (briefing touch
+  step 8, 240 dpi override, docs and tests).
+- Conclusion: no main repo change can clear this loop. Main has no tablet mode, tablet happy-path drive or tablet screenshots (`scripts/happy_path/run.py` on main
+  has no `TOUCH` path and `docs/screenshots/tablet/` is absent), so landing the fixes on main from this find-and-fix branch would duplicate the branch work and
+  conflict with PR #1166. The conductor should run one more fix round on `conduktor/UTB-3353` (or supply the extra fix round if the cap is reached) with enough
+  time for the emulator run: fix the density-derived Subtitles tap so step 3b passes, rerun `scripts/happy_path.sh <apk> --tablet` on the rebased head and record
+  the pass, recapture all eight tablet screenshots at 240 dpi, guard `wait_for_card_from_the_top` with an upward swipe in touch mode, and correct the DEVLOG
+  eight/nine-step wording; also refresh the flow-802 sprint source to the new head so `devel` carries the latest tablet fix instead of `d2697ca17`.
+- Tests: docs-only; `sh scripts/check.sh --base origin/main` ends `check: pass` (heavy Gradle skipped for docs-only).
+- Assumption: the stuck flow card `flow-802` is UTB-3353's flow (the flow-802 sprint commits name `conduktor/UTB-3353` and review r3 run 7744 reads the UTB-3353 task
+  text), and "the last fix round changed nothing" describes the fix-stage retry exhaustion at review r3 (run 7467 ended without a commit; run 7688 committed
+  `6e3370a72` but stopped before fixing the tablet pass and screenshots), not a main repo defect.
 
 ## 2027-01-02 (UTB-4141: profiles note and parity matrix follow-ups)
 
