@@ -4046,3 +4046,8 @@
 - `SettingsWalkGuardsTest` now checks the Accounts dialog outside the walk: the avatar lookup runs for every account, while the recording test asserts zero avatar requests, so a `true` mutation of the `isRecording()` guard fails.
 - `SettingsSearchOpenTest` opens a multi-step entry through `SettingsSearchPresenter.open`, proving the section traversal re-reads the opened section's cards and runs the nested row to its dialog; it also covers a negative step index, so dropping the `< 0` guard fails with an index error.
 - Each new test was run against its production-line mutation (always no avatars, no `getTopItems` refresh, no negative guard) and failed; the full `:common:testStutubotDebugUnitTest` suite and `sh scripts/check.sh --base origin/main --heavy` pass.
+## 2027-01-02 (UTB-4063: the phone page shows the wake word state when it is paused or off)
+
+- The shell bridge `UtubotNative.wakeMode()` answers `on`, `off` or `paused:<end ms>` only to the server origin; `PhoneWebScreen` hands it the current `PhoneViewModel.wakeMode` through `rememberUpdatedState`, beside `wakePhrase()`.
+- The page reads `wakeMode()` like `wakePhrase()`: a pause whose time has passed reads as `on`, and an older app without the call gives nothing so the page keeps today's text. `wakeLabel`/`wakeStateLabel` show `Wake word paused until HH:MM` (local) or `Wake word off` instead of the phrase line; `voiceui` re-asks the state on every draw, so the pause ending shows by itself, and the mic stays enabled in all three states.
+- Tests: `tests/js/onset.test.mjs` (on/off/paused, expired pause reads on, older bridge, label and mic row) and `ShellTest.theBridgeTellsTheWakeModeOnlyToTheServerPage`; `tests/test_phone_release_feed.py` and `:app:testDebugUnitTest` green.

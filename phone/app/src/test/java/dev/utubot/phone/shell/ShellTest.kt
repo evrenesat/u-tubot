@@ -7,6 +7,7 @@ import dev.utubot.phone.voice.Speaker
 import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PlaybackGate
 import dev.utubot.phone.voice.VoiceState
+import dev.utubot.phone.voice.WakeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -206,6 +207,18 @@ class BridgeTest {
         assertEquals("", foreign.wakePhrase())
         foreign.spoke("nope")
         assertEquals(2, spoke.size)
+    }
+
+    @Test
+    fun theBridgeTellsTheWakeModeOnlyToTheServerPage() = runTest {
+        val on = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "hey jarvis" }, mode = { WakeMode.On })
+        assertEquals("on", on.wakeMode())
+        val paused = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "hey jarvis" }, mode = { WakeMode.PausedUntil(1_700_000_000_000L) })
+        assertEquals("paused:1700000000000", paused.wakeMode())
+        val off = NativeBridge({ true }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "hey jarvis" }, mode = { WakeMode.Off })
+        assertEquals("off", off.wakeMode())
+        val foreign = NativeBridge({ false }, RecordingSpeaker(), this, { true }, {}, { VoiceState.Idle }, PlaybackGate { }, { "hey jarvis" }, mode = { WakeMode.On })
+        assertEquals("", foreign.wakeMode())
     }
 
     @Test

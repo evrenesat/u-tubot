@@ -2,7 +2,7 @@
 // voiceState, playbackStarted, playbackEnded, micPause, micResume, standExit) is feature-detected; the shell calls
 // `window.utubotPhone.ask(text, mode)`, `.setVoiceState(state)`, `.setVoiceLevel(level, elapsedS)`, `.setDuck(level)` and
 // `.setStand(on)` (enter or leave stand mode). Newer shells also offer `lastOnsetAgoMs()` (see onset.js),
-// `wakePhrase()` (the wake phrase to show), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
+// `wakePhrase()` (the wake phrase to show), `wakeMode()` (on, off or paused:<end ms>), `spoke(text)` (what the page's audio is about to say, for the echo filter) and
 // `setSpokenDetail(level)` (off, short, medium or full: how much of an answer is read aloud and sent with each question).
 // `setSendAfter(seconds)` (how long a question waits before it is sent) and `cancel()` (drop the question that is waiting) reach the page too.
 // Asks and cancels that arrive before the page is ready replay in the order they arrived.
@@ -51,6 +51,23 @@ export function wakePhrase() {
     const value = n && typeof n.wakePhrase === "function" ? n.wakePhrase() : null;
     const text = typeof value === "string" ? value.trim() : "";
     return text && text.length <= WAKE_PHRASE_MAX ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+// The wake-word state the shell reports ("on", "off" or "paused:<end ms>"); null when absent or older, and a pause whose time has passed reads as on.
+export function wakeMode() {
+  const n = native();
+  try {
+    const value = n && typeof n.wakeMode === "function" ? n.wakeMode() : null;
+    const text = typeof value === "string" ? value.trim() : "";
+    if (text === "on" || text === "off") return text;
+    const match = /^paused:(\d+)$/.exec(text);
+    if (!match) return null;
+    const until = Number(match[1]);
+    if (!Number.isFinite(until)) return null;
+    return until > Date.now() ? `paused:${until}` : "on";
   } catch {
     return null;
   }

@@ -114,6 +114,7 @@ fun PhoneWebScreen(
     holder.sendAfterS = sendAfterS
     holder.standOn = standOn
     val currentVoice by rememberUpdatedStateOf(voice)
+    val currentWakeMode by rememberUpdatedStateOf(wakeMode)
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         val allowed = granted[Manifest.permission.RECORD_AUDIO] == true
@@ -275,6 +276,7 @@ fun PhoneWebScreen(
                             phrase = { VoiceHub.status.value.wakePhrase },
                             onSpoke = { VoiceHub.loop?.spoke(it) },
                             onStandExit = onStandExit,
+                            mode = { currentWakeMode },
                         ),
                         BRIDGE_NAME,
                     )

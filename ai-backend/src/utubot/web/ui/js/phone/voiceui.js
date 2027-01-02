@@ -6,9 +6,10 @@ import { VOICE_VIEWS, meterBars, recordingText } from "./logic.js";
 
 const METER_BARS = 5;
 
-// `wakeText` (optional) gives the wake phrase label, or null for the generic text. `wakeStop` (optional) gives the line under the
+// `wakeText` (optional) gives the wake phrase label, or null for the generic text. `wakeStateText` (optional) gives the
+// paused/off line shown while idle, or null when the wake word is on. `wakeStop` (optional) gives the line under the
 // timer of a wake-started recording, or null for none.
-export function createVoiceControls({ onMic, onCancel, wakeText = () => null, wakeStop = () => null }) {
+export function createVoiceControls({ onMic, onCancel, wakeText = () => null, wakeStateText = () => null, wakeStop = () => null }) {
   const mic = h("button", { type: "button", class: "mic idle", "aria-label": VOICE_VIEWS.idle.label, onclick: onMic }, icon("mic"));
   const text = h("span", { class: "voice-text", role: "status", "aria-live": "polite", text: VOICE_VIEWS.idle.label });
   const time = h("span", { class: "voice-time", "aria-hidden": "true" });
@@ -22,22 +23,35 @@ export function createVoiceControls({ onMic, onCancel, wakeText = () => null, wa
   cancel.hidden = true;
   const row = h("div", { class: "voice-row", dataset: { voice: "idle" } }, h("span", { class: "voice-label" }, stack), cancel);
   let shown = "idle";
+  let shownLabel = VOICE_VIEWS.idle.label;
   let shownWake = null;
 
+  function labelFor(view) {
+    const spec = VOICE_VIEWS[view] || VOICE_VIEWS.idle;
+    if (view === "wake") return wakeText() || spec.label;
+    if (view === "idle") return wakeStateText() || spec.label;
+    return spec.label;
+  }
+
   function update(view, elapsedS = 0, level = 0, wakeStarted = false) {
+    const spec = { ...(VOICE_VIEWS[view] || VOICE_VIEWS.idle) };
+    const label = labelFor(view);
     if (view !== shown) {
-      const spec = { ...(VOICE_VIEWS[view] || VOICE_VIEWS.idle) };
-      if (view === "wake") spec.label = wakeText() || spec.label;
       shown = view;
+      shownLabel = label;
       mic.className = "mic " + view;
       mic.disabled = spec.disabled;
-      mic.setAttribute("aria-label", spec.label);
+      mic.setAttribute("aria-label", label);
       mount(mic, icon(spec.icon));
-      text.textContent = spec.label;
+      text.textContent = label;
       row.dataset.voice = view;
       detail.hidden = view !== "recording";
       cancel.hidden = !spec.cancel;
       shownWake = null;
+    } else if (label !== shownLabel) {
+      shownLabel = label;
+      mic.setAttribute("aria-label", label);
+      text.textContent = label;
     }
     if (view === "recording") {
       if (wakeStarted !== shownWake) {

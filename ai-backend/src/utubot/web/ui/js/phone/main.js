@@ -3,7 +3,7 @@ import { fmtAgo } from "../components.js";
 import { clear, h, icon, mount } from "../dom.js";
 import { createStallDetector, reportStall } from "./stalls.js";
 import { createToast } from "./toast.js";
-import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, standExit, stopSpeaking, trackTextFocus, wakePhrase } from "./bridge.js";
+import { cancelVoice, currentVoiceState, duckLevel, hasPlaybackBridge, hasVoice, install, playback, speak, spoke, startVoice, standExit, stopSpeaking, trackTextFocus, wakeMode, wakePhrase } from "./bridge.js";
 import { createStand } from "./stand.js";
 import { createFollowUp } from "./followup.js";
 import { aboutLine, createOnsetTracker } from "./onset.js";
@@ -18,7 +18,7 @@ import { createWatchAlong } from "./watchalong.js";
 import { renderTasteView } from "./taste.js";
 import { createSegmentPlayer, segmentsUrl } from "./segments.js";
 import { WATCH_HASH } from "./watchlogic.js";
-import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HEAR_HELP, HEAR_LABELS, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTHING_TO_CANCEL_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, SPOKEN_DETAILS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenDetailOf, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
+import { ACCURATE, CANCELLED_NOTICE, CANCEL_FAILED_NOTICE, CANCELLING_NOTICE, DEFAULT_QUESTION, HEAR_HELP, HEAR_LABELS, HOLD_MAX_MS, NO_WORDS_NOTICE, NOTHING_TO_CANCEL_NOTICE, NOTICE_MS, QUICK, REPLACE_NOTICE, SEND_AFTER_DEFAULT_S, SPOILER_TOAST, SPOILER_TOAST_MS, SPOKEN_DETAILS, addHeld, answerTitle, askBody, createGrace, dismissHeld, docHash, hasSpoiler, heardNotice, ignoredNotice, isCancelWord, isFinished, isHeld, micAction, sendAfterOf, speaksAnswers, turnCheck, turnView, userHasTurn, wakeLabel, wakeStateLabel, wakeStopText, plural, sessionHash, mayReload, modeReasonText, createAnswerModeStore, modeToSend, onScreenTitle, rememberSpokenDetail, startSpokenDetail, spokenDetailOf, spokenLanguage, voiceMode, parseRoute, progress, stateLine, stepLabel, stripContent, suggestions, playerFraction } from "./logic.js";
 import { heldCards } from "./held.js";
 
 const LONG_POLL_MS = 25_000;
@@ -85,6 +85,8 @@ const audio = new Audio();
 // No `playback.track` for the answer: it runs sentence by sentence (segments.js), and the shell hears one start and one end
 // per answer, never one per sentence, or the microphone would reopen between them. The queue and the player below say so.
 const onsets = createOnsetTracker();
+const wakeTextLine = () => wakeLabel(wakePhrase(), wakeMode());
+const wakeStateLine = () => wakeStateLabel(wakeMode());
 // The TV an ask is about: the choice, else the TV the strip shows. The screen poll stays unpinned under Auto.
 const askDevice = () => askDeviceOf(app.choice, app.tv);
 const turnDevice = createTurnDevice(askDevice);
@@ -1194,7 +1196,7 @@ function renderFollowUp(cur) {
       send();
     }
   });
-  const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText: () => wakeLabel(wakePhrase()), wakeStop: () => wakeStopText(wakePhrase()) }) : null;
+  const mic = hasVoice() ? createVoiceControls({ onMic: () => onFollowUpMic(cur), onCancel: () => { followUp.clear(); cancelVoice(); }, wakeText: wakeTextLine, wakeStateText: wakeStateLine, wakeStop: () => wakeStopText(wakePhrase()) }) : null;
   followUpControls = mic;
   return h("section", { class: "followup" }, h("h2", { text: "Ask a follow-up" }), h("div", { class: "compose" }, field, mic ? mic.mic : null, h("button", { type: "button", class: "send", "aria-label": "Send follow-up", onclick: send }, icon("chevron"))), cur.session_id ? h("button", { class: "linklike", type: "button", onclick: () => openSession(cur.session_id) }, icon("branch"), "See the whole conversation") : null);
 }
@@ -1407,10 +1409,11 @@ function buildAskbar() {
   const toggle = h("div", { class: "toggle", role: "group", "aria-label": "Default answer mode" }, modeButtons.map(([, b]) => b));
   const hear = buildHear();
   if (hasVoice()) {
-    const wakeText = () => wakeLabel(wakePhrase());
+    const wakeText = wakeTextLine;
+    const wakeStateText = wakeStateLine;
     const wakeStop = () => wakeStopText(wakePhrase());
-    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
-    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStop });
+    askControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStateText, wakeStop });
+    watchControls = createVoiceControls({ onMic, onCancel: () => cancelVoice(), wakeText, wakeStateText, wakeStop });
   }
   const send = h("button", { type: "button", class: "send", "aria-label": "Send", onclick: () => submit(input.value, false, true) }, icon("chevron"));
   mount(askbar, chipRow, h("div", { class: "row" }, toggle), hear, hearHelp, askControls ? askControls.row : null, h("div", { class: "compose" }, input, askControls ? askControls.mic : null, send));

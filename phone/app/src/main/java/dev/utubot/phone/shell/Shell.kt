@@ -9,6 +9,7 @@ import dev.utubot.phone.voice.SpokenDetail
 import dev.utubot.phone.voice.PAUSE_REASON_PAGE
 import dev.utubot.phone.voice.VoiceHub
 import dev.utubot.phone.voice.VoiceState
+import dev.utubot.phone.voice.WakeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -100,6 +101,13 @@ const val STOP_PLAYBACK_SCRIPT = "window.utubotPhone && window.utubotPhone.stopP
 
 fun voiceStateName(state: VoiceState): String = state.name.lowercase()
 
+/** The wake-word state as the page reads it: on, off, or paused until a wall-clock time in ms. */
+fun wakeModeName(mode: WakeMode): String = when (mode) {
+    WakeMode.On -> "on"
+    WakeMode.Off -> "off"
+    is WakeMode.PausedUntil -> "paused:${mode.atMs}"
+}
+
 /** Hands native voice events to the page. [run] must evaluate on the WebView's main thread. */
 class PagePort(private val run: (String) -> Unit) {
     private var lastState: String? = null
@@ -163,6 +171,7 @@ class NativeBridge(
     private val onSpoke: (String) -> Unit = { },
     private val onCancelVoice: () -> Unit = { },
     private val onStandExit: () -> Unit = { },
+    private val mode: () -> WakeMode = { WakeMode.On },
 ) {
     @Volatile private var speaking: Job? = null
     private val generation = java.util.concurrent.atomic.AtomicInteger()
@@ -225,6 +234,10 @@ class NativeBridge(
     /** The phrase that wakes the phone ("hey jarvis"), or an empty text when no wake word is active. */
     @android.webkit.JavascriptInterface
     fun wakePhrase(): String = if (trusted()) phrase() else ""
+
+    /** The wake-word state (on, off or paused:<end ms>), or an empty text to a page from elsewhere. */
+    @android.webkit.JavascriptInterface
+    fun wakeMode(): String = if (trusted()) wakeModeName(mode()) else ""
 
     @android.webkit.JavascriptInterface
     fun voiceState(): String = if (trusted()) voiceStateName(state()) else ""

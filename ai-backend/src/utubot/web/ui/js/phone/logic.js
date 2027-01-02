@@ -408,8 +408,34 @@ export const VOICE_VIEWS = {
   error: { label: "Voice error", icon: "mic", disabled: false, cancel: false },
 };
 
-// The label of the wake view: names the phrase when the shell tells it, else the generic text.
-export function wakeLabel(phrase) {
+function pausedUntilMs(mode) {
+  const text = typeof mode === "string" ? mode.trim() : "";
+  const match = /^paused:(\d+)$/.exec(text);
+  if (!match) return null;
+  const until = Number(match[1]);
+  return Number.isFinite(until) ? until : null;
+}
+
+function localClock(ms) {
+  const when = new Date(ms);
+  const hours = String(when.getHours()).padStart(2, "0");
+  const minutes = String(when.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
+}
+
+// The wake-word state line for paused or off, or null when the wake word is on (or an older shell does not tell it).
+export function wakeStateLabel(mode, now = Date.now()) {
+  const text = typeof mode === "string" ? mode.trim() : "";
+  if (text === "off") return "Wake word off";
+  const until = pausedUntilMs(text);
+  if (until === null || until <= now) return null;
+  return `Wake word paused until ${localClock(until)}`;
+}
+
+// The label of the wake view: paused or off wins, else names the phrase when the shell tells it, else the generic text.
+export function wakeLabel(phrase, mode = null, now = Date.now()) {
+  const state = wakeStateLabel(mode, now);
+  if (state) return state;
   const text = typeof phrase === "string" ? phrase.trim() : "";
   return text ? `Say ${text} or tap the mic` : VOICE_VIEWS.wake.label;
 }

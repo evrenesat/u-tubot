@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
 import { ONSET_MAX_MS, TYPED_IDLE_MS, TYPED_MAX_MS, aboutLine, createOnsetTracker, nativeOnsetAgoMs } from "../../src/utubot/web/ui/js/phone/onset.js";
-import { duckLevel, install, spoke, wakePhrase } from "../../src/utubot/web/ui/js/phone/bridge.js";
-import { VOICE_VIEWS, wakeLabel } from "../../src/utubot/web/ui/js/phone/logic.js";
+import { duckLevel, install, spoke, wakeMode, wakePhrase } from "../../src/utubot/web/ui/js/phone/bridge.js";
+import { VOICE_VIEWS, wakeLabel, wakeStateLabel } from "../../src/utubot/web/ui/js/phone/logic.js";
 import { createVoiceControls } from "../../src/utubot/web/ui/js/phone/voiceui.js";
 
 function clockAt(start = 1000) {
@@ -141,6 +141,90 @@ test("the wake view shows the phrase label in the mic row", () => {
   const plain = createVoiceControls({ onMic() {}, onCancel() {} });
   plain.update("wake");
   assert.equal(plain.mic.attributes["aria-label"], VOICE_VIEWS.wake.label);
+});
+
+test("the wake mode bridge reads on, off and a paused end; an expired pause reads as on; an older shell gives nothing", () => {
+  globalThis.window = { UtubotNative: {} };
+  assert.equal(wakeMode(), null);
+  globalThis.window.UtubotNative = { wakeMode: () => "on" };
+  assert.equal(wakeMode(), "on");
+  globalThis.window.UtubotNative = { wakeMode: () => "off" };
+  assert.equal(wakeMode(), "off");
+  const future = Date.now() + 600_000;
+  globalThis.window.UtubotNative = { wakeMode: () => `paused:${future}` };
+  assert.equal(wakeMode(), `paused:${future}`);
+  globalThis.window.UtubotNative = { wakeMode: () => `paused:${Date.now() - 1_000}` };
+  assert.equal(wakeMode(), "on");
+  for (const bad of ["paused:soon", "paused:", "", "  ", "maybe"]) {
+    globalThis.window.UtubotNative = { wakeMode: () => bad };
+    assert.equal(wakeMode(), null, bad);
+  }
+  globalThis.window.UtubotNative = { wakeMode() { throw new Error("x"); } };
+  assert.equal(wakeMode(), null);
+  delete globalThis.window.UtubotNative;
+  assert.equal(wakeMode(), null);
+});
+
+test("the wake line follows on, paused and off, and an older shell keeps today's phrase text", () => {
+  const future = Date.now() + 60_000;
+  const when = new Date(future);
+  const clock = `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
+  const paused = wakeLabel("hey jarvis", `paused:${future}`, Date.now());
+  assert.equal(paused, `Wake word paused until ${clock}`);
+  assert.ok(!paused.includes("Say hey jarvis"));
+  assert.equal(wakeLabel("hey jarvis", "off"), "Wake word off");
+  assert.equal(wakeLabel("hey jarvis", "on"), "Say hey jarvis or tap the mic");
+  assert.equal(wakeLabel("hey jarvis", null), "Say hey jarvis or tap the mic");
+  assert.equal(wakeLabel("hey jarvis", `paused:${Date.now() - 1_000}`, Date.now()), "Say hey jarvis or tap the mic");
+  assert.equal(wakeLabel("hey jarvis"), "Say hey jarvis or tap the mic");
+  assert.equal(wakeLabel(""), "Say R2T4 or tap the mic");
+  assert.equal(wakeStateLabel("on"), null);
+  assert.equal(wakeStateLabel(null), null);
+  assert.equal(wakeStateLabel("off"), "Wake word off");
+});
+
+test("the mic line shows paused or off while idle and the mic still works, and an older shell stays as it was", () => {
+  const clicks = [];
+  let mode = "off";
+  const controls = createVoiceControls({
+    onMic: () => clicks.push("mic"),
+    onCancel() {},
+    wakeText: () => wakeLabel("hey jarvis", mode),
+    wakeStateText: () => wakeStateLabel(mode),
+  });
+  controls.update("idle");
+  assert.equal(controls.mic.attributes["aria-label"], "Wake word off");
+  assert.equal(controls.mic.disabled, false);
+  controls.mic.dispatch("click");
+  mode = "on";
+  controls.update("wake");
+  assert.equal(controls.mic.attributes["aria-label"], "Say hey jarvis or tap the mic");
+  assert.equal(controls.mic.disabled, false);
+  controls.mic.dispatch("click");
+  assert.deepEqual(clicks, ["mic", "mic"]);
+
+  const old = createVoiceControls({ onMic() {}, onCancel() {}, wakeText: () => wakeLabel("hey jarvis", null) });
+  old.update("idle");
+  assert.equal(old.mic.attributes["aria-label"], VOICE_VIEWS.idle.label);
+  old.update("wake");
+  assert.equal(old.mic.attributes["aria-label"], "Say hey jarvis or tap the mic");
+});
+
+test("the line asks the wake state again on every draw so a pause that ends shows as on", () => {
+  let mode = `paused:${Date.now() + 60_000}`;
+  const controls = createVoiceControls({
+    onMic() {},
+    onCancel() {},
+    wakeText: () => wakeLabel("hey jarvis", mode),
+    wakeStateText: () => wakeStateLabel(mode),
+  });
+  controls.update("idle");
+  assert.match(controls.mic.attributes["aria-label"], /^Wake word paused until /);
+  mode = "on";
+  controls.update("idle");
+  assert.equal(controls.mic.attributes["aria-label"], VOICE_VIEWS.idle.label);
+  controls.update("wake");
+  assert.equal(controls.mic.attributes["aria-label"], "Say hey jarvis or tap the mic");
 });
 
 test("setDuck reaches the page, queues until it is ready, and clamps the level", () => {
