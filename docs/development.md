@@ -626,7 +626,7 @@ a main checkout on p100 with `scripts/ext-release/install.sh` (as root; `--enabl
 
 ### Happy-path suite (the gate before a release reaches a TV)
 
-`scripts/happy_path.sh <x86 debug apk>` walks the screens a viewer uses, on an emulator, in under 7 minutes (about 5 on p100). Eight steps,
+`scripts/happy_path.sh <x86 debug apk> [--tablet]` walks the screens a viewer uses, on an emulator, in under 7 minutes (about 5 on p100). Eight steps,
 each asserting something visible (uiautomator text, the activity on top, a picture that moves; a screenshot, the screen's texts and the logcat
 tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
@@ -648,6 +648,10 @@ tail on a failure, under the run directory `$HP_WORK/run-<time>/`):
 
 The steps are numbered in `scripts/happy_path/run.py` (`1`, `2`, `3`, `3b`, `4`, …): the subtitle-sync step is `3b`, so `--only 3,3b` runs it.
 
+`--tablet` runs the same steps on a 10-inch tablet profile (1920x1200, density 240, multi-touch, landscape) and drives them with touch taps and swipes:
+the Back gesture is a swipe from the left edge, typing and Enter stay keyboard input, and no D-pad key is sent. The suite creates the `tablet` AVD beside
+the TV one and records `"profile": "tablet-touch"` in the result instead of `"tv-dpad"`.
+
 Stubs: the real `ai-backend` of the checkout (`scripts/happy_path/backend.py`) with Stremio's HTTP replaced by `scripts/happy_path/fixtures.py`, the editor
 model by the backend tests' mock OpenAI server, `[youtube] offline` with the demo cassette and the archived demo audio/video; `scripts/emulator_mock_films.py` is the catalogue, add-on, subtitles, film file
 (the archived demo bytes, byte ranges, `/__mock/media?latency=S`) and YouTube search. The sync job's window step is replaced too (`fixtures.sync_listener`, the `listener` seam of
@@ -661,8 +665,7 @@ every mode once on its own backend per mode, asserts the message the TV shows (r
 playing film a dump takes many seconds or never answers) and that the subtitle file on the TV did not change for the failures, and
 saves one screenshot per line under `docs/screenshots/films/sync/`. It runs with the backend's environment (`cd ai-backend && uv run --offline python
 ../scripts/happy_path/sync_walk.py shift …`), not with the system python3: its fixtures import httpx. `HP_WALK="unsure_shift" scripts/happy_path.sh <apk> --only 1`
-runs walk modes on the suite's own emulator after its steps; `unsure_shift` is the question the TV asks for a shift with medium confidence. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if
-missing and removed again only when the run added it). The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
+runs walk modes on the suite's own emulator after its steps; `unsure_shift` is the question the TV asks for a shift with medium confidence. The emulator runs as uid nobody under the loopback-only firewall rule of that uid (added if missing and removed again only when the run added it); without root it runs as the caller and the loopback DNS server keeps host names unreachable. The whole run holds `/tmp/utubot-android.lock` and, from before the emulator starts,
 `/tmp/utubot-emulator.lock` (the one emulator of this host; a run that finds it held exits 5 at once instead of racing it, UTB-1272).
 Run as root (the release gate), the suite restarts itself in a network namespace of its own once the dependencies are synced: other jobs use the same fixed
 ports, and in its own network none of them can hold a port or reach its emulator.
@@ -677,7 +680,7 @@ the working directory, the pass-file directory and the emulator port; `--only 2,
 and with it the emulator lock, until that emulator is stopped.
 
 Sign-off: a run that passes every step writes `/root/code/temp/happy-path/pass-<versionName of the apk>.json` (version, result, apk SHA-256, commit,
-steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
+profile, steps and seconds); a failed run writes `last-fail-<version>.json`. The owner's TV only gets a release that has such a file: `tv-install --require-pass
  <version>` refuses otherwise (exit 5, reason in `/root/code/temp/tv-install/log.txt`). `scripts/happy_path_release.sh <version>` produces the file for a
 published release: it fetches the tag and sources the lock helper from it — the watchdog runs the script extracted from the tag in a clone that may
 sit on an old checkout without `scripts/happy_path/` (UTB-1304) — then takes both locks (`LOCK`, `EMU_LOCK` and `OUT` override the paths), first
