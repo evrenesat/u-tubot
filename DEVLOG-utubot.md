@@ -6,51 +6,50 @@
 - `scripts/happy_path/run.py`: `wait_for_card_from_the_top` gives the shelves 8 s to fill, then puts the focus at the top; the way
   down may now take 5 shelves. Which shelf came late is not proven from the logs.
 ## 2027-01-02 (UTB-4039: flow-841 stuck again on the profiles B0 note after fix round 6, with five review findings left on the branch)
+## 2027-01-02 (UTB-4039 r2: flow-841 profiles B0 note — current main, landed fix round 7 and the round 8 re-anchor)
 
 - Why: UTB-4039 is a find-and-fix on the stuck flow card `flow-841` ("Profiles B0: inventory and design note (no code change)"), which
-  carries task UTB-1107, PR #660 and branch `conduktor/UTB-1107` at head `3508dac19`. The stuck record is the fix cap reached after
-  review round 6 (run 7449) returned CHANGES REQUESTED; accept round 6 (run 7445) had passed the gate in 65 s on the same head, and no
-  fix round 7 ran.
-- Cause 1, the anchor loop again: fix round 6 (run 7431, commit `90c445581`, later rebased to `3508dac19`) re-anchored the note to the
-  then merge-base `33a28ca80` and named the dangling pre-rebase commit `698cb7e86` as the first commit. `conduktor/UTB-1107` is still at
-  head `3508dac19`; `git merge-base conduktor/UTB-1107 origin/main` remains `358a32e02` only because UTB-1107 has not been rebased onto
-  the newer main. The first branch commit is `04390efef` with parent `358a32e02`; `698cb7e86` and `90c445581` are dangling
-  non-ancestors. At review time `origin/main` was `661b4e68f` (UTB-4014, merged before this branch's rebase onto it at 02:04; this
-  branch's `git merge-base HEAD origin/main` is `661b4e68f`), and `origin/main` is now `670f15fbf` (UTB-4024), which changes only
-  `scripts/` and `docs/development.md` and leaves `ai-backend` and `ai/CONTRACT.md` identical to `661b4e68f`; the counts and anchors
-  below hold on both `661b4e68f` and `670f15fbf`. The note (`docs/PROFILES_PLAN.md` l.3-6, 109), the branch DEVLOG (l.3, 3232, 3237)
-  and `temp/pr-body-r6.md` still call `33a28ca80` the branch merge-base, and the note's l.112 still cites `origin/main` `358a32e02`.
-- Counts and anchors on `661b4e68f`/`670f15fbf` (UTB-4014 added `GET /v1/admin/users/{name}/secrets` and `POST /v1/admin/tv-accounts`
-  in `app.py`): 241 route decorators (not 239), 177 dependencies (176 `Depends(current_user)` plus one `Depends(current_user_or_query)`),
-  and 272 `user.name` occurrences (264 in the 19 decorator modules plus 8 in `auth.py`, `research.py` and `webauth.py`). The note's l.112
-  "At current `origin/main` `358a32e02` ... checks its matrix against 239/177/272" is therefore stale; the matrix is 241/177/272. The
-  anchors the old entry called valid are shifted: `app.py` `authenticated` 777->788, `current_user` 800->811,
-  `Depends(current_user_or_query)` 2070->2154, `/v1/videos/{id}/cuts` 2089->2173 (POST 2190->2274), `/cut-choice` 2223->2307;
-  `auth.py` `device_id_of` 462->484; `db.py` `executescript(SCHEMA)` 592->594, `self._migrate()` call 594->596 and `def _migrate`
-  603->605; `ai/CONTRACT.md` shifts +20 lines, so the branch's profile block 3738-3759 becomes 3758-3779 and l.3748-3751 becomes
-  l.3768-3771 after the rebase onto `661b4e68f`.
-- Cause 2, four minor findings still open on `conduktor/UTB-1107` in the docs-only files:
-  - `docs/PROFILES_PLAN.md` l.407 says the three B1 tables are created by `_migrate`; `ai-backend/src/utubot/db.py` runs
-    `executescript(SCHEMA)` before `_migrate`, so the three tables are created by `db.SCHEMA`, not by `_migrate`, matching the note's own
-    `db.SCHEMA` wording (l.375). `_migrate` is not only `_add_missing_columns`: it also runs UPDATE/DELETE statements, `_once`,
-    `_migrate_film_progress_error_clips` and `_migrate_asr_cache_v4`.
-  - `docs/PROFILES_PLAN.md` l.189 says NULL `cut_requests.profile_key` means a background/server-created job, never a viewer request,
-    while l.196 routes a NULL key to the bare user; rows created before B2a/B3a become NULL when the column is added, and
-    `ai/CONTRACT.md` l.3748-3751 (l.3768-3771 after the rebase onto `661b4e68f`) repeats only background jobs store NULL. The wording must cover old viewer rows and NULL as the
-    default profile's bare user key.
-  - `docs/PROFILES_PLAN.md` l.260-261 omits the stored `mProfileName`: `MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/googlecommon/service/oauth/YouTubeAccount.java`
-    l.121-122 returns `mProfileName` when set, else `getNameProfileName()` (l.133-134, spaces to `_`, else `anonymous`).
-  - `docs/PROFILES_PLAN.md` l.109 reads as if the three `mcp_server.py` decorators are added to 239; they are themselves `@app`
-    decorators (`mcp_server.py` l.119, 141, 149) already in the decorator count (241 on `661b4e68f`), with no `@router` decorators there.
-- Conclusion: no main repo change can clear this loop; all findings are in the docs-only files on `conduktor/UTB-1107`, and landing the
-  same note on main from this find-and-fix branch would duplicate it and conflict with PR #660. The conductor should run a fix round 7
-  on `conduktor/UTB-1107` at head `3508dac19`, rebase it onto `origin/main` `661b4e68f` (now `670f15fbf`, same backend) and anchor it to
-  that post-rebase merge-base (`661b4e68f`/`670f15fbf`: 241 decorators / 177 dependencies / 272 `user.name` and the shifted anchors
-  above), apply the five review findings and rewrite the PR body (the old `temp/pr-body-r6.md` is scratch). Nothing on this branch
-  touches `docs/PROFILES_PLAN.md` or `ai/CONTRACT.md`. This DEVLOG entry gives the task branch a diff of its own, so the run delivers.
+  carries task UTB-1107, PR #660 and branch `conduktor/UTB-1107` at head `977f73078`. The stuck record is the fix cap reached after
+  review round 6 (run 7449) returned CHANGES REQUESTED; accept round 6 (run 7445) had passed the gate in 65 s on the old head, and fix
+  round 7 has since landed.
+- Branch state: `conduktor/UTB-1107` is at head `977f73078`. Fix round 7 landed (commits `6adeb70cd` and `43d5ad61f`, rebased onto
+  `origin/main` `1d7b3114e` at 04:18; the rebased commits are `21406724f`, `a15637417` and final `977f73078`). Its current merge-base
+  is `1d7b3114e` and its first commit is `3438ca771` with parent `1d7b3114e`. The branch note (`docs/PROFILES_PLAN.md` l.3-6, l.112)
+  and branch DEVLOG (`DEVLOG-utubot.md` l.3-4, l.12) still claim merge-base/first commit `358a32e02`/`04390efef` and `origin/main`
+  `670f15fbf`, so they are stale after the rebase onto `1d7b3114e`. The note, DEVLOG and `ai/CONTRACT.md` have the round 7 wording
+  (`db.SCHEMA` created by `executescript(SCHEMA)` before `_migrate`, NULL `cut_requests.profile_key` covering old viewer rows and
+  background jobs and routing to the bare user key, `mProfileName` fallback, and the `mcp_server.py` decorator clarification), so the
+  four minor findings are no longer open; fix round 7 must not be rerun on old head `3508dac19` or applied again.
+- Current main: at review time `origin/main` was `e5da39d2e`; it is now `cb5243078` (UTB-4063, phone web UI JS, phone Android and
+  DEVLOG only). The backend-bearing merge after `670f15fbf` is `1d7b3114e` (UTB-4049), which changes `ai-backend/src/utubot/app.py`,
+  `db.py`, `config.py`, `film_continue_routes.py`, `ai/CONTRACT.md`, `docs/server.md` and adds `film_continue_seen.py`. `e5da39d2e`
+  (UTB-1071) and `cb5243078` change no backend Python file or `ai/CONTRACT.md`, so the backend counts and anchors are those of
+  `1d7b3114e` on current main. Current counts on main and on the branch merge-base `1d7b3114e`: 241 route decorators (not 239), 177
+  dependencies (176 `Depends(current_user)` plus one `Depends(current_user_or_query)`) and 273 `user.name` occurrences (265 in the 19
+  decorator modules plus 8 in `auth.py`, `research.py` and `webauth.py`), not 272. B1 checks its matrix against 241/177/273.
+- Shifted anchors on `1d7b3114e`/current main (against the old `670f15fbf` values): `app.py` `authenticated` 790 (not 788),
+  `current_user` 813 (not 811), `Depends(current_user_or_query)` 2163 (not 2154), `/v1/videos/{video_id}/cuts` GET 2182 / POST 2283
+  (not 2173/2274), `/cut-choice` 2316 (not 2307); `auth.py` `device_id_of` remains 484; `db.py` `executescript(SCHEMA)` 597,
+  `self._migrate()` 599 and `def _migrate` 608 (not 594/596/605); `ai/CONTRACT.md` net shift from base `358a32e02` is +21 lines (not
+  +20), and the branch's post-round-7 profile block is at lines 3759-3782 with `cut_requests.profile_key` at 3770-3773.
+- Stale branch anchors still on `conduktor/UTB-1107`: the note and branch DEVLOG carry anchors from `358a32e02`, e.g. `app.py`
+  l.2070/l.2223/l.2089 and `db.py` l.592/l.603, which do not match its `1d7b3114e` merge-base (2163/2316/2182 and 597/608); note
+  l.112 still cites `origin/main` `670f15fbf` and the 241/177/272 matrix, and l.3-6 still claim base `358a32e02`/first commit
+  `04390efef`.
+- This task branch base: `git merge-base HEAD origin/main` is `670f15fbf` (the task branch sits on `670f15fbf` and includes UTB-4024,
+  not only UTB-4014), not `661b4e68f`; after current main it remains `670f15fbf`.
+- Conclusion: no main repo change can clear this loop; all remaining work is in the docs-only files on `conduktor/UTB-1107`, and
+  landing the same note on main from this find-and-fix branch would duplicate it and conflict with PR #660. Do not follow the old
+  `670f15fbf` rebase conclusion. The conductor should direct fix round 8 to `conduktor/UTB-1107` at head `977f73078` and re-anchor the
+  branch note and branch DEVLOG to its current merge-base `1d7b3114e` with the 241/177/273 counts and shifted anchors above, replacing
+  the note/DEVLOG `origin/main` line with current `origin/main` `cb5243078` (`e5da39d2e` at review; backend-bearing `1d7b3114e`). If
+  the conductor rebases `conduktor/UTB-1107` onto current main `cb5243078`, the backend counts and anchors remain identical and the
+  base line must name that post-rebase merge-base `cb5243078`. Apply no already-landed round 7 finding again and rewrite the PR body
+  (the old `temp/pr-body-r6.md` is scratch). Nothing on this branch touches `docs/PROFILES_PLAN.md` or `ai/CONTRACT.md`. This DEVLOG
+  entry gives the task branch a diff of its own, so the run delivers.
 - Tests: docs-only, `sh scripts/check.sh --base origin/main` ends with `check: pass` (heavy Gradle skipped for docs-only).
 - Assumption: flow-841 is UTB-1107's B0 note (PR #660, branch `conduktor/UTB-1107`) and the stuck record is review round 6 run 7449
-  after accept round 6 run 7445, with no fix round 7 because the fix cap was reached.
+  after accept round 6 run 7445; fix round 7 landed at head `977f73078`.
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
