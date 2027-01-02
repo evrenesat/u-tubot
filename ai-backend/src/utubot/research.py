@@ -4272,6 +4272,30 @@ class ResearchService:
                 leads[source.url] = (lead, (source.title, source.url))
             if got is None or not any(kind in got[1] for kind in TEXT_TYPES):
                 if got is None and refused:
+                    if self._browser_fallback(user):
+                        read = await self._browser_page(task_id, source, user, fallback=True)
+                        if read == BROWSER_READ:
+                            record_reading_site(
+                                self.db,
+                                source.url,
+                                source.site,
+                                clock=self.clock(),
+                                read=True,
+                            )
+                        else:
+                            self.step(task_id, STEP_READ, f"Could not read {source.site}")
+                            if read == BROWSER_SIGN_IN:
+                                record_reading_site(
+                                    self.db,
+                                    source.url,
+                                    source.site,
+                                    clock=self.clock(),
+                                    read=False,
+                                    sign_in_status=READING_SITE_SIGN_IN,
+                                )
+                                signed.append(source.site)
+                                refused_sites.append(source.site)
+                        return
                     record_reading_site(
                         self.db,
                         source.url,
@@ -4315,11 +4339,35 @@ class ResearchService:
             and host_matches(site_of(url), self.cfg.research.browser_read_hosts)
         )
 
-    async def _browser_page(self, task_id: int, source: Source, user: UserConfig) -> str:
+    def _browser_fallback(self, user: UserConfig) -> bool:
+        """True when a plain page read refused with a sign-in status may go to the research browser: the server
+        has a browser, the viewer may use it and the accurate writer's whole routed chain is a local model."""
+        from .web_reader import browser_allowed
+
+        return bool(
+            self.browser is not None and browser_allowed(user) and self._local_answer_model()
+        )
+
+    def _local_answer_model(self) -> bool:
+        """Whether every target of the accurate writer's routed chain (fallbacks included) is a local engine:
+        text read with the viewer's sign-in goes only to a local model."""
+        taste = getattr(self, "taste", None)
+        if taste is None:
+            return False
+        rc = self.cfg.research
+        task = self.cfg.llm.answer.model_copy(update={"max_tokens": rc.write_max_tokens})
+        task = self.cfg.llm.route_task(ROUTE_ACCURATE_WRITE, task)
+        chain = self.llm.chain(task, rc.accurate_model or None, task.feature)
+        return bool(chain) and all(taste.is_local(provider, name) for provider, name in chain)
+
+    async def _browser_page(
+        self, task_id: int, source: Source, user: UserConfig, *, fallback: bool = False
+    ) -> str:
         """One page through the research browser: `BROWSER_READ` when its text is on the source, `BROWSER_SIGN_IN`
         when the page is behind a sign-in wall (the browser stayed on another site, or the snapshot is a login
         form), `BROWSER_FAILED` for every other end (a busy or down browser, a refused URL, a captcha page). Only
-        the sign-in wall is worth telling the viewer about."""
+        the sign-in wall is worth telling the viewer about. A `fallback` read (after a plain refusal) says it read
+        the page via the viewer's browser."""
         from .web_reader import read_page as browser_read
 
         result = await browser_read(
@@ -4335,7 +4383,8 @@ class ResearchService:
         if outcome.kind != page_outcome.OK:
             return BROWSER_FAILED
         source.text = " ".join(result.text.split())[: self.cfg.research.page_max_chars]
-        self.step(task_id, STEP_READ, f"Read {source.site} through the browser")
+        wording = "via your browser" if fallback else "through the browser"
+        self.step(task_id, STEP_READ, f"Read {source.site} {wording}")
         return BROWSER_READ
 
     async def _wikipedia_lead(self, url: str) -> str | None:
