@@ -1,3 +1,10 @@
+## 2027-01-02 (UTB-4136: the server Continue answer carries the authoritative watched set and the TV uses it)
+
+- Why: design checkpoint 9. Each TV kept its own local watched-state copy, so a title marked watched on one TV could still draw as unfinished on another until the next sync round-trip.
+- What: `film_continue_routes.continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (a film's title id or an episode id), covered by the ETag (`ai/CONTRACT.md` updated). `UtubotFilmsContinue.Parsed` parses it into `watchedIds`; while a fresh server copy is drawn, queued local titles in `UtubotFilmsContinue.rows` call `UtubotFilmsProgress.continueRow(now, parsed.watchedIds)` and do not merge this TV's `UtubotFilmStates`. `UtubotFilmsProgress.continueRow(long, Set<String>)` treats a passed watched id as finished and skips watched episodes for the next card; the local fallback in `UtubotFilmsBrowse.libraryRows` passes `UtubotFilmStates.watchedIds()` as before, so a TV with no fresh server copy keeps its local watched states. `UtubotFilmStates.watchedIds()` reads the on watched film/episode ids. The emulator mock Continue answer carries an empty `watched_ids`.
+- Tests: backend `test_film_continue_routes.py` adds the authoritative `watched_ids` and ETag-follows-watched case; TV `UtubotFilmsContinueTest` parses watched ids; `UtubotFilmsBrowseTest` adds the fresh copy ignoring local states, drawing a queued title with server watched ids, two TVs agreeing after one sync round, and the local fallback using this TV's watched states; `UtubotFilmsProgressTest` checks server watched ids finish a film and skip a watched episode. Named backend tests and `:common:testStutubotDebugUnitTest` for the three classes green.
+- Parity: TV only; the browser extension has no Films section or Continue watching (Not applicable).
+
 ## 2027-01-02 (the cut step of the happy path looks for its film from the top)
 
 - Why: the sprint builds 4 and 6 failed at step 4 ("the Paper Moons card is not on the screen") while build 3, with the same TV

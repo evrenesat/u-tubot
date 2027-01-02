@@ -147,9 +147,10 @@ public final class UtubotFilmsContinue {
 
     /**
      * The parsed answer: the cards, the progress seq it was computed from, how many titles it hides (kept only as a count),
-     * and the episode lists the answer carries for series (empty when it carries none). The lists are kept by
-     * {@link #rows} and {@link #refresh} in this TV's episode cache, so the offline fallback row and episode names read
-     * the server's copy instead of fetching the catalogue independently; the details screen still parses the catalogue.
+     * the episode lists the answer carries for series (empty when it carries none), and the watched ids the server derives from
+     * (a film's title id or an episode id; empty when it carries none). The lists are kept by {@link #rows} and {@link #refresh}
+     * in this TV's episode cache, so the offline fallback row and episode names read the server's copy instead of fetching the
+     * catalogue independently; the details screen still parses the catalogue.
      */
     public static final class Parsed {
         public final List<Card> items;
@@ -157,16 +158,24 @@ public final class UtubotFilmsContinue {
         public final int hiddenCount;
         /** The episode lists the answer carries, by series IMDb id; empty when it carries none */
         public final Map<String, List<UtubotFilmsCatalog.Episode>> episodes;
+        /** The watched ids the server treats as authoritative for this answer: films' title ids and episodes' ids */
+        public final Set<String> watchedIds;
 
         public Parsed(List<Card> items, long seq, int hiddenCount) {
-            this(items, seq, hiddenCount, Collections.emptyMap());
+            this(items, seq, hiddenCount, Collections.emptyMap(), Collections.emptySet());
         }
 
         public Parsed(List<Card> items, long seq, int hiddenCount, Map<String, List<UtubotFilmsCatalog.Episode>> episodes) {
+            this(items, seq, hiddenCount, episodes, Collections.emptySet());
+        }
+
+        public Parsed(List<Card> items, long seq, int hiddenCount, Map<String, List<UtubotFilmsCatalog.Episode>> episodes,
+                      Set<String> watchedIds) {
             this.items = items;
             this.seq = seq;
             this.hiddenCount = hiddenCount;
             this.episodes = episodes == null ? Collections.emptyMap() : episodes;
+            this.watchedIds = watchedIds == null ? Collections.emptySet() : watchedIds;
         }
     }
 
@@ -246,7 +255,7 @@ public final class UtubotFilmsContinue {
         Map<String, UtubotFilmsProgress.Row> local = new HashMap<>();
 
         if (!queued.isEmpty()) {
-            for (UtubotFilmsProgress.Row row : progress.continueRow(System.currentTimeMillis())) {
+            for (UtubotFilmsProgress.Row row : progress.continueRow(System.currentTimeMillis(), parsed.watchedIds)) {
                 local.put(row.titleId, row);
             }
         }
@@ -396,8 +405,56 @@ public final class UtubotFilmsContinue {
         }
 
         JSONArray hidden = root.optJSONArray("hidden");
+        Set<String> watchedIds = new HashSet<>();
+        collectWatchedIds(root.opt("watched_ids"), watchedIds);
+        collectWatchedIds(root.opt("watchedIds"), watchedIds);
 
-        return new Parsed(cards, root.optLong("seq", 0), hidden == null ? 0 : hidden.length(), episodes);
+        return new Parsed(cards, root.optLong("seq", 0), hidden == null ? 0 : hidden.length(), episodes, watchedIds);
+    }
+
+    /** Reads the server's watched ids, as a flat array of film title ids and episode ids or a title-keyed object */
+    private static void collectWatchedIds(Object holder, Set<String> watchedIds) {
+        if (holder instanceof JSONArray) {
+            JSONArray array = (JSONArray) holder;
+
+            for (int i = 0; i < array.length(); i++) {
+                Object value = array.opt(i);
+
+                if (value instanceof String) {
+                    String id = (String) value;
+
+                    if (!id.isEmpty()) {
+                        watchedIds.add(id);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        if (holder instanceof JSONObject) {
+            JSONObject object = (JSONObject) holder;
+            java.util.Iterator<String> keys = object.keys();
+
+            while (keys.hasNext()) {
+                String key = keys.next();
+                Object value = object.opt(key);
+
+                if (value instanceof Boolean && (Boolean) value) {
+                    watchedIds.add(key);
+                } else if (value instanceof JSONArray) {
+                    JSONArray episodes = (JSONArray) value;
+
+                    for (int i = 0; i < episodes.length(); i++) {
+                        Object episode = episodes.opt(i);
+
+                        if (episode instanceof String && !((String) episode).isEmpty()) {
+                            watchedIds.add((String) episode);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
