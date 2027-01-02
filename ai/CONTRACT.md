@@ -3281,12 +3281,13 @@ and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home an
 
 - The answer JSON carries a `notice` field beside `spoken` and `blocks` (in the stored answer only when a site refused;
   `client_answer` always sends it, null when none). A page read refused with 401, 403 or 429 (`SIGN_IN_STATUSES`), or a
-  browser read behind a sign-in wall, is collected once per site hostname (`site_of`), in the order the pages were read.
-  One or more refused sites make `notice = {"sites":["<host>", ...],"message":"Some pages needed a sign-in"}`; no refused
-  page makes it null. The notice adds no step and does not change the answer text or the blocks: the older per-site text
-  block for a browser sign-in wall stays as before (UTB-1656).
+  browser read behind a sign-in wall, is collected once per site hostname (`site_of`), in the order the pages were listed
+  for reading. One or more refused sites make `notice = {"sites":["<host>", ...],"message":"Some pages needed a sign-in"}`;
+  no refused page makes it null. The notice adds no step and does not change the answer text or the blocks: the older
+  per-site text block for a browser sign-in wall stays as before (UTB-1656).
 - Clients: the phone page can show `notice.message` as a banner above the answer, separate from the answer text; the TV
-  has no research UI and the extension is not applicable (`phone-research` row of the parity matrix).
+  has no research UI and the extension shows it through the same phone page in a tab from the panel (`research-notice` row
+  of the parity matrix).
 - Tests: `tests/test_research_notice.py` (a refused page carries the notice with its site and leaves the answer text and
   steps unchanged; two refused sites are both listed; every page read successfully gives null; a browser sign-in wall
   also lists its site).

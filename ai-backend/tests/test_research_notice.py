@@ -4,6 +4,8 @@ changing the answer text; with no refusal the notice is null. Mock search/pages/
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 import pytest
 
@@ -88,3 +90,30 @@ async def test_a_browser_sign_in_wall_also_lists_the_site_in_the_notice(env, wor
         "sites": ["news.example"],
         "message": research.NOTICE_MESSAGE,
     }
+
+
+async def test_refused_sites_keep_the_listed_page_order(env, world):
+    base = world.handle
+    delays = {"members.example": 0.15, "second.example": 0.0}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        host = request.headers.get("host", request.url.host)
+        if host == "second.example" and request.url.path == "/b":
+            return httpx.Response(403)
+        return base(request)
+
+    class DelayedTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            host = request.headers.get("host", request.url.host)
+            await asyncio.sleep(delays.get(host, 0.0))
+            return handle(request)
+
+    env.svc.research.transport = DelayedTransport()
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": "https://second.example/b", "title": "Second", "content": "y"},
+        {"url": PAGE_URL, "title": "Story", "content": "z"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert view["answer"]["notice"]["sites"] == ["members.example", "second.example"]

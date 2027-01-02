@@ -396,10 +396,16 @@ def _strong_snippets(terms: tuple[str, ...], snippets: tuple[str, ...]) -> int:
     return count
 
 
+def _result_count(count: int, side: str) -> str:
+    return f"{count} {side} {'result' if count == 1 else 'results'}"
+
+
 def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
-    """Weigh one claim's neutral and opposite snippets without a model. A snippet is strong evidence when at least
-    half of the claim's words appear in it; both sides strong is mixed, only the opposite side strong is refuted,
-    only the neutral side strong is confirmed, and no usable or relevant snippet is insufficient."""
+    """Weigh one claim's neutral and opposite snippets without a model. `evidence` is that claim's `ClaimResults`;
+    a caller holding the `ClaimEvidence` mapping returned by `search_evidence` passes `evidence[claim.id]`.
+    A snippet is strong evidence when at least half of the claim's words appear in it; both sides strong is mixed,
+    only the opposite side strong is refuted, only the neutral side strong is confirmed, and no usable or relevant
+    snippet is insufficient."""
     terms = _claim_terms(claim.text)
     neutral_snippets = _usable_snippets(evidence.neutral)
     opposite_snippets = _usable_snippets(evidence.opposite)
@@ -417,26 +423,30 @@ def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
     if neutral_strong and opposite_strong:
         confidence = min(0.6, 0.4 + 0.05 * (neutral_strong + opposite_strong - 2))
         summary = (
-            f"{neutral_strong} neutral and {opposite_strong} opposite results both bear on the claim; "
-            "the evidence is mixed."
+            f"{_result_count(neutral_strong, 'neutral')} and {_result_count(opposite_strong, 'opposite')} "
+            "both bear on the claim; the evidence is mixed."
         )
         return Verdict(claim.id, MIXED, round(confidence, 2), summary)
 
     if opposite_strong:
         confidence = min(0.95, 0.55 + 0.1 * (opposite_strong - 1))
         confidence = max(0.35, confidence - 0.05 * min(len(neutral_snippets), 2))
+        opposite_word = "result contradicts" if opposite_strong == 1 else "results contradict"
+        neutral_word = "result supports" if neutral_strong == 1 else "results support"
         summary = (
-            f"{opposite_strong} opposite results contradict the claim; "
-            f"{neutral_strong} neutral results support it."
+            f"{opposite_strong} opposite {opposite_word} the claim; "
+            f"{neutral_strong} neutral {neutral_word} it."
         )
         return Verdict(claim.id, REFUTED, round(confidence, 2), summary)
 
     if neutral_strong:
         confidence = min(0.95, 0.55 + 0.1 * (neutral_strong - 1))
         confidence = max(0.35, confidence - 0.05 * min(len(opposite_snippets), 2))
+        neutral_word = "result supports" if neutral_strong == 1 else "results support"
+        opposite_word = "result contradicts" if opposite_strong == 1 else "results contradict"
         summary = (
-            f"{neutral_strong} neutral results support the claim; "
-            f"{opposite_strong} opposite results contradict it."
+            f"{neutral_strong} neutral {neutral_word} the claim; "
+            f"{opposite_strong} opposite {opposite_word} it."
         )
         return Verdict(claim.id, CONFIRMED, round(confidence, 2), summary)
 

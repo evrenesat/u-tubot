@@ -381,3 +381,42 @@ def test_confidence_is_higher_when_more_results_agree_and_lower_when_sparse_or_c
         query_evidence(claim.queries[1], ("The lighthouse was built in 1882 is disputed.",)),
     )
     assert rule_verdict(claim, mixed).confidence < sparse.confidence
+
+
+def test_one_result_summaries_are_singular():
+    claim = verdict_claim()
+    strong_neutral = query_evidence(claim.queries[0], ("The lighthouse was built in 1882.",))
+    strong_opposite = query_evidence(
+        claim.queries[1], ("The lighthouse was built in 1882 is disputed.",)
+    )
+    empty_neutral = query_evidence(claim.queries[0])
+    empty_opposite = query_evidence(claim.queries[1])
+
+    mixed = rule_verdict(claim, evidence_for(1, strong_neutral, strong_opposite))
+    assert "1 neutral result and 1 opposite result" in mixed.summary
+    assert "1 neutral results" not in mixed.summary
+    assert "1 opposite results" not in mixed.summary
+
+    confirmed = rule_verdict(claim, evidence_for(1, strong_neutral, empty_opposite))
+    assert "1 neutral result supports the claim" in confirmed.summary
+    assert "0 opposite results contradict it" in confirmed.summary
+
+    refuted = rule_verdict(claim, evidence_for(1, empty_neutral, strong_opposite))
+    assert "1 opposite result contradicts the claim" in refuted.summary
+    assert "0 neutral results support it" in refuted.summary
+
+    two = rule_verdict(
+        claim,
+        evidence_for(
+            1,
+            empty_neutral,
+            query_evidence(
+                claim.queries[1],
+                (
+                    "No lighthouse was built in 1882; the harbour board built a pier.",
+                    "Records show the lighthouse was built in 1882 was false.",
+                ),
+            ),
+        ),
+    )
+    assert "2 opposite results contradict the claim" in two.summary

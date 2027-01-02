@@ -1,3 +1,15 @@
+## 2027-01-02 (UTB-4167: review remarks on the sign-in notice, verdict rules and Continue watched set)
+
+- `research.py`: `_read` returns each page's browser wall and refused site and collects them in the order the pages were listed for reading (the `asyncio.gather` result order, not completion order), so `notice.sites` and the text blocks follow read order; `tests/test_research_notice.py` checks a slow first page and a fast second page keep that order. `ai/CONTRACT.md` and the docstrings say the order is the listed-page order.
+- `challenge.py`: `rule_verdict` docstring names its second argument as the claim's `ClaimResults` and says a `ClaimEvidence` mapping returned by `search_evidence` is indexed by claim id first; summaries use singular `1 ... result` and its verb, with a test for one-result summaries in `tests/test_challenge_claims.py`. The UTB-4156 DEVLOG entry now states the mixed and confirmed/refuted confidence ranges accurately.
+- Docs: `film_continue_routes.py` route docstring adds `watched_ids`; `ai/BROWSER_EXTENSION_PLAN.md` gains the dedicated `research-notice` parity row and `ai/CONTRACT.md` names it; `ai/APP_INTEGRATION.md` fixes the sentence break; `UtubotFilmStates.java` javadoc uses numeric `tt..:season:episode`; `DEVLOG-utubot.md` fixes the UTB-4136 wording (this TV's watched ids, local fallback now merges the store).
+
+## 2027-01-02 (UTB-4149: sign-in notice in the phone research answer)
+
+- `src/utubot/research.py`: `NOTICE_KEY` and `NOTICE_MESSAGE`; `client_answer` always carries `notice` beside `spoken` and `blocks` (null when none); `sign_in_notice` builds `{"sites": unique hosts, "message": ...}` once per site. `_read` returns `(walls, refusals)`: browser sign-in walls (for the older text blocks) and every plain 401/403/429 or browser sign-in refusal (for the structured notice); `ResearchService` collects refusals over the read rounds and stores `notice` in the answer only when non-null.
+- `tests/test_research_notice.py`: a refused page carries the notice with its site and leaves the answer text/steps unchanged, two refused sites are both listed, successful reads give null, and a browser sign-in wall lists its site.
+- Docs: `ai/CONTRACT.md` ("Phone research: sign-in notice in the answer"); the parity matrix row is `phone-research` at this session (dedicated `research-notice` row added in UTB-4167).
+
 ## 2027-01-02 (UTB-4136: the Continue answer carries the authoritative watched set)
 
 - `film_continue_routes.py`: `continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (`video_id` or `title_id`), covered by the ETag; the route docstring and `film_continue.py` module text name it. `ai/CONTRACT.md` and `ai/APP_INTEGRATION.md` updated.
@@ -4530,8 +4542,9 @@
   `mixed`, only opposite strong is `refuted`, only neutral strong is `confirmed`, both searches failed or returned no
   usable snippet is `insufficient` with confidence 0, and usable snippets that do not bear on the claim are
   `insufficient` with confidence 0.1. Confidence rises with the number of strong agreeing snippets (0.55 for one,
-  0.65 for two, capped 0.95), drops slightly when the other side returned usable snippets, and is lower for mixed
-  (0.4 to 0.6) than for confirmed or refuted.
+  0.65 for two, capped 0.95), drops by 0.05 per usable snippet on the other side (at most two, floor 0.35); a mixed
+  verdict starts at 0.4 for one strong snippet on each side, rises 0.05 per further strong snippet and caps at 0.6,
+  so a sparse confirmed or refuted verdict can score below a rich mixed one.
 - Tests: `tests/test_challenge_claims.py` keeps the E1 and E2 tests unchanged and adds six E3 tests for confirmed with
   an opposite search that fails to refute, refuted from opposite results, mixed from both sides, insufficient for
   failed or empty snippets, and confidence rising with more agreeing results and falling for mixed/sparse evidence.
