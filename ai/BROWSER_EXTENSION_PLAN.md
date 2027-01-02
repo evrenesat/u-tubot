@@ -1265,3 +1265,10 @@ direction too: a setting added for the extension is specified for the TV app as 
 
 **Owner decision**: none needed now. The choice inside C3 (a new `extension` section or reuse of the `tv` section) is made
 when C3 is planned.
+
+The challenge route and in-memory task storage (UTB-4205: `challenge.py` adds `POST /challenge` and
+`GET /challenge/{task_id}`, running extract -> search -> verdict -> article in a background task and holding the
+pending/running/done/error result in memory) are backend-only too: no client calls the route yet and the extension has
+nothing to show, so no `extension/` file and no matrix row change were needed. The challenge entry, the statement
+field and the claim table remain row E10 of the challenge plan. This note is the extension's side of the parity box
+for that pull request.

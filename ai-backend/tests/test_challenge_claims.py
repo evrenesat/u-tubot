@@ -4,13 +4,18 @@ viewer's statement driving the prompt, and a reply that is not a claim list refu
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from tests.researchmode_world import DEFAULT_RESULTS, World, make_cfg, services
 from utubot import challenge
 from utubot.challenge import (
+    ChallengeTasks,
     Claim,
     ClaimEvidence,
     ClaimResults,
@@ -19,11 +24,13 @@ from utubot.challenge import (
     QueryEvidence,
     Verdict,
     extract_claims,
+    install_challenge_routes,
     render_article,
     rule_verdict,
     search_evidence,
 )
 from utubot.config import Config
+from utubot.db import Database
 from utubot.researchmode.fetch import PageFetcher
 from utubot.researchmode.search import SearchService
 
@@ -513,3 +520,235 @@ def test_the_article_is_deterministic_and_calls_no_model_or_network():
         render_article(TITLE, CHANNEL, None, [])
         == "# The old lighthouse\nChannel: Harbour Stories\n\n0 of 0 claims confirmed\nRefuted: 0, mixed: 0, not checked: 0\n\n## Claims that could not be checked\nAll claims were checked."
     )
+
+
+def challenge_app(monkeypatch, tasks: ChallengeTasks | None = None):
+    """A FastAPI app with the challenge routes and fake dependencies: no network, no model."""
+    cfg = make_cfg()
+    svc = SimpleNamespace(
+        cfg=cfg,
+        llm=FakeLLM(reply()),
+        db=Database(":memory:"),
+    )
+
+    async def current_user():
+        return SimpleNamespace(name="owner")
+
+    deps = SimpleNamespace(svc=svc, current_user=current_user)
+    app = FastAPI()
+    store = tasks if tasks is not None else ChallengeTasks()
+    install_challenge_routes(app, deps, tasks=store, search=object(), fetcher=object())
+    return app, store
+
+
+async def poll_status(client: httpx.AsyncClient, task_id: str, wanted: str) -> dict[str, Any]:
+    for _ in range(100):
+        res = await client.get(f"/challenge/{task_id}")
+        assert res.status_code == 200
+        body = res.json()
+        if body["status"] == wanted:
+            return body
+        await asyncio.sleep(0)
+    raise AssertionError(f"task {task_id} never reached {wanted}")
+
+
+async def test_post_challenge_runs_the_pipeline_in_order_and_get_returns_the_article(monkeypatch):
+    order: list[str] = []
+    claims = claim_set(claim(1, "q1", "q2"))
+    gate = asyncio.Event()
+
+    async def fake_extract(llm, cfg, *, transcript, title, channel, statement=None):
+        assert (transcript, title, channel, statement) == (
+            TRANSCRIPT,
+            TITLE,
+            CHANNEL,
+            "the moon is made of cheese",
+        )
+        order.append("extract_claims")
+        await gate.wait()
+        return claims
+
+    async def fake_search(llm, cfg, claims_arg, *, search=None, fetcher=None):
+        assert claims_arg is claims
+        order.append("search_evidence")
+        return ClaimEvidence(
+            {
+                1: ClaimResults(
+                    1,
+                    query_evidence("q1", ("The lighthouse was built in 1882.",)),
+                    query_evidence("q2", ("A bridge spans the river.",)),
+                )
+            }
+        )
+
+    def fake_rule(c, ev):
+        order.append("rule_verdict")
+        assert ev.claim_id == c.id
+        return Verdict(
+            1,
+            "confirmed",
+            0.55,
+            "supported",
+            c.text,
+            ("The lighthouse was built in 1882.",),
+            ("A bridge spans the river.",),
+        )
+
+    def fake_render(title, channel, statement, verdicts):
+        order.append("render_article")
+        assert statement == "the moon is made of cheese"
+        assert len(verdicts) == 1 and verdicts[0].verdict == "confirmed"
+        return f"# {title}\nChannel: {channel}\n{verdicts[0].claim_text}"
+
+    monkeypatch.setattr(challenge, "extract_claims", fake_extract)
+    monkeypatch.setattr(challenge, "search_evidence", fake_search)
+    monkeypatch.setattr(challenge, "rule_verdict", fake_rule)
+    monkeypatch.setattr(challenge, "render_article", fake_render)
+
+    app, _tasks = challenge_app(monkeypatch)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        res = await client.post(
+            "/challenge",
+            json={
+                "video_id": "abc123def45",
+                "title": TITLE,
+                "channel": CHANNEL,
+                "transcript": TRANSCRIPT,
+                "statement": "the moon is made of cheese",
+            },
+        )
+        assert res.status_code == 202
+        task_id = res.json()["task_id"]
+        running = await poll_status(client, task_id, "running")
+        assert running == {"task_id": task_id, "status": "running"}
+        gate.set()
+        done = await poll_status(client, task_id, "done")
+        assert done["task_id"] == task_id and done["status"] == "done"
+        assert done["article"] == f"# {TITLE}\nChannel: {CHANNEL}\nfact 1"
+        assert done["verdicts"] == [
+            {
+                "claim_id": 1,
+                "verdict": "confirmed",
+                "confidence": 0.55,
+                "summary": "supported",
+                "claim_text": "fact 1",
+                "neutral_snippets": ["The lighthouse was built in 1882."],
+                "opposite_snippets": ["A bridge spans the river."],
+            }
+        ]
+        assert order == [
+            "extract_claims",
+            "search_evidence",
+            "rule_verdict",
+            "render_article",
+        ]
+
+
+def stage_fakes(stage: str):
+    claims = claim_set(claim(1, "q1", "q2"))
+
+    async def extract(llm, cfg, *, transcript, title, channel, statement=None):
+        if stage == "extract_claims":
+            raise RuntimeError("stage failed")
+        return claims
+
+    async def search(llm, cfg, claims_arg, *, search=None, fetcher=None):
+        if stage == "search_evidence":
+            raise RuntimeError("stage failed")
+        return ClaimEvidence(
+            {
+                1: ClaimResults(
+                    1,
+                    query_evidence("q1", ("The lighthouse was built in 1882.",)),
+                    query_evidence("q2", ("A bridge spans the river.",)),
+                )
+            }
+        )
+
+    def rule(c, ev):
+        if stage == "rule_verdict":
+            raise RuntimeError("stage failed")
+        return Verdict(
+            1,
+            "confirmed",
+            0.55,
+            "supported",
+            c.text,
+            ("The lighthouse was built in 1882.",),
+            ("A bridge spans the river.",),
+        )
+
+    def render(title, channel, statement, verdicts):
+        if stage == "render_article":
+            raise RuntimeError("stage failed")
+        return f"# {title}\nChannel: {channel}"
+
+    return extract, search, rule, render
+
+
+@pytest.mark.parametrize(
+    "stage", ["extract_claims", "search_evidence", "rule_verdict", "render_article"]
+)
+async def test_a_stage_failure_sets_error_with_a_message(monkeypatch, stage):
+    extract, search, rule, render = stage_fakes(stage)
+    monkeypatch.setattr(challenge, "extract_claims", extract)
+    monkeypatch.setattr(challenge, "search_evidence", search)
+    monkeypatch.setattr(challenge, "rule_verdict", rule)
+    monkeypatch.setattr(challenge, "render_article", render)
+
+    app, _tasks = challenge_app(monkeypatch)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        res = await client.post(
+            "/challenge",
+            json={
+                "video_id": "abc123def45",
+                "title": TITLE,
+                "channel": CHANNEL,
+                "transcript": TRANSCRIPT,
+            },
+        )
+        assert res.status_code == 202
+        body = await poll_status(client, res.json()["task_id"], "error")
+        assert isinstance(body["message"], str) and body["message"]
+        assert "article" not in body and "verdicts" not in body
+
+
+async def test_get_challenge_reports_pending_and_refuses_other_users_or_unknown_tasks(
+    monkeypatch,
+):
+    app, tasks = challenge_app(monkeypatch)
+    pending = tasks.create("owner")
+    foreign = tasks.create("partner")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        res = await client.get(f"/challenge/{pending}")
+        assert res.status_code == 200
+        assert res.json() == {"task_id": pending, "status": "pending"}
+        assert (await client.get(f"/challenge/{foreign}")).status_code == 404
+        assert (await client.get("/challenge/missing")).status_code == 404
+
+
+async def test_post_challenge_refuses_bad_bodies(monkeypatch):
+    app, _tasks = challenge_app(monkeypatch)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        for body in (
+            {},
+            {"video_id": "abc123def45", "title": TITLE, "channel": CHANNEL},
+            {"video_id": "short", "title": TITLE, "channel": CHANNEL, "transcript": TRANSCRIPT},
+            {
+                "video_id": "abc123def45",
+                "title": TITLE,
+                "channel": CHANNEL,
+                "transcript": TRANSCRIPT,
+                "statement": 4,
+            },
+        ):
+            res = await client.post("/challenge", json=body)
+            assert res.status_code == 400

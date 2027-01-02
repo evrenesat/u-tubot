@@ -53,6 +53,7 @@ from .captions.asr import ASRBackend, make_asr
 from .captions.jobs import JobQueue
 from .captions.pipeline import CaptionPipeline, Downloader
 from .captions.report import JobReports
+from .challenge import install_challenge_routes
 from .classes import bind_class
 from .client_captions import ClientCaptions, ClientCaptionsRefused, store_upload
 from .config import (
@@ -2681,6 +2682,7 @@ def create_app(
     install_report_routes(app, deps)
     install_screen_routes(app, deps)
     install_research_routes(app, deps)
+    install_challenge_routes(app, deps)
     install_briefing_routes(app, deps)
     install_briefing_writer_routes(app, deps)
     install_watchalong_routes(app, deps)
