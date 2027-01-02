@@ -109,6 +109,35 @@ class UtubotApiTest {
     }
 
     @Test
+    fun settingsIndexAsksTheServerWithTheQueryAndTokenAndReadsRankedHits() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"schema_version":3,"query":"voice theme","results":[{"key":"phone.theme_mode","title":"Theme","path":"Theme","help":"Light, dark or follow the phone's theme.","rank":"title","snippet":"Theme"},{"key":"phone.wake_word_enabled","title":"Wake word","path":"Voice","help":"Wake word \"hey jarvis\".","rank":"path","snippet":"Voice"}]}"""))
+        val hits = api().settingsIndex("voice theme")
+
+        assertEquals(listOf("phone.theme_mode", "phone.wake_word_enabled"), hits.map { it.key })
+        assertEquals("Theme", hits[0].title)
+        assertEquals("title", hits[0].rank)
+        assertEquals("Voice", hits[1].path)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/v1/settings/index", request.requestUrl!!.encodedPath)
+        assertEquals("voice theme", request.requestUrl!!.queryParameter("q"))
+        assertEquals("Bearer utb_phone", request.headers["Authorization"])
+    }
+
+    @Test
+    fun settingsIndexFailureIsAnApiErrorSoThePhoneFallsBackToItsLocalList() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("Busy, try again"))
+        try {
+            api().settingsIndex("theme")
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(503, e.status)
+            assertEquals("Busy, try again", e.message)
+        }
+        Unit
+    }
+
+    @Test
     fun speechUploadsWavAsMultipartWithTokenAndLanguage() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"text":" what is this ","language":"tr"}"""))
         val spoken = api().speech(byteArrayOf(1, 2, 3, 4), "tr")

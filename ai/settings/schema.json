@@ -1,5 +1,5 @@
 {
- "schema_version": 3,
+ "schema_version": 4,
  "groups": [
   {
    "id": "ai",
@@ -55,7 +55,22 @@
    "id": "accounts",
    "title": "Accounts and services",
    "order": 100
-  }
+  },
+ {
+   "id": "server",
+   "title": "Server",
+   "order": 110
+ },
+ {
+   "id": "stand",
+   "title": "Stand",
+   "order": 120
+ },
+ {
+   "id": "theme",
+   "title": "Theme",
+   "order": 130
+ }
  ],
  "settings": [
   {
@@ -1085,6 +1100,409 @@
     }
    ],
    "store": "policy:analysis_speed"
-  }
+  },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.server",
+   "group": "server",
+   "title": "Server",
+   "description": "The address of the server this phone is paired to.",
+   "type": "string",
+   "default": "",
+   "store": "phone",
+   "max_len": 200
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.unpair",
+   "group": "server",
+   "title": "Unpair this phone",
+   "description": "Remove the pairing and stop listening to this server.",
+   "type": "bool",
+   "default": false,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.app_updates",
+   "group": "updates",
+   "title": "App updates",
+   "description": "Automatic updates, Wi-Fi only downloads, and checking for a new version.",
+   "type": "bool",
+   "default": true,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.stand_on_charger",
+   "group": "stand",
+   "title": "Switch to stand when charging",
+   "description": "When the phone charges, u·tubot is open and nobody touched it for 30 seconds.",
+   "type": "bool",
+   "default": false,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.wake_word_enabled",
+   "group": "voice",
+   "title": "Wake word",
+   "description": "Wake word \"hey jarvis\". It listens while the app runs or only on screen. Open the app once after a restart.",
+   "help": "The wake word listens while the app is running. The wake word listens while the app is on screen. Open the app once after a restart.",
+   "type": "bool",
+   "default": true,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.listen_scope",
+   "group": "voice",
+   "title": "Listen only while u·tubot is on screen",
+   "description": "Off: the wake word listens while the phone runs, also with the screen off. On: it stops when the app is not on screen.",
+   "type": "bool",
+   "default": false,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.release_mic_for_other_apps",
+   "group": "voice",
+   "title": "Release the microphone when another app records",
+   "description": "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.",
+   "type": "bool",
+   "default": true,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.sleep_after_min",
+   "group": "voice",
+   "title": "Sleep when unused",
+   "description": "The phone stops listening and background updates after this long without use. Opening the app wakes it.",
+   "type": "int",
+   "default": 30,
+   "store": "phone",
+   "min": 1,
+   "max": 1440
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.sleep_awake_charging",
+   "group": "voice",
+   "title": "Stay awake while charging",
+   "description": "Keep listening and updating while the phone charges, instead of sleeping when unused.",
+   "type": "bool",
+   "default": false,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.pause_listening",
+   "group": "voice",
+   "title": "Pause listening for 10 minutes",
+   "description": "Pause the microphone and the wake word for ten minutes, then listen again.",
+   "type": "bool",
+   "default": false,
+   "store": "phone"
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.sensitivity",
+   "group": "voice",
+   "title": "Sensitivity",
+   "description": "Higher wakes more easily, and wakes by mistake more often.",
+   "type": "enum",
+   "default": "medium",
+   "store": "phone",
+   "choices": [
+     {
+       "value": "low",
+       "label": "Low"
+     },
+     {
+       "value": "medium",
+       "label": "Medium"
+     },
+     {
+       "value": "high",
+       "label": "High"
+     }
+   ]
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.input_gain",
+   "group": "voice",
+   "title": "Input gain",
+   "description": "Scales the sound before the wake word model. Leave it at 1.0x unless the diagnostics line shows a very low level.",
+   "help": "The model copes with quiet voices on its own, so leave it at 1.0x unless the diagnostics line in Settings shows a very low level.",
+   "type": "float",
+   "default": 1.0,
+   "store": "phone",
+   "min": 0.5,
+   "max": 4.0,
+   "step": 0.05
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.mic_source",
+   "group": "voice",
+   "title": "Microphone source (debug build)",
+   "description": "A microphone source change applies the next time listening starts. Voice recognition: tuned for speech with a steady level.",
+   "help": "Microphone: general source with automatic gain. Unprocessed: raw sound, quiet and noisy. Injected file: test builds only.",
+   "type": "enum",
+   "default": "voice_recognition",
+   "store": "phone",
+   "choices": [
+     {
+       "value": "voice_recognition",
+       "label": "Voice recognition"
+     },
+     {
+       "value": "unprocessed",
+       "label": "Unprocessed"
+     },
+     {
+       "value": "automatic_gain",
+       "label": "Automatic gain"
+     },
+     {
+       "value": "injected",
+       "label": "Injected"
+     }
+   ]
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.max_record_s",
+   "group": "voice",
+   "title": "Longest recording",
+   "description": "The longest one recording may run, in seconds.",
+   "type": "int",
+   "default": 240,
+   "store": "phone",
+   "min": 5,
+   "max": 240
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.spoken_detail",
+   "group": "voice",
+   "title": "Spoken answers",
+   "description": "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.",
+   "type": "enum",
+   "default": "medium",
+   "store": "phone",
+   "choices": [
+     {
+       "value": "off",
+       "label": "Off"
+     },
+     {
+       "value": "short",
+       "label": "Short"
+     },
+     {
+       "value": "medium",
+       "label": "Medium"
+     },
+     {
+       "value": "full",
+       "label": "Full"
+     }
+   ]
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.send_after_s",
+   "group": "voice",
+   "title": "Send after",
+   "description": "A spoken or typed question waits this long, with a Cancel, before it is sent. At once sends without waiting.",
+   "type": "int",
+   "default": 3,
+   "store": "phone",
+   "min": 0,
+   "max": 10
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.prompt_timeout_s",
+   "group": "voice",
+   "title": "Prompt timeout",
+   "description": "Stop and send after this many seconds of recording. Off means you stop it yourself.",
+   "type": "int",
+   "default": 0,
+   "store": "phone",
+   "min": 0,
+   "max": 300
+ },
+ {
+   "scope": "device",
+   "device_override": false,
+   "remote": "none",
+   "confirm": false,
+   "clients": [
+     "phone"
+   ],
+   "since": 4,
+   "phase": 1,
+   "key": "phone.theme_mode",
+   "group": "theme",
+   "title": "Theme",
+   "description": "Light, dark or follow the phone's theme.",
+   "type": "enum",
+   "default": "auto",
+   "store": "phone",
+   "choices": [
+     {
+       "value": "auto",
+       "label": "Follow the phone"
+     },
+     {
+       "value": "light",
+       "label": "Light"
+     },
+     {
+       "value": "dark",
+       "label": "Dark"
+     }
+   ]
+ }
  ]
 }
