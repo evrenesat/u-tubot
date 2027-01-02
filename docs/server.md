@@ -1056,6 +1056,10 @@ fact must cite a links item), repaired once, and otherwise shown as one text blo
 client (public addresses only, redirects checked, byte caps, timeouts); the search host alone may be private. Pictures reach the phone only through
 `GET /v1/me/research/image`, which serves just the addresses that appeared in that user's results.
 
+An `article` task runs the Accurate pipeline on its own worker lane with one dedicated worker, at background priority, with its own timeout
+(`[research] article_timeout_s`, 600 s), and outside the `max_active` count of quick and accurate tasks; submitting an article while the
+normal slots of a user are full still starts it.
+
 Queries are short plain keyword searches (3 to 7 words, no quotes, no question words, an `S05E10` code only on its own); a canonical plot query
 (`<series> <episode name> episode plot`, a film `<title> <year> film plot`) and one per related episode are built from the screen's own fields and always
 join the planner's, so a poor planner cannot lose them. Pages are read plot-first: hosts in `[research] preferred_source_hosts` (fandom, wikipedia, imdb,
