@@ -3782,8 +3782,8 @@ What the speed does, from the owner's policy (`Auth.analysis_speed`), the rules 
 
 Design in `docs/PROFILES_PLAN.md`; nothing here is live. A profile is a sub-key inside the paired user (shared TV settings, stream keys,
 cuts, budgets and consent stay on the user). Profile-scoped tables are keyed by `data_key`: the bare user name for the default profile
-(no row moves), `<user>#<profile id>` for the others; profile-scoped tables include progress, states, inbox, research, screen asks, voice
-history, briefings and taste. The TV's YouTube account is a link key computed server-side: `HMAC(server key, lower(email))` when the
+(no row moves), `<user>#<profile id>` for the others; profile-scoped tables include progress, states, continue-seen cursors
+(`film_continue_seen`), inbox, research, screen asks, voice history, briefings and taste. The TV's YouTube account is a link key computed server-side: `HMAC(server key, lower(email))` when the
 account has an email, else the fallback `HMAC(server key, int id + name)` when there is no email; a signed-out account with neither has
 no link key. It never selects a server user. B1's migration adds exactly the three additive tables `profiles`, `profile_links` and
 `profile_devices` (declared in `db.SCHEMA`, created by `executescript(SCHEMA)` before `_migrate`) and moves no rows; B1 writes none of
@@ -3797,7 +3797,10 @@ a row routes to the bare user key (default profile) in the ready-cut inbox, so n
 with no `profile_devices` row uses the default profile (bare user name). A phone is set to one profile; a device's profile never comes
 from a parameter. The `X-Utubot-Profile` request header carries a profile id (not a name) and takes precedence over the device's stored
 profile for that request only; an unknown id or a profile of another user is 404. The `GET /v1/me` response gains a `profile` field
-(the profile name) in B1. Global all-key scans treat the stored `user` column as a data key and map it through `base_user(data_key)` for
-U/auth lookups (voice retention, device lists, user config). A take-over merges `film_prefs.subtitle_json` deterministically — the last
+(the profile name) in B1. Global all-key scans (including `film_continue_seen.behind`'s `device_tokens` join behind `/v1/admin/services`)
+treat the stored `user` column as a data key and map it through `base_user(data_key)` for
+U/auth lookups (voice retention, device lists, user config). A take-over copies every P row of the anonymous profiles except the
+Stremio-bound data, `film_continue_seen` (the device fetch cursor; the new profile starts with none) and the U column
+`film_prefs.progress_conflict`; it merges `film_prefs.subtitle_json` deterministically — the last
 non-empty `default`, the union of `titles`, the lexicographically last source winning per title id — because that column has no timestamp
 to break a tie between two anonymous sources.
