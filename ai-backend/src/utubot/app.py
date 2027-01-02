@@ -330,6 +330,7 @@ class Services:
     artifacts: ArtifactCache
     ledger: LedgerService
     user_providers: UserProviders
+    asr: Any = None
     device_reports: Any = None
     briefings: Any = None
     briefing_views: Any = None
@@ -467,6 +468,7 @@ def build_services(
         artifacts=ArtifactCache(db, transcripts, content, assessor, archive),
         ledger=ledger,
         user_providers=user_providers,
+        asr=asr_backend,
         secrets=secret_store,
         device_reports=DeviceReports(cfg.reports, db),
         briefings=BriefingStore(cfg.briefing, db),
@@ -2634,8 +2636,8 @@ def create_app(
         svc.transcripts,
         episodes=svc.film_episodes,
         content=svc.content,
-        asr=asr_backend,
-        gate=gate,
+        asr=svc.asr,
+        gate=svc.gate,
     )
     svc.research.ledger = svc.ledger
     svc.taste = TasteService(

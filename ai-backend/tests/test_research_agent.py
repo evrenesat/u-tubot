@@ -100,9 +100,7 @@ def test_the_openai_tool_schemas_wrap_every_registry_entry():
     assert len(wrapped) == len(TOOLS)
     assert [w["type"] for w in wrapped] == ["function"] * len(TOOLS)
     assert [w["function"]["name"] for w in wrapped] == [spec["name"] for spec in TOOLS]
-    assert [w["function"]["parameters"] for w in wrapped] == [
-        spec["parameters"] for spec in TOOLS
-    ]
+    assert [w["function"]["parameters"] for w in wrapped] == [spec["parameters"] for spec in TOOLS]
 
 
 async def test_a_tool_call_is_executed_and_its_result_returns_to_the_model():
@@ -135,16 +133,16 @@ async def test_the_default_cap_stops_the_loop_and_returns_the_partial_answer():
     assert run["tool_calls"] == 5
     assert run["capped"] is True
     assert len(llm.calls) == 6  # five tool rounds, then the reply that asks for more
-    assert "Test film" in run["text"]  # partial assembled from the tool results when the model wrote no text
+    assert (
+        "Test film" in run["text"]
+    )  # partial assembled from the tool results when the model wrote no text
 
 
 async def test_the_iteration_cap_is_configurable_and_keeps_partial_model_text():
     session = make_session()
     llm = ScriptedLLM(
         [
-            ChatResult(
-                "Partial findings.", False, [ToolCall("c1", "screen", {}, "{}")]
-            ),
+            ChatResult("Partial findings.", False, [ToolCall("c1", "screen", {}, "{}")]),
             tool_reply(call_id="c2"),
             tool_reply(call_id="c3"),
             tool_reply(call_id="c4"),
