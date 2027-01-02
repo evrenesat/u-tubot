@@ -161,6 +161,10 @@ SECONDS_PER_MINUTE = 60
 HTTP_OK = 200
 # a plain page read that ended on one of these was refused by the site and may need the owner's sign-in (UTB-1027-1)
 SIGN_IN_STATUSES = frozenset({401, 403, 429})
+READING_SITE_OK = "ok"
+READING_SITE_SIGN_IN = "sign_in_required"
+READING_SITE_UNKNOWN = "unknown"
+READING_SITE_COLUMNS = "url, site_name, visit_count, last_read_at, sign_in_status"
 READ_CHUNK_BYTES = 64 * 1024
 SNIPPET_MAX_CHARS = 300
 TITLE_MAX_CHARS = 200
@@ -1408,6 +1412,72 @@ def site_of(url: str) -> str:
     except ValueError:
         host = ""
     return host.removeprefix("www.")
+
+
+def reading_site_row(row) -> dict[str, Any]:
+    return {
+        "url": row["url"],
+        "site_name": row["site_name"],
+        "visit_count": int(row["visit_count"]),
+        "last_read_at": row["last_read_at"],
+        "sign_in_status": row["sign_in_status"],
+    }
+
+
+def reading_sites(db: Database) -> list[dict[str, Any]]:
+    rows = db.all(
+        f"SELECT {READING_SITE_COLUMNS} FROM reading_sites ORDER BY last_read_at DESC, url ASC"
+    )
+    return [reading_site_row(row) for row in rows]
+
+
+def reading_site(db: Database, url: str) -> dict[str, Any] | None:
+    row = db.one(f"SELECT {READING_SITE_COLUMNS} FROM reading_sites WHERE url=?", [url])
+    return reading_site_row(row) if row else None
+
+
+def record_reading_site(
+    db: Database,
+    url: str,
+    site_name: str,
+    *,
+    clock: float,
+    read: bool,
+    sign_in_status: str | None = None,
+) -> None:
+    if read:
+        db.execute(
+            "INSERT INTO reading_sites(url,site_name,visit_count,last_read_at,sign_in_status)"
+            " VALUES(?,?,?,?,?)"
+            " ON CONFLICT(url) DO UPDATE SET site_name=excluded.site_name,"
+            " visit_count=visit_count+1, last_read_at=excluded.last_read_at,"
+            " sign_in_status=excluded.sign_in_status",
+            [url, site_name, 1, clock, READING_SITE_OK],
+        )
+    elif sign_in_status == READING_SITE_SIGN_IN:
+        db.execute(
+            "INSERT INTO reading_sites(url,site_name,visit_count,last_read_at,sign_in_status)"
+            " VALUES(?,?,?,?,?)"
+            " ON CONFLICT(url) DO UPDATE SET site_name=excluded.site_name,"
+            " sign_in_status=excluded.sign_in_status",
+            [url, site_name, 0, None, READING_SITE_SIGN_IN],
+        )
+
+
+def mark_reading_site(db: Database, url: str, *, clock: float) -> dict[str, Any]:
+    existing = db.one("SELECT url FROM reading_sites WHERE url=?", [url])
+    if existing is None:
+        db.execute(
+            "INSERT INTO reading_sites(url,site_name,visit_count,last_read_at,sign_in_status)"
+            " VALUES(?,?,?,?,?)",
+            [url, site_of(url) or url, 1, clock, READING_SITE_UNKNOWN],
+        )
+    else:
+        db.execute(
+            "UPDATE reading_sites SET visit_count=visit_count+1, last_read_at=? WHERE url=?",
+            [clock, url],
+        )
+    return reading_site(db, url)
 
 
 def sniff_image(data: bytes) -> str | None:
@@ -4138,9 +4208,25 @@ class ResearchService:
             async with gate:
                 if self._browser_reads(source.url, user):
                     read = await self._browser_page(task_id, source, user)
-                    if read != BROWSER_READ:
+                    if read == BROWSER_READ:
+                        record_reading_site(
+                            self.db,
+                            source.url,
+                            source.site,
+                            clock=self.clock(),
+                            read=True,
+                        )
+                    else:
                         self.step(task_id, STEP_READ, f"Could not read {source.site}")
                         if read == BROWSER_SIGN_IN:
+                            record_reading_site(
+                                self.db,
+                                source.url,
+                                source.site,
+                                clock=self.clock(),
+                                read=False,
+                                sign_in_status=READING_SITE_SIGN_IN,
+                            )
                             signed.append(source.site)
                     return
                 refused: list[int] = []
@@ -4157,6 +4243,14 @@ class ResearchService:
                 leads[source.url] = (lead, (source.title, source.url))
             if got is None or not any(kind in got[1] for kind in TEXT_TYPES):
                 if got is None and refused:
+                    record_reading_site(
+                        self.db,
+                        source.url,
+                        source.site,
+                        clock=self.clock(),
+                        read=False,
+                        sign_in_status=READING_SITE_SIGN_IN,
+                    )
                     self.step(
                         task_id,
                         STEP_READ,
@@ -4172,6 +4266,7 @@ class ResearchService:
                 image = _absolute(source.url, image)
                 if is_web_url(image):
                     found.images.setdefault(image, (source.title, source.url))
+            record_reading_site(self.db, source.url, source.site, clock=self.clock(), read=True)
             self.step(task_id, STEP_READ, f"Read {source.site}")
 
         await asyncio.gather(*(one(s) for s in targets))

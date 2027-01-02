@@ -145,7 +145,7 @@ from .prompts import (
     validate_prompt_set,
 )
 from .rdproxy_status import rd_proxy_status
-from .research import ResearchService
+from .research import ResearchService, mark_reading_site, reading_sites
 from .research_routes import install_research_routes
 from .researchmode.fetch import PageFetcher
 from .researchmode.search import SearchService
@@ -1362,6 +1362,18 @@ def create_app(
         A TV, the phone and a browser that has not called since this revision are not in the list; they have
         no reported version to compare with a release."""
         return {"browsers": svc.auth.browsers()}
+
+    @app.get("/v1/admin/reading-sites")
+    @app.get("/admin/reading-sites")
+    async def admin_reading_sites(admin: UserConfig = Depends(admin_user)):
+        """The sites the research pipeline reads, with visits, last read time and sign-in status."""
+        return {"sites": reading_sites(svc.db)}
+
+    @app.post("/v1/admin/reading-sites/{url:path}/mark-read")
+    @app.post("/admin/reading-sites/{url:path}/mark-read")
+    async def admin_reading_site_mark_read(url: str, admin: UserConfig = Depends(admin_user)):
+        """Count one more read of a site and stamp the time it happened."""
+        return mark_reading_site(svc.db, url, clock=time.time())
 
     def device_of_admin(device_id: str) -> dict:
         row = next((d for d in svc.auth.list_devices() if d["id"] == device_id), None)

@@ -414,6 +414,10 @@ CREATE TABLE IF NOT EXISTS briefings(
 CREATE INDEX IF NOT EXISTS briefings_created ON briefings(created_at);
 CREATE TABLE IF NOT EXISTS research_robots(
   host TEXT PRIMARY KEY, body TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS reading_sites(
+  url TEXT PRIMARY KEY, site_name TEXT NOT NULL DEFAULT '', visit_count INTEGER NOT NULL DEFAULT 0,
+  last_read_at REAL, sign_in_status TEXT NOT NULL DEFAULT 'unknown');
+CREATE INDEX IF NOT EXISTS reading_sites_last_read ON reading_sites(last_read_at DESC);
 CREATE TABLE IF NOT EXISTS taste_profiles(
   user TEXT PRIMARY KEY, computed_at REAL NOT NULL, version INTEGER NOT NULL, source_counts TEXT NOT NULL DEFAULT '{}',
   profile TEXT NOT NULL, brief TEXT NOT NULL DEFAULT '');

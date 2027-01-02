@@ -9,6 +9,7 @@ import { transcriptPolicyForm } from "./transcripts.js";
 import { tvSettingsForm } from "./devices.js";
 import { secretState } from "./settings.js";
 import { llmRoutesPage } from "./llmroutes.js";
+import { readingSitesPage } from "./readingsites.js";
 
 function userRow(user, reload) {
   const panel = h("div", {});
@@ -332,6 +333,11 @@ async function usersPage(view) {
         h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/ledger", text: "See, count and triage every failure" })),
         note("Every failure the backend and the clients report, counted per category per day, with the newest examples and a link to the job."),
       ),
+      card(
+        "Reading sites",
+        h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/reading-sites", text: "See and mark the sites research reads" })),
+        note("Every site the research pipeline read, with visits, last read time and whether it asked for a sign-in."),
+      ),
       note("Users declared in config.toml keep their admin and prime flags there. Tokens are created with `utubot user add`."),
     );
   }
@@ -564,6 +570,7 @@ export async function render(view, { rest }) {
   if (rest[0] === "archive") return archivePage(view);
   if (rest[0] === "features") return featuresPage(view);
   if (rest[0] === "llm-routes") return llmRoutesPage(view);
+  if (rest[0] === "reading-sites") return readingSitesPage(view);
   if (rest[0] === "ledger") return ledger.render(view, { rest });
   if (rest[0] === "user" && rest[1]) return userSettingsPage(view, rest[1]);
   return usersPage(view);

@@ -3256,6 +3256,26 @@ and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home an
   leave the step and never ask for a sign-in; a site two pages could not read is named once; the notice is in the answer's
   language).
 
+### Phone research: reading sites (addendum, UTB-1027-3)
+
+- Additive table `reading_sites(url, site_name, visit_count, last_read_at, sign_in_status)` (`url` primary key; defaults
+  `site_name = ''`, `visit_count = 0`, `sign_in_status = 'unknown'`; `last_read_at` null until read). It records which pages the
+  research pipeline reads and whether the site asked for the owner's sign-in.
+- The read step of the pipeline records a site after a successful page read (plain HTTP or the research browser): the row
+  counts one visit, stamps `last_read_at` with the server clock, sets `sign_in_status` to `ok` and keeps `site_name` as the
+  page's host. A page refused with 401, 403 or 429, or a browser read behind a sign-in wall, sets `sign_in_status` to
+  `sign_in_required` without counting a visit or stamping a read time; other failures record nothing.
+- Admin endpoints (admin only; ordinary user `403`, no token `401`):
+  - `GET /v1/admin/reading-sites` (also `/admin/reading-sites`) -> `{"sites":[{"url","site_name","visit_count","last_read_at","sign_in_status"}]}`,
+    newest read first.
+  - `POST /v1/admin/reading-sites/{url}/mark-read` (also `/admin/reading-sites/{url}/mark-read`; `url` may carry slashes and be
+    percent-encoded) -> the updated site row with `visit_count` raised by one and `last_read_at` set to now; an unknown url is
+    created with `visit_count = 1`, `site_name` its host and `sign_in_status = unknown`.
+- Web admin page: `#/admin/reading-sites` (`web/ui/js/pages/readingsites.js`, linked from the Admin page) lists the sites with
+  their status and visit count and has a `Mark read` button for each.
+- Clients: backend-only (the phone page and the TV app see nothing new; the extension is not applicable): the admin sees the
+  table on the web UI. Tests: `tests/test_research_reading_sites.py`.
+
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
 - Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.
