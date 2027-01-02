@@ -3328,6 +3328,28 @@ and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home an
   keeps the old sign-in warning; no `research_browser` setting skips it; a 500 never calls the browser; a fallback
   sign-in wall names the sign-in in the answer and the notice).
 
+### Phone research: bounded agent loop (addendum, UTB-1027-5, research agent checkpoint C4)
+
+- `src/utubot/research_agent.py` (new) holds `run_agent(session, llm, task, messages, max_iterations=...)` and
+  `openai_tools()`: the registry `TOOLS` of `research_tools.py` wrapped as OpenAI function schemas. The loop accepts
+  one `ToolSession`, asks the model with `tools` and `tool_choice="auto"`, executes each tool call through
+  `session.call` (unknown tools and bad arguments come back as refusals, never raises), feeds each result back as a
+  `tool` message capped at `[research] tool_result_max_chars`, and asks again. A reply with no tool call ends with
+  its text; at most `[research] agent_iterations` (default 5) tool-call rounds run, and a further request for tools
+  stops with `capped=True` and the partial answer assembled from the model's text or the executed tool results.
+  The return carries `text`, `spoken`, `blocks`, `iterations`, `tool_calls`, `capped` and `results`.
+- `src/utubot/config.py` adds `[research] agent` (bool, default false: the feature flag) and `agent_iterations`
+  (int, default 5); both have entries in `ai/settings/server_schema.json` and `config.example.toml`.
+- The research pipeline (`research.py::_pipeline`) checks `cfg.research.agent`: with it off the old direct
+  search/read/write pipeline runs unchanged; with it on the task delegates to `_agent_pipeline`, which builds one
+  `ToolSession` for the question (the app passes the content service, ASR backend and YouTube gate) and calls
+  `run_agent`. The agent's assembled answer goes through the answer contract (a valid JSON reply is validated, the
+  partial text becomes a fallback answer with the sources the tools found, pick fallback and give-up marking stay).
+- Clients: backend-only; the phone page, the TV and the browser extension see no wire change (`phone-research`
+  parity n/a). Tests: `tests/test_research_agent.py` (flag and default cap, tool execution and conversation,
+  default/configurable caps with partial answer, refusals, result cap, pipeline unchanged with the flag off and
+  delegating with it on); `tests/test_research.py` stays green.
+
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
 - Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.
