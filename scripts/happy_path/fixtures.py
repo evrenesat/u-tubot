@@ -11,7 +11,8 @@ import httpx
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CINEMETA = json.loads((ROOT / "ai-backend" / "tests" / "fixtures" / "cinemeta_manifest.json").read_text())
 AUTH = "fixture-auth-key"
-POSTER = "http://10.0.2.2:18851/img/p-%s.png"
+FILMS_PORT = os.environ.get("HP_FILMS_PORT", "18851")
+POSTER = "http://10.0.2.2:%s/img/p-%%s.png" % FILMS_PORT
 
 TITLES = {"tt0000001": "The Long Voyage", "tt0000002": "Night Harbour", "tt0000003": "Paper Moons", "tt0000004": "Glass Orchard",
           "tt0000005": "Low Tide", "tt0000006": "Iron Lantern", "tt0000007": "Quiet Engines", "tt0000008": "Salt and Smoke",
