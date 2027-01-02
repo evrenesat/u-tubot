@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from .config import Config, UserConfig
 from .content import ContentService
 from .llm import INTERACTIVE, extract_json
-from .research import public_state
+from .research import is_web_url, public_state
 from .research_transcribe import TranscribeBudget, TranscribeDeps, transcribe
 from .researchmode.fetch import REFUSED, PageFetcher
 from .researchmode.search import SearchService
