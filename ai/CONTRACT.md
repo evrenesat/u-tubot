@@ -3926,3 +3926,16 @@ and notes, and every paired device with its kind, installed version, last seen a
   first, then `unknown`, then `up to date`, then no badge, by name inside each group. The Apps and devices card shows the plain
   sentence "The phone has not reported its installed version yet." when no phone row is present, even while TV or extension rows are
   listed; a phone row with no reported version says it has not told its version (badge `version unknown` when the phone channel is published).
+
+## Challenge route (addendum, UTB-4205)
+
+- `POST /challenge` (authenticated, `202`) takes a JSON object with strings `video_id` (11-character YouTube id),
+  `title`, `channel`, `transcript` and optional string `statement`; a missing or wrong-typed field, a bad body or an
+  invalid video id is `400`. It creates a task and returns `{"task_id": "..."}` immediately.
+- The background task runs `extract_claims` -> `search_evidence` -> `rule_verdict` per claim -> `render_article` in
+  that order. Tasks live only in memory (a dict keyed by task id, no database table or migration) and belong to the
+  requesting user.
+- `GET /challenge/{task_id}` (authenticated) -> `{"task_id", "status"}` where status is `pending`, `running`, `done`
+  or `error`. When `done` it adds `article` (the markdown verdict article) and `verdicts` (one object per claim with
+  `claim_id`, `verdict`, `confidence`, `summary`, `claim_text`, `neutral_snippets` and `opposite_snippets`). When a
+  stage raises, status is `error` with a safe `message` field. An unknown task or another user's task is `404`.
