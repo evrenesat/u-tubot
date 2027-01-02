@@ -1,3 +1,11 @@
+## 2027-01-02 (the cut step of the happy path looks for its film from the top)
+
+- Why: the sprint builds 4 and 6 failed at step 4 ("the Paper Moons card is not on the screen") while build 3, with the same TV
+  code, passed. Both screenshots show the focus on the third shelf: `card_into_view` read the screen while a shelf was not there
+  yet, went down and never looked above again.
+- `scripts/happy_path/run.py`: `wait_for_card_from_the_top` gives the shelves 8 s to fill, then puts the focus at the top; the way
+  down may now take 5 shelves. Which shelf came late is not proven from the logs.
+
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
 - Why: UTB-3994 is a find-and-fix on the stuck flow card `flow-841` ("Profiles B0: inventory and design note (no code change)"),

@@ -41,7 +41,9 @@ FILM_TITLE = "Paper Moons"
 FILM_ID = "tt0000003"
 # The sync step plays a film of its own: it leaves a resume point behind, and the cut step starts its film at the beginning (UTB-3237)
 SYNC_FILM_TITLE = "Night Harbour"
-SHELVES_DOWN_MAX = 3
+SHELVES_DOWN_MAX = 5
+SHELVES_UP_MAX = 4
+SHELF_FILL_S = 8
 PREFS = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
     <string name="url">http://10.0.2.2:%(backend)s</string>
@@ -342,6 +344,19 @@ def sync_step():
     wait_for("the Films rows again", lambda n: [x for x in n if x.rid.endswith("modern_card_title")], timeout=15)
 
 
+def wait_for_card_from_the_top(title):
+    """The shelves fill one after the other, and one that comes late pushes the focus down past the card (2 Jan 2027). Give them time
+    to fill; when the card is still not on the screen, put the focus at the top, so that going down passes every shelf."""
+    deadline = time.time() + SHELF_FILL_S
+    while time.time() < deadline:
+        if [n for n in dump() if n.rid.endswith("modern_card_title") and n.text == title]:
+            return
+        time.sleep(0.5)
+    log("%s is not on the screen after %d s: looking from the top" % (title, SHELF_FILL_S))
+    for _ in range(SHELVES_UP_MAX):
+        key("up")
+
+
 def card_into_view(title):
     """Go down the shelves while the card's title is below the screen: a film left in "Continue watching" pushes the library shelf
     down. `focus_node` reads the screen again after this and fails the step when the card is still not there."""
@@ -356,6 +371,7 @@ def step_4_cut():
     seed_film_progress(FILM_ID, 60_000, 300_000)
     log("film progress seeded at 1:00")
     go_to_films()
+    wait_for_card_from_the_top(FILM_TITLE)
     card_into_view(FILM_TITLE)
     focus_node(lambda ns: [n for n in ns if n.rid.endswith("modern_card_title") and n.text == FILM_TITLE][:1], "the %s card" % FILM_TITLE)
     key("DPAD_CENTER", pause=0)
