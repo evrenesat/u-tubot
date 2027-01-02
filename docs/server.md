@@ -52,6 +52,7 @@ utubot app sync-github ...          alias of sync-release --forge github (the CD
 utubot app ci-state --sha SHA [--repo OWNER/NAME] [--forge github|forgejo]
                                     print a commit's CI state: success, pending or failure (exit 0, 2, 1)
 utubot prompts validate FILE        check a prompt set file
+utubot films continue-check         report the devices behind the newest Continue watching progress beyond the wait
 utubot research-probe "QUERY"       run one research-mode search and read its top pages: hosts, sizes,
                                     times and cache state, never page text. Owner only, like
                                     youtube-record: it reaches your search engine and the open web

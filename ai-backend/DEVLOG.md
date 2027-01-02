@@ -21,6 +21,14 @@
 - `appsdevices.py`: TV notes are omitted when `latest.json`'s changelog is not a list of strings, so `/v1/admin/apps` still answers; `app.py` logs a phone-feed history failure separately from the deploy history.
 - `challenge.py`: every claim section prints `**Claim:**` (falling back to `Claim <id>`) and the verdict label is title-cased.
 - `test_phone_settings_displayed_help.py`: pins the join/`MIC_SOURCE_HELP` in the microphone-source row, `MIC_SOURCE_HELP` built from the join, and each schema phrase wholly in description or help.
+## 2027-01-02 (UTB-4226: daily server consistency check for watch progress across devices)
+
+- `film_continue_seen.py`: `consistency_findings` reuses `behind` and adds one plain `message` per device naming the device, missed changes and age of its last fetch; `users` limits the check to active accounts and no finding appears within the wait. `check_consistency` runs it for every active user's devices, logs each finding as a warning and returns them; `ConsistencyCheck` runs it at most once per `continue_seen_check_s`.
+- `config.py` + `config.example.toml`: `[films] continue_seen_check_s` (86400 s), the daily check interval.
+- `stremio_library.py`: the daily loop runs the consistency check when due, catching a failure so the other passes continue.
+- `film_continue_routes.py`: `GET /v1/admin/continue-consistency` (admin only) returns `{"findings":[...]}`; `cli.py`: `utubot films continue-check` prints the findings. Docs: `ai/CONTRACT.md`, `docs/server.md`.
+- Tests: `tests/test_film_continue_consistency.py` covers no finding within the wait, the finding's device/missed/age/message, reuse of `behind`, active-user filtering, scheduled logging, the configured interval, the daily loop call and the admin route.
+- Checks: `cd ai-backend && uv run pytest -q tests/test_film_continue_seen.py tests/test_film_continue_consistency.py tests/test_film_continue_table.py tests/test_film_continue_property.py tests/test_film_continue_routes.py` (90 passed), plus `test_stremio_library.py`, `test_config.py`, `test_webui.py`; `uv run ruff check`, `uv run ruff format --check`.
 
 ## 2027-01-02 (UTB-4136: the Continue answer carries the authoritative watched set)
 

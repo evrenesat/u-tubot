@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from .film_continue import derive_continue
-from .film_continue_seen import record
+from .film_continue_seen import consistency_findings, record, wait_ms
 from .film_progress import FilmProgress
 from .film_states import SERIES, WATCHED
 
@@ -88,6 +88,7 @@ def continue_answer(svc: Any, user: str, now_ms: int) -> dict[str, Any]:
 def install_film_continue_routes(app: FastAPI, d: Any) -> None:
     svc = d.svc
     current_user = d.current_user
+    admin_user = d.admin_user
 
     def now_ms() -> int:
         return int(time.time() * MS_PER_S)
@@ -123,3 +124,16 @@ def install_film_continue_routes(app: FastAPI, d: Any) -> None:
             return Response(status_code=304, headers={"ETag": etag})
 
         return JSONResponse(answer, headers={"ETag": etag})
+
+    @app.get("/v1/admin/continue-consistency")
+    async def admin_continue_consistency(admin=Depends(admin_user)) -> dict[str, Any]:
+        """The devices behind the newest progress beyond the wait, as findings with plain sentences (admin only)."""
+        now = now_ms()
+        return {
+            "findings": consistency_findings(
+                svc.db,
+                now,
+                wait_ms(svc.cfg.films.continue_seen_wait_hours),
+                svc.auth.user_names(),
+            )
+        }
