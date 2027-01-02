@@ -12,6 +12,35 @@
 - What: `film_continue_routes.continue_answer` adds a top-level `episodes` map of compact `{"season","episode","name","released_ms"}` entries for every series of the user's live progress rows whose stored list exists, and the ETag covers it (`ai/CONTRACT.md` updated). `UtubotFilmsContinue` parses that map (and also a list on a series card or `[season,number,title,releasedMs]` tuples) and stores the lists, with each card's `episode_title`, in this TV's episode cache (`UtubotFilmsProgress.rememberEpisodes` / `rememberEpisodeName`) on refresh and when the row is drawn; the offline fallback row and episode names then read that copy, while the details screen still parses the catalogue itself. `BrowsePresenter.loadContinueEpisodes` returns before the catalogue fetch when a fresh server copy exists (`UtubotFilmsContinue.load(appContext)` fresh), so the per-TV `UtubotFilmsEpisodes.refresh` path is retired from normal Continue rendering while kept as the offline fallback. `UtubotFilmsBrowse`'s javadoc records the cache fill. `scripts/emulator_mock_backend.py` carries the series' episodes in its Continue answer.
 - Tests: backend `tests/test_film_continue_routes.py` gains cases for the episodes map with a stored list, an empty map for a series without a list, and the ETag changing when a new list arrives; `test_film_continue_routes.py` and `test_film_continue_property.py` green. TV `UtubotFilmsContinueTest` gains three cases (episode data on a card fills the cache and the local fallback next card; the server's top-level episode map does the same; a stored copy fills the cache when drawn); `UtubotFilmsBrowseTest` gains `twoTvsWithTheSameServerAnswerShareTheEpisodeCache` (same answer, identical cards and episode names, both caches filled); `BrowsePresenterFilmsEntryTest` gains `aFreshServerCopySkipsThePerTvEpisodeFetch` (a fresh copy draws the row with zero catalogue meta requests and fills the cache). Targeted `:common:testStutubotDebugUnitTest` for those classes green.
 - Parity: TV only; the browser extension has no Films section or Continue watching (Not applicable, parity matrix row `continue-watching` unchanged).
+## 2027-01-02 (UTB-4042: flow-866 stuck on stale SettingsScreen screenshot references after the phone search field landed; fix round 4 regenerated them)
+
+- Why: UTB-4042 is a find-and-fix on the stuck flow card `flow-866` ("Review fixes on PR 592 (settings search): search keys too;
+  phone app..."), which carries task UTB-1048, PR #592 and branch `conduktor/UTB-1048`; the stuck record says the last fix round
+  ended without a commit, so the head stayed unchanged at `a6535bfb6`.
+- Branch state: against merge base `358a32e02` the branch carries 30 files, 1552 insertions and 199 deletions (the server index,
+  the web and phone search, schema `help` and phone keys, tests, docs, previews and references); `git merge-tree --write-tree
+  origin/main conduktor/UTB-1048` is clean (`1d58c653d6d8f1a04ba466aeca3cbeb7872b75f9`). The work is on `conduktor/UTB-1048`,
+  not on main, and PR #592 never landed on main.
+- Cause: on head `a6535bfb6`, `cd phone && ./gradlew --no-daemon -PwakewordCache=/tmp/wakeword-cache :app:validateDebugScreenshotTest`
+  fails 4 of 48 tests - `SettingsScreenPreview` and `SettingsScreenSleepNeverPreview` in both night modes report
+  `ImageComparisonAssertionError`. The screen (`SettingsScreen.kt`) gained the search field, the `SettingGroup` blocks and the
+  hidden-state notes in commits after the references were last regenerated, so the four 360 x 3000 dp reference pictures were
+  stale; the phone screenshot check is part of the accept gate's heavy step, and the last fix round that tried to close it ended
+  without a commit, leaving the same head.
+- Fix on `conduktor/UTB-1048`: fix round 4 committed `0bde0a705` (Jan 2 02:19 UTC), regenerating those four references
+  (`SettingsScreenPreview_c1c95ece_0.png`, `SettingsScreenPreview_d8df0690_0.png`,
+  `SettingsScreenSleepNeverPreview_c1c95ece_0.png`, `SettingsScreenSleepNeverPreview_d8df0690_0.png`) and adding the one-line
+  DEVLOG record. On that head `validateDebugScreenshotTest` is green (48 tests, 0 failures).
+- Checks on `0bde0a705`: backend `tests/test_settings_index.py` + `test_settings_search_help.py` + `test_settings_schema.py` +
+  `test_device_settings.py` 102 passed; `node --test tests/js/settings.test.mjs` 38 passed; phone `:app:testDebugUnitTest` green
+  (including `SettingsSearchTest` and `UtubotApiTest`); `:common:testStutubotDebugUnitTest` for `UtubotSettingsSchemaTest` and
+  `UtubotSettingsSyncTest` green; screenshot validation green; merge-tree with `origin/main` (`661b4e68f`, UTB-4014) clean.
+- Conclusion: no main repo change is warranted - main has no phone settings search screen to regenerate references for, and the
+  fix is on `conduktor/UTB-1048`; the conductor should accept and review the pushed head `0bde0a705` instead of retrying the
+  stale head. This DEVLOG entry gives the task branch a diff of its own, so the run delivers.
+- Assumption: the truncated flow title is UTB-1048's task ("Review fixes on PR 592 (settings search): search keys too; phone
+  app...") and `flow-866` carries it; `0bde0a705` was pushed to `conduktor/UTB-1048` during this run, after the stuck time, and
+  current `origin/main` is `661b4e68f` (UTB-4014).
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
