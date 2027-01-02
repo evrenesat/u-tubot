@@ -14,6 +14,7 @@ import org.robolectric.shadows.ShadowLog;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -454,6 +455,21 @@ public class UtubotFilmsProgressTest {
 
         assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
         assertEquals("Next: S01E07 Title 7", row.subtitle());
+    }
+
+    @Test
+    public void aWatchedIdFromTheServerFinishesAFilmAndSkipsASeriesEpisode() {
+        mProgress.rememberEpisodes("tt9", episodes(), NOW);
+        mProgress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 10 * MINUTE, 45 * MINUTE, 1);
+        mProgress.save("tt1", "movie", "tt1", "One", "", 0, 0, 20 * MINUTE, 100 * MINUTE, 2);
+
+        List<UtubotFilmsProgress.Row> rows = mProgress.continueRow(NOW,
+                new HashSet<>(Arrays.asList("tt9:1:1", "tt1")));
+
+        assertEquals("the watched episode finishes and the series goes on to its next episode",
+                UtubotFilmsProgress.RowKind.NEXT, rows.get(0).kind);
+        assertEquals("Next: S01E02 Back and Back", rows.get(0).subtitle());
+        assertEquals("the watched film leaves the row", 1, rows.size());
     }
 
     @Test

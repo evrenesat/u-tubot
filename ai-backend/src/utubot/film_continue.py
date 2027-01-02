@@ -4,7 +4,8 @@
 (live and removed, as the server keeps them), the ids of the films and episodes marked watched, the episode lists of
 the series it needs (``{title_id: [{season, episode, name, released_ms}]}``), the dismissal times of titles and the
 server clock in milliseconds. Its output is ``(items, hidden)``: one card per title that has a card, and one entry
-with a reason for every other title that has a live row.
+with a reason for every other title that has a live row. The route also carries the watched ids it was given as
+``watched_ids``, so every TV reads the same authoritative watched set.
 """
 
 from __future__ import annotations
