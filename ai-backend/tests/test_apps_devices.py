@@ -73,6 +73,17 @@ async def test_channels_show_the_latest_published_versions_and_notes(env, tmp_pa
     assert phone["published_at"].endswith("Z")
 
 
+async def test_a_malformed_tv_changelog_omits_the_notes_instead_of_failing(env, tmp_path):
+    publish_channels(env, tmp_path)
+    latest = tmp_path / "app" / "latest.json"
+    manifest = json.loads(latest.read_text())
+    manifest["changelog"] = ["New: films row", 7]
+    latest.write_text(json.dumps(manifest))
+    body = (await env.client.get("/v1/admin/apps")).json()
+    tv = body["channels"]["tv"]
+    assert tv["published"] is True and tv["notes"] == ""
+
+
 async def test_no_channel_is_published_yet(env, tmp_path):
     env.cfg.server.app_dir = str(tmp_path / "none")
     body = (await env.client.get("/v1/admin/apps")).json()

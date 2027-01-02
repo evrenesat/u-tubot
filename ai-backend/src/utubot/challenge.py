@@ -501,9 +501,9 @@ def render_article(
     for item in items:
         lines.append("")
         lines.append(f"## Claim {item.claim_id}")
-        if item.claim_text:
-            lines.append(f"**Claim:** {item.claim_text}")
-        lines.append(f"**Verdict:** {item.verdict}")
+        claim_text = item.claim_text or f"Claim {item.claim_id}"
+        lines.append(f"**Claim:** {claim_text}")
+        lines.append(f"**Verdict:** {item.verdict.title()}")
         lines.append(f"**Confidence:** {round(item.confidence * 100)}%")
         if item.summary:
             lines.append(f"**Summary:** {item.summary}")

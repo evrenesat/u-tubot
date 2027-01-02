@@ -11,7 +11,16 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from tests.test_research import LOGIN_SNAPSHOT, PAGE_URL, FakeBrowser, ask, finished, with_tv
+from tests.test_research import (
+    CAPTCHA_SNAPSHOT,
+    LOGIN_SNAPSHOT,
+    PAGE_URL,
+    FakeBrowser,
+    ReaderError,
+    ask,
+    finished,
+    with_tv,
+)
 from tests.test_research import world as world  # noqa: F401  (the fixture)
 from utubot import research
 from utubot.config import ResearchConfig
@@ -576,6 +585,11 @@ async def test_without_research_browser_the_refused_page_keeps_the_old_path(env,
     steps = [s["text"] for s in view["steps"]]
     assert "members.example did not let me read it (it may need you signed in)" in steps
     assert view["answer"]["notice"]["sites"] == ["members.example"]
+    site = env.svc.db.one(
+        "SELECT visit_count, sign_in_status FROM reading_sites WHERE url=?",
+        ["https://members.example/a"],
+    )
+    assert site["visit_count"] == 0 and site["sign_in_status"] == research.READING_SITE_SIGN_IN
 
 
 async def test_a_page_that_answered_500_never_goes_to_the_browser_fallback(env, world):
@@ -592,6 +606,44 @@ async def test_a_page_that_answered_500_never_goes_to_the_browser_fallback(env, 
     assert driver.urls == []
     assert "Could not read broken.example" in [s["text"] for s in view["steps"]]
     assert view["answer"]["notice"] is None
+
+
+@pytest.mark.parametrize(
+    "driver",
+    [
+        FakeBrowser(error=ReaderError("busy", "the research browser is busy")),
+        FakeBrowser(error=ReaderError("timeout", "no answer")),
+        FakeBrowser(text=CAPTCHA_SNAPSHOT),
+    ],
+    ids=["busy", "timeout", "captcha"],
+)
+async def test_a_failed_browser_fallback_leaves_could_not_read_and_records_nothing(
+    env, world, driver
+):
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    env.svc.taste._classes = {"default": {"worker": "local"}}
+    env.svc.research.transport = httpx.MockTransport(
+        refused_handle(world.handle, "members.example", "/a", 401)
+    )
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert driver.urls == ["https://members.example/a"]
+    steps = [s["text"] for s in view["steps"]]
+    assert "Could not read members.example" in steps
+    assert not any("did not let me read it" in text for text in steps)
+    assert view["answer"]["notice"] is None
+    assert (
+        env.svc.db.one(
+            "SELECT visit_count, sign_in_status FROM reading_sites WHERE url=?",
+            ["https://members.example/a"],
+        )
+        is None
+    )
 
 
 async def test_a_browser_fallback_sign_in_wall_says_a_sign_in_is_needed(env, world):
