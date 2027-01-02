@@ -241,8 +241,7 @@ async def _query(
         log.warning("challenge evidence search failed (%s)", type(exc).__name__)
         return _failed(query, "search_failed")
     if not result.get("ok"):
-        text = str(result.get("query") or query)
-        return _failed(text, str(result.get("reason") or "search_failed"))
+        return _failed(query, str(result.get("reason") or "search_failed"))
     hits = result.get("results")
     rows = hits if isinstance(hits, list) else []
     query_text = str(result.get("query") or query)
@@ -307,7 +306,13 @@ async def search_evidence(
     if resolver is not None:
         injected["resolver"] = resolver
     if search is None:
-        search = SearchService(cfg, store, **injected)
+        shared = dict(injected)
+        if fetcher is not None:
+            for key in ("clock", "transport", "resolver"):
+                value = getattr(fetcher, key, None)
+                if key not in shared and value is not None:
+                    shared[key] = value
+        search = SearchService(cfg, store, **shared)
     if fetcher is None:
         shared = dict(injected)
         for key in ("clock", "transport", "resolver"):

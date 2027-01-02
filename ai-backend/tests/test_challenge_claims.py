@@ -212,6 +212,42 @@ async def test_a_failed_query_does_not_block_the_other_or_other_claims():
     ]
 
 
+async def test_a_failed_search_records_the_claim_query_not_the_folded_tool_query():
+    world = World()
+    cfg, _store, _clock, search, fetcher = services(world)
+    cfg.researchmode.query_max_chars = 10
+    world.search_replies = [b"not json", b"not json"]
+    claims = claim_set(claim(1, "Who   built the bridge today?", "It was not built"))
+    evidence = await search_evidence(FakeLLM(reply()), cfg, claims, search=search, fetcher=fetcher)
+    assert evidence[1].neutral.query == "Who   built the bridge today?"
+    assert evidence[1].neutral.results[0].query == "Who   built the bridge today?"
+    assert evidence[1].opposite.query == "It was not built"
+    assert evidence[1].opposite.results[0].query == "It was not built"
+
+
+async def test_injecting_only_the_fetcher_gives_the_default_search_its_transport_resolver_and_clock(
+    monkeypatch,
+):
+    world = World()
+    cfg, _store, clock, _search, fetcher = services(world)
+    made = []
+    real = challenge.SearchService
+
+    def factory(cfg_arg, store_arg, **kw):
+        service = real(cfg_arg, store_arg, **kw)
+        made.append(service)
+        return service
+
+    monkeypatch.setattr(challenge, "SearchService", factory)
+    claims = claim_set(claim(1, "who built the lighthouse", "the lighthouse was not built"))
+    evidence = await search_evidence(FakeLLM(reply()), cfg, claims, fetcher=fetcher)
+    assert made and made[0].clock is clock
+    assert made[0].transport is world.transport
+    assert made[0].resolver == world.resolver
+    assert evidence[1].neutral.ok and evidence[1].opposite.ok
+    assert world.queries == ["who built the lighthouse", "the lighthouse was not built"]
+
+
 async def test_the_three_argument_call_uses_the_research_services_and_no_model(monkeypatch):
     world = World()
     cfg = make_cfg()

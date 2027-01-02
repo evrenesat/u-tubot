@@ -2,6 +2,13 @@
 
 - `film_continue_routes.py`: `continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (`video_id` or `title_id`), covered by the ETag; the route docstring and `film_continue.py` module text name it. `ai/CONTRACT.md` and `ai/APP_INTEGRATION.md` updated.
 - Tests: `tests/test_film_continue_routes.py` checks `watched_ids` is empty before a watched state, then carries the film and episode ids after, changes the ETag, and drops the watched film from `items` to `hidden`.
+## 2027-01-02 (UTB-4141: follow-ups of reading sites and challenge evidence, plus profiles note wording)
+
+- `research.py`: `mark_reading_site` inserts with `ON CONFLICT(url) DO UPDATE SET visit_count=visit_count+1, last_read_at=excluded.last_read_at`, so a concurrent mark of an unknown url cannot fail on the primary key; existing `site_name` and `sign_in_status` stay.
+- Tests: `test_research_reading_sites.py` checks no-token `401` on both admin aliases for list and mark-read, and a concurrent insert during mark-read raises the count to 2; `test_research.py` asserts the research-browser success and sign-in branches record the site (`ok`, one visit; `sign_in_required`, zero visits); `tests/js/readingsites.test.mjs` renders the page and clicks `Mark read`, checking the encoded POST and reloaded visit count.
+- `challenge.py`: a default `SearchService` built when only `fetcher` is injected inherits its `clock`, `transport` and `resolver` (mirroring the existing search-to-fetcher inheritance); a failed search records the original claim query, not the folded/truncated tool query.
+- Tests: `test_challenge_claims.py` checks fetcher-only injection reaches the mock world with its clock/transport/resolver, and a failed query with whitespace/truncation keeps the claim query text.
+- Docs: `docs/PROFILES_PLAN.md` corrects the `_migrate` description (it also creates indexes, runs cleanup statements and the two data-writing migrations, though it adds no tables), says most TV stores are SharedPreferences and names the file-backed caches, splits the film subtitle/audio/release/length row (only subtitle and audio choices are viewer choices), and names `default.lang` as the non-empty field in the subtitle take-over merge; `ai/BROWSER_EXTENSION_PLAN.md` gains the `reading-sites` parity row (server admin page, not applicable to either client).
 
 ## 2027-01-02 (UTB-4079: the Continue answer carries the stored episode lists)
 

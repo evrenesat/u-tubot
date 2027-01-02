@@ -8,6 +8,7 @@ import sqlite3
 import httpx
 import pytest
 
+from tests.conftest import anon_client
 from tests.test_research import PAGE_URL, World, ask, finished
 from utubot import db
 from utubot.research import (
@@ -82,6 +83,30 @@ def test_mark_reading_site_updates_count_and_time():
     database.close()
 
 
+def test_mark_reading_site_upserts_when_another_request_inserts_the_url(monkeypatch):
+    database = db.Database(":memory:")
+    real_execute = database.execute
+    inserted = []
+
+    def execute(sql, params=()):
+        if sql.startswith("INSERT INTO reading_sites") and not inserted:
+            inserted.append(True)
+            real_execute(
+                "INSERT INTO reading_sites(url,site_name,visit_count,last_read_at,sign_in_status)"
+                " VALUES(?,?,?,?,?)",
+                [params[0], "news.example", 1, 100.0, READING_SITE_OK],
+            )
+        real_execute(sql, params)
+
+    monkeypatch.setattr(database, "execute", execute)
+    site = mark_reading_site(database, PAGE_URL, clock=200.0)
+    assert site["visit_count"] == 2
+    assert site["last_read_at"] == 200.0
+    assert site["site_name"] == "news.example"
+    assert site["sign_in_status"] == READING_SITE_OK
+    database.close()
+
+
 def test_a_refused_site_is_marked_as_needing_a_sign_in():
     database = db.Database(":memory:")
     record_reading_site(
@@ -146,6 +171,13 @@ async def test_the_admin_endpoints_list_and_mark_reading_sites(env):
     assert (await other.get("/v1/admin/reading-sites")).status_code == 403
     assert (await other.post(f"/v1/admin/reading-sites/{PAGE_URL}/mark-read")).status_code == 403
     await other.aclose()
+
+    anon = anon_client(env)
+    assert (await anon.get("/v1/admin/reading-sites")).status_code == 401
+    assert (await anon.get("/admin/reading-sites")).status_code == 401
+    assert (await anon.post(f"/v1/admin/reading-sites/{PAGE_URL}/mark-read")).status_code == 401
+    assert (await anon.post(f"/admin/reading-sites/{PAGE_URL}/mark-read")).status_code == 401
+    await anon.aclose()
 
 
 async def test_the_pipeline_records_a_site_after_a_successful_page_read(env, world):

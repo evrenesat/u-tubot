@@ -1467,18 +1467,12 @@ def record_reading_site(
 
 
 def mark_reading_site(db: Database, url: str, *, clock: float) -> dict[str, Any]:
-    existing = db.one("SELECT url FROM reading_sites WHERE url=?", [url])
-    if existing is None:
-        db.execute(
-            "INSERT INTO reading_sites(url,site_name,visit_count,last_read_at,sign_in_status)"
-            " VALUES(?,?,?,?,?)",
-            [url, site_of(url) or url, 1, clock, READING_SITE_UNKNOWN],
-        )
-    else:
-        db.execute(
-            "UPDATE reading_sites SET visit_count=visit_count+1, last_read_at=? WHERE url=?",
-            [clock, url],
-        )
+    db.execute(
+        "INSERT INTO reading_sites(url,site_name,visit_count,last_read_at,sign_in_status)"
+        " VALUES(?,?,?,?,?)"
+        " ON CONFLICT(url) DO UPDATE SET visit_count=visit_count+1, last_read_at=excluded.last_read_at",
+        [url, site_of(url) or url, 1, clock, READING_SITE_UNKNOWN],
+    )
     return reading_site(db, url)
 
 
