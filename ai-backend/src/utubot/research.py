@@ -2356,14 +2356,14 @@ def client_answer(
 
 def sign_in_blocks(sites: list[str], lang: str = "en") -> list[dict[str, Any]]:
     """One text block per site the research browser met a sign-in wall on, in the answer's language: a site two
-    pages of are named once, in the order the pages were read."""
+    pages of are named once, in the order the pages were listed for reading."""
     notice = SIGN_IN_NOTICES.get(lang, SIGN_IN_NOTICE)
     return [{"type": "text", "markdown": notice.format(site=site)} for site in dict.fromkeys(sites)]
 
 
 def sign_in_notice(sites: list[str]) -> dict[str, Any] | None:
     """The structured notice of a task whose page reads were refused (UTB-1027-4): null when no page was refused,
-    else the hostnames once each in read order and the banner message."""
+    else the hostnames once each in the order the pages were listed for reading and the banner message."""
     unique = list(dict.fromkeys(sites))
     if not unique:
         return None
@@ -4226,7 +4226,7 @@ class ResearchService:
         signed: list[str] = []
         refused_sites: list[str] = []
 
-        async def one(source: Source) -> None:
+        async def one(source: Source) -> tuple[str | None, str | None]:
             async with gate:
                 if self._browser_reads(source.url, user):
                     read = await self._browser_page(task_id, source, user)
@@ -4249,9 +4249,8 @@ class ResearchService:
                                 read=False,
                                 sign_in_status=READING_SITE_SIGN_IN,
                             )
-                            signed.append(source.site)
-                            refused_sites.append(source.site)
-                    return
+                            return source.site, source.site
+                    return None, None
                 refused: list[int] = []
                 got = await self._get(
                     source.url,
@@ -4303,10 +4302,9 @@ class ResearchService:
                         STEP_READ,
                         f"{source.site} did not let me read it (it may need you signed in)",
                     )
-                    refused_sites.append(source.site)
-                else:
-                    self.step(task_id, STEP_READ, f"Could not read {source.site}")
-                return
+                    return None, source.site
+                self.step(task_id, STEP_READ, f"Could not read {source.site}")
+                return None, None
             page = extract_page(got[0].decode("utf-8", errors="replace"), rc.page_max_chars)
             source.text = page["text"]
             image = page["image"]
@@ -4316,8 +4314,14 @@ class ResearchService:
                     found.images.setdefault(image, (source.title, source.url))
             record_reading_site(self.db, source.url, source.site, clock=self.clock(), read=True)
             self.step(task_id, STEP_READ, f"Read {source.site}")
+            return None, None
 
-        await asyncio.gather(*(one(s) for s in targets))
+        results = await asyncio.gather(*(one(s) for s in targets))
+        for wall, refused in results:
+            if wall:
+                signed.append(wall)
+            if refused:
+                refused_sites.append(refused)
         first = dict(leads[s.url] for s in targets if s.url in leads)
         found.images = {**first, **{u: m for u, m in found.images.items() if u not in first}}
         return signed, refused_sites

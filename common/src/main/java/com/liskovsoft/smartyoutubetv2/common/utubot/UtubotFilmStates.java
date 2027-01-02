@@ -140,7 +140,7 @@ public final class UtubotFilmStates {
     }
 
     /**
-     * The ids marked watched on this TV, read once: a film's title id, or the episode id ({@code tt..:S:E}) of a series.
+     * The ids marked watched on this TV, read once: a film's title id, or the episode id ({@code tt..:season:episode}) of a series.
      * A film or episode watched through progress is not here; {@link UtubotFilmsProgress#continueRow(long, Set)} reads both.
      */
     public Set<String> watchedIds() {
