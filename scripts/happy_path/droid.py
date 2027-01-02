@@ -40,8 +40,10 @@ class Node:
         self.desc = el.get("content-desc", "")
         self.rid = el.get("resource-id", "")
         self.cls = el.get("class", "")
+        self.pkg = el.get("package", "")
         self.focused = el.get("focused") == "true"
         self.selected = el.get("selected") == "true"
+        self.clickable = el.get("clickable") == "true"
         m = BOUNDS.match(el.get("bounds", ""))
         self.l, self.t, self.r, self.b = (int(x) for x in m.groups()) if m else (0, 0, 0, 0)
 
@@ -95,6 +97,55 @@ def key(*names, pause=0.5):
     for n in names:
         adb("shell", "input", "keyevent", KEYS.get(n, n))
         time.sleep(pause)
+
+
+def tap(x, y, pause=0.4):
+    adb("shell", "input", "tap", str(int(x)), str(int(y)))
+    if pause:
+        time.sleep(pause)
+
+
+def tap_node(node, pause=0.4):
+    tap(node.cx, node.cy, pause)
+
+
+def swipe(x1, y1, x2, y2, duration_ms=300, pause=0.4):
+    adb("shell", "input", "swipe", str(int(x1)), str(int(y1)), str(int(x2)), str(int(y2)), str(int(duration_ms)))
+    if pause:
+        time.sleep(pause)
+
+
+def screen_size():
+    nodes = dump(retries=1)
+    if nodes and nodes[0].r > 0 and nodes[0].b > 0:
+        return nodes[0].r, nodes[0].b
+    out = shell("wm size")
+    sizes = re.findall(r"(\d+)x(\d+)", out)
+    if sizes:
+        return int(sizes[-1][0]), int(sizes[-1][1])
+    return 1920, 1200
+
+
+def screen_density():
+    """The density the app is drawn at: the override `wm density` when one is set (the tablet profile's 240 dpi),
+    else the physical density. The emulator's physical density differs from its configured `hw.lcd.density`; the
+    override is the profile the app sees."""
+    out = shell("wm density")
+    override = re.search(r"Override density:\s*(\d+)", out)
+    if override:
+        return int(override.group(1))
+    physical = re.search(r"Physical density:\s*(\d+)", out)
+    if physical:
+        return int(physical.group(1))
+    any_density = re.search(r"(\d+)", out)
+    if any_density:
+        return int(any_density.group(1))
+    raise StepFailed("could not read the display density from wm density: %r" % out.strip())
+
+
+def touch_back(pause=1.5):
+    width, height = screen_size()
+    swipe(5, height // 2, width // 2, height // 2, 300, pause)
 
 
 class ToastListener:

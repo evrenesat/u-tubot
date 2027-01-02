@@ -51,6 +51,9 @@ public class ModernNavRail extends FrameLayout {
     private final ScrollView mScroll;
     private final View mAccountItem;
     private final int mListShiftCollapsed;
+    private final int mItemX;
+    private final int mCollapsedItemWidth;
+    private final int mCollapsedScrollWidth;
     private final int mPrimaryColor;
     private final int mInactiveColor;
     private final int mOnLightColor;
@@ -92,6 +95,9 @@ public class ModernNavRail extends FrameLayout {
         Resources res = getResources();
         mListShiftCollapsed = res.getDimensionPixelSize(R.dimen.modern_rail_first_item_y_collapsed)
                 - res.getDimensionPixelSize(R.dimen.modern_rail_first_item_y_expanded);
+        mItemX = res.getDimensionPixelSize(R.dimen.modern_rail_item_x);
+        mCollapsedItemWidth = res.getDimensionPixelSize(R.dimen.modern_rail_item_width_collapsed);
+        mCollapsedScrollWidth = mItemX + mCollapsedItemWidth;
         mPrimaryColor = ContextCompat.getColor(context, R.color.modern_text_primary);
         mInactiveColor = ContextCompat.getColor(context, R.color.modern_icon_inactive);
         mOnLightColor = ContextCompat.getColor(context, R.color.modern_on_light);
@@ -166,6 +172,7 @@ public class ModernNavRail extends FrameLayout {
             addListItem(createItem(new Entry(TYPE_SECTION, model.get(i).getId())));
         }
 
+        applyItemWidths(!mIsExpanded);
         applyExpand();
         applyState();
 
@@ -367,6 +374,10 @@ public class ModernNavRail extends FrameLayout {
             mAnimator.cancel();
         }
 
+        if (target > 0) {
+            applyItemWidths(false);
+        }
+
         mAnimator = ValueAnimator.ofFloat(mExpandFraction, target);
         mAnimator.setDuration(ModernTheme.ANIM_FAST_MS);
         mAnimator.setInterpolator(ModernTheme.fastInterpolator());
@@ -374,7 +385,40 @@ public class ModernNavRail extends FrameLayout {
             mExpandFraction = (float) animation.getAnimatedValue();
             applyExpand();
         });
+        mAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (!mIsExpanded) {
+                    applyItemWidths(true);
+                }
+            }
+        });
         mAnimator.start();
+    }
+
+    /**
+     * Collapsed, the items keep only their icon's width: their invisible labels must not cover the content or the top bar
+     * with click targets. Expanded, the full width holds the labels.
+     */
+    private void applyItemWidths(boolean collapsed) {
+        int width = collapsed ? mCollapsedItemWidth : ViewGroup.LayoutParams.MATCH_PARENT;
+
+        for (View item : mItems) {
+            ViewGroup.LayoutParams params = item.getLayoutParams();
+
+            if (params != null && params.width != width) {
+                params.width = width;
+                item.setLayoutParams(params);
+            }
+        }
+
+        ViewGroup.LayoutParams scrollParams = mScroll.getLayoutParams();
+        int scrollWidth = collapsed ? mCollapsedScrollWidth : ViewGroup.LayoutParams.MATCH_PARENT;
+
+        if (scrollParams != null && scrollParams.width != scrollWidth) {
+            scrollParams.width = scrollWidth;
+            mScroll.setLayoutParams(scrollParams);
+        }
     }
 
     /**
