@@ -20,15 +20,20 @@ percentage and both sides' evidence snippets, and a closing list of the claims t
 
 Row E5 exposes the whole pipeline over HTTP: `POST /challenge` accepts the video metadata, transcript and optional
 statement, starts the pipeline in a background task and returns its task id; `GET /challenge/{task_id}` reports its
-pending/running/done/error state and, once done, the article and verdicts. Results live in memory only."""
+pending/running/done/error state and, once done, the article and verdicts. Results live in memory only.
+
+Row E6 guards the route and the rendered output: `validate_input` rejects oversized transcripts and statements and empty
+titles (`422` before any task starts), `sanitize_article` strips raw HTML tags from the article before it is stored or
+returned, and a per-user per-video cooldown refuses a duplicate challenge within the window with `429`."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
+import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -62,6 +67,35 @@ CLAIMS_SYSTEM = (
 )
 FACT = "fact"
 NO_STATEMENT = "none"
+
+HTML_TAG_RE = re.compile(r"</?[A-Za-z][^<>]*>|<![A-Za-z][^<>]*>|<\?.*?\?>|<!--.*?-->", re.DOTALL)
+
+
+def validate_input(
+    cfg: Config | None = None,
+    transcript: str = "",
+    title: str = "",
+    channel: str = "",
+    statement: str | None = None,
+) -> None:
+    """Reject an input the challenge pipeline must not run with: a transcript over the configured maximum, a
+    statement over its maximum, or an empty title. Raises `ValueError` with the reason."""
+    cfg = cfg if cfg is not None else Config()
+    if not title.strip():
+        raise ValueError("title must not be empty")
+    if len(transcript) > cfg.research.challenge_transcript_max_chars:
+        raise ValueError(
+            f"transcript must be at most {cfg.research.challenge_transcript_max_chars} characters"
+        )
+    if statement is not None and len(statement) > cfg.research.challenge_statement_max_chars:
+        raise ValueError(
+            f"statement must be at most {cfg.research.challenge_statement_max_chars} characters"
+        )
+
+
+def sanitize_article(article: str) -> str:
+    """Strip every raw HTML tag from the rendered markdown article."""
+    return HTML_TAG_RE.sub("", article)
 
 
 @dataclass(frozen=True)
@@ -529,7 +563,7 @@ def render_article(
             lines.append(f"- {text}")
     else:
         lines.append("All claims were checked.")
-    return "\n".join(lines)
+    return sanitize_article("\n".join(lines))
 
 
 PENDING = "pending"
@@ -568,16 +602,32 @@ async def run_challenge(
     )
     evidence = await search_evidence(llm, cfg, claims, search=search, fetcher=fetcher)
     verdicts = [rule_verdict(claim, evidence[claim.id]) for claim in claims.claims]
-    article = render_article(title, channel, statement, verdicts)
+    article = sanitize_article(render_article(title, channel, statement, verdicts))
     return article, verdicts
 
 
 class ChallengeTasks:
     """In-memory challenge tasks keyed by task id, with their status and finished article and verdicts."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
         self.tasks: dict[str, dict[str, Any]] = {}
         self._runners: set[asyncio.Task[Any]] = set()
+        self._clock = clock
+        self._last_challenges: dict[tuple[str, str], float] = {}
+
+    def _now(self) -> float:
+        return self._clock() if self._clock is not None else time.monotonic()
+
+    def cooldown_remaining(self, user: str, video_id: str, cooldown_s: float) -> float:
+        if cooldown_s <= 0:
+            return 0.0
+        last = self._last_challenges.get((user, video_id))
+        if last is None:
+            return 0.0
+        return max(0.0, last + cooldown_s - self._now())
+
+    def record_challenge(self, user: str, video_id: str) -> None:
+        self._last_challenges[(user, video_id)] = self._now()
 
     def create(self, user: str) -> str:
         task_id = uuid.uuid4().hex
@@ -627,7 +677,7 @@ class ChallengeTasks:
             record["message"] = public_error(exc, "challenge task")
             return
         record["status"] = DONE
-        record["article"] = article
+        record["article"] = sanitize_article(article)
         record["verdicts"] = [_verdict_view(verdict) for verdict in verdicts]
 
     def schedule(
@@ -700,7 +750,20 @@ def install_challenge_routes(
             raise HTTPException(400, "body must be JSON") from None
         if not isinstance(body, dict):
             raise HTTPException(400, "body must be JSON")
-        _video_id, title, channel, transcript, statement = _fields(body)
+        video_id, title, channel, transcript, statement = _fields(body)
+        try:
+            validate_input(
+                cfg, transcript=transcript, title=title, channel=channel, statement=statement
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        remaining = tasks.cooldown_remaining(user.name, video_id, cfg.research.challenge_cooldown_s)
+        if remaining > 0:
+            raise HTTPException(
+                429,
+                f"challenge for this video is cooling down; try again in {round(remaining)} s",
+            )
+        tasks.record_challenge(user.name, video_id)
         task_id = tasks.create(user.name)
         tasks.schedule(
             task_id,

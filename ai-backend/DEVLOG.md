@@ -4629,3 +4629,21 @@
   `pending`, refuses unknown and another user's tasks; bad POST bodies are refused with `400`.
 - Docs: `ai/CONTRACT.md` ("Challenge route"), parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a): this step is
   backend-only and reaches no client yet; the challenge entry, statement field and claim table remain row E10.
+
+
+## 2027-01-02 (UTB-4236: input and output safety checks for the challenge route)
+
+- Sixth slice of UTB-1033 (row E6): `src/utubot/challenge.py` adds `validate_input` (rejects a transcript over
+  `challenge_transcript_max_chars`, a statement over `challenge_statement_max_chars`, and an empty title) and
+  `sanitize_article` (strips raw HTML tags from the rendered markdown). `render_article`, `run_challenge` and the
+  task completion apply sanitisation before storing or returning the article.
+- `POST /challenge` calls `validate_input` before creating or scheduling a task and answers `422` with the reason as
+  `detail`; a per-user per-video cooldown (`challenge_cooldown_s`, default 60 s) answers `429` for a duplicate inside
+  the window and lets the same video through again once it expires.
+- `[research] challenge_transcript_max_chars` (50000), `challenge_statement_max_chars` (2000) and `challenge_cooldown_s`
+  (60.0) added in `src/utubot/config.py` and `config.example.toml`.
+- Tests: `tests/test_challenge_claims.py` keeps the E1–E5 tests unchanged and adds E6 tests for the validation limits
+  and configurable maxima, tag stripping in `sanitize_article` and `render_article`, `422` with no task started,
+  the `429` cooldown and its expiry, and sanitised stored articles. No model, no YouTube and no network.
+- Docs: `ai/CONTRACT.md` ("Challenge route") and parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3b): backend-only,
+  reaches no client yet; the challenge entry, statement field and claim table remain row E10.

@@ -27,7 +27,9 @@ from utubot.challenge import (
     install_challenge_routes,
     render_article,
     rule_verdict,
+    sanitize_article,
     search_evidence,
+    validate_input,
 )
 from utubot.config import Config
 from utubot.db import Database
@@ -752,3 +754,153 @@ async def test_post_challenge_refuses_bad_bodies(monkeypatch):
         ):
             res = await client.post("/challenge", json=body)
             assert res.status_code == 400
+
+
+def test_validate_input_rejects_long_transcript_statement_and_empty_title():
+    cfg = Config()
+    validate_input(
+        cfg,
+        transcript="a" * 50_000,
+        title=TITLE,
+        channel=CHANNEL,
+        statement="s" * 2_000,
+    )
+    with pytest.raises(ValueError, match="transcript"):
+        validate_input(cfg, transcript="a" * 50_001, title=TITLE, channel=CHANNEL)
+    with pytest.raises(ValueError, match="statement"):
+        validate_input(
+            cfg, transcript=TRANSCRIPT, title=TITLE, channel=CHANNEL, statement="s" * 2_001
+        )
+    with pytest.raises(ValueError, match="title"):
+        validate_input(cfg, transcript=TRANSCRIPT, title="   ", channel=CHANNEL)
+
+
+def test_validate_input_maximums_are_configurable():
+    cfg = Config()
+    cfg.research.challenge_transcript_max_chars = 10
+    cfg.research.challenge_statement_max_chars = 5
+    validate_input(cfg, transcript="a" * 10, title=TITLE, channel=CHANNEL, statement="s" * 5)
+    with pytest.raises(ValueError, match="transcript"):
+        validate_input(cfg, transcript="a" * 11, title=TITLE, channel=CHANNEL)
+    with pytest.raises(ValueError, match="statement"):
+        validate_input(cfg, transcript="t", title=TITLE, channel=CHANNEL, statement="s" * 6)
+
+
+def test_sanitize_article_strips_raw_html_tags():
+    raw = (
+        "# Title\n<b>bold</b> <script>alert(1)</script>\n"
+        '<img src="x" onerror="evil()">\n<!-- hidden -->\nplain'
+    )
+    clean = sanitize_article(raw)
+    assert "<" not in clean and ">" not in clean
+    assert "bold" in clean and "alert(1)" in clean and "plain" in clean
+    assert "hidden" not in clean
+
+
+def test_render_article_strips_raw_html_tags():
+    verdicts = [
+        Verdict(
+            1,
+            "confirmed",
+            0.55,
+            "supported",
+            "<b>the lighthouse was built in 1882</b>",
+            ("<script>evil()</script> snippet",),
+            (),
+        )
+    ]
+    article = render_article("<i>Title</i>", CHANNEL, "<script>said()</script>", verdicts)
+    assert "<" not in article and ">" not in article
+    assert "Title" in article and "the lighthouse was built in 1882" in article
+
+
+async def test_post_challenge_rejects_invalid_input_with_422_and_starts_no_task(monkeypatch):
+    app, tasks = challenge_app(monkeypatch)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        for body, detail in (
+            (
+                {
+                    "video_id": "abc123def45",
+                    "title": TITLE,
+                    "channel": CHANNEL,
+                    "transcript": "a" * 50_001,
+                },
+                "transcript",
+            ),
+            (
+                {
+                    "video_id": "abc123def45",
+                    "title": TITLE,
+                    "channel": CHANNEL,
+                    "transcript": TRANSCRIPT,
+                    "statement": "s" * 2_001,
+                },
+                "statement",
+            ),
+            (
+                {
+                    "video_id": "abc123def45",
+                    "title": "   ",
+                    "channel": CHANNEL,
+                    "transcript": TRANSCRIPT,
+                },
+                "title",
+            ),
+        ):
+            res = await client.post("/challenge", json=body)
+            assert res.status_code == 422
+            assert detail in res.json()["detail"]
+        assert tasks.tasks == {} and not tasks._runners
+
+
+async def test_post_challenge_rate_limits_the_same_video_until_the_cooldown_expires(monkeypatch):
+    now = [0.0]
+    tasks = ChallengeTasks(clock=lambda: now[0])
+    app, tasks = challenge_app(monkeypatch, tasks=tasks)
+    body = {
+        "video_id": "abc123def45",
+        "title": TITLE,
+        "channel": CHANNEL,
+        "transcript": TRANSCRIPT,
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        first = await client.post("/challenge", json=body)
+        assert first.status_code == 202
+        await poll_status(client, first.json()["task_id"], "done")
+        now[0] = 30.0
+        second = await client.post("/challenge", json=body)
+        assert second.status_code == 429
+        assert second.json()["detail"]
+        assert len(tasks.tasks) == 1
+        other = dict(body, video_id="xyz987uvw65")
+        assert (await client.post("/challenge", json=other)).status_code == 202
+        now[0] = 61.0
+        assert (await client.post("/challenge", json=body)).status_code == 202
+
+
+async def test_post_challenge_sanitizes_the_article_before_it_is_stored(monkeypatch):
+    def fake_render(title, channel, statement, verdicts):
+        return f"# {title}\n<img src=x onerror=evil()>\n<script>alert(1)</script>"
+
+    monkeypatch.setattr(challenge, "render_article", fake_render)
+    app, _tasks = challenge_app(monkeypatch)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://utubot"
+    ) as client:
+        res = await client.post(
+            "/challenge",
+            json={
+                "video_id": "abc123def45",
+                "title": "<b>Title</b>",
+                "channel": CHANNEL,
+                "transcript": TRANSCRIPT,
+            },
+        )
+        assert res.status_code == 202
+        done = await poll_status(client, res.json()["task_id"], "done")
+        assert "<" not in done["article"] and ">" not in done["article"]
+        assert "Title" in done["article"] and "alert(1)" in done["article"]
