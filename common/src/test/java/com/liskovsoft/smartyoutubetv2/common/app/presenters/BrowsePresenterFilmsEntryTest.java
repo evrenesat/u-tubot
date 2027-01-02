@@ -726,6 +726,87 @@ public class BrowsePresenterFilmsEntryTest {
         }
     }
 
+    @Test
+    public void aFreshServerCopySkipsThePerTvEpisodeFetch() throws Exception {
+        forgetFilmsProgress();
+        String continueBody = "{\"seq\":1,\"items\":[{\"title_id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"\","
+                + "\"kind\":\"finished_unknown\",\"id\":\"tt9:1:1\",\"season\":1,\"episode\":1,\"episode_title\":\"\","
+                + "\"position_ms\":2700000,\"duration_ms\":2700000,\"updated_ms\":1,\"device\":\"Den\",\"reason\":\"episodes_unknown\"}],"
+                + "\"hidden\":[]}";
+        mView.getSharedPreferences("utubot_films_continue", 0).edit()
+                .putString("body", continueBody).putString("etag", "\"list-1\"")
+                .putLong("fetched_at", System.currentTimeMillis()).commit();
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(mView);
+        progress.save("tt9:1:1", "series", "tt9", "Show", "", 1, 1, 45 * 60_000L, 45 * 60_000L, System.currentTimeMillis());
+
+        List<String> catalogAsks = Collections.synchronizedList(new ArrayList<>());
+        TinyHttpServer catalogServer = new TinyHttpServer();
+        catalogServer.on("/meta/", request -> {
+            catalogAsks.add(request.path);
+
+            return new TinyHttpServer.Response(200, "{\"meta\":{\"videos\":[]}}");
+        });
+        TinyHttpServer server = new TinyHttpServer();
+        server.on("/v1/films/", request -> {
+            String path = request.path;
+
+            if (path.equals("/v1/films/library")) {
+                return new TinyHttpServer.Response(200, "{\"connected\":false,\"items\":[],\"continue\":[]}");
+            }
+
+            if (path.equals("/v1/films/states")) {
+                return new TinyHttpServer.Response(200, "{\"seq\":0,\"items\":[]}");
+            }
+
+            if (path.equals("/v1/films/prefs/progress")) {
+                return new TinyHttpServer.Response(200, "{\"progress_conflict\":\"ask\"}");
+            }
+
+            if (path.equals("/v1/films/progress/conflicts")) {
+                return new TinyHttpServer.Response(200, "{\"items\":[]}");
+            }
+
+            if (path.equals("/v1/films/progress")) {
+                return new TinyHttpServer.Response(200, "{\"seq\":0,\"items\":[],\"more\":false}");
+            }
+
+            if (path.equals("/v1/films/continue")) {
+                return new TinyHttpServer.Response(200, continueBody);
+            }
+
+            if (path.equals("/v1/films/catalogs")) {
+                return new TinyHttpServer.Response(200, "{\"connected\":false,\"rows\":[]}");
+            }
+
+            if (path.equals("/v1/films/ratings")) {
+                return new TinyHttpServer.Response(200, "{\"enabled\":false,\"items\":[]}");
+            }
+
+            return new TinyHttpServer.Response(200, "{\"items\":[],\"has_more\":false}");
+        });
+        UtubotSettings.instance(mView).setUrl("http://127.0.0.1:" + server.getPort());
+        UtubotSettings.instance(mView).setToken("tok");
+        UtubotSettings.instance(mView).setFilmsCatalogUrl("http://127.0.0.1:" + catalogServer.getPort());
+
+        try {
+            mPresenter.onSectionFocused(UtubotFilmsSection.ID);
+            awaitTitle(UtubotFilmsBrowse.ROW_SEARCH);
+            awaitIdle();
+            quiet(100);
+
+            assertEquals("the per-TV catalogue episode fetch is not called while a fresh server copy exists", 0, catalogAsks.size());
+            Video card = lastContinueCard("tt9");
+            assertNotNull("the row draws the server's card", card);
+            assertEquals("S01E01 finished", card.secondTitle);
+        } finally {
+            server.stop();
+            catalogServer.stop();
+            UtubotSettings.instance(mView).setUrl("");
+            UtubotSettings.instance(mView).setToken("");
+            UtubotSettings.instance(mView).setFilmsCatalogUrl("");
+        }
+    }
+
     private static boolean hasScoredPoster(VideoGroup group, String id) {
         for (Video video : group.getVideos()) {
             // The badge and the IMDb number land together: the screen report reads film.imdb, so a poster that shows

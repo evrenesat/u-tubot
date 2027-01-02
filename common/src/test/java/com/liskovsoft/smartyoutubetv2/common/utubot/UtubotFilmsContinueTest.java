@@ -264,6 +264,68 @@ public class UtubotFilmsContinueTest {
         assertEquals(fetchedAt, again.fetchedAtMs());
     }
 
+    @Test
+    public void episodeDataInTheServerAnswerFillsTheLocalCache() throws Exception {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episode_times", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).edit().clear().commit();
+        String body = "{\"seq\":42,\"items\":[{\"title_id\":\"tt0573315\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"\","
+                + "\"kind\":\"next\",\"id\":\"tt0573315:1:13\",\"season\":1,\"episode\":13,\"episode_title\":\"The One\","
+                + "\"position_ms\":0,\"duration_ms\":0,\"updated_ms\":1,\"device\":\"Den\",\"reason\":null,"
+                + "\"episodes\":[{\"season\":1,\"episode\":12,\"name\":\"Twelve\",\"released_ms\":1},"
+                + "{\"season\":1,\"episode\":13,\"name\":\"The One\",\"released_ms\":2}]}],\"hidden\":[]}";
+
+        mContinue.refresh(source(body, ETAG));
+
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        assertTrue("the episode list came from the server answer, no catalogue fetch", progress.episodesStoredAt("tt0573315") > 0);
+        assertEquals("The One", progress.episodeName("tt0573315", 1, 13));
+        progress.save("tt0573315:1:12", "series", "tt0573315", "Show", "", 1, 12, 2_700_000, 2_700_000, 1);
+        UtubotFilmsProgress.Row row = progress.continueRow(1_000_000_000_000L).get(0);
+        assertEquals(UtubotFilmsProgress.RowKind.NEXT, row.kind);
+        assertEquals("Next: S01E13 The One", row.subtitle());
+    }
+
+    @Test
+    public void aTopLevelEpisodeMapInTheServerAnswerFillsTheLocalCache() throws Exception {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episode_times", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).edit().clear().commit();
+        String body = "{\"seq\":42,\"items\":[{\"title_id\":\"tt0573315\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"\","
+                + "\"kind\":\"finished_unknown\",\"id\":\"tt0573315:2:12\",\"season\":2,\"episode\":12,\"episode_title\":\"\","
+                + "\"position_ms\":2700000,\"duration_ms\":2700000,\"updated_ms\":1,\"device\":\"Den\",\"reason\":\"episodes_unknown\"}],"
+                + "\"episodes\":{\"tt0573315\":[[2,12,\"Twelve\",1],[2,13,\"Thirteen\",2]]},\"hidden\":[]}";
+
+        mContinue.refresh(source(body, ETAG));
+
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        assertTrue(progress.episodesStoredAt("tt0573315") > 0);
+        progress.save("tt0573315:2:12", "series", "tt0573315", "Show", "", 2, 12, 2_700_000, 2_700_000, 1);
+        assertEquals("Next: S02E13 Thirteen", progress.continueRow(1_000_000_000_000L).get(0).subtitle());
+    }
+
+    @Test
+    public void aStoredCopyWithEpisodeDataFillsTheCacheWhenTheRowIsDrawn() {
+        Context context = RuntimeEnvironment.application;
+        context.getSharedPreferences("utubot_films_progress", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episode_times", Context.MODE_PRIVATE).edit().clear().commit();
+        context.getSharedPreferences("utubot_films_episodes", Context.MODE_PRIVATE).edit().clear().commit();
+        String body = "{\"seq\":42,\"items\":[{\"title_id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"\","
+                + "\"kind\":\"next\",\"id\":\"tt9:1:2\",\"season\":1,\"episode\":2,\"episode_title\":\"Two\","
+                + "\"position_ms\":0,\"duration_ms\":0,\"updated_ms\":1,\"device\":\"Den\",\"reason\":null,"
+                + "\"episodes\":[{\"season\":1,\"episode\":1,\"name\":\"One\",\"released_ms\":1},"
+                + "{\"season\":1,\"episode\":2,\"name\":\"Two\",\"released_ms\":2}]}],\"hidden\":[]}";
+        context.getSharedPreferences("utubot_films_continue", Context.MODE_PRIVATE).edit()
+                .putString("body", body).putLong("fetched_at", System.currentTimeMillis()).commit();
+
+        UtubotFilmsProgress progress = new UtubotFilmsProgress(context);
+        UtubotFilmsContinue.load(context).rows(progress);
+
+        assertTrue(progress.episodesStoredAt("tt9") > 0);
+    }
+
     private static List<UtubotFilmsCatalog.Episode> oldEpisodeList() {
         return Arrays.asList(
                 new UtubotFilmsCatalog.Episode(1, 1, "First"),

@@ -164,6 +164,13 @@
 - Tests: docs-only, `sh scripts/check.sh --base origin/main` ends with `check: pass` (heavy Gradle skipped for docs-only).
 - Assumption: flow-841 is UTB-1107's B0 note (PR #660, branch `conduktor/UTB-1107`) and the stuck record is review round 6 run 7449
   after accept round 6 run 7445; fix round 7 landed at head `977f73078`.
+## 2027-01-02 (UTB-4079: the TV fills its episode cache from the server's Continue answer and retires the per-TV fetch from the row path)
+
+- Why: design checkpoint 11. Each TV kept its own episode list per series and fetched the catalogue independently in the Continue row path, so two TVs with the same account could still differ and every open asked the catalogue again. The server's Continue answer is the shared source; its episode data should fill the local cache, and the per-TV fetch should only be the offline fallback.
+- What: `UtubotFilmsContinue` parses episode lists the answer carries (top level or on a series card, as objects or tuples) and stores them, with each card's `episode_title`, in this TV's episode cache (`UtubotFilmsProgress.rememberEpisodes` / `rememberEpisodeName`) on refresh and when the row is drawn; the fallback row and details screen then read that copy. `BrowsePresenter.loadContinueEpisodes` returns before the catalogue fetch when a fresh server copy exists (`UtubotFilmsContinue.load(appContext)` fresh), so the per-TV `UtubotFilmsEpisodes.refresh` path is retired from normal Continue rendering while kept as the offline fallback and for the details screen. `UtubotFilmsBrowse`'s javadoc records the cache fill.
+- Assumption: the server continue answer carries episode lists as `episodes` (per card or top-level map/array) or `episode_lists`; the parser accepts those shapes, plus `[season,number,title,releasedMs]` tuples, so it works whether the field is on the card or the root. No backend wire change in this slice.
+- Tests: `UtubotFilmsContinueTest` gains three cases (episode data on a card fills the cache and the local fallback next card; a top-level episode map does the same; a stored copy fills the cache when drawn); `UtubotFilmsBrowseTest` gains `twoTvsWithTheSameServerAnswerShareTheEpisodeCache` (same answer, identical cards and both caches filled); `BrowsePresenterFilmsEntryTest` gains `aFreshServerCopySkipsThePerTvEpisodeFetch` (a fresh copy draws the row with zero catalogue meta requests). Targeted `:common:testStutubotDebugUnitTest` for those classes green.
+- Parity: TV only; the browser extension has no Films section or Continue watching (Not applicable, parity matrix row `continue-watching` unchanged).
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 

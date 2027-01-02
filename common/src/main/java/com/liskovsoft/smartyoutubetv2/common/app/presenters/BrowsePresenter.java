@@ -1974,6 +1974,13 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
+        // A fresh server copy draws the row and carries its episode data, so the per-TV fetch is only the offline fallback
+        UtubotFilmsContinue server = UtubotFilmsContinue.load(appContext);
+
+        if (server != null && server.isFresh(System.currentTimeMillis())) {
+            return;
+        }
+
         UtubotSettings settings = UtubotSettings.instance(appContext);
         UtubotFilmsCatalog catalog = new UtubotFilmsCatalog(settings.getFilmsCatalogUrl());
         Disposable fetch = UtubotRx.fromCallable(() -> UtubotFilmsEpisodes.refresh(new UtubotFilmsProgress(appContext),
