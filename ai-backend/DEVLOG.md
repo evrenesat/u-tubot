@@ -1,3 +1,21 @@
+## 2027-01-02 (UTB-4217: article mode gets its own worker lane, timeout and background priority)
+
+- `src/utubot/research.py`: `ResearchService` adds `_article_queue`; `start` routes queued article rows to it and
+  starts one dedicated worker alongside the normal `workers`; `_worker(queue)` serves the given lane; `submit` puts
+  article tasks on the article queue and counts only non-article queued/working tasks against `max_active`, so an
+  article is accepted even while the normal slots are full. `run_one` uses `article_timeout_s` for article rows and
+  `timeout_s` for the others. `_pipeline` sets `CALL_PRIORITY` to `BACKGROUND` for article tasks (as well as
+  background watch-along tasks), keeping the resolver for article (only `background` skips it).
+- `src/utubot/config.py`, `config.example.toml`: `article_timeout_s` (default 600 s) beside `timeout_s`.
+- Settings/docs: `ai/settings/server_schema.json` gains `research.article_timeout_s`; `ai/CONTRACT.md` and
+  `docs/server.md` state the own lane, background priority, separate timeout and exclusion from `max_active`.
+- Tests: `tests/test_article_mode.py` adds the max_active exclusion, own worker lane while the normal worker is held,
+  separate timeout (normal fails on short `timeout_s`, article finishes on longer `article_timeout_s`), and
+  background-priority model calls for article versus interactive for accurate.
+- Checks: `uv run pytest -q tests/test_article_mode.py tests/test_research_general.py` (22 passed),
+  `tests/test_server_settings.py tests/test_config.py tests/test_research.py tests/test_research_cancel.py`
+  (189 passed), `uv run ruff check`, `uv run ruff format --check`.
+
 ## 2027-01-02 (UTB-4136: the Continue answer carries the authoritative watched set)
 
 - `film_continue_routes.py`: `continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (`video_id` or `title_id`), covered by the ETag; the route docstring and `film_continue.py` module text name it. `ai/CONTRACT.md` and `ai/APP_INTEGRATION.md` updated.

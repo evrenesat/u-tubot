@@ -60,9 +60,7 @@ async def test_an_article_is_not_counted_against_max_active(env, world, monkeypa
 
     monkeypatch.setattr(env.svc.research, "run_one", hold)
     await ask(env, QUESTION, mode="accurate")
-    refused = await env.client.post(
-        "/v1/me/research", json={"question": "q", "mode": "accurate"}
-    )
+    refused = await env.client.post("/v1/me/research", json={"question": "q", "mode": "accurate"})
     assert refused.status_code == 429
     accepted = await ask(env, QUESTION, mode="article")
     assert accepted["mode"] == "article" and accepted["status"] == "queued"
@@ -81,6 +79,7 @@ async def test_an_article_runs_on_its_own_worker_lane(env, world, monkeypatch): 
             return
         held.set()
         await release.wait()
+        await original(task_id)
 
     monkeypatch.setattr(env.svc.research, "run_one", hold_normal)
     normal = await ask(env, QUESTION, mode="accurate")
@@ -107,9 +106,7 @@ async def test_an_article_uses_its_own_timeout(env, world, monkeypatch):  # noqa
     assert article["status"] == "done"
 
 
-async def test_an_article_runs_its_model_calls_at_background_priority(
-    env, world, monkeypatch
-):  # noqa: F811
+async def test_article_model_calls_use_background_priority(env, world, monkeypatch):  # noqa: F811
     await with_tv(env)
     seen: list[int | None] = []
     chat = env.svc.research.llm.chat
