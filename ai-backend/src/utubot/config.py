@@ -1075,6 +1075,10 @@ class ResearchConfig(BaseModel):
     # model, in characters; captions over `tool_captions_max_chars` are condensed to notes with [mm:ss] first
     tool_result_max_chars: int = Field(4000, ge=200)
     tool_captions_max_chars: int = Field(24000, ge=200)
+    # the bounded research agent loop (`research_agent.py`): off uses the old direct pipeline; on delegates the
+    # question to the agent conversation, which runs at most `agent_iterations` tool-call rounds
+    agent: bool = False
+    agent_iterations: int = Field(5, ge=1)
     # "challenge this video" (`challenge.py`): the most claims one challenge checks
     challenge_max_claims: int = Field(6, ge=1)
     # a page the model asks for with a query string longer than this is refused (no text leaves in a URL)

@@ -4609,3 +4609,25 @@
   closing list of unchecked claims, and determinism including empty verdicts. No model, no YouTube and no network.
 - Extension side: parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — this step is backend-only, reaches no client and
   changes no wire field or matrix row; the challenge entry lands with E10.
+## 2027-01-02 (UTB-1027-5: bounded research agent loop behind the research.agent flag)
+
+- `src/utubot/research_agent.py` (new): `openai_tools()` wraps the `TOOLS` registry as OpenAI function schemas;
+  `run_agent(session, llm, task, messages, max_iterations=...)` runs the bounded conversation with a `ToolSession`,
+  executes each tool call through `session.call` (refusals, never raises), feeds each result back capped at
+  `tool_result_max_chars`, stops at `agent_iterations` tool-call rounds with `capped=True` and returns the partial
+  answer (`text`, `spoken`, `blocks`, `iterations`, `tool_calls`, `capped`, `results`). Default cap is 5.
+- `src/utubot/config.py`, `config.example.toml`, `ai/settings/server_schema.json`: `[research] agent` (bool, default
+  false) and `agent_iterations` (int, default 5).
+- `src/utubot/research.py`: the pipeline branches on `cfg.research.agent` before the quick/accurate path; off keeps
+  the old pipeline byte-for-byte, on builds a `ToolSession` and delegates to `_agent_pipeline`, which calls
+  `run_agent`, collects tool sources into `Found`, validates a JSON reply or falls back to the assembled text with
+  those sources, keeps the pick fallback and give-up marking, and records images. `src/utubot/app.py` exposes the ASR
+  backend on `Services` and passes the content service, ASR backend and YouTube gate to `ResearchService`.
+- Tests: `tests/test_research_agent.py` (flag default off and cap 5, tool schemas, tool execution and conversation,
+  default/configurable cap partial answers, bad arguments/unknown tools, result cap, old pipeline with the flag off,
+  agent delegation with the flag on); `tests/test_research.py`, `tests/test_server_settings.py`, `tests/test_config.py`
+  pass; `uv run ruff check`, `uv run ruff format --check`.
+- Docs: `ai/CONTRACT.md` ("Phone research: bounded agent loop", addendum UTB-1027-5).
+- Assumption: "research.agent" is the `[research] agent` boolean field (`research.agent` server-settings key), and
+  the pipeline delegates the whole research step (search/read/write) to the agent loop, leaving resolution and the
+  common answer contract in place.
