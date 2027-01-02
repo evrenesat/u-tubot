@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The happy-path suite: one command that installs an x86 debug APK on an emulator and walks the screens a viewer uses.
 #
-#     scripts/happy_path.sh <apk> [--only STEP[,STEP...]] [--keep]
+#     scripts/happy_path.sh <apk> [--only STEP[,STEP...]] [--keep] [--tablet]
 #
 # What it stands up (nothing reaches the internet; no YouTube, Stremio, Real-Debrid or Cinemeta is contacted):
 #   - the real ai-backend of this checkout (scripts/happy_path/backend.py): Stremio's HTTP replaced by fixtures, the editor model by the
@@ -20,6 +20,7 @@
 #   HP_WORK        working directory (default /tmp/utubot-happy-path): logs, screenshots, data, the emulator's home
 #   HP_RESULTS     where the signed-off pass file goes (default /root/code/temp/happy-path)
 #   HP_AVD_PORT    console port of the emulator (default 5554; adb serial emulator-<port>)
+#   HP_ADB_PORT, HP_FILMS_PORT, HP_BACKEND_PORT, HP_MODEL_PORT alternate the adb server and the three stub ports
 #   HP_EMU_RETRIES boot attempts after the first (default 0; the release gate asks for one, scripts/happy_path/emulator_up.sh)
 #   HP_EMU_LOCKED  1 when the caller already holds the emulator lock on an inherited fd (the release gate does, and runs
 #                  the suite with it): the suite then keeps that lock instead of taking it again
@@ -30,17 +31,20 @@ set -uo pipefail
 
 ARGS=("$@")
 APK=${1:-}
-[ -f "$APK" ] || { echo "usage: scripts/happy_path.sh <x86 debug apk> [--only STEP,...] [--keep]" >&2; exit 2; }
+[ -f "$APK" ] || { echo "usage: scripts/happy_path.sh <x86 debug apk> [--only STEP,...] [--keep] [--tablet]" >&2; exit 2; }
 APK=$(readlink -f "$APK")
 shift
-ONLY=""; KEEP=0
+ONLY=""; KEEP=0; TABLET=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) ONLY=$2; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --tablet) TABLET=1; shift ;;
     *) echo "unknown argument $1" >&2; exit 2 ;;
   esac
 done
+AVD=tv
+[ "$TABLET" = 1 ] && AVD=tablet
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 . "$REPO/scripts/happy_path/emulator_up.sh"
@@ -72,8 +76,11 @@ fi
 [ -z "${HP_NETNS:-}" ] || ip link set lo up || { echo "the suite's own network has no loopback" >&2; exit 1; }
 RESULTS=${HP_RESULTS:-/root/code/temp/happy-path}
 EMU_PORT=${HP_AVD_PORT:-5554}
-ADB_PORT=5199
-FILMS_PORT=18851; BACKEND_PORT=18852; MODEL_PORT=18853
+ADB_PORT=${HP_ADB_PORT:-5199}
+FILMS_PORT=${HP_FILMS_PORT:-18851}
+BACKEND_PORT=${HP_BACKEND_PORT:-18852}
+MODEL_PORT=${HP_MODEL_PORT:-18853}
+export HP_FILMS_PORT=$FILMS_PORT
 SDK=/opt/android-sdk
 NOBODY=65534
 FW_RULE=(! -o lo -m owner --uid-owner $NOBODY -j REJECT --reject-with icmp-port-unreachable)
@@ -109,7 +116,7 @@ cleanup() {
     sleep 2
   fi
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
-  pkill -u $NOBODY -f "qemu-system.*-avd tv" 2>/dev/null
+  pkill -u $NOBODY -f "qemu-system.*-avd $AVD" 2>/dev/null
   [ "$KEEP" = 0 ] && adb kill-server >/dev/null 2>&1
   if [ "$FW_ADDED" = 1 ]; then iptables -D OUTPUT "${FW_RULE[@]}"; echo "firewall rule removed (this run added it)"; fi
 }
@@ -130,17 +137,28 @@ mkdir -p "$W/media"
 
 # --- the AVD (created once)
 mkdir -p "$W/uhome" "$W/avdhome"
-if [ ! -d "$W/avdhome/tv.avd" ]; then
+if [ ! -d "$W/avdhome/$AVD.avd" ]; then
   echo no | ANDROID_AVD_HOME="$W/avdhome" JAVA_HOME=${JAVA_HOME:-/opt/jdk-25} $SDK/cmdline-tools/latest/bin/avdmanager create avd \
-    -n tv -k "system-images;android-34;android-tv;x86" -d tv_1080p --force >/dev/null 2>&1 || { echo "cannot create the AVD"; exit 1; }
+    -n "$AVD" -k "system-images;android-34;android-tv;x86" -d tv_1080p --force >/dev/null 2>&1 || { echo "cannot create the AVD"; exit 1; }
+fi
+if [ "$TABLET" = 1 ]; then
+  cfg="$W/avdhome/tablet.avd/config.ini"
+  sed -i -e 's/^hw.lcd.width *=.*/hw.lcd.width = 1920/' -e 's/^hw.lcd.height *=.*/hw.lcd.height = 1200/' \
+    -e 's/^hw.lcd.density *=.*/hw.lcd.density = 240/' -e 's/^hw.screen *=.*/hw.screen = multi-touch/' \
+    -e 's/^hw.initialOrientation *=.*/hw.initialOrientation = landscape/' "$cfg"
 fi
 # The adb server must not inherit the two lock fds: a kept server would hold them after this run (UTB-1272).
 adb kill-server >/dev/null 2>&1; adb start-server >/dev/null 2>&1 8>&- 9>&-
-chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
+EMU_USER=()
+if [ "$(id -u)" = 0 ]; then
+  chown -R $NOBODY:nogroup "$W/uhome" "$W/avdhome"
+  EMU_USER=(setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)")
+fi
 
 # --- backend, model, film stubs (all on loopback)
 rm -rf "$W/data"; mkdir -p "$W/data"
-sed -e "s#@@W@@#$W#g" -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256sum | cut -d' ' -f1)#" \
+sed -e "s#@@W@@#$W#g" -e "s#18852#$BACKEND_PORT#g" -e "s#18851#$FILMS_PORT#g" -e "s#18853#$MODEL_PORT#g" \
+    -e "s#@@TOKEN_SHA@@#$(printf %s happy-path-token | sha256sum | cut -d' ' -f1)#" \
     "$REPO/scripts/happy_path/config.toml.in" > "$W/config.toml"
 export UTUBOT_SECRETS_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
 export UTUBOT_CONFIG=$W/config.toml
@@ -164,8 +182,8 @@ echo "stubs up after $(( $(ts) - START )) s"
 # --- the emulator, as uid nobody, under the emulator lock (one emulator at a time on this host)
 SERIAL=emulator-$EMU_PORT
 HP_EMU_PORT=$EMU_PORT
-HP_EMU_LAUNCH=(env "${EMU_ENV[@]}" setpriv --reuid=$NOBODY --regid=$NOBODY --groups="$(getent group kvm | cut -d: -f3)"
-  "$SDK/emulator/emulator" -avd tv -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim
+HP_EMU_LAUNCH=(env "${EMU_ENV[@]}" "${EMU_USER[@]}"
+  "$SDK/emulator/emulator" -avd "$AVD" -port "$EMU_PORT" -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim
   -memory 2048 -cores 2 -dns-server 127.0.0.1 -gpu swiftshader_indirect)
 hp_emu_up "$SERIAL" "$RUN" || { echo "emulator did not boot"; exit 1; }
 PIDS+=("$HP_EMU_PID")
@@ -173,9 +191,13 @@ echo "emulator booted after $(( $(ts) - START )) s"
 adb -s $SERIAL shell settings put global window_animation_scale 0
 adb -s $SERIAL shell settings put global transition_animation_scale 0
 adb -s $SERIAL shell settings put global animator_duration_scale 0
+if [ "$TABLET" = 1 ]; then
+  adb -s $SERIAL shell settings put system accelerometer_rotation 0
+  adb -s $SERIAL shell settings put system user_rotation 0
+fi
 
 HP_ADB_HOME="$W/uhome" HP_SERIAL=$SERIAL HP_RUN=$RUN HP_APK=$APK HP_REPO=$REPO HP_RESULTS=$RESULTS HP_START=$START HP_WORK=$W \
-HP_FILMS=$FILMS_PORT HP_BACKEND=$BACKEND_PORT HP_ONLY=$ONLY \
+HP_FILMS=$FILMS_PORT HP_BACKEND=$BACKEND_PORT HP_ONLY=$ONLY HP_TOUCH=$TABLET \
   python3 "$REPO/scripts/happy_path/run.py"
 RC=$?
 # HP_WALK names modes of the subtitle sync walk to run after passed steps, on the same emulator (docs/development.md); the gate sets none
