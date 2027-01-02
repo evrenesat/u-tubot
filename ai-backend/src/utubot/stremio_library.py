@@ -13,6 +13,7 @@ import logging
 import time
 from typing import Any
 
+from .film_continue_seen import ConsistencyCheck
 from .stremio import (
     StremioClient,
     StremioError,
@@ -171,10 +172,17 @@ class FilmsLibrary:
         return done
 
     async def run(self) -> None:
-        """The daily loop: look for due libraries and due episode lists every ``refresh_check_s``."""
+        """The daily loop: look for due libraries, due episode lists and devices behind the Continue list every ``refresh_check_s``."""
         check_s = self.svc.cfg.films.stremio.refresh_check_s
+        consistency = ConsistencyCheck(self.svc)
 
         while True:
+            now_s = time.time()
+            if consistency.due(now_s):
+                try:
+                    consistency.run(now_ms=int(now_s * 1000))
+                except Exception:  # noqa: BLE001 - a failed consistency check must not stop the daily loop
+                    log.exception("continue watching consistency check failed")
             await self.refresh_due()
             try:
                 await self.svc.film_episodes.refresh_due()

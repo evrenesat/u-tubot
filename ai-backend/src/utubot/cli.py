@@ -760,6 +760,24 @@ def cmd_assess_fixup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_films_continue_check(args: argparse.Namespace) -> int:
+    """Report the devices that stayed behind the newest Continue watching progress beyond the wait."""
+    from .app import build_services
+    from .film_continue_seen import check_consistency
+
+    cfg = load_config(args.config)
+    svc = build_services(cfg)
+    try:
+        found = check_consistency(svc)
+        for entry in found:
+            print(f"{entry['user']}  {entry['message']}")
+        if not found:
+            print("all devices are within the wait")
+    finally:
+        svc.db.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="utubot")
     parser.add_argument("--config", help="path to config TOML (default: $UTUBOT_CONFIG)")
@@ -1084,6 +1102,12 @@ def main(argv: list[str] | None = None) -> int:
     briefing = sub.add_parser("briefing-check", help="validate a briefing document (JSON file)")
     briefing.add_argument("file")
     briefing.set_defaults(func=cmd_briefing_check)
+    films = sub.add_parser("films", help="films tools").add_subparsers(dest="sub", required=True)
+    continue_check = films.add_parser(
+        "continue-check",
+        help="report the devices behind the newest Continue watching progress beyond the wait",
+    )
+    continue_check.set_defaults(func=cmd_films_continue_check)
     args = parser.parse_args(argv)
     return args.func(args)
 

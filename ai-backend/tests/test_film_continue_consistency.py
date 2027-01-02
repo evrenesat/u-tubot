@@ -5,7 +5,15 @@ from __future__ import annotations
 import logging
 import time
 
-from tests.test_film_continue_seen import HOUR_MS, NOW_MS, WAIT_MS, device, make_db, progress, record
+from tests.test_film_continue_seen import (
+    HOUR_MS,
+    NOW_MS,
+    WAIT_MS,
+    device,
+    make_db,
+    progress,
+    record,
+)
 from tests.test_voice_api import pair_device
 from utubot.film_continue_seen import (
     ConsistencyCheck,
@@ -103,6 +111,23 @@ def test_the_scheduled_check_runs_once_per_configured_interval(env):
     assert checker.due(now_s + interval_s) is True
 
 
+async def test_the_admin_route_surfaces_the_findings(env):
+    device_id, token = await pair_device(env, "Living room TV")
+    now_ms = int(time.time() * 1000)
+    progress(env.svc.db, "owner", 5, now_ms - WAIT_MS - 1)
+    env.svc.db.execute(
+        "UPDATE device_tokens SET last_used=? WHERE id=?", [(now_ms - WAIT_MS) / 1000.0, device_id]
+    )
+    record(env.svc.db, "owner", device_id, 4, now_ms - WAIT_MS - HOUR_MS)
+
+    got = await env.client.get("/v1/admin/continue-consistency")
+    assert got.status_code == 200, got.text
+    findings = got.json()["findings"]
+    assert len(findings) == 1
+    assert findings[0]["device"] == "Living room TV" and findings[0]["missed"] == 1
+    assert "Living room TV" in findings[0]["message"]
+
+
 async def test_the_daily_loop_runs_the_consistency_check(env, monkeypatch, caplog):
     device_id, token = await pair_device(env, "Living room TV")
     now_ms = int(time.time() * 1000)
@@ -123,6 +148,11 @@ async def test_the_daily_loop_runs_the_consistency_check(env, monkeypatch, caplo
     async def fake_sleep(seconds):
         raise StopLoop
 
+    async def noop_close():
+        pass
+
+    monkeypatch.setattr(env.svc.taste, "mark", lambda user: False)
+    monkeypatch.setattr(env.svc.taste, "close", noop_close)
     monkeypatch.setattr(env.svc.film_episodes, "refresh_due", noop)
     monkeypatch.setattr(env.svc.film_ratings, "refresh_daily", noop)
     monkeypatch.setattr(env.svc.taste, "daily", noop)
