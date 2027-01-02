@@ -290,6 +290,25 @@ public class UtubotFilmsBrowseTest {
     }
 
     @Test
+    public void twoTvsWithTheSameServerAnswerShareTheEpisodeCache() {
+        forget();
+        String withEpisodes = SERVER.replace("\"reason\":\"episodes_unknown\"}",
+                "\"reason\":\"episodes_unknown\",\"episodes\":[{\"season\":3,\"episode\":4,\"name\":\"Four\",\"released_ms\":1},"
+                        + "{\"season\":3,\"episode\":5,\"name\":\"Five\",\"released_ms\":2}]}");
+        UtubotFilmsContinue server = copy(withEpisodes, NOW);
+        UtubotFilmsProgress den = new UtubotFilmsProgress(app);
+        List<String> fromDen = shown(rows(den, new UtubotFilmsWatchlist(app), server));
+        long denAt = den.episodesStoredAt("tt6");
+
+        forgetProgress();
+        UtubotFilmsProgress livingRoom = new UtubotFilmsProgress(app);
+        List<String> fromLivingRoom = shown(rows(livingRoom, new UtubotFilmsWatchlist(app), server));
+
+        assertEquals("the same answer draws the same cards on both TVs", fromDen, fromLivingRoom);
+        assertTrue("both TVs filled their episode cache from the answer", denAt > 0 && livingRoom.episodesStoredAt("tt6") > 0);
+    }
+
+    @Test
     public void theStremioResumeListIsNotAppendedWhenTheServersCopyIsDrawn() {
         forget();
         UtubotStremioClient.ImportedItem stremio = new UtubotStremioClient.ImportedItem("tt7", "movie", "tt7", "Seven", "", 0, 0,
