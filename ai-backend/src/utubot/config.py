@@ -1081,6 +1081,11 @@ class ResearchConfig(BaseModel):
     agent_iterations: int = Field(5, ge=1)
     # "challenge this video" (`challenge.py`): the most claims one challenge checks
     challenge_max_claims: int = Field(6, ge=1)
+    # the longest transcript and statement one challenge accepts, and the seconds one user must wait before challenging
+    # the same video again
+    challenge_transcript_max_chars: int = Field(50_000, ge=1)
+    challenge_statement_max_chars: int = Field(2_000, ge=1)
+    challenge_cooldown_s: float = Field(60.0, ge=0)
     # a page the model asks for with a query string longer than this is refused (no text leaves in a URL)
     tool_url_query_max_chars: int = Field(200, ge=0)
     # a film's subtitle line runs to the next line or this many seconds, whichever is first (the TV sends start times only)

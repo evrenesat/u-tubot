@@ -1272,3 +1272,9 @@ pending/running/done/error result in memory) are backend-only too: no client cal
 nothing to show, so no `extension/` file and no matrix row change were needed. The challenge entry, the statement
 field and the claim table remain row E10 of the challenge plan. This note is the extension's side of the parity box
 for that pull request.
+
+The input and output safety checks of the challenge route (UTB-4236: `challenge.py` adds `validate_input` for length
+and empty-title limits, `sanitize_article` for stripping raw HTML from the rendered markdown, and a per-user
+per-video cooldown) are backend-only as well: no client calls the route yet, so the extension has nothing to show and
+no `extension/` file or matrix row changes were needed. The challenge entry, the statement field and the claim table
+remain row E10 of the challenge plan. This note is the extension's side of the parity box for that pull request.

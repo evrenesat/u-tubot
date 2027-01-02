@@ -3941,6 +3941,10 @@ and notes, and every paired device with its kind, installed version, last seen a
 - `POST /challenge` (authenticated, `202`) takes a JSON object with strings `video_id` (11-character YouTube id),
   `title`, `channel`, `transcript` and optional string `statement`; a missing or wrong-typed field, a bad body or an
   invalid video id is `400`. It creates a task and returns `{"task_id": "..."}` immediately.
+- Input safety (UTB-4236): a transcript over `[research] challenge_transcript_max_chars` (default 50000), a statement
+  over `challenge_statement_max_chars` (default 2000) or an empty title is `422` with a `detail` message and starts no
+  task. One user may challenge the same `video_id` once per `challenge_cooldown_s` (default 60 s); a second request
+  inside the window is `429`. The rendered article has raw HTML tags stripped before it is stored or returned.
 - The background task runs `extract_claims` -> `search_evidence` -> `rule_verdict` per claim -> `render_article` in
   that order. Tasks live only in memory (a dict keyed by task id, no database table or migration) and belong to the
   requesting user.
