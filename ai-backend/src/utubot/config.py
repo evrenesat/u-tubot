@@ -1578,6 +1578,8 @@ class FilmsConfig(BaseModel):
     episodes_retry_s: float = Field(default=3600.0, gt=0.0)
     # At most this many episode lists are fetched in the background by one progress write; the rest wait for the daily pass.
     episodes_kick_max: int = Field(default=5, ge=0)
+    # How long a paired device may stay behind the newest progress before it is named as showing an old Continue watching list.
+    continue_seen_wait_hours: float = Field(default=24.0, gt=0)
     # The characters a kept episode synopsis is cut to (the details screen shows a few lines of it); 0 keeps it whole.
     episode_synopsis_chars: int = Field(default=500, ge=0)
     # TVmaze (`film_episodes.py`): fills a missing episode description and carries the episode's TVmaze score (the IMDb

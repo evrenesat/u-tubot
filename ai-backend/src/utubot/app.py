@@ -77,6 +77,8 @@ from .devicesettings import (
 from .episode_titles import EpisodeTitles
 from .feature import feature_run
 from .film_continue_routes import install_film_continue_routes
+from .film_continue_seen import behind as continue_behind
+from .film_continue_seen import wait_ms as continue_wait_ms
 from .film_episodes import FilmEpisodes
 from .film_progress_routes import install_film_progress_routes
 from .film_ratings import FilmRatings
@@ -1477,8 +1479,15 @@ def create_app(
 
     @app.get("/v1/admin/services")
     async def admin_services(refresh: bool = False, admin: UserConfig = Depends(admin_user)):
-        """Every external dependency this server names, with its health (admin only)."""
-        return await svc.services.snapshot(refresh)
+        """Every external dependency this server names, with its health, and the TVs whose Continue watching list is old (admin only)."""
+        snapshot = await svc.services.snapshot(refresh)
+        now_ms = int(time.time() * 1000)
+        return {
+            **snapshot,
+            "continue_behind": continue_behind(
+                svc.db, now_ms, continue_wait_ms(cfg.films.continue_seen_wait_hours)
+            ),
+        }
 
     @app.get("/v1/admin/archive")
     async def admin_archive(

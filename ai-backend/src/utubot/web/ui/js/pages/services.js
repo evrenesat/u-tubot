@@ -49,6 +49,29 @@ function row(entry) {
   );
 }
 
+// One plain line per TV that has stayed behind the newest progress: "TV living room shows a list from 2 days ago".
+function behindAge(ageMs) {
+  const s = Math.max(0, Math.round((ageMs || 0) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) {
+    const hours = Math.round(s / 3600);
+    return hours + (hours === 1 ? " hour ago" : " hours ago");
+  }
+  const days = Math.round(s / 86400);
+  return days + (days === 1 ? " day ago" : " days ago");
+}
+
+function behindCard(entries) {
+  if (!entries || !entries.length) return null;
+  return card(
+    "Old Continue watching lists",
+    entries.map((entry) =>
+      h("p", { class: "muted", text: "TV " + String(entry.device || "?") + " shows a list from " + behindAge(entry.age_ms) + ", missing " + String(entry.missed || 0) + (entry.missed === 1 ? " change." : " changes.") }),
+    ),
+  );
+}
+
 export async function render(view) {
   let doc = await api("/v1/admin/services");
   const host = h("div", { class: "stack" });
@@ -78,6 +101,7 @@ export async function render(view) {
       groups.length
         ? groups.map((g) => card(g.title, h("div", { class: "stack" }, ...g.entries.map(row))))
         : empty("No outside services are configured."),
+      behindCard(doc.continue_behind),
     );
   }
 

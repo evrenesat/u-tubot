@@ -713,6 +713,7 @@ max_tokens = 2000
 # episodes_max_age_s = 86400.0    # a series' episode list is refreshed after this age (the daily pass)
 # episodes_retry_s = 3600.0       # a failed episode list is asked again after this wait
 # episodes_kick_max = 5           # at most this many episode lists are fetched in the background by one progress write
+# continue_seen_wait_hours = 24.0  # a TV behind the newest progress this many hours is named on the Services page
 # episode_synopsis_chars = 500    # the characters a kept episode synopsis is cut to (0 keeps it whole)
 # tvmaze_url = "https://api.tvmaze.com"   # episode descriptions, scores and guest stars (TVmaze; IMDb score wins)
 # tvmaze_cache_days = 30          # a TVmaze series answer (and a guest list) is cached this many days

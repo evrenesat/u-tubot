@@ -141,3 +141,21 @@ test("a group the page does not name keeps its own title", async () => {
   await renderServices(view, snapshot([entry({ id: "app:forge", group: "app", label: "Forgejo", host: "forge.example.com" })]));
   assert.deepEqual(tags(view, "H2").map((n) => n.textContent), ["App"]);
 });
+
+test("a TV behind the newest progress is shown as one plain line", async () => {
+  const view = document.createElement("div");
+  await renderServices(view, {
+    ...TWO_GROUPS,
+    continue_behind: [{ device: "living room", age_ms: 2 * 86400 * 1000, missed: 3 }],
+  });
+  const text = view.textContent;
+  assert.ok(text.includes("Old Continue watching lists"), "the card names old lists");
+  assert.ok(text.includes("TV living room shows a list from 2 days ago"), "the device line says its name and age");
+  assert.ok(text.includes("missing 3 changes"), "the line says how many changes it misses");
+});
+
+test("no behind card when every TV is up to date", async () => {
+  const view = document.createElement("div");
+  await renderServices(view, { ...TWO_GROUPS, continue_behind: [] });
+  assert.ok(!view.textContent.includes("Old Continue watching lists"), "nothing is shown when no TV is behind");
+});

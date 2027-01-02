@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from .film_continue import derive_continue
+from .film_continue_seen import record
 from .film_progress import FilmProgress
 from .film_states import SERIES, WATCHED
 
@@ -96,7 +97,11 @@ def install_film_continue_routes(app: FastAPI, d: Any) -> None:
     async def films_continue(request: Request, user=Depends(current_user)) -> Any:
         """Continue watching: `{"seq","generated_ms","more","items","hidden"}` (see the module text); 304 when the ETag matches."""
         start_list_fetches(user.name)
-        answer = continue_answer(svc, user.name, now_ms())
+        now = now_ms()
+        answer = continue_answer(svc, user.name, now)
+        device_id = svc.auth.device_id_of(getattr(request.state, "principal", None))
+        if device_id is not None:
+            record(svc.db, user.name, device_id, answer["seq"], now)
         etag = _etag(answer)
         if _not_modified(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers={"ETag": etag})

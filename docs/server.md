@@ -93,7 +93,7 @@ case).
 **`[services]`**: the health probes behind `GET /v1/admin/services` (admin only), which lists every external dependency the config
 names — the model providers, the speech-to-text engines, the research services, the film add-ons, the film ratings service, the
 Stremio account and (when `[app] forgejo_url` is set) the forge — plus YouTube from its circuit
-breaker. `timeout_s` (3: one probe waits this long, then the service is "down"), `cache_ttl_s` (30: a snapshot is reused this
+breaker, and `continue_behind`: the TVs whose Continue watching list is old (`film_continue_seen.py`, `[films] continue_seen_wait_hours`). `timeout_s` (3: one probe waits this long, then the service is "down"), `cache_ttl_s` (30: a snapshot is reused this
 long; `?refresh=true` probes again at once, `0` never reuses one) and `max_bytes` (8192: a probe reads at most this much of the
 answer body, then drops it — only the status counts). Each row carries `id`, `group`, `label`, `host`
 (`hostname[:port]` only, an IPv6 host in brackets), `state` (`up` when the host answers below 500), `detail` (`HTTP <code>`, `timed out`, `refused` or
@@ -863,6 +863,7 @@ above cover them. Credits: TVmaze and IMDb in the app's About. Contract: [../ai/
 ## Continue watching
 
 `GET /v1/films/continue` is the Continue watching list of the signed-in user, computed on the server by `derive_continue` (`ai-backend/src/utubot/film_continue.py`) from the progress rows, the watched states and the stored episode lists. It returns the newest 100 cards (`more` is true when others are left out) and the titles it hides, each with its reason. `seq` and a strong `ETag` let a client skip an unchanged list with `If-None-Match`. A series whose list is missing starts a background fetch and is shown as `finished_unknown` until the list exists. A live row of a video shorter than two minutes (an error clip pulled from Stremio) never anchors a card; a title with no other anchor is hidden `below_floor`. Contract: [../ai/CONTRACT.md](../ai/CONTRACT.md), "Continue watching on the server".
+A paired TV that fetches the list (a `304` too) is recorded in `film_continue_seen(user, device_id, seq, at_ms)`; a caller without a device token is not. `behind` names the devices whose stored `seq` is below their user's newest progress `seq` for longer than `[films] continue_seen_wait_hours` (24 hours) and that were used since that change; a revoked token or a device not used since the change is off. The admin Services page shows one plain line per such device ("TV living room shows a list from 2 days ago"). It never changes a progress row.
 
 ## Scores of a film or series
 
