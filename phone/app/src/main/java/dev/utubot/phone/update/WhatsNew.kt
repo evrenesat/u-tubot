@@ -46,9 +46,25 @@ fun parsePhoneHistory(text: String): List<PhoneRelease> {
     }.take(WHATS_NEW_MAX_ENTRIES)
 }
 
-/** The notes of the installed build, or null when the server does not list it. */
-fun installedRelease(releases: List<PhoneRelease>, installedCode: Int): PhoneRelease? =
+/**
+ * The notes of the installed build: from the server's history when it lists it, otherwise from the stored latest
+ * feed when that feed is the installed build; null when neither names it.
+ */
+fun installedRelease(
+    releases: List<PhoneRelease>,
+    installedCode: Int,
+    latest: UpdateFeed? = null,
+): PhoneRelease? =
     releases.firstOrNull { it.versionCode == installedCode }
+        ?: latest?.takeIf { it.versionCode == installedCode }?.let { feed ->
+            PhoneRelease(
+                versionName = feed.versionName,
+                versionCode = feed.versionCode,
+                date = "",
+                notesTitle = feed.notesTitle,
+                notes = feed.notes.trim().ifEmpty { feed.changelog.joinToString("\n").trim() },
+            )
+        }
 
 /**
  * The text of "What is new": the installed build's notes, then the newer build's notes when an update is known.

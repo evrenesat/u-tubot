@@ -107,7 +107,7 @@ private fun WhatsNewDialog(server: String, latest: UpdateFeed?, onClose: () -> U
         val base = runCatching { UtubotApi.parseBaseUrl(server) }.getOrNull()
         val releases = if (base == null) emptyList() else withContext(Dispatchers.IO) { UpdateChecker(OkHttpClient()).history(base) }
         text = whatIsNewText(
-            installedRelease(releases, BuildConfig.VERSION_CODE),
+            installedRelease(releases, BuildConfig.VERSION_CODE, latest),
             BuildConfig.VERSION_NAME,
             latest,
             BuildConfig.VERSION_CODE,

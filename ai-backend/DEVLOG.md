@@ -1,3 +1,10 @@
+## 2027-01-02 (UTB-4182: small review remarks on research, admin apps, verdict article and settings tests)
+
+- `test_research_browse.py`: the no-`research_browser` case asserts the `reading_sites` row stayed at zero visits and `sign_in_required`; a fallback read ending `BROWSER_FAILED` (busy, timeout, captcha) leaves `Could not read <site>`, no notice and no reading-site row.
+- `appsdevices.py`: TV notes are omitted when `latest.json`'s changelog is not a list of strings, so `/v1/admin/apps` still answers; `app.py` logs a phone-feed history failure separately from the deploy history.
+- `challenge.py`: every claim section prints `**Claim:**` (falling back to `Claim <id>`) and the verdict label is title-cased.
+- `test_phone_settings_displayed_help.py`: pins the join/`MIC_SOURCE_HELP` in the microphone-source row, `MIC_SOURCE_HELP` built from the join, and each schema phrase wholly in description or help.
+
 ## 2027-01-02 (UTB-4136: the Continue answer carries the authoritative watched set)
 
 - `film_continue_routes.py`: `continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (`video_id` or `title_id`), covered by the ETag; the route docstring and `film_continue.py` module text name it. `ai/CONTRACT.md` and `ai/APP_INTEGRATION.md` updated.
