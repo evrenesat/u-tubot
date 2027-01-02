@@ -161,6 +161,8 @@ SECONDS_PER_MINUTE = 60
 HTTP_OK = 200
 # a plain page read that ended on one of these was refused by the site and may need the owner's sign-in (UTB-1027-1)
 SIGN_IN_STATUSES = frozenset({401, 403, 429})
+NOTICE_KEY = "notice"
+NOTICE_MESSAGE = "Some pages needed a sign-in"
 READING_SITE_OK = "ok"
 READING_SITE_SIGN_IN = "sign_in_required"
 READING_SITE_UNKNOWN = "unknown"
@@ -2346,7 +2348,11 @@ def client_answer(
         elif block["type"] == "card":
             block["image"] = proxied(block.get("image"))
         blocks.append(block)
-    out: dict[str, Any] = {"spoken": spoken_for(answer, level_of(detail)), "blocks": blocks}
+    out: dict[str, Any] = {
+        "spoken": spoken_for(answer, level_of(detail)),
+        "blocks": blocks,
+        "notice": answer.get(NOTICE_KEY),
+    }
     if answer.get(QUALITY_KEY):
         out[QUALITY_KEY] = answer[QUALITY_KEY]
     if answer.get(DOCUMENT_KEY):
@@ -2359,6 +2365,15 @@ def sign_in_blocks(sites: list[str], lang: str = "en") -> list[dict[str, Any]]:
     pages of are named once, in the order the pages were read."""
     notice = SIGN_IN_NOTICES.get(lang, SIGN_IN_NOTICE)
     return [{"type": "text", "markdown": notice.format(site=site)} for site in dict.fromkeys(sites)]
+
+
+def sign_in_notice(sites: list[str]) -> dict[str, Any] | None:
+    """The structured notice of a task whose page reads were refused (UTB-1027-4): null when no page was refused,
+    else the hostnames once each in read order and the banner message."""
+    unique = list(dict.fromkeys(sites))
+    if not unique:
+        return None
+    return {"sites": unique, "message": NOTICE_MESSAGE}
 
 
 # ---- the service ---------------------------------------------------------------------------------------
@@ -3246,6 +3261,7 @@ class ResearchService:
         terms = subject_terms(state, film_subject) if film_subject else []
         looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
         sign_in: list[str] = []
+        refused_reads: list[str] = []
         if quick:
             description, (scene, found) = await asyncio.gather(
                 self._within_budget(
@@ -3309,12 +3325,16 @@ class ResearchService:
                 no_future=bool(row["no_future"]),
             )
             if rc.read_pages:
-                sign_in.extend(await self._read(task_id, found, user))
+                walls, refusals = await self._read(task_id, found, user)
+                sign_in.extend(walls)
+                refused_reads.extend(refusals)
                 wider = wider_queries(state, film_subject, related) if terms else []
                 if wider and not any_mentions_subject(found, terms):
                     self.step(task_id, STEP_SEARCH, EVIDENCE_STEP)
                     more = await self._search(task_id, wider)
-                    sign_in.extend(await self._read(task_id, more, user))
+                    walls, refusals = await self._read(task_id, more, user)
+                    sign_in.extend(walls)
+                    refused_reads.extend(refusals)
                     found = merge_found(found, more)
             if terms:
                 subject_first(found, terms)
@@ -3370,7 +3390,9 @@ class ResearchService:
                 self.step(task_id, STEP_SEARCH, GIVEUP_STEP)
                 more = await self._search(task_id, piece)
                 if rc.read_pages:
-                    sign_in.extend(await self._read(task_id, more, user))
+                    walls, refusals = await self._read(task_id, more, user)
+                    sign_in.extend(walls)
+                    refused_reads.extend(refusals)
                 found = merge_found(found, more)
                 answer = await self._write(
                     task_id,
@@ -3404,6 +3426,9 @@ class ResearchService:
             answer["blocks"].extend(
                 sign_in_blocks(sign_in, row["answer_lang"] or rc.answer_default_lang)
             )
+        notice = sign_in_notice(refused_reads)
+        if notice is not None:
+            answer[NOTICE_KEY] = notice
         if is_giveup(answer):
             answer[GIVEUP_KEY] = True
         fill_card_images(answer, found)
@@ -4192,17 +4217,20 @@ class ResearchService:
         except (UrlRejected, RequestTooLarge, httpx.HTTPError, httpx.InvalidURL, OSError):
             return None
 
-    async def _read(self, task_id: int, found: Found, user: UserConfig) -> list[str]:
+    async def _read(
+        self, task_id: int, found: Found, user: UserConfig
+    ) -> tuple[list[str], list[str]]:
         """The top pages, read with plain HTTP; a page of a host in `[research] browser_read_hosts` is read through
-        the research browser instead (the sites that need the owner's session). Returns the sites the browser met a
-        sign-in wall on, so the answer can say a sign-in is needed there; every other read failure only leaves the
-        step."""
+        the research browser instead (the sites that need the owner's session). Returns `(walls, refusals)`: the sites
+        the browser met a sign-in wall on (for the answer's text blocks) and every site whose page read was refused
+        (for the structured notice); every other read failure only leaves the step."""
         rc = self.cfg.research
         gate = asyncio.Semaphore(rc.read_concurrency)
         found.sources = rank_sources(found.sources, rc)
         targets = found.sources[: rc.read_pages]
         leads: dict[str, tuple[str, tuple[str, str]]] = {}
         signed: list[str] = []
+        refused_sites: list[str] = []
 
         async def one(source: Source) -> None:
             async with gate:
@@ -4228,6 +4256,7 @@ class ResearchService:
                                 sign_in_status=READING_SITE_SIGN_IN,
                             )
                             signed.append(source.site)
+                            refused_sites.append(source.site)
                     return
                 refused: list[int] = []
                 got = await self._get(
@@ -4256,6 +4285,7 @@ class ResearchService:
                         STEP_READ,
                         f"{source.site} did not let me read it (it may need you signed in)",
                     )
+                    refused_sites.append(source.site)
                 else:
                     self.step(task_id, STEP_READ, f"Could not read {source.site}")
                 return
@@ -4272,7 +4302,7 @@ class ResearchService:
         await asyncio.gather(*(one(s) for s in targets))
         first = dict(leads[s.url] for s in targets if s.url in leads)
         found.images = {**first, **{u: m for u, m in found.images.items() if u not in first}}
-        return signed
+        return signed, refused_sites
 
     def _browser_reads(self, url: str, user: UserConfig) -> bool:
         """True when this page goes to the research browser: its host is in `[research] browser_read_hosts`, the
