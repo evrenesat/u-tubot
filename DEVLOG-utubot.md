@@ -1,3 +1,9 @@
+## 2027-01-02 (UTB-4141: profiles note and parity matrix follow-ups)
+
+- `docs/PROFILES_PLAN.md`: fixes the four review remarks of the B0 note: `_migrate` also creates indexes, runs cleanup UPDATE/DELETE and `_migrate_film_progress_error_clips` / `_migrate_asr_cache_v4` (so it can write data, though it adds no tables); most TV stores are SharedPreferences, the file-backed caches (`UtubotDiskCache`, `UtubotCaptionStore`, `UtubotFilmSubtitles`' `DIR`, `UtubotPlayerLog`) are files and the cache rows say no partition; `UtubotFilmReleases` and `UtubotStreamLength` are release facts and length caches (not viewer choices), while `UtubotFilmAudioChoice` and the choice part of `UtubotFilmSubtitles` are yes; the subtitle merge takes `default` from the lexicographically last source whose `default.lang` is non-empty (`''` means never chose, an empty stored column has no document).
+- `ai/BROWSER_EXTENSION_PLAN.md`: adds parity matrix row `reading-sites` (admin page on the web UI, not applicable to the TV app or extension), as the standing rule's transition requires.
+- Backend follow-ups (reading-site recording tests, admin 401, atomic mark-read upsert, challenge injection/query fixes) are recorded in `ai-backend/DEVLOG.md`.
+
 ## 2027-01-02 (UTB-1107 B0: profiles inventory and design, no code change)
 
 - `docs/PROFILES_PLAN.md` sorts every table and route that belongs to a user into profile, user or sign-in data, and designs how a profile is stored, chosen on the TV and linked to the account the TV reports. `ai/CONTRACT.md` has the addendum, marked as not shipped.

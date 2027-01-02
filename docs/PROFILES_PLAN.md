@@ -356,9 +356,10 @@ owner card is sent for B0.
 
 ## 4. TV local stores and sync cursors (not per account)
 
-All stores are `SharedPreferences` in `common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utubot/`. `UtubotSettings.java` l.18
-says the settings are "shared by every account". The stores that hold a viewer's data must be partitioned by profile id before B2b
-enables a switch, or person A's local progress is uploaded to person B's profile.
+Most stores are `SharedPreferences` in `common/src/main/java/com/liskovsoft/smartyoutubetv2/common/utubot/`; the file-backed caches
+(`UtubotDiskCache`, `UtubotCaptionStore`, `UtubotFilmSubtitles`' `DIR`, `UtubotPlayerLog`) are files, not preferences, and the cache
+rows below say no partition. `UtubotSettings.java` l.18 says the settings are "shared by every account". The stores that hold a
+viewer's data must be partitioned by profile id before B2b enables a switch, or person A's local progress is uploaded to person B's profile.
 
 | store (prefs name) | class | what | partition needed |
 |---|---|---|---|
@@ -369,13 +370,16 @@ enables a switch, or person A's local progress is uploaded to person B's profile
 | `utubot_film_states` sync | `UtubotFilmStatesSync.java` | upload of states | **yes** |
 | `utubot_films_watchlist` | `UtubotFilmsWatchlist.java` l.23 | the owner's Stremio library import (My list, resume positions, watched marks), matching the Stremio-bound server `films_library`; not the Want list (`film_states`) | **yes**: Stremio-bound data becomes per profile in B4; a new profile's Stremio data starts empty (section 6) |
 | `utubot_film_subtitle_prefs` | `UtubotFilmSubtitlePrefs.java` l.22 | subtitle choice per title | **yes** (a viewing choice) |
-| `utubot_film_subtitles`, `utubot_film_audio`, `utubot_film_releases`, `utubot_film_lengths` | `UtubotFilmSubtitles.java` l.26, `UtubotFilmAudioChoice.java` l.22, `UtubotFilmReleases.java` l.22, `UtubotStreamLength.java` l.85 | caches and per-title choices | caches: no (shared, per TV); choices: **yes** |
+| `utubot_film_subtitles` | `UtubotFilmSubtitles.java` l.26 | internet subtitle files (`DIR`) and the subtitle choice per title/release | **mixed**: the files are caches (no, shared per TV); the choice is a viewing choice, **yes** |
+| `utubot_film_audio` | `UtubotFilmAudioChoice.java` l.22 | audio track choice per title | **yes** (a viewing choice) |
+| `utubot_film_releases` | `UtubotFilmReleases.java` l.22 | release facts (title, episode, stream file) | no (release facts, not a viewer choice; shared per TV) |
+| `utubot_film_lengths` | `UtubotStreamLength.java` l.85 | length cache per release | no (a length cache, not a viewer choice; shared per TV) |
 | `utubot_cut_outbox` (`UtubotCutOutbox.java` l.36, l.143) | outbox of cut requests and events | **yes** while a request is pending (it would be sent under the wrong profile) |
 | `utubot_cut_waiting` (`UtubotCutWaitlist.java` l.25) | cut waitlist | **yes** |
 | `utubot_settings` (`UtubotSettings.java` l.40, l.82, l.955-960) | url, token, settings, and the per-series stream choice `films_stream_prefs` (l.82, l.955-960; mirrored to the server's P `film_stream_prefs` via `UtubotStreamPrefs.java`) | **mixed**: url, token, household settings and the U `films_progress_conflict` stay shared (no partition); **`films_stream_prefs` must be partitioned per profile** (key `<prefs name>.films_stream_prefs.<profile key>` or a separate per-profile store) |
 | `utubot_settings_sync`, `utubot_settings_pre_sync` (`UtubotSettingsSyncRunner.java` l.34-35) | settings sync state and pre-sync copy | no (the household's settings) |
 | `utubot_sidebar_usage`, `utubot_whats_new`, `utubot_update_state` | usage counts, what's new, update state | no (per TV) |
-| `utubot_film_states` disk caches, `UtubotDiskCache.java`, `UtubotBrowseCache.java`, `SummaryCache.java`, `UtubotCaptionStore.java` | caches | no (keyed by video and shared) |
+| `utubot_film_states` disk caches, `UtubotDiskCache.java`, `UtubotBrowseCache.java`, `SummaryCache.java`, `UtubotCaptionStore.java`, `UtubotPlayerLog.java` | caches | no (keyed by video and shared) |
 
 Rule for B2b: a store that is "yes" is keyed `<prefs name>.<profile key>` (or a file per profile) and a switch clears nothing: the old
 profile's files stay for the switch back. The emulator proof (plan B2b) runs two fake accounts and checks that progress written under A
@@ -420,7 +424,9 @@ Procedure (B1 runbook, in `docs/server.md`):
    `SELECT COUNT(DISTINCT user)`; saved to a file with the backup's name.
 4. Deploy the code. The three tables are declared in `db.SCHEMA` with `CREATE TABLE IF NOT EXISTS` and are created by
    `executescript(SCHEMA)` in `Database.__init__` (`db.py` l.597) on the first start, before `_migrate` runs; `_migrate` (`db.py` l.608)
-   only calls `_add_missing_columns` (defined at `db.py` l.602, calls from l.609) and adds no tables (no data written). B1 adds no other table or column.
+   calls `_add_missing_columns` (defined at `db.py` l.602, calls from l.609) and adds no tables, but it also creates indexes, runs
+   cleanup `UPDATE`/`DELETE` statements and `_migrate_film_progress_error_clips` / `_migrate_asr_cache_v4`, so it can write data to
+   existing tables. B1 adds no other table or column.
 5. After deploy: the same counts for the 55 tables above; must match exactly. Immediately after schema load (`executescript(SCHEMA)`) the three new tables must have
    zero rows. The check asserts exactly that: `SELECT COUNT(*) FROM profiles|profile_links|profile_devices` = 0 each. B1 writes none of
    them: the default profile is implicit (no `profiles` row, sections 6.1 and 8); `profile_devices` is written only when a device is assigned
@@ -483,8 +489,9 @@ Offered when the owner creates a named profile (B3a): "Start empty, or take over
   `updated_ms` column (`db.py` l.488 adds it as `TEXT NOT NULL DEFAULT ''`), so the newest-row rule above cannot pick between two sources.
   The take-over merges the documents instead of choosing one, by the same order as the source set (sorted keys): start from the empty
   document `{"default": DEFAULT_CHOICE, "titles": {}}` (the `DEFAULT_CHOICE` definition at `film_subtitle_prefs.py` l.27 and the empty document built at l.88) and apply each source in sorted-key order, so the
-  last source wins on every field it sets. `default` is taken from the lexicographically last source whose document is non-empty (its
-  `''` means "never chose", which never overwrites a real default); `titles` is the union of all sources' `titles`, keyed by title id, with
+  last source wins on every field it sets. `default` is taken from the lexicographically last source whose `default.lang` is non-empty
+  (a document's `default.lang` of `''` means "never chose", which never overwrites a real default; an empty stored `subtitle_json`
+  column has no document and contributes nothing); `titles` is the union of all sources' `titles`, keyed by title id, with
   the lexicographically last source's choice for a title id present in more than one. The merged document goes through
   `film_subtitle_prefs.validate()` before it is written, so a bad source document is refused rather than copied, and `MAX_TITLES` (500)
   bounds the union: when the union exceeds it, the copy keeps the first 500 title ids in sorted-key order and logs the drop. The result is
