@@ -1673,8 +1673,13 @@ Real-Debrid proxy: a TV with such a token then plays no film until it is paired.
   `schema_version`. A setting is named only there. Per setting: `key` (`ai.summary_panel`), `group`, `title` (at most 60 characters),
   `description` (at most 160), `type` (`bool`, `int`, `float`, `enum`, `string`, `list`, `model`, `prompt`, `secret`), `default`, the range
   (`min`, `max`, `step`, `presets`, `choices`, `max_items`, `max_len`), `scope` (`user` or `device`), `device_override` (one TV may hold
-  its own value), `remote` (`rw`, `ro`, `none`), `confirm`, `clients` (`tv`, `extension`, `web`), `since`, `phase`, `store`, `tv_pref`.
+  its own value), `remote` (`rw`, `ro`, `none`), `confirm`, `clients` (`tv`, `extension`, `web`, `phone`), `since`, `phase`, `store`, `tv_pref`.
   A client sends its schema version and ignores keys it does not know; the server never sends a key with a higher `since`.
+- `GET /v1/settings/index?q=<text>` -> `{schema_version, query, results}`: the search over the same schema, every setting by
+  `title`, `path` (its group title), `help` (its `description` plus its optional schema `help` field) and `key`. Matching ignores case and accents; every word of `q` must
+  match. Each result carries `key`, `title`, `path`, `help`, `group`, `type`, `rank` (`title`, `path`, `help` or `key`: the best field a word
+  hit) and `snippet` (the matched text). Results are ranked title, then path, then help, then key, in schema order within a rank, at most 50.
+  An empty `q` gives no results. The web Settings page and the phone Settings screen use it; on the web a new setting in the schema is found with no UI edit, while the phone searches its own screen rows and needs a row there for a new phone setting.
 - `GET /v1/device/settings?have=<version>&schema=<n>&wait_ms=<ms>` (a paired device's token; a browser session or config token gets `400`) ->
   `{"version":41,"schema_version":2,"settings":{"ai.summary_panel":{"v":true,"rev":39,"from":"user"}}}`, every key this client may see,
   resolved for this device (`from`: `device`, `user`, `default`). `have` is the version the TV has applied; the server records it.

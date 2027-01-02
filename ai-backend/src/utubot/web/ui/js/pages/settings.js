@@ -12,6 +12,7 @@ const FORBIDDEN_STATUS = 403;
 export const SIGN_IN_LINK_REFUSED_TEXT = "This page is closed for a browser that was signed in from a TV or phone link. Sign in with your user name and password to open it.";
 const HISTORY_LIMIT = 100;
 const SEARCHABLE = ["title", "description", "key", "help"];
+export const SERVER_HIT_LIMIT = 50;
 const LINKED_PAGES = { model: ["#/models", "Models"], prompt: ["#/prompts", "Prompts"] };
 const HOST_HINT_SUFFIXES = ["addon_url", "proxy_url"];
 const RD_DIRECT_TEXT = "Real-Debrid is used directly from this device's connection.";
@@ -31,11 +32,33 @@ export function clearStaged(scope) {
 
 // ---- pure helpers (tested without a browser) -----------------------------------------------
 
+// The server's ranked answer for the last query (GET /v1/settings/index): the keys it found and, per key,
+// the rank and snippet. Until it arrives, when the server is unreachable, or when its answer reaches the
+// 50-hit cap (so a broad query is incomplete), the page matches locally.
+let serverHits = null;
+
+export function setServerHits(query, results) {
+  const q = normalizeQuery(query);
+  serverHits = q && results.length < SERVER_HIT_LIMIT
+    ? { query: q, byKey: new Map(results.map((r) => [r.key, r])) }
+    : null;
+}
+
+export function hitFor(setting, query) {
+  if (!serverHits || serverHits.query !== normalizeQuery(query)) return null;
+  return serverHits.byKey.get(setting.key) || null;
+}
+
+function normalizeQuery(query) {
+  return String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
 export function matches(setting, query, groupTitle = "") {
-  const q = String(query || "").trim().toLowerCase();
+  const q = normalizeQuery(query);
   if (!q) return true;
+  if (serverHits && serverHits.query === q) return serverHits.byKey.has(setting.key);
   const group = String(groupTitle || "").toLowerCase();
-  return q.split(/\s+/).every((word) => group.includes(word) || SEARCHABLE.some((field) => String(setting[field] || "").toLowerCase().includes(word)));
+  return q.split(" ").every((word) => group.includes(word) || SEARCHABLE.some((field) => String(setting[field] || "").toLowerCase().includes(word)));
 }
 
 export function fmtValue(setting, value) {
@@ -298,6 +321,13 @@ function control(setting, value, onChange, disabled) {
   }
 }
 
+// While searching: where the setting lives and the help text the server matched.
+function searchHit(s, query) {
+  const hit = hitFor(s, query);
+  if (!hit) return null;
+  return h("small", { class: "set-path muted", text: hit.path + (hit.rank === "help" ? " - " + hit.snippet : "") });
+}
+
 // Text with the words of the search shown marked.
 function marked(text, query) {
   return splitMatches(text, query).map((piece) => (piece.hit ? h("mark", { text: piece.text }) : piece.text));
@@ -407,7 +437,7 @@ export async function render(view, { rest = [] } = {}) {
       h(
         "div",
         { class: "set-line" },
-        h("div", { class: "set-head" }, h("strong", {}, marked(s.title, S.query)), h("small", { class: "muted" }, marked(s.description, S.query)), stateHost),
+        h("div", { class: "set-head" }, h("strong", {}, marked(s.title, S.query)), h("small", { class: "muted" }, marked(s.description, S.query)), searchHit(s, S.query), stateHost),
         c.wide ? null : h("div", { class: "set-ctl" }, c.el, resetHost),
       ),
       c.wide ? h("div", { class: "set-wide" }, c.el, resetHost) : null,
@@ -574,6 +604,7 @@ export async function render(view, { rest = [] } = {}) {
       S.query = input.value;
       drawNav();
       drawBody();
+      askServer(S.query);
     });
     return input;
   }
@@ -587,6 +618,29 @@ export async function render(view, { rest = [] } = {}) {
       for (const r of pagesFor(S.schema, pageSettings(S.schema, S.doc.values), S.query)) counts[r.page.id] = r.count + (r.page.id === "films" ? extraMatches().length : 0);
     }
     mount(navHost, pageNav(counts));
+  }
+
+  // Ask the server's index for the query; the answer replaces the local match once it arrives.
+  async function askServer(query) {
+    const q = normalizeQuery(query);
+    if (!q) {
+      setServerHits("", []);
+      return;
+    }
+    try {
+      const reply = await api("/v1/settings/index", { query: { q } });
+      if (S.query === query) {
+        setServerHits(query, reply.results);
+        drawNav();
+        drawBody();
+      }
+    } catch {
+      if (S.query === query) {
+        setServerHits("", []);
+        drawNav();
+        drawBody();
+      }
+    }
   }
 
   // The cards that are not schema rows: the secrets (Films and Stremio) and the Stremio sign-in.

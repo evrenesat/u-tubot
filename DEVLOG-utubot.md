@@ -6,12 +6,22 @@
 - Branch state at this writing (`origin/main` `7e6464d62`): `origin/conduktor/UTB-1048` is `ed535af0b` (fix r9, run 7746, UTB-4207, pushed at 18:13 UTC: `MIC_SOURCE_HELP` built from `MicSource.entries`, schema `phone.mic_source` description/help carrying the displayed phrases, `MAX_HELP_CHARS` 320, tests and DEVLOG); `origin/conduktor/UTB-1038` is `d29edb828` (flow-907, PR #592, its own review fixes). No main code change beyond the pinning test is warranted because the finding is on the PR branch, and landing the branch feature on main would duplicate PR #607.
 - Tests: `cd ai-backend && uv run pytest -q tests/test_phone_settings_displayed_help.py` passes (2 tests); `sh scripts/check.sh --base origin/main`.
 - Assumption: `flow-866` carries UTB-1048's task and PR #607 (the duplicated task text names PR 592 and branch `conduktor/UTB-1038`); the stuck record is the fix-cap classification and the open finding is the review r8 Microphone source row finding.
+## 2027-01-02 (UTB-4219 rebase round 9: PR 607 on main's phone update block)
+
+- Rebased the settings search branch onto `origin/main` `7e6464d62`; the conflict in `SettingsScreen.kt` keeps the `SettingGroup` search wrappers and passes main's `server` argument to `UpdateSettingsBlock`, so main's update block and this branch's phone search both stay.
+- Regenerated the phone screenshot references (`SettingsScreenPreview`, `SettingsScreenSleepNeverPreview`, `SettingsSearchHitPreview`) for the merged screen; `screenshotCheck` passes.
+- Checks: `sh scripts/check.sh --base origin/main` light pass and `--heavy` pass (app unit tests, app preview manifest, phone unit tests), backend targeted tests 104 and node settings tests 39 pass, ruff clean.
 
 ## 2027-01-02 (UTB-4141: profiles note and parity matrix follow-ups)
 
 - `docs/PROFILES_PLAN.md`: fixes the four review remarks of the B0 note: `_migrate` also creates indexes, runs cleanup UPDATE/DELETE and `_migrate_film_progress_error_clips` / `_migrate_asr_cache_v4` (so it can write data, though it adds no tables); most TV stores are SharedPreferences, the file-backed caches (`UtubotDiskCache`, `UtubotCaptionStore`, `UtubotFilmSubtitles`' `DIR`, `UtubotPlayerLog`) are files and the cache rows say no partition; `UtubotFilmReleases` and `UtubotStreamLength` are release facts and length caches (not viewer choices), while `UtubotFilmAudioChoice` and the choice part of `UtubotFilmSubtitles` are yes; the subtitle merge takes `default` from the lexicographically last source whose `default.lang` is non-empty (`''` means never chose, an empty stored column has no document).
 - `ai/BROWSER_EXTENSION_PLAN.md`: adds parity matrix row `reading-sites` (admin page on the web UI, not applicable to the TV app or extension), as the standing rule's transition requires.
 - Backend follow-ups (reading-site recording tests, admin 401, atomic mark-read upsert, challenge injection/query fixes) are recorded in `ai-backend/DEVLOG.md`.
+## 2027-01-02 (UTB-4207 fix round 9: microphone source option help in the phone search)
+
+- Finding: the Microphone source block shows each option's help under the option ("The default and the best choice.", "Many phones add automatic gain here, so the level changes.", "Raw sound with no gain or noise handling: quiet and noisy. Not on every phone.", "Test builds only: plays a file instead of the microphone."), while the search row carried a shortened text; queries like "best choice", "many phones", "level changes", "not on every phone" and "plays a file" found nothing online or offline. `ai/settings/schema.json` now carries those full phrases in `phone.mic_source` description and help (description 156 chars, help 255), `settingsschema.MAX_HELP_CHARS` is 320 so the longer help validates, and `SettingsScreen.kt` builds `MIC_SOURCE_HELP` from `MicSource.entries` label and help plus the intro line, equal sentence for sentence to the schema text.
+- Tests: `SettingsSearchTest` pins the displayed phrases, searches them offline, and checks exact row/schema equality and equal snippets; `test_settings_search_help.py` pins the phrases in `MicSource.kt`, the schema and the server index; `test_settings_index.py` adds the five queries online.
+- Checks: backend targeted tests 43 passed, ruff check and format clean; phone `:app:testDebugUnitTest` green; full backend suite 5801 passed with one transient `test_status_version_matches_health` failure because the checkpoint commit changed HEAD mid-run (rerun passed alone in the same environment). Plan `ai/PHONE_SETTINGS_SEARCH_PLAN.md` updated for the new help limit and the microphone source text.
 
 ## 2027-01-02 (UTB-1107 B0: profiles inventory and design, no code change)
 
@@ -3387,6 +3397,15 @@
 - Tests: `BrowsePresenterSidebarTest` (rail focus resting counts nothing, entering the content counts, OK counts, More and Less count nothing, the start section counts nothing until entered, the periods), `UtubotSidebarUsageTest.choicesAreTheSettingValues`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted` (1 day round trip), `ModernBrowseFragmentSidebarTest` (the hooks in their methods).
 - Not a flake fix: `UtubotAssessFlowTest` fails about one run in two on main and on this branch, with the same "resolver did not finish" (5 s wall-clock poll); it is not caused by this change.
 - Not done: before/after screenshots (emulator), see the pull request.
+## 2026-12-06 (UTB-1038: search every setting, including help text, server index)
+
+- Server: `GET /v1/settings/index?q=` ranks every schema setting by title, then group path, then help text, then key, accent- and case-insensitive, every word must match. The pure rule is `ai-backend/src/utubot/settingsindex.py`; the route is in `devicesettings.py` beside the schema route. Contract: `ai/CONTRACT.md`, "GET /v1/settings/index".
+- Web: the Settings search asks the index and shows the path and the matched help text under each hit. The local match stays as the fallback when the index is unreachable, and keeps main's group-title and description match.
+- Phone: SettingsScreen.kt has a search field that filters by title, section path, help text and key with the same ranking and accent-insensitive rule; online it asks `GET /v1/settings/index` and offline ranks the local rows, and a tapped result jumps to and highlights the row. `UtubotApi.settingsIndex` reads ranked hits and falls back to the local list on error.
+- Rebase: the branch landed on main's grouped Settings pages and shared search rule; the server-hit lookup stays beside the local match.
+- Review fixes: restored the SettingsScreen search prelude and save helpers after the merge, fixed the ranked sort and the plain server-error message, kept the phone search tests passing, and added the 412 x 915 reference screenshots.
+- Fix round 4: regenerated the 360 x 3000 dp references of `SettingsScreenPreview` and `SettingsScreenSleepNeverPreview` after the search field landed in the full screen; `screenshotCheck` and the phone unit tests pass, and the full backend suite passes (5746 tests).
+- Tests: `ai-backend/tests/test_settings_index.py` (16), `ai-backend/tests/js/settings.test.mjs` (37 with the server-hit case), `SettingsSearchTest` (13), `UtubotApiTest.settingsIndex` cases, and screenshot previews `SettingsSearchPreview` and `SettingsSearchHitPreview`.
 
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 
@@ -4143,3 +4162,34 @@
 
 - `SleepPersist` keeps the sleeping flag in `utubot_sleep` SharedPreferences; the service writes `true` when the sleep watch enters `Sleeping`, reads it in `onCreate` so a restart restores the asleep state and skips opening the microphone, and clears it on `ACTION_WAKE`, `ACTION_TAP` and shutdown.
 - Tests: `SleepPersistTest` (write/read round-trip, missing key false, clear removes the key), plus `SleepWatchTest`, `MicStatusTest`, `ListeningLauncherTest` and `HubCoexistenceTest` green.
+## 2027-01-02 (UTB-1038 fix round 6: phone wake word search equality, and landing on the PR branch)
+
+- Finding 2: the wake word search row carries the schema description and both scope help lines ("running" and "on screen") whatever `ListenScope` is, while the screen still shows only the active scope's line through `wakeWordHelp(scope)`; online and offline phone searches now return the same rows for either scope phrase.
+- Tests: `SettingsSearchTest` pins both-direction help-word equality with the server index and `onlineAndOfflineSearchReturnTheSameRowsForEveryScopeAndPhrase` for rows and scope ranks; `test_settings_search_help.py` and `ai/PHONE_SETTINGS_SEARCH_PLAN.md` pin the row help and the equality claim.
+- Finding 1: the fixes are landed on this task branch `conduktor/UTB-1048`: `origin/main` is merged first, then `conduktor/UTB-1038` is merged into it; `origin/conduktor/UTB-1048` carries `5531cf5f2`, while `origin/conduktor/UTB-1038` stays at `a2d24727e` (missing the later main merge `24d07ef2e` and the delivery-check entry).
+- Checks: phone `:app:testDebugUnitTest` green; backend `ruff check`, `ruff format --check` and the full suite green except `test_status_version_matches_health` failed once when the harness auto-checkpointed HEAD mid-run; it passes on rerun and on `origin/main` in the same environment.
+
+## 2027-01-02 (UTB-1038 fix round 6: delivery check on PR 592's branch)
+
+- The task branch `origin/conduktor/UTB-1048` carries the phone settings search, the schema phone settings, the key ranking and the wake word search row carrying both scope help lines ("running" and "on screen") whatever `ListenScope` is; the screen still shows only the active scope's line through `wakeWordHelp(scope)`. `origin/conduktor/UTB-1038` (PR #592) stays at `a2d24727e`, an earlier head without the later main commit `24d07ef2e`.
+- `SettingsSearchTest` pins online/offline row and rank equality for every scope, and `test_settings_search_help.py` pins the row and schema help words.
+- Checks: phone `testDebugUnitTest` and `validateDebugScreenshotTest` green; `ruff check` and `ruff format --check` clean; targeted backend tests green; full backend suite 5767 passed; `sh scripts/check.sh --base origin/main` light steps pass, preview manifest passes, and the heavy app unit run had `BrowsePresenterFilmsEntryTest.aRowDrawnAgainAfterTheLibraryChangedStillShowsThePageAScrollBrought` fail once on timing; it passes on rerun on this branch and passes on `origin/main` in the same environment.
+
+## 2027-01-02 (UTB-4139 fix round 7: phone search independent of the 50-hit cap and search row title)
+
+- Medium finding: the phone online answer no longer depends on the server's 50-hit cap; `SettingsSearch.results` uses the server hits only while they are complete (`hits.size < 50`) and falls back to the local ranking when the cap is reached, so broad queries (`a`, `e`, `s`, `t`, `d`) return every matching phone row online as offline. `SettingsSearchTest.aCappedServerAnswerFallsBackToTheLocalRankingForBroadQueries` pins the fallback and the equality test pins the broad queries; `test_settings_index.py` pins the default cap at 50.
+- Low finding: the wake word search row title is the schema title `Wake word` (the screen still shows the phrase beside it), so `hey jarvis` ranks help online and offline and the rank-equality test covers `hey jarvis`, `wake word` and broad queries; search preview references regenerated.
+- Low finding: `ai/CONTRACT.md` and the `settingsindex.py` docstring now say the web finds a new schema setting without a UI edit while the phone searches its own screen rows and needs a row there.
+- Low finding: the round-6 DEVLOG entries corrected to match the remote heads (`origin/conduktor/UTB-1048` at `5531cf5f2`, `origin/conduktor/UTB-1038` at `a2d24727e`).
+- Checks: phone `testDebugUnitTest` and `screenshotCheck` green; `ruff check` and `ruff format --check` clean; targeted backend tests green; full backend suite 5768 passed; `sh scripts/check.sh --base origin/main` light steps pass and `--heavy` passes app unit tests, app preview manifest and phone unit tests.
+
+## 2027-01-02 (UTB-1038 fix round 8: web capped fallback and input gain snippet equality)
+
+- Medium finding (task difference): `origin/conduktor/UTB-1038` (PR #592) now carries the round-7 fixes and this round's fixes; `origin/main` `90f2b1794` is merged into `conduktor/UTB-1048`, and `conduktor/UTB-1038` is merged into it, so after the push both remote branches carry the same head and the duplicate PR shares the branch content.
+- Medium finding: the web Settings search falls back to the local match when the server index answer reaches its 50-hit cap (`SERVER_HIT_LIMIT` in `settings.js`), so a broad query keeps every matching setting; `settings.test.mjs` pins 49 hits using the server answer and 50 hits falling back for a broad query.
+- Low finding: `phone.input_gain` schema description plus help is sentence-for-sentence equal to `INPUT_GAIN_HINT`, so online and offline snippets agree for `1.0x` and `diagnostics line`; `SettingsSearchTest` pins the exact text and snippets.
+- Checks: node `settings.test.mjs` 39 passed; targeted backend tests 42 passed; `ruff check` and `ruff format --check` clean; `sh scripts/check.sh --base origin/main` ends `check: pass` (3 heavy steps skipped, backend tests 354.3 s); `--heavy` ends `check: pass` (app unit tests, app preview manifest, phone unit tests).
+
+## 2027-01-02 (UTB-1038 fix round 8: duplicate PR reconciliation on the task branch)
+
+- `origin/conduktor/UTB-1038` (PR #592) carries the round-7 and round-8 fixes at `2e4dbfdd1`; the duplicate PR #607 branch `origin/conduktor/UTB-1048` carries those same fixes plus this reconciliation note, so the task branch keeps a real diff against its base branch and PR #592 can be closed as the duplicate.
