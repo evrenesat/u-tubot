@@ -4040,3 +4040,9 @@
 - Cause: `setMessage` in `ModernInboxListView` and `ModernGridView` added the message over a full-height list and raised only its top padding and window alignment offset. The list has `setClipToPadding(false)`, so scrolled rows drew through the padding behind the message (the Inbox and the tile pages with such a line, Processed and Blocked AI Channels).
 - Fix: the list itself now starts below the message (`offset = topMargin + view.getMeasuredHeight()` set as the list's `LayoutParams.topMargin`), keeping the constructor's padding and alignment offset for the focus ring; the page clips its children (`setClipChildren(true)`), so rows stop at the list's top edge. Without a message nothing changes.
 - Tests: `ModernInboxListViewTest.theListCanShowTheSectionMessageAboveItsRows` lays the view out at 1920x1080 and checks the list's top is at or below the message's bottom, plus `withoutAMessageTheListStartsAtTheTop`; new `ModernGridViewMessageTest` checks the same for the grid. Targeted `:smarttubetv:testStutubotDebugUnitTest` is green.
+
+## 2027-01-02 (UTB-4047 fix round 2: TV settings search test gaps)
+
+- `SettingsWalkGuardsTest` now checks the Accounts dialog outside the walk: the avatar lookup runs for every account, while the recording test asserts zero avatar requests, so a `true` mutation of the `isRecording()` guard fails.
+- `SettingsSearchOpenTest` opens a multi-step entry through `SettingsSearchPresenter.open`, proving the section traversal re-reads the opened section's cards and runs the nested row to its dialog; it also covers a negative step index, so dropping the `< 0` guard fails with an index error.
+- Each new test was run against its production-line mutation (always no avatars, no `getTopItems` refresh, no negative guard) and failed; the full `:common:testStutubotDebugUnitTest` suite and `sh scripts/check.sh --base origin/main --heavy` pass.

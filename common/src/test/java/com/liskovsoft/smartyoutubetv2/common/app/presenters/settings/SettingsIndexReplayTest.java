@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.SettingsCardsPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.service.SidebarService;
 import com.liskovsoft.smartyoutubetv2.common.misc.AppDataSourceManager;
 
 import org.junit.After;
@@ -32,6 +33,7 @@ public class SettingsIndexReplayTest {
 
     @After
     public void tearDown() {
+        SidebarService.discardInstance();
         mState.restore();
     }
 
