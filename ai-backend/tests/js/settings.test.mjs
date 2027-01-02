@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { PAGES, SIGN_IN_LINK_REFUSED_TEXT, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, SIGN_IN_LINK_REFUSED_TEXT, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, hitFor, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, setServerHits, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -84,6 +84,48 @@ test("search finds a setting by a word of the group it sits in", () => {
   const schema = { groups: [{ id: "voice", title: "Voice", order: 10 }], settings: rows };
   const byId = Object.fromEntries(pagesFor(schema, rows, "Voice").map((r) => [r.page.id, r.count]));
   assert.equal(byId.advanced, 2);
+});
+
+test("the server's ranked hits decide the match and carry the path and snippet", () => {
+  const s = SCHEMA.settings[0];
+  setServerHits("browse", [{ key: "ai.summary_panel", rank: "help", path: "AI features", snippet: "while you browse." }]);
+  assert.ok(matches(s, "browse"));
+  assert.equal(hitFor(s, "browse").path, "AI features");
+  assert.ok(!matches(SCHEMA.settings[2], "browse"));
+  assert.equal(hitFor(s, "other"), null);
+  setServerHits("", []);
+  assert.equal(hitFor(s, "browse"), null);
+});
+
+test("a stale failed index request does not clear the newer query's server hits", async () => {
+  clearStaged("my");
+  install();
+  const baseFetch = globalThis.fetch;
+  let failFirst;
+  globalThis.fetch = (url, init) => {
+    if (url === "/v1/settings/index?q=summary") {
+      return new Promise((_, reject) => { failFirst = reject; });
+    }
+    if (url.startsWith("/v1/settings/index")) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ schema_version: 1, query: "summary panel", results: [{ key: "ai.summary_panel", title: "Summary panel", path: "AI features", help: "Show the side panel with a summary while you browse.", rank: "title", snippet: "Summary panel" }] }) });
+    }
+    return baseFetch(url, init);
+  };
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  const input = find(view, (n) => n.tagName === "INPUT" && n.type === "search")[0];
+  input.value = "summary";
+  input.dispatch("input");
+  input.value = "summary panel";
+  input.dispatch("input");
+  await settle();
+  assert.equal(hitFor(SCHEMA.settings[0], "summary panel").snippet, "Summary panel");
+  failFirst(new Error("network"));
+  await settle();
+  assert.equal(hitFor(SCHEMA.settings[0], "summary panel").snippet, "Summary panel");
+  setServerHits("", []);
+  stop();
 });
 
 test("groups with no match fold away and later-phase keys are not shown", () => {
