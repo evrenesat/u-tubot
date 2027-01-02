@@ -657,6 +657,20 @@ The extension sends the bearer token from its background context only, to the ba
   `POST /v1/admin/pair {"user"}` -> `{"code","expires_in_s"}`, `GET /v1/admin/users`,
   `GET /v1/admin/browsers` (the paired browsers and the extension version each last reported),
   `DELETE /v1/admin/devices/{id}`, `PUT /v1/admin/users/{name}/policy`.
+  `GET /v1/admin/users/{name}/secrets` -> `{"available","secrets":[{"key","set","last4","updated_at","title","description"}],"devices"}`
+  for the five film keys (`films_rd_token`, `films_addon_url`, `films_rd_proxy_url`, `films_rd_proxy_user`,
+  `films_rd_proxy_password`), never a value; a device-originated caller gets `403`, an unknown user `404`.
+  `POST /v1/admin/tv-accounts` `{"source","name","keys":[...],"device":"TV","route":"tunnel"|"direct","revoke_device_id"?}`
+  makes `name`, copies only the chosen film keys from `source` (decrypted and encrypted again for `name`, each
+  through `name`'s settings version), gives one enrollment link and returns `{"user","source","shared","device",
+  "route","link","expires_in_s","revoked"}`; no value is returned, logged or audited. Nothing else of `source`
+  (settings, history, Stremio, YouTube, the provider key) moves. A missing key, unknown source, existing target,
+  unknown or foreign `revoke_device_id` and a missing master key are refused before any change (`404`/`409`/`400`/
+  `503` with `secrets_not_set_up` or `secrets_unreadable`); `revoke_device_id` must belong to `source` and is revoked
+  after the link is made, with its device-level keys and deliveries removed. The same flow is
+  `utubot user add-tv SOURCE NAME [--key KEY ...] [--device NAME] [--route tunnel|direct] [--revoke DEVICE_ID]`
+  (no key flags share every film key the source holds; no value is printed) and the admin page card
+  "Add a TV for someone else".
 - One-time web sign-in link (issue 203): the TV's "u·tubot web admin" entry asks for a link that
   opens the web UI on the same device, signed in, instead of a QR. `POST /v1/web-login` (a bearer
   token, i.e. any authenticated user — a paired TV has its device token) -> `{"token":"wtl_...","expires_in_s":60}`.
@@ -684,8 +698,11 @@ The extension sends the bearer token from its background context only, to the ba
   `403`; when the account already has `security.max_devices_per_user` devices it is `409` and the
   link is **not** spent (retry after revoking one). A client that imports this setup applies the
   backend, update address, defaults and the token and skips pairing; an older client ignores `token`
-  and pairs as usual. `GET /v1/qr?data=<url>` (authenticated) returns a PNG QR of `data` (at most
-  `security.qr_max_chars`), which the web UI shows for the enrollment link.
+  and pairs as usual. An enrollment made by `POST /v1/admin/tv-accounts` also carries the route:
+  `direct` sets the new device's `films_rd_proxy_url` = `direct` marker at redemption (via `admin`,
+  by the admin who made the link), `tunnel` leaves the user-level tunnel to apply. `GET /v1/qr?data=<url>`
+  (authenticated) returns a PNG QR of `data` (at most `security.qr_max_chars`), which the web UI shows
+  for the enrollment link.
 - `GET /v1/me` policy also carries `auto_long` (`null` = follow the config).
 - Extra read endpoints: `GET /v1/prompts/sets/{set_id}` (raw set JSON), `GET /v1/captions/jobs`.
 - A prompt's `model` is an alias or `provider:model` naming a configured provider.
@@ -1707,7 +1724,10 @@ Real-Debrid proxy: a TV with such a token then plays no film until it is paired.
   TV keep its own value on the server (decision D2: only after its owner agreed on the TV); `409` when the server has one (the server
   wins). A removal on the web removes the value on the next fetch. The audit and the History keep only the words `set` and `cleared`.
   `utubot user secret set <user> <name>` reads the value from stdin; `utubot secrets check` and `utubot secrets rotate
-  --new-key-env VAR` print counts only. The per-user AI provider key (`PUT /v1/me/provider`) uses the same store (name
+  --new-key-env VAR` print counts only. The revision (`rev` of the device secrets answer and `secrets_rev` of the
+  settings answer) is always a non-negative 32-bit integer taken from the user's settings counter; a copy made
+  without that counter, or a counter above 2^31-1 (a millisecond clock), is refused by the store and writes nothing.
+  The per-user AI provider key (`PUT /v1/me/provider`) uses the same store (name
   `provider.api_key`, never delivered to a TV); at the first start with a master key every clear-text key moves in, the old column is
   blanked after the new row decrypts back to the same value, and the database file is rewritten (`VACUUM`) so no clear copy stays;
   `key_sha256` is unchanged. Without a master key the provider key stays in its column as before.

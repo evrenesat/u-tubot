@@ -1,12 +1,13 @@
 import { api, session } from "../api.js";
 import { h, mount } from "../dom.js";
 import { fmtBytes } from "../jobtext.js";
-import { bigCode, button, card, empty, errorText, field, fmtAgo, fmtDuration, fmtNumber, note, pill, select, statRow, switchRow, textInput, toast } from "../components.js";
+import { bigCode, button, card, empty, errorText, field, fmtAgo, fmtDuration, fmtNumber, note, pill, segmented, select, statRow, switchRow, textInput, toast } from "../components.js";
 import * as ledger from "./ledger.js";
 import { filteringForm } from "./filtering.js";
 import { modelsForm } from "./models.js";
 import { transcriptPolicyForm } from "./transcripts.js";
 import { tvSettingsForm } from "./devices.js";
+import { secretState } from "./settings.js";
 import { llmRoutesPage } from "./llmroutes.js";
 
 function userRow(user, reload) {
@@ -115,6 +116,160 @@ function newUserCard(reload) {
   );
 }
 
+// One page for "Add a TV for someone else": make a new account, share only the chosen film keys
+// without showing them, and give one setup link for the TV. Its route is kept on the link: Direct
+// marks that TV at redemption, Through the tunnel lets the shared proxy apply. An old pairing can
+// be revoked in the same step.
+export function addTvForSomeoneCard(users, onCreated, result) {
+  const names = users.map((u) => u.name);
+  const source = select(names.map((n) => ({ value: n, label: n })), names[0] || "", () => loadSource());
+  source.value = names[0] || "";
+  const name = textInput("", { placeholder: "tv2", maxlength: 32 });
+  const device = textInput("TV", { placeholder: "TV", maxlength: 64 });
+  const keysHost = h("div", {});
+  const revokeHost = h("div", {});
+  const msg = h("p", { class: "bad", text: "" });
+  const resultHost = h("div", {});
+  const chosen = new Map();
+  let route = "tunnel";
+  let revokeSelect = null;
+
+  function drawResult(r) {
+    if (!r) {
+      mount(resultHost);
+      return;
+    }
+    mount(
+      resultHost,
+      h("img", {
+        class: "qr",
+        src: "/v1/qr?data=" + encodeURIComponent(r.link),
+        alt: "Link this TV to " + r.user,
+        width: "220",
+        height: "220",
+      }),
+      h("code", { class: "enroll-link", text: r.link }),
+      h("small", {
+        class: "muted",
+        text:
+          "Valid for " + fmtDuration(r.expires_in_s) + ", single use. Account " + r.user +
+          "; shared " + (r.shared || []).join(", ") + "; route " + r.route +
+          (r.revoked ? "; old pairing " + r.revoked + " revoked." : "."),
+      }),
+      h(
+        "ol",
+        { class: "steps" },
+        h("li", { text: "On the TV: Settings, u·tubot, Import setup, then pick Scan QR or paste this link." }),
+        h("li", { text: "The TV applies this server and is linked to " + r.user + " in one step." }),
+      ),
+    );
+  }
+
+  async function loadSource() {
+    msg.textContent = "";
+    mount(keysHost);
+    mount(revokeHost);
+    chosen.clear();
+    revokeSelect = null;
+    const src = source.value;
+    if (!src) return;
+    try {
+      const doc = await api("/v1/admin/users/" + encodeURIComponent(src) + "/secrets");
+      const secrets = doc.secrets || [];
+      const devices = doc.devices || [];
+      if (!doc.available) {
+        keysHost.appendChild(note("Secret storage is not set up on this server; film keys cannot be shared."));
+      } else if (!secrets.some((s) => s.set)) {
+        keysHost.appendChild(note("No film key is set on " + src + "."));
+      } else {
+        for (const s of secrets) {
+          if (!s.set) continue;
+          const row = switchRow(
+            s.title || s.key,
+            secretState(s, s.key) + " on " + src,
+            true,
+            (on) => (on ? chosen.set(s.key, true) : chosen.delete(s.key)),
+          );
+          chosen.set(s.key, true);
+          keysHost.appendChild(row);
+        }
+      }
+      revokeSelect = select(
+        [
+          { value: "", label: "Do not revoke an old pairing" },
+          ...devices.map((d) => ({ value: d.id, label: d.device + " (" + d.id + ")" })),
+        ],
+        "",
+        null,
+      );
+      revokeSelect.value = "";
+      revokeHost.appendChild(
+        field(
+          "Revoke old pairing (optional)",
+          revokeSelect,
+          "Removed after the new account and link are made, with the old TV's own settings and keys.",
+        ),
+      );
+    } catch (err) {
+      msg.textContent = errorText(err);
+    }
+  }
+
+  async function create() {
+    msg.textContent = "";
+    const target = name.value.trim();
+    if (!source.value) {
+      msg.textContent = "Choose the account to share from.";
+      return;
+    }
+    if (!target) {
+      msg.textContent = "Enter the new account name.";
+      return;
+    }
+    const keys = [...chosen.keys()];
+    if (!keys.length) {
+      msg.textContent = "Choose at least one film key to share.";
+      return;
+    }
+    const body = {
+      source: source.value,
+      name: target,
+      keys,
+      device: device.value.trim() || "TV",
+      route,
+      revoke_device_id: revokeSelect && revokeSelect.value ? revokeSelect.value : null,
+    };
+    try {
+      const r = await api("/v1/admin/tv-accounts", { method: "POST", body });
+      toast("Account " + r.user + " and its TV link are ready");
+      drawResult(r);
+      if (onCreated) await onCreated(r);
+    } catch (err) {
+      msg.textContent = errorText(err);
+    }
+  }
+
+  drawResult(result);
+  if (names.length) loadSource();
+  return card(
+    "Add a TV for someone else",
+    note("Makes a new account, shares only the chosen film keys without showing them, and gives one setup link for the TV. History, Stremio and YouTube stay separate."),
+    field("Film keys from", source, "The account whose Real-Debrid key, add-on address and tunnel address are shared."),
+    field("New account name", name, "The new account keeps its own history, Stremio and YouTube."),
+    keysHost,
+    field("TV name", device, "The name the TV is linked under."),
+    field(
+      "Route",
+      segmented([["tunnel", "Through the tunnel"], ["direct", "Direct"]], "tunnel", (v) => (route = v)),
+      "Through the tunnel uses the shared proxy address; Direct marks this TV to skip it.",
+    ),
+    revokeHost,
+    msg,
+    button("Create account and TV link", create, { kind: "primary", type: "submit" }),
+    resultHost,
+  );
+}
+
 // The optional parts the server was installed without, from /v1/health's `optional_missing`:
 // each line says in plain words what does not work and the install line that fixes it.
 // Nothing is shown when no part is missing.
@@ -143,6 +298,7 @@ export function missingPartsCard(health) {
 
 async function usersPage(view) {
   const host = h("div", { class: "stack" });
+  let addResult = null;
   async function load() {
     const { users } = await api("/v1/users");
     const health = await api("/v1/health").catch(() => null);
@@ -152,6 +308,10 @@ async function usersPage(view) {
       missingPartsCard(health),
       card("Users", users.length ? users.map((u) => userRow(u, load)) : empty("No users.")),
       newUserCard(load),
+      addTvForSomeoneCard(users, async (r) => {
+        addResult = r;
+        await load();
+      }, addResult),
       card(
         "Media archive",
         h("div", { class: "row" }, h("a", { class: "btn sec", href: "#/admin/archive", text: "Open the media archive" })),

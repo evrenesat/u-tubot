@@ -408,6 +408,14 @@ that link (or scan the QR) and applies the backend, update address, defaults and
 one step, without the 6-digit code. The link is spent on first use and pairs that one device; if the
 account is at `max_devices_per_user` it is refused without being spent, so revoke a device and retry.
 
+*Add a TV for someone else* (Admin page, or `utubot user add-tv SOURCE NAME [--key KEY ...] [--device NAME]
+[--route tunnel|direct] [--revoke DEVICE_ID]`) makes a new account, copies only the chosen film keys
+(Real-Debrid key, add-on address, tunnel address and its login) from `SOURCE` without showing them, and
+gives one setup link for the TV. Its history, Stremio and YouTube stay separate. `--route direct` marks
+that TV to skip the shared tunnel when the link is opened; `tunnel` lets the shared proxy apply.
+`--revoke` removes an old device token of `SOURCE` (with its device-level keys and deliveries). No key
+value is printed, logged or audited.
+
 Pairing is rate limited and locks an IP out after repeated wrong codes. At most `max_devices_per_user`
 devices per user. Each user makes their own codes and revokes their own TVs under *TVs* in the web UI.
 
@@ -432,7 +440,7 @@ no external requests). Everything it shows comes from authenticated JSON endpoin
 | Captions | the automatic-transcription policy, "transcribe this video" from a link, the job list with cancel and retry; every job links to its [detail report](#job-details) |
 | TVs | *Link a TV* (one-time link and QR, the steps), linked devices with revoke, the TV settings kept on the server |
 | Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
-| Admin | users (add, set a password, admin flag, pairing code), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call), and the LLM routing page (`#/admin/llm-routes`, `GET /v1/admin/llm-routes`): each `[llm.tasks.<name>]` route, the alias and fallback that serve it, its flags, and the last 24 hours' calls, p50/p90/first-token time, tokens, answering aliases and fallbacks/errors |
+| Admin | users (add, set a password, admin flag, pairing code), *Add a TV for someone else* (new account, chosen film keys shared, one setup link, optional old pairing revoke), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call), and the LLM routing page (`#/admin/llm-routes`, `GET /v1/admin/llm-routes`): each `[llm.tasks.<name>]` route, the alias and fallback that serve it, its flags, and the last 24 hours' calls, p50/p90/first-token time, tokens, answering aliases and fallbacks/errors |
 
 Screenshots (390 x 844 at 2x): [home](screenshots/webui/02-home.png), [models](screenshots/webui/04-models.png),
 [prompts](screenshots/webui/06-prompts.png), [try a prompt](screenshots/webui/09-prompts-try.png),

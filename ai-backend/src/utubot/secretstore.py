@@ -17,7 +17,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -37,6 +37,8 @@ NOT_SET_UP = "secret storage is not set up on this server"
 PROVIDER_KEY = "provider.api_key"
 RD_PROXY_URL = "films_rd_proxy_url"
 RD_PROXY_LOGIN = ("films_rd_proxy_user", "films_rd_proxy_password")
+# The film keys a TV is given: the Real-Debrid key, the add-on address, the tunnel address and its login.
+FILM_SECRETS = ("films_rd_token", "films_addon_url", RD_PROXY_URL, *RD_PROXY_LOGIN)
 RD_PROXY_SCHEMES = ("http", "socks5", "socks5h")
 # A secret kept for one TV only is stored as `<name>@<device id>`; it wins over the user's own value on that TV.
 DEVICE_SEP = "@"
@@ -45,7 +47,9 @@ RD_PROXY_REQUIRED = "films_rd_proxy_required"
 # The reserved value of `films_rd_proxy_url` kept for ONE TV: that TV goes direct although the user has a proxy.
 RD_PROXY_DIRECT = "direct"
 RD_PROXY_DIRECT_HINT = "(direct)"
-VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION = "web", "tv", "cli", "migration"
+VIA_WEB, VIA_TV, VIA_CLI, VIA_MIGRATION, VIA_ADMIN = "web", "tv", "cli", "migration", "admin"
+# Revisions travel to the TV as a 32-bit signed integer; a clock in milliseconds is far above it and turns negative.
+MAX_REV = 2**31 - 1
 
 
 class SecretsUnavailable(RuntimeError):
@@ -221,6 +225,30 @@ class SecretStore:
             self._audit(user, name, "set", "cleared", via, by, None)
         return True
 
+    def copy(
+        self,
+        source: str,
+        target: str,
+        names: Iterable[str],
+        *,
+        via: str,
+        by: str | None = None,
+    ) -> list[str]:
+        """Copy the named secrets from one user to another, encrypted again under the target user.
+
+        Values never leave the store. Each copied key raises the target's settings version through the settings
+        counter (never a clock-based revision) and records the usual audit row without a value. Returns the
+        names that were set; a name the source does not hold is skipped.
+        """
+        copied: list[str] = []
+        for name in names:
+            value = self.get(source, name)
+            if value is None:
+                continue
+            self.set(target, name, value, via=via, by=by)
+            copied.append(name)
+        return copied
+
     def set_for_device(
         self, user: str, device_id: str, name: str, value: str, *, via: str, by: str | None = None
     ) -> dict[str, Any]:
@@ -237,7 +265,17 @@ class SecretStore:
         return f"{name}{DEVICE_SEP}{device_id}"
 
     def _bump(self, user: str) -> int:
-        return self._touch(user) if self._touch else int(time.time() * 1000)
+        """Raise the user's settings version by one and return it; never fall back to a clock in milliseconds.
+
+        The TV reads the secrets revision as a 32-bit signed number: a millisecond timestamp becomes negative
+        and the TV believes the server holds no keys. Without the settings counter the store refuses.
+        """
+        if self._touch is None:
+            raise SecretsUnavailable("secret revisions need the settings counter")
+        rev = self._touch(user)
+        if isinstance(rev, bool) or not isinstance(rev, int) or rev < 0 or rev > MAX_REV:
+            raise SecretsUnavailable("the settings counter gave an unusable secret revision")
+        return rev
 
     def _set_user_rev(self, user: str, rev: int) -> None:
         self.db.execute(

@@ -327,6 +327,17 @@ class BootstrapRequest(BaseModel):
     password: str = Field(max_length=512)
 
 
+class NewTvAccount(BaseModel):
+    """A new account and its one TV made for someone else: chosen film keys shared from `source`."""
+
+    source: str = Field(max_length=64)
+    name: str = Field(max_length=64)
+    keys: list[str] = Field(min_length=1, max_length=5)
+    device: str = Field(default="TV", max_length=64)
+    route: Literal["tunnel", "direct"] = "tunnel"
+    revoke_device_id: str | None = Field(default=None, max_length=64)
+
+
 class EnrollRequest(BaseModel):
     """An optional device name for the one-time enrollment link a TV will open."""
 

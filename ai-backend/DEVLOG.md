@@ -1,3 +1,32 @@
+## 2027-01-01 (UTB-4014: add a TV for someone else with its own account and shared film keys)
+
+- `tvaccounts.py`: `add_tv_account` validates the source, target, chosen film keys and optional old
+  device before changing anything, makes the passwordless account with `WebAuth.create_user`, copies
+  only the chosen keys through `SecretStore.copy` (decrypted and re-encrypted under the target user),
+  creates one enrollment link and revokes the old pairing with its device-level keys and deliveries.
+- `secretstore.py`: `FILM_SECRETS`, `SecretStore.copy` and a `_bump` that only uses the settings counter
+  and refuses a missing counter or a revision above 32-bit signed max (2^31-1); a millisecond clock can
+  no longer be written, so the TV never reads a negative `secrets_rev` and believes there are no keys.
+- `auth.py`/`db.py`: additive enrollment columns `route` and `created_by`; `redeem_enrollment` returns
+  the new device id and route. `app.py` applies the `direct` marker to the new device at redemption;
+  `GET /v1/admin/users/{name}/secrets` lists shareable film keys without values; `POST /v1/admin/tv-accounts`
+  runs the flow for admins (device-originated callers refused).
+- `cli.py`: `utubot user add-tv SOURCE NAME [--key ...] [--device] [--route] [--revoke]` prints the one link
+  and never a value; without `--key` it shares every film key the source holds.
+- `admin.js`: the Admin page card "Add a TV for someone else" lists the source's keys as switches, lets
+  the admin choose the route and an old pairing to revoke, and shows the QR and link.
+- Docs: `ai/CONTRACT.md` (admin routes, enrollment route, 32-bit secrets revision rule), `docs/server.md`.
+- Tests: `tests/test_add_tv_account.py` (only chosen keys shared, no value in response/log/raw DB/audit,
+  history/settings/Stremio/YouTube separate, direct vs tunnel at redemption, old pairing revoked,
+  refusals before any change, admin-only access, no master key 503, copy without counter or with a
+  millisecond clock refused, positive 32-bit revision read by the TV, CLI output) and
+  `tests/js/addtv.test.mjs` (the card's switches, POST body and link).
+- Parity: backend/admin-only flow; the TV and extension need no change (existing enrollment and secret
+  delivery carry the link, route marker and film keys).
+- Assumption: "tunnel address" is the Real-Debrid proxy address (`films_rd_proxy_url`) with its optional
+  login (`films_rd_proxy_user`, `films_rd_proxy_password`), and all five deliverable film secrets are
+  selectable; the new account has no web password and can get one later through Admin.
+
 ## 2027-01-01 (UTB-4007: Films rows and search without a Stremio account)
 
 - `stremio_catalogs.py`: for an account without a Stremio login, the rows and the search come from the public

@@ -561,6 +561,8 @@ DEVICE_TOKEN_COLUMNS = {"ext_version": "TEXT NOT NULL DEFAULT ''", "ext_seen_at"
 # The channel name carried with an inbox result (UTB-3550): additive, null on rows written before it.
 INBOX_COLUMNS = {"channel": "TEXT"}
 DEVICE_REPORT_COLUMNS = {"app_flavor": "TEXT NOT NULL DEFAULT ''"}
+# The route the new TV must use and who made the enrollment link (UTB-4014); empty on ordinary links.
+ENROLLMENT_COLUMNS = {"route": "TEXT NOT NULL DEFAULT ''", "created_by": "TEXT NOT NULL DEFAULT ''"}
 MODE_RULE_REQUEST = "request"
 MODE_RULE_CHANNEL = "channel"
 MODE_RULE_USER = "user"
@@ -637,6 +639,7 @@ class Database:
         self._add_missing_columns("device_tokens", DEVICE_TOKEN_COLUMNS)
         self._add_missing_columns("inbox", INBOX_COLUMNS)
         self._add_missing_columns("device_reports", DEVICE_REPORT_COLUMNS)
+        self._add_missing_columns("enrollments", ENROLLMENT_COLUMNS)
         # Subscription state used to be written into the shared per-video row, where one user's
         # answer leaked into every other user's verdict. It is per user now.
         self._conn.execute(

@@ -69,6 +69,7 @@ from .device_commands import DeviceCommands, install_device_command_routes
 from .devicereports import DeviceReports, install_report_routes
 from .devicesettings import (
     CODE_SECRETS_NOT_SET_UP,
+    CODE_SECRETS_UNREADABLE,
     DeviceSettings,
     coded,
     install_settings_routes,
@@ -119,6 +120,7 @@ from .models import (
     ImportRequest,
     InboxIds,
     LedgerReport,
+    NewTvAccount,
     OwnCutName,
     OwnCutsBuild,
     PairCodeRequest,
@@ -147,7 +149,15 @@ from .researchmode.fetch import PageFetcher
 from .researchmode.search import SearchService
 from .researchmode.store import ResearchStore
 from .screens import ScreenAsks, ScreenFrames, ScreenStore, install_screen_routes
-from .secretstore import NOT_SET_UP, InvalidSecret, SecretStore, SecretsUnavailable
+from .secretstore import (
+    FILM_SECRETS,
+    NOT_SET_UP,
+    RD_PROXY_DIRECT,
+    RD_PROXY_URL,
+    InvalidSecret,
+    SecretStore,
+    SecretsUnavailable,
+)
 from .security import (
     CLIENT_HEADER,
     PROXY_SECRET_HEADER,
@@ -180,6 +190,7 @@ from .taste_routes import install_taste_routes
 from .transcribe import TranscribeRefused, Transcription
 from .transcripts import Fetcher, TranscriptService
 from .tv_waker import TvWaker
+from .tvaccounts import add_tv_account
 from .urlguard import Resolver, UrlRejected, assert_not_private, system_resolver
 from .usage import METRIC_YOUTUBE_FORBIDDEN, Usage
 from .userproviders import UserBudgetError, UserProvider, UserProviders, bind_call
@@ -1064,10 +1075,23 @@ def create_app(
             f"enroll-open:{ip_of(request)}", cfg.security.enrollment_attempts_per_ip_per_min
         )
         try:
-            device_token, user = await run_in_threadpool(svc.auth.redeem_enrollment, token)
+            redeemed = await run_in_threadpool(svc.auth.redeem_enrollment, token)
         except PairError as exc:
             log.warning("enrollment link refused from %s", ip_of(request))
             raise HTTPException(exc.status, str(exc)) from exc
+        device_token, user = redeemed.token, redeemed.user
+        if redeemed.route == "direct" and svc.secrets is not None and svc.secrets.available:
+            try:
+                svc.secrets.set_for_device(
+                    redeemed.user,
+                    redeemed.device_id,
+                    RD_PROXY_URL,
+                    RD_PROXY_DIRECT,
+                    via="admin",
+                    by=redeemed.created_by or None,
+                )
+            except SecretsUnavailable:
+                log.warning("could not mark the new TV direct at enrollment")
         log.info("enrollment link used: user=%s", user)
         out = setup_payload()
         out["token"] = device_token
@@ -1247,6 +1271,66 @@ def create_app(
         except PairError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"user": body.user, "code": code, "expires_in_s": ttl}
+
+    def admin_not_device_originated(request: Request) -> None:
+        if svc.auth.is_device_originated(getattr(request.state, "principal", None)):
+            raise Forbidden
+
+    @app.get("/v1/admin/users/{name}/secrets")
+    async def admin_user_secrets(
+        name: str, request: Request, admin: UserConfig = Depends(admin_user)
+    ):
+        """The film keys an admin can choose to share from this account, without any value."""
+        admin_not_device_originated(request)
+        if svc.auth.user_config(name) is None:
+            raise HTTPException(404, "unknown user")
+        devices = svc.auth.list_devices(name)
+        if svc.secrets is None or not svc.secrets.available:
+            return {"available": False, "secrets": [], "devices": devices}
+        schema = svc.device_settings.schema
+        out = []
+        for key in FILM_SECRETS:
+            entry = svc.secrets.describe_one(name, key)
+            out.append(
+                {
+                    **entry,
+                    "title": schema.by_key[f"secrets.{key}"]["title"],
+                    "description": schema.by_key[f"secrets.{key}"]["description"],
+                }
+            )
+        return {"available": True, "secrets": out, "devices": devices}
+
+    @app.post("/v1/admin/tv-accounts")
+    async def admin_add_tv_account(
+        body: NewTvAccount, request: Request, admin: UserConfig = Depends(admin_user)
+    ):
+        """Make an account and its one TV: share chosen film keys, give one enrollment link, revoke an old TV."""
+        admin_not_device_originated(request)
+        try:
+            return await run_in_threadpool(
+                add_tv_account,
+                cfg,
+                svc.db,
+                svc.auth,
+                svc.webauth,
+                svc.secrets,
+                source=body.source,
+                name=body.name,
+                keys=body.keys,
+                device=body.device,
+                route=body.route,
+                revoke_device_id=body.revoke_device_id,
+                via="admin",
+                by=admin.name,
+            )
+        except PairError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        except SecretsUnavailable as exc:
+            raise coded(
+                503,
+                str(exc),
+                CODE_SECRETS_NOT_SET_UP if str(exc) == NOT_SET_UP else CODE_SECRETS_UNREADABLE,
+            ) from exc
 
     @app.get("/v1/admin/users")
     async def admin_users(admin: UserConfig = Depends(admin_user)):

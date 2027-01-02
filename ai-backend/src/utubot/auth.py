@@ -74,6 +74,17 @@ class PairError(Exception):
 
 
 @dataclass
+class EnrollmentRedeem:
+    """What a one-time enrollment link spent: the fresh device token, its user and the route it asked for."""
+
+    token: str
+    user: str
+    device_id: str
+    route: str = ""
+    created_by: str = ""
+
+
+@dataclass
 class Principal:
     user: UserConfig
     token_id: str
@@ -396,23 +407,29 @@ class Auth:
         )
         return token, row["user"]
 
-    def create_enrollment(self, name: str, device: str = "TV") -> tuple[str, int]:
+    def create_enrollment(
+        self, name: str, device: str = "TV", route: str = "", created_by: str = ""
+    ) -> tuple[str, int]:
         """A one-time link that pairs a TV and applies this server's setup in a single step.
 
         The link carries a secret (`etrk_...`) that becomes a device token when opened, so it lives
         only `enrollment_ttl_s` and is spent once. A signed-in admin makes it from the web UI for a
-        named device; the TV fetches the link as its setup file (`GET /enroll/{token}`).
+        named device; the TV fetches the link as its setup file (`GET /enroll/{token}`). `route` is
+        `tunnel` or `direct` for a TV made for another account (direct marks that TV at redemption),
+        empty for an ordinary link.
         """
         sec = self.cfg.security
         if self.user_config(name) is None:
             raise PairError("unknown user", 404)
+        if route not in ("", "tunnel", "direct"):
+            raise PairError("route must be tunnel or direct", 400)
         now = time.time()
         token = ENROLLMENT_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
         label = " ".join(device.split())[: sec.max_device_name_chars] or "TV"
         self.db.execute("DELETE FROM enrollments WHERE expires_at<? OR used=1", [now])
         self.db.execute(
-            "INSERT INTO enrollments(id,user,token_sha256,device,created_at,expires_at,used) "
-            "VALUES(?,?,?,?,?,?,0)",
+            "INSERT INTO enrollments(id,user,token_sha256,device,created_at,expires_at,used,route,"
+            "created_by) VALUES(?,?,?,?,?,?,0,?,?)",
             [
                 uuid.uuid4().hex[:12],
                 name,
@@ -420,12 +437,14 @@ class Auth:
                 label,
                 now,
                 now + sec.enrollment_ttl_s,
+                route,
+                created_by[: sec.max_device_name_chars],
             ],
         )
         return token, sec.enrollment_ttl_s
 
-    def redeem_enrollment(self, token: str) -> tuple[str, str]:
-        """Spend a one-time enrollment link and return a fresh device token and its user.
+    def redeem_enrollment(self, token: str) -> EnrollmentRedeem:
+        """Spend a one-time enrollment link and return a fresh device token, its user and its route.
 
         The claim is atomic (`UPDATE ... WHERE used=0`), so a double open spends it once. The device
         limit is checked before the claim, so a full account does not burn the link.
@@ -435,7 +454,7 @@ class Auth:
             raise PairError("invalid or expired link", 403)
         now = time.time()
         row = self.db.one(
-            "SELECT id,user,device FROM enrollments WHERE token_sha256=? AND used=0"
+            "SELECT id,user,device,route,created_by FROM enrollments WHERE token_sha256=? AND used=0"
             " AND expires_at>?",
             [hash_token(token), now],
         )
@@ -453,11 +472,14 @@ class Auth:
         if not claimed:
             raise PairError("invalid or expired link", 403)
         device_token = new_token()
+        device_id = uuid.uuid4().hex[:12]
         self.db.execute(
             "INSERT INTO device_tokens(id,user,token_sha256,device,created_at) VALUES(?,?,?,?,?)",
-            [uuid.uuid4().hex[:12], row["user"], hash_token(device_token), row["device"], now],
+            [device_id, row["user"], hash_token(device_token), row["device"], now],
         )
-        return device_token, row["user"]
+        return EnrollmentRedeem(
+            device_token, row["user"], device_id, row["route"], row["created_by"]
+        )
 
     def device_id_of(self, principal: Principal | None) -> str | None:
         """The paired device behind a request, or None for a config token or a browser session."""

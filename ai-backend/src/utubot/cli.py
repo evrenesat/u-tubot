@@ -210,6 +210,46 @@ def cmd_secrets_rotate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_user_add_tv(args: argparse.Namespace) -> int:
+    """Make an account for another TV, share chosen film keys and print one setup link (no value)."""
+    from .secretstore import FILM_SECRETS, SecretsUnavailable
+    from .tvaccounts import add_tv_account
+
+    cfg, db, auth, store = _secret_store(args)
+    web = WebAuth(cfg, db, auth)
+    keys = args.key
+    if not keys:
+        keys = [k for k in FILM_SECRETS if store.describe_one(args.source, k)["set"]]
+    try:
+        result = add_tv_account(
+            cfg,
+            db,
+            auth,
+            web,
+            store,
+            source=args.source,
+            name=args.name,
+            keys=keys,
+            device=args.device,
+            route=args.route,
+            revoke_device_id=args.revoke_device_id,
+            via="cli",
+            by="cli",
+        )
+    except (PairError, SecretsUnavailable) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"user: {result['user']}")
+    print(f"shared: {', '.join(result['shared'])}")
+    print(f"device: {result['device']}")
+    print(f"route: {result['route']}")
+    if result["revoked"]:
+        print(f"revoked: {result['revoked']}")
+    print(f"link: {result['link']}")
+    print(f"valid for {result['expires_in_s'] // 60} minutes, single use")
+    return 0
+
+
 def cmd_user_pair(args: argparse.Namespace) -> int:
     try:
         code, ttl = _auth(args).create_pair_code(args.name)
@@ -788,6 +828,31 @@ def main(argv: list[str] | None = None) -> int:
         "--new-key-env", required=True, help="environment variable with the new key"
     )
     rotate.set_defaults(func=cmd_secrets_rotate)
+    from .secretstore import FILM_SECRETS
+
+    add_tv = user.add_parser(
+        "add-tv",
+        help="add an account for another TV, share chosen film keys and print one setup link",
+    )
+    add_tv.add_argument("source", help="account whose film keys are shared")
+    add_tv.add_argument("name", help="name of the new account")
+    add_tv.add_argument(
+        "--key",
+        action="append",
+        choices=FILM_SECRETS,
+        help="film key to share (repeatable; default: every film key the source has)",
+    )
+    add_tv.add_argument("--device", default="TV", help="name the TV is linked under")
+    add_tv.add_argument(
+        "--route",
+        choices=("tunnel", "direct"),
+        default="tunnel",
+        help="tunnel: the TV uses the shared proxy; direct: this TV skips it",
+    )
+    add_tv.add_argument(
+        "--revoke", dest="revoke_device_id", help="old device id to revoke after the link is made"
+    )
+    add_tv.set_defaults(func=cmd_user_add_tv)
     pair = user.add_parser("pair", help="create a one-time pairing code for a user")
     pair.add_argument("name")
     pair.set_defaults(func=cmd_user_pair)
