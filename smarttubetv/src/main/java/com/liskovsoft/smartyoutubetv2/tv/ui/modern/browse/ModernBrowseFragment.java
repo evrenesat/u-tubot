@@ -1,6 +1,7 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.modern.browse;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -206,6 +207,12 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         }
 
         mIsFragmentCreated = false;
+        updateTopBar();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
         updateTopBar();
     }
 
@@ -913,7 +920,9 @@ public class ModernBrowseFragment extends Fragment implements BrowseView, Modern
         mRail.setAccountVisible(!isChildMode() && mainUIData.isTopButtonEnabled(MainUIData.TOP_BUTTON_BROWSE_ACCOUNTS));
         updateQuickToggle();
 
-        int clock = GeneralData.instance(getContext()).isGlobalClockEnabled() ? View.VISIBLE : View.GONE;
+        int clock = GeneralData.instance(getContext()).isGlobalClockEnabled()
+                && (!search || getResources().getDisplayMetrics().widthPixels >= getResources().getDimensionPixelSize(R.dimen.modern_topbar_clock_min_width))
+                ? View.VISIBLE : View.GONE;
         mTopBar.findViewById(R.id.modern_top_bar_clock).setVisibility(clock);
         mTopBar.findViewById(R.id.modern_top_bar_date).setVisibility(clock);
 
