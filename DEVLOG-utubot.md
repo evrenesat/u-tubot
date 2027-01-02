@@ -18,16 +18,13 @@
 - Why: UTB-4042 is a find-and-fix on the stuck flow card `flow-866` ("Review fixes on PR 592 (settings search): search keys too;
   phone app..."), which carries task UTB-1048, PR #592 and branch `conduktor/UTB-1048`; the stuck record says the last fix round
   ended without a commit, so at the stuck time (2027-01-02 01:41 UTC) the head stayed unchanged at `a6535bfb6`.
-- Branch state at the review fetch (after head `80eebaf6d` landed at 06:18:30 UTC and while `origin/main` was `9050f7819`,
-  which landed at 06:11:49 UTC and stayed until `24d07ef2e` landed at 06:35:53 UTC): `origin/conduktor/UTB-1048` is
-  `80eebaf6d` and `origin/main` is `9050f7819` (UTB-4088); the merge base is `9050f7819`. Against that base the branch carries
-  30 files, 1630 insertions and 206 deletions at head `80eebaf6d`. Against the old merge base `358a32e02` the branch carries
-  71 files, 4174 insertions and 278 deletions. `git merge-tree --write-tree origin/main conduktor/UTB-1048` is clean at the
-  review fetch with hash `1c154d6d417c6890df00ff5817166c87db17beb9` (`origin/main` `9050f7819`, head `80eebaf6d`); after the
-  fetch `origin/main` moved to `24d07ef2e` and the merge-tree with it and `80eebaf6d` is clean with hash
-  `4d6020e617b4cc898cab6994514d9870a5faa77e`. At the DEVLOG commit time (committer time 05:43:10 UTC; author dates 02:53,
-  04:15 and 05:37 UTC) `origin/main` was `cb5243078` (UTB-4063, landed at 05:02:17 UTC), not `1d7b3114e`. The work is on
-  `conduktor/UTB-1048`, not on main, and PR #592 never landed on main.
+- Branch state at the review fetch (after head `a2d24727e` landed at 07:19:05 UTC and while `origin/main` was `24d07ef2e`,
+  which landed at 06:35:53 UTC): `origin/conduktor/UTB-1048` is `a2d24727e` and `origin/main` is `24d07ef2e`; the merge base is
+  `9050f7819`. Against that base the branch carries 30 files, 1636 insertions and 206 deletions at head `a2d24727e`. Against
+  the old merge base `358a32e02` the branch carries 71 files, 4180 insertions and 278 deletions. `git merge-tree --write-tree
+  origin/main conduktor/UTB-1048` is clean at the review fetch with hash `d5cd681338fc28a5058a32929c6769b275fd8b6a`. At the
+  DEVLOG commit time (committer time 07:22:54 UTC; author date 07:17:42 UTC) `origin/main` was `24d07ef2e` (landed at
+  06:35:53 UTC). The work is on `conduktor/UTB-1048`, not on main, and PR #592 never landed on main.
 - Cause: on head `a6535bfb6`, `cd phone && ./gradlew --no-daemon -PwakewordCache=/tmp/wakeword-cache :app:validateDebugScreenshotTest`
   fails 4 of 48 tests - `SettingsScreenPreview` and `SettingsScreenSleepNeverPreview` in both night modes report
   `ImageComparisonAssertionError`. Main's `SettingsScreen.kt` already had the "Search settings" `OutlinedTextField` since
@@ -46,13 +43,13 @@
   commit `0cf6f3b26` and `6574177e2`, and `SettingsScreen.kt` is unchanged between them. `10a01321f`, `6bb4ff12c`,
   `0cf6f3b26` and `0bde0a705` are unreachable from any ref and are packed objects in the object store (not loose files); do
   not review or accept them. On `6574177e2` `validateDebugScreenshotTest` is green (48 tests, 0 failures).
-- Checks on ancestor `6574177e2` (not on head `80eebaf6d`, the same PNG blobs as `0cf6f3b26`): backend
+- Checks on ancestor `6574177e2` (not on head `a2d24727e`, the same PNG blobs as `0cf6f3b26`): backend
   `tests/test_settings_index.py` + `test_settings_search_help.py` + `test_settings_schema.py` + `test_device_settings.py`
   102 passed; `node --test tests/js/settings.test.mjs` 38 passed; phone `:app:testDebugUnitTest` green (including
   `SettingsSearchTest` and `UtubotApiTest`); `:common:testStutubotDebugUnitTest` for `UtubotSettingsSchemaTest` and
   `UtubotSettingsSyncTest` green; screenshot validation green; merge-tree with `origin/main` (`cb5243078`, UTB-4063) clean.
-  At the review fetch only the merge-tree check was run on head `80eebaf6d` with `origin/main` `9050f7819` and it was clean
-  (`1c154d6d417c6890df00ff5817166c87db17beb9`); the other checks above were not rerun on `80eebaf6d`.
+  At the review fetch only the merge-tree check was run on head `a2d24727e` with `origin/main` `24d07ef2e` and it was clean
+  (`d5cd681338fc28a5058a32929c6769b275fd8b6a`); the other checks above were not rerun on `a2d24727e`.
 - Conclusion: no main repo change is warranted - main already has the phone settings search screen
   (`phone/app/src/main/java/dev/utubot/phone/ui/SettingsScreen.kt` with the "Search settings" `OutlinedTextField` and
   `SettingsSearch.search`, plus `SettingsSearch.kt`), and main's `SettingsScreenPreview`/`SettingsScreenSleepNeverPreview`
@@ -60,13 +57,13 @@
   place; `dcce424d3` on 2026-12-31 touched only the ScreenPreviews.kt wake previews, not the SettingsScreen references). The
   stale references exist only on `conduktor/UTB-1048`, where `SettingsScreen.kt` gained `SettingGroup` wrappers, hidden-state
   notes and changed search-result rendering after main's references were regenerated. The fix is on `conduktor/UTB-1048`;
-  the conductor should accept and review its latest pushed head at the review fetch `80eebaf6d` (the fix chain through
-  `d0a4717c4`, `d62ef2118`, `6574177e2`, `e4020befa`, `36288b40b`, `5e0249724` and `80eebaf6d`), not the old head
-  `a6535bfb6`. This DEVLOG entry gives the task branch a diff of its own, so the run delivers.
+  the conductor should accept and review its latest pushed head at the review fetch `a2d24727e` (the fix chain through
+  `d0a4717c4`, `d62ef2118`, `6574177e2`, `e4020befa`, `36288b40b`, `5e0249724`, `80eebaf6d`, `914c4e3f4` and `a2d24727e`),
+  not the old head `a6535bfb6`. This DEVLOG entry gives the task branch a diff of its own, so the run delivers.
 - Assumption: the truncated flow title is UTB-1048's task ("Review fixes on PR 592 (settings search): search keys too; phone
-  app...") and `flow-866` carries it; `d0a4717c4`, `d62ef2118`, `6574177e2`, `e4020befa`, `36288b40b`, `5e0249724` and
-  `80eebaf6d` were pushed to `conduktor/UTB-1048` after the stuck time; at the review's fetch `origin/main` was `9050f7819`
-  (UTB-4088), and at the DEVLOG commit time (05:43:10 UTC) it was `cb5243078` (UTB-4063).
+  app...") and `flow-866` carries it; `d0a4717c4`, `d62ef2118`, `6574177e2`, `e4020befa`, `36288b40b`, `5e0249724`,
+  `80eebaf6d`, `914c4e3f4` and `a2d24727e` were pushed to `conduktor/UTB-1048` after the stuck time; at the review's fetch
+  `origin/main` was `24d07ef2e`, and at the DEVLOG commit time (committer time 07:22:54 UTC) it was also `24d07ef2e`.
 
 ## 2027-01-01 (UTB-3994: flow-841 stuck on the profiles B0 note because the rebase round 4 moved its base after fix round 4)
 
