@@ -84,9 +84,12 @@ public final class UtubotFilmsBrowse {
      * The same, with the server's Continue watching list ({@link UtubotFilmsContinue}, this TV's copy of
      * {@code GET /v1/films/continue}) as the Continue watching row while the copy is fresh
      * ({@link UtubotFilmsContinue#isFresh}): its cards in the server's order, and Stremio's own resume list left out because
-     * the server already holds those rows. A null {@code server} (this TV never fetched an answer) or a copy older than
-     * {@link UtubotFilmsContinue#FRESH_MS} leaves the row to the local rule and Stremio's resume rows, the offline fallback.
-     * Every build logs one line in tag {@code UtubotFilms}: {@code continue: source=server|local cards=N}.
+     * the server already holds those rows. The episode data the answer carries fills this TV's episode cache, so the offline
+     * fallback row and episode names use the server's copy and the per-TV catalogue fetch stays only the fallback (the
+     * details screen still parses the catalogue). A null
+     * {@code server} (this TV never fetched an answer) or a copy older than {@link UtubotFilmsContinue#FRESH_MS} leaves the
+     * row to the local rule and Stremio's resume rows, the offline fallback. Every build logs one line in tag
+     * {@code UtubotFilms}: {@code continue: source=server|local cards=N}.
      */
     public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs,
                                             Map<String, UtubotFilmRatings.Score> scores,

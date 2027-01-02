@@ -1,3 +1,9 @@
+## 2027-01-02 (UTB-4079: the Continue answer carries the stored episode lists)
+
+- `film_continue_routes.py`: `continue_answer` adds `episodes`, mapping each series of the user's live progress rows whose stored list exists to compact `{"season","episode","name","released_ms"}` entries; the ETag includes it, so a new list changes the ETag.
+- `ai/CONTRACT.md`: the Continue answer shape and `episodes` rule updated; the TV fills its episode cache from the answer and keeps the per-TV catalogue fetch as the offline fallback.
+- Tests: `tests/test_film_continue_routes.py` gains the episodes map with a stored list, the empty map without one, and the ETag changing when a list arrives.
+
 ## 2027-01-01 (UTB-4014: add a TV for someone else with its own account and shared film keys)
 
 - `tvaccounts.py`: `add_tv_account` validates the source, target, chosen film keys and optional old

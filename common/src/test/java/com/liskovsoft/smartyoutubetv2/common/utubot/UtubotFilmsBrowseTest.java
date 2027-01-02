@@ -175,7 +175,8 @@ public class UtubotFilmsBrowseTest {
             + "\"reason\":null},"
             + "{\"title_id\":\"tt6\",\"type\":\"series\",\"name\":\"Other\",\"poster\":\"\",\"kind\":\"finished_unknown\",\"id\":\"tt6:3:4\","
             + "\"season\":3,\"episode\":4,\"episode_title\":\"\",\"position_ms\":2700000,\"duration_ms\":2700000,\"updated_ms\":1,\"device\":\"Stremio\","
-            + "\"reason\":\"episodes_unknown\"}],\"hidden\":[]}";
+            + "\"reason\":\"episodes_unknown\"}],\"hidden\":[],\"episodes\":{\"tt5\":[{\"season\":2,\"episode\":12,\"name\":\"Twelve\","
+            + "\"released_ms\":1},{\"season\":2,\"episode\":13,\"name\":\"The One\",\"released_ms\":2}]}}";
 
     /** This TV's progress stores, empty: one test never sees another's titles */
     private void forgetProgress() {
@@ -287,6 +288,25 @@ public class UtubotFilmsBrowseTest {
         assertEquals("the queued position wins and the removed title is out until the server takes it",
                 Arrays.asList("tt1|One|50 min left", "tt5|Show|Next: S02E13 The One"),
                 shown(rows(progress, new UtubotFilmsWatchlist(app), server)));
+    }
+
+    @Test
+    public void twoTvsWithTheSameServerAnswerShareTheEpisodeCache() {
+        forget();
+        UtubotFilmsContinue server = copy(SERVER, NOW);
+        UtubotFilmsProgress den = new UtubotFilmsProgress(app);
+        List<String> fromDen = shown(rows(den, new UtubotFilmsWatchlist(app), server));
+        long denAt = den.episodesStoredAt("tt5");
+
+        forgetProgress();
+        UtubotFilmsProgress livingRoom = new UtubotFilmsProgress(app);
+        List<String> fromLivingRoom = shown(rows(livingRoom, new UtubotFilmsWatchlist(app), server));
+
+        assertEquals("the same answer draws the same cards on both TVs", fromDen, fromLivingRoom);
+        assertTrue("both TVs filled their episode cache from the answer", denAt > 0 && livingRoom.episodesStoredAt("tt5") > 0);
+        assertEquals("the server episode names are the same on both TVs",
+                den.episodeName("tt5", 2, 13), livingRoom.episodeName("tt5", 2, 13));
+        assertEquals("The One", den.episodeName("tt5", 2, 13));
     }
 
     @Test

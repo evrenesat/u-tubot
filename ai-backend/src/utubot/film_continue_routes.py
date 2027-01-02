@@ -3,8 +3,10 @@
 The answer is ``derive_continue`` over the user's progress rows, watched states and the stored episode lists, at the server
 clock. ``seq`` is the top progress seq the list was computed from; ``ETag`` is a hash of the answer without ``generated_ms``,
 so ``If-None-Match`` gets ``304`` when nothing changed. At most 100 cards are returned (newest first) and ``more`` is true when
-others are left out. A series whose list is missing or a day old starts one background fetch (never awaited here); its card
-waits for the list as ``finished_unknown`` if its newest activity is a finished episode.
+others are left out. ``episodes`` carries the stored episode list of every series with a live progress row whose list exists,
+as ``{"season","episode","name","released_ms"}`` entries, so every TV fills its episode cache from the same answer. A series
+whose list is missing or a day old starts one background fetch (never awaited here); its card waits for the list as
+``finished_unknown`` if its newest activity is a finished episode.
 """
 
 from __future__ import annotations
@@ -59,6 +61,18 @@ def continue_answer(svc: Any, user: str, now_ms: int) -> dict[str, Any]:
         if found is not None:
             lists[title_id] = found["episodes"]
     shown, hidden = derive_continue(rows, watched, lists, {}, now_ms)
+    episodes = {
+        title_id: [
+            {
+                "season": entry["season"],
+                "episode": entry["episode"],
+                "name": entry["name"],
+                "released_ms": entry["released_ms"],
+            }
+            for entry in entries
+        ]
+        for title_id, entries in lists.items()
+    }
 
     return {
         "seq": FilmProgress(db).top_seq(user),
@@ -66,6 +80,7 @@ def continue_answer(svc: Any, user: str, now_ms: int) -> dict[str, Any]:
         "more": len(shown) > MAX_CARDS,
         "items": shown[:MAX_CARDS],
         "hidden": hidden,
+        "episodes": episodes,
     }
 
 
@@ -95,7 +110,7 @@ def install_film_continue_routes(app: FastAPI, d: Any) -> None:
 
     @app.get("/v1/films/continue")
     async def films_continue(request: Request, user=Depends(current_user)) -> Any:
-        """Continue watching: `{"seq","generated_ms","more","items","hidden"}` (see the module text); 304 when the ETag matches."""
+        """Continue watching: `{"seq","generated_ms","more","items","hidden","episodes"}` (see the module text); 304 when the ETag matches."""
         start_list_fetches(user.name)
         now = now_ms()
         answer = continue_answer(svc, user.name, now)

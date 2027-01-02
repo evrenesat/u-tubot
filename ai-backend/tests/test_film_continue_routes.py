@@ -229,6 +229,55 @@ async def test_a_stored_list_answers_next_after_the_finished_episode(env):
     assert card["id"] == f"{SHOW}:2:13"
 
 
+async def test_the_answer_carries_the_episode_lists_of_series_with_a_stored_list(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(env, "owner")
+    await env.svc.film_episodes.refresh(SHOW)
+
+    body = (await env.client.get("/v1/films/continue")).json()
+    episodes = body["episodes"][SHOW]
+    assert [(entry["season"], entry["episode"]) for entry in episodes] == [
+        (1, 1),
+        (1, 2),
+        (2, 12),
+        (2, 13),
+        (6, 17),
+        (6, 18),
+    ]
+    assert episodes[0] == {
+        "season": 1,
+        "episode": 1,
+        "name": "Synthetic One",
+        "released_ms": 978307200000,
+    }
+    assert episodes[2]["released_ms"] is None
+    assert all(set(entry) == {"season", "episode", "name", "released_ms"} for entry in episodes)
+
+
+async def test_the_answer_has_no_episodes_for_a_series_without_a_list(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(env, "owner")
+
+    body = (await env.client.get("/v1/films/continue")).json()
+    assert body["episodes"] == {}
+
+
+async def test_a_new_episode_list_changes_the_etag(env):
+    meta = Meta()
+    use_meta(env, meta)
+    insert(env, "owner")
+    first = await env.client.get("/v1/films/continue")
+    etag = first.headers["etag"]
+    assert SHOW not in first.json()["episodes"]
+
+    await env.svc.film_episodes.refresh(SHOW)
+    changed = await env.client.get("/v1/films/continue", headers={"If-None-Match": etag})
+    assert changed.status_code == 200 and changed.headers["etag"] != etag
+    assert SHOW in changed.json()["episodes"]
+
+
 async def test_a_series_episode_in_progress_answers_a_resume_card_with_its_episode(env):
     """The series the owner watched an hour ago and left mid-episode: the card names the episode and the position, so
     the TV can draw the row from the answer alone (UTB-1661)."""

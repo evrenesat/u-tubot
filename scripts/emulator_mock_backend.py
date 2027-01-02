@@ -70,7 +70,7 @@ scores of a title from a made-up table — the ratings service is never contacte
 film in progress and one series on its next episode.
 
     GET  /v1/films/library                the six titles; PUT /v1/films/states and /v1/films/progress answer "stored"
-    GET  /v1/films/continue               the two cards above, with an ETag (a re-validation answers 304)
+    GET  /v1/films/continue               the two cards above and the series' episode list, with an ETag (a re-validation answers 304)
     GET  /v1/films/ratings?ids=tt..,tt..  {"enabled","items":[...]} for those titles, an error item for any other id
     GET  /v1/films/episodes/ID/S/E         one series list with the episode's score, source and guest stars (made up)
     GET  /__mock/ratings?on=1|0           the scores on or off; off is what a server without the service's key answers
@@ -743,7 +743,11 @@ def continue_answer():
                 "episode": episode, "episode_title": episode_title, "position_ms": position_ms,
                 "duration_ms": duration_ms, "updated_ms": now - age_ms, "device": "Emulator", "reason": None}
 
-    return {"seq": 2, "generated_ms": now, "more": False, "hidden": [],
+    episodes = {"%s" % FILM_TITLES[4][0]: [
+        {"season": s, "episode": e, "name": "Episode %d: %s" % (e, name), "released_ms": 1583020800000}
+        for s in (1, 2, 3) for e, name in enumerate(EPISODE_NAMES, 1)]}
+
+    return {"seq": 2, "generated_ms": now, "more": False, "hidden": [], "episodes": episodes,
             "items": [card(FILM_TITLES[0], "resume", 0, 0, "", 1_500_000, 8_900_000, 60_000),
                       card(FILM_TITLES[4], "next", 1, 4, "The Sealed Door", 0, 0, 3_600_000)]}
 

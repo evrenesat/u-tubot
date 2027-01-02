@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * The server's "Continue watching" list (`GET /v1/films/continue`, ai/CONTRACT.md "Continue watching on the server"),
@@ -144,22 +145,36 @@ public final class UtubotFilmsContinue {
         }
     }
 
-    /** The parsed answer: the cards, the progress seq it was computed from, and how many titles it hides (kept only as a count) */
+    /**
+     * The parsed answer: the cards, the progress seq it was computed from, how many titles it hides (kept only as a count),
+     * and the episode lists the answer carries for series (empty when it carries none). The lists are kept by
+     * {@link #rows} and {@link #refresh} in this TV's episode cache, so the offline fallback row and episode names read
+     * the server's copy instead of fetching the catalogue independently; the details screen still parses the catalogue.
+     */
     public static final class Parsed {
         public final List<Card> items;
         public final long seq;
         public final int hiddenCount;
+        /** The episode lists the answer carries, by series IMDb id; empty when it carries none */
+        public final Map<String, List<UtubotFilmsCatalog.Episode>> episodes;
 
         public Parsed(List<Card> items, long seq, int hiddenCount) {
+            this(items, seq, hiddenCount, Collections.emptyMap());
+        }
+
+        public Parsed(List<Card> items, long seq, int hiddenCount, Map<String, List<UtubotFilmsCatalog.Episode>> episodes) {
             this.items = items;
             this.seq = seq;
             this.hiddenCount = hiddenCount;
+            this.episodes = episodes == null ? Collections.emptyMap() : episodes;
         }
     }
 
     private final SharedPreferences mPrefs;
+    private final Context mContext;
 
     public UtubotFilmsContinue(Context context) {
+        mContext = context;
         mPrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
@@ -220,6 +235,8 @@ public final class UtubotFilmsContinue {
             return rows;
         }
 
+        rememberEpisodes(progress, parsed, System.currentTimeMillis());
+
         Set<String> queued = new HashSet<>();
 
         for (UtubotFilmsProgress.Entry entry : progress.pending()) {
@@ -255,6 +272,22 @@ public final class UtubotFilmsContinue {
         return rows;
     }
 
+    /**
+     * Stores the episode lists the answer carries in this TV's episode cache and the names of the episodes on its cards, so a
+     * fallback row (no fresh copy) and episode names use the server's copy. A list the answer does not carry stays as it was.
+     */
+    private static void rememberEpisodes(UtubotFilmsProgress progress, Parsed parsed, long at) {
+        for (Map.Entry<String, List<UtubotFilmsCatalog.Episode>> entry : parsed.episodes.entrySet()) {
+            progress.rememberEpisodes(entry.getKey(), entry.getValue(), at);
+        }
+
+        for (Card card : parsed.items) {
+            if (card.season > 0 && card.episode > 0 && !card.episodeTitle.isEmpty()) {
+                progress.rememberEpisodeName(card.titleId, card.season, card.episode, card.episodeTitle);
+            }
+        }
+    }
+
     /** The card's kind as the row's: a kind this TV does not know reads as an episode in progress, as {@link Card#subtitle()} does */
     private static UtubotFilmsProgress.RowKind kindOf(String kind) {
         if (KIND_NEXT.equals(kind)) {
@@ -275,6 +308,12 @@ public final class UtubotFilmsContinue {
 
         if (cache.notModified) {
             mPrefs.edit().putLong(KEY_FETCHED_AT, System.currentTimeMillis()).apply();
+
+            Parsed kept = stored();
+
+            if (kept != null) {
+                rememberEpisodes(new UtubotFilmsProgress(mContext), kept, System.currentTimeMillis());
+            }
 
             return false;
         }
@@ -298,6 +337,7 @@ public final class UtubotFilmsContinue {
         }
 
         editor.apply();
+        rememberEpisodes(new UtubotFilmsProgress(mContext), parsed, System.currentTimeMillis());
 
         return changed;
     }
@@ -326,23 +366,190 @@ public final class UtubotFilmsContinue {
         }
     }
 
-    /** The answer of `GET /v1/films/continue`; unknown keys are ignored and {@code hidden} is kept only as a count */
+    /**
+     * The answer of `GET /v1/films/continue`; unknown keys are ignored and {@code hidden} is kept only as a count. Episode
+     * lists carried by the answer (top level or on a series card) are parsed as well, so the TV's episode cache follows the
+     * server's copy instead of fetching the catalogue on its own.
+     */
     public static Parsed parse(String body) throws JSONException {
         JSONObject root = new JSONObject(body);
         JSONArray items = root.optJSONArray("items");
         List<Card> cards = new ArrayList<>();
+        Map<String, List<UtubotFilmsCatalog.Episode>> episodes = new TreeMap<>();
+
+        collectEpisodes(root.opt("episodes"), episodes);
+        collectEpisodes(root.opt("episode_list"), episodes);
+        collectEpisodes(root.opt("episode_lists"), episodes);
 
         for (int i = 0; items != null && i < items.length(); i++) {
             JSONObject o = items.getJSONObject(i);
-            cards.add(new Card(o.optString("title_id", ""), o.optString("type", ""), o.optString("name", ""),
+            Card card = new Card(o.optString("title_id", ""), o.optString("type", ""), o.optString("name", ""),
                     o.optString("poster", ""), o.optString("kind", ""), o.optString("id", ""), o.optInt("season", 0),
                     o.optInt("episode", 0), o.optString("episode_title", ""), o.optLong("position_ms", 0),
                     o.optLong("duration_ms", 0), o.optLong("updated_ms", 0), o.optString("device", ""),
-                    o.isNull("reason") ? null : o.optString("reason", "")));
+                    o.isNull("reason") ? null : o.optString("reason", ""));
+            cards.add(card);
+
+            collectEpisodes(o.opt("episodes"), episodes, card.titleId);
+            collectEpisodes(o.opt("episode_list"), episodes, card.titleId);
+            collectEpisodes(o.opt("episode_lists"), episodes, card.titleId);
         }
 
         JSONArray hidden = root.optJSONArray("hidden");
 
-        return new Parsed(cards, root.optLong("seq", 0), hidden == null ? 0 : hidden.length());
+        return new Parsed(cards, root.optLong("seq", 0), hidden == null ? 0 : hidden.length(), episodes);
+    }
+
+    /**
+     * Reads episode data in the shapes a continue answer may carry: an object by series id, an array of holders with a
+     * {@code title_id} and its list, or a flat episode array (grouped by {@code title_id}) when {@code fallbackTitleId} is
+     * null, else an episode array of the card that carries it.
+     */
+    private static void collectEpisodes(Object holder, Map<String, List<UtubotFilmsCatalog.Episode>> lists) {
+        collectEpisodes(holder, lists, null);
+    }
+
+    private static void collectEpisodes(Object holder, Map<String, List<UtubotFilmsCatalog.Episode>> lists, @Nullable String fallbackTitleId) {
+        if (holder instanceof JSONObject) {
+            JSONObject object = (JSONObject) holder;
+            java.util.Iterator<String> keys = object.keys();
+
+            while (keys.hasNext()) {
+                String titleId = keys.next();
+                Object value = object.opt(titleId);
+
+                if (value instanceof JSONArray) {
+                    addEpisodes(lists, titleId, (JSONArray) value);
+                } else if (value instanceof JSONObject) {
+                    addEpisodes(lists, titleId, ((JSONObject) value).optJSONArray("episodes"));
+                }
+            }
+
+            return;
+        }
+
+        if (!(holder instanceof JSONArray)) {
+            return;
+        }
+
+        JSONArray array = (JSONArray) holder;
+        Map<String, List<UtubotFilmsCatalog.Episode>> grouped = new HashMap<>();
+        List<UtubotFilmsCatalog.Episode> direct = new ArrayList<>();
+
+        for (int i = 0; i < array.length(); i++) {
+            Object element = array.opt(i);
+
+            if (element instanceof JSONObject) {
+                JSONObject o = (JSONObject) element;
+                JSONArray nested = o.optJSONArray("episodes");
+
+                if (nested != null) {
+                    addEpisodes(lists, o.optString("title_id", fallbackTitleId == null ? "" : fallbackTitleId), nested);
+                    continue;
+                }
+
+                String titleId = o.optString("title_id", o.optString("titleId", fallbackTitleId == null ? "" : fallbackTitleId));
+                UtubotFilmsCatalog.Episode episode = episodeOf(o);
+
+                if (episode != null && !titleId.isEmpty()) {
+                    List<UtubotFilmsCatalog.Episode> list = grouped.get(titleId);
+
+                    if (list == null) {
+                        list = new ArrayList<>();
+                        grouped.put(titleId, list);
+                    }
+
+                    list.add(episode);
+                }
+            } else if (fallbackTitleId != null) {
+                UtubotFilmsCatalog.Episode episode = episodeOf(element);
+
+                if (episode != null) {
+                    direct.add(episode);
+                }
+            }
+        }
+
+        for (Map.Entry<String, List<UtubotFilmsCatalog.Episode>> entry : grouped.entrySet()) {
+            if (!entry.getValue().isEmpty()) {
+                lists.put(entry.getKey(), sorted(entry.getValue()));
+            }
+        }
+
+        if (fallbackTitleId != null && !direct.isEmpty()) {
+            addEpisodes(lists, fallbackTitleId, direct);
+        }
+    }
+
+    private static void addEpisodes(Map<String, List<UtubotFilmsCatalog.Episode>> lists, String titleId, JSONArray array) {
+        if (titleId == null || titleId.isEmpty() || array == null) {
+            return;
+        }
+
+        List<UtubotFilmsCatalog.Episode> episodes = new ArrayList<>();
+
+        for (int i = 0; i < array.length(); i++) {
+            UtubotFilmsCatalog.Episode episode = episodeOf(array.opt(i));
+
+            if (episode != null) {
+                episodes.add(episode);
+            }
+        }
+
+        addEpisodes(lists, titleId, episodes);
+    }
+
+    private static void addEpisodes(Map<String, List<UtubotFilmsCatalog.Episode>> lists, String titleId, List<UtubotFilmsCatalog.Episode> episodes) {
+        if (titleId == null || titleId.isEmpty() || episodes == null || episodes.isEmpty()) {
+            return;
+        }
+
+        List<UtubotFilmsCatalog.Episode> existing = lists.get(titleId);
+
+        if (existing == null || episodes.size() > existing.size()) {
+            lists.put(titleId, sorted(episodes));
+        }
+    }
+
+    private static List<UtubotFilmsCatalog.Episode> sorted(List<UtubotFilmsCatalog.Episode> episodes) {
+        List<UtubotFilmsCatalog.Episode> copy = new ArrayList<>(episodes);
+        Collections.sort(copy, (a, b) -> a.season != b.season ? Integer.compare(a.season, b.season) : Integer.compare(a.number, b.number));
+
+        return copy;
+    }
+
+    @Nullable
+    private static UtubotFilmsCatalog.Episode episodeOf(Object value) {
+        int season;
+        int number;
+        String title;
+        long releasedMs;
+
+        if (value instanceof JSONObject) {
+            JSONObject o = (JSONObject) value;
+            season = o.optInt("season", 0);
+            number = o.optInt("episode", o.optInt("number", o.optInt("episode_number", 0)));
+            title = o.optString("name", o.optString("title", o.optString("episode_title", "")));
+            releasedMs = o.optLong("released_ms", o.optLong("released", 0));
+        } else if (value instanceof JSONArray) {
+            JSONArray item = (JSONArray) value;
+
+            if (item.length() < 2) {
+                return null;
+            }
+
+            season = item.optInt(0, 0);
+            number = item.optInt(1, 0);
+            title = item.optString(2, "");
+            releasedMs = item.optLong(3, 0);
+        } else {
+            return null;
+        }
+
+        if (season <= 0 || number <= 0) {
+            return null;
+        }
+
+        return new UtubotFilmsCatalog.Episode(season, number, title == null ? "" : title, releasedMs);
     }
 }
