@@ -73,6 +73,39 @@ class KeyboardTests(unittest.TestCase):
         self.assertIs(run.keyboard_search_action(nodes), nodes[1])
 
 
+class BriefingStepTouchTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = {name: getattr(run, name) for name in ("shell", "wait_for", "log", "swipe", "touch_back", "key", "TOUCH")}
+        self.saved_size = run.screen_size
+        self.saved_activity = run.droid.wait_activity
+        self.saved_top = run.droid.top_activity
+        self.swipes, self.backs, self.keys = [], [], []
+        run.shell = lambda cmd, **kw: ""
+        run.wait_for = lambda desc, pred, timeout=0: ([], 0)
+        run.log = lambda msg: None
+        run.screen_size = lambda: (1920, 1200)
+        run.swipe = lambda *a, **kw: self.swipes.append(a)
+        run.touch_back = lambda *a, **kw: self.backs.append(a)
+        run.key = lambda *a, **kw: self.keys.append(a)
+        run.droid.wait_activity = lambda activity, timeout=0: 0
+        run.droid.top_activity = lambda: "ModernBrowseActivity"
+        run.TOUCH = True
+
+    def tearDown(self):
+        for name, value in self.saved.items():
+            setattr(run, name, value)
+        run.screen_size = self.saved_size
+        run.droid.wait_activity = self.saved_activity
+        run.droid.top_activity = self.saved_top
+
+    def test_step_8_flips_with_a_right_swipe_and_returns_with_an_edge_swipe(self):
+        run.step_8_briefing()
+        self.assertEqual(len(self.swipes), 1)
+        self.assertEqual(self.swipes[0][:4], (480, 600, 1440, 600))
+        self.assertEqual(len(self.backs), 1)
+        self.assertEqual(self.keys, [])
+
+
 class PlayerButtonTouchTests(unittest.TestCase):
     def setUp(self):
         self._screen_size = run.screen_size

@@ -524,8 +524,8 @@
   - the film details page had no touch Back gesture; `FilmDetailsActivity.dispatchTouchEvent` treats a left-edge swipe as Back on a touch
     screen when system gesture navigation is off;
   - the happy-path suite gained `--tablet`: a 10-inch tablet AVD (1920x1200, density 240, multi-touch, landscape) driven by taps, swipes and
-    edge-swipe Back only (typing/Enter stay keyboard input), recording `"profile": "tablet-touch"` (`scripts/happy_path.sh`, `droid.py`,
-    `run.py`, `docs/development.md`).
+    edge-swipe Back only (typing and the search action are tapped on the on-screen keyboard), recording `"profile": "tablet-touch"`
+    (`scripts/happy_path.sh`, `droid.py`, `run.py`, `docs/development.md`).
 - Tests: `scripts/happy_path.sh <x86 debug apk> --tablet` passed all eight steps on the tablet profile (touch-only, landscape) at commit
   `83d8d4cb9` that carries every fix above: `profile: tablet-touch`, 526.2 s, 0 failures (`/tmp/utubot-3353/hp-results-final/pass-0.3.0-dev.json`);
   the suite's touch drive also seeds the cut film's progress as queued so its card stays in the Continue watching row.

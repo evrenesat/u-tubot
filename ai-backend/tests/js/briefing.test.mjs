@@ -6,7 +6,7 @@ import { test } from "node:test";
 import "./dom-stub.mjs";
 import { assetOf, fitScale, normalise, PAGE_TYPES, sameOriginUrl } from "../../src/utubot/web/ui/briefing/js/model.js";
 import { renderPages } from "../../src/utubot/web/ui/briefing/js/render.js";
-import { assetUrlFor, boot, briefingId, briefingToken, currentIndex, demoRequested, keyStep, loadSource, showPage } from "../../src/utubot/web/ui/briefing/js/main.js";
+import { assetUrlFor, boot, briefingId, briefingToken, currentIndex, demoRequested, keyStep, loadSource, showPage, startBriefing, swipeStep } from "../../src/utubot/web/ui/briefing/js/main.js";
 
 const BASE = "https://utubot.example.com/ui/briefing/index.html";
 const fixture = JSON.parse(
@@ -221,4 +221,40 @@ test("showPage hides every other page and marks the current one", () => {
   showPage(sections, 1);
   assert.equal(sections[0].hidden, true);
   assert.equal(sections[1].hidden, false);
+});
+
+test("a touch swipe moves one page: right forward, left back, vertical ignored", () => {
+  assert.equal(swipeStep(400, 20), 1);
+  assert.equal(swipeStep(-400, 20), -1);
+  assert.equal(swipeStep(20, 400), 0);
+  assert.equal(swipeStep(30, 0), 0);
+});
+
+test("the briefing page takes touch: a right swipe and a tap go to the next page, a left swipe goes back", () => {
+  const listeners = {};
+  const stage = document.createElement("main");
+  const counter = document.createElement("p");
+  const doc = {
+    createElement: document.createElement,
+    createTextNode: document.createTextNode,
+    getElementById: (id) => (id === "stage" ? stage : id === "counter" ? counter : null),
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+  };
+  const win = {
+    location: { href: "https://utubot.example.com/b/abc", pathname: "/b/abc", search: "" },
+    innerWidth: 1920,
+    innerHeight: 1200,
+    addEventListener: () => {},
+  };
+  startBriefing({ doc, win, source: { title: "T", pages: [{ type: "text", text: "a" }, { type: "text", text: "b" }] } });
+  assert.equal(counter.textContent, "1 / 2");
+  listeners.touchstart({ changedTouches: [{ clientX: 200, clientY: 400 }] });
+  listeners.touchend({ changedTouches: [{ clientX: 900, clientY: 410 }] });
+  assert.equal(counter.textContent, "2 / 2");
+  listeners.touchstart({ changedTouches: [{ clientX: 900, clientY: 400 }] });
+  listeners.touchend({ changedTouches: [{ clientX: 300, clientY: 410 }] });
+  assert.equal(counter.textContent, "1 / 2");
+  listeners.touchstart({ changedTouches: [{ clientX: 900, clientY: 400 }] });
+  listeners.touchend({ changedTouches: [{ clientX: 905, clientY: 403 }] });
+  assert.equal(counter.textContent, "2 / 2");
 });

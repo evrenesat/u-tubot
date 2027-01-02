@@ -1,13 +1,21 @@
 // The briefing page: loads one briefing (by the ?id= query or the id in a /b/<id> view path, or the embedded dev fixture),
-// fits the 1920x1080 stage to the viewport, and moves between pages with the remote keys. Left and Right flip, Escape or
-// Backspace goes back a page, Home and End jump to the ends. The embedded fixture is shown only with ?demo=1. Nothing here
-// calls out: the only requests are the briefing JSON and its pictures.
+// fits the 1920x1080 stage to the viewport, and moves between pages with the remote keys or touch gestures. Left and Right
+// flip, Escape or Backspace goes back a page, Home and End jump to the ends; a touch swipe right or left flips and a tap goes
+// to the next page. The embedded fixture is shown only with ?demo=1. Nothing here calls out: the only requests are the
+// briefing JSON and its pictures.
 
 import { fitScale, normalise } from "./model.js";
 import { renderPages } from "./render.js";
 
 const FIT_EVENT = "resize";
 const KEYS = Object.freeze({ ArrowRight: 1, ArrowDown: 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageDown: 1, PageUp: -1 });
+const SWIPE_MIN_PX = 60;
+const TAP_MAX_PX = 12;
+
+export function swipeStep(dx, dy) {
+  if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 1 : -1;
+  return 0;
+}
 
 export function briefingId(search, pathname = "") {
   const queryId = new URLSearchParams(search).get("id") || "";
@@ -83,6 +91,22 @@ export function startBriefing({ doc = document, win = window, source }) {
     else return;
     event.preventDefault();
   });
+  let touchStart = null;
+  doc.addEventListener("touchstart", (event) => {
+    const touch = event.changedTouches && event.changedTouches[0];
+    touchStart = touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: true });
+  doc.addEventListener("touchend", (event) => {
+    const touch = event.changedTouches && event.changedTouches[0];
+    const start = touchStart;
+    touchStart = null;
+    if (!touch || !start) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const step = swipeStep(dx, dy);
+    if (step) go(currentIndex(index, step, sections.length));
+    else if (Math.abs(dx) <= TAP_MAX_PX && Math.abs(dy) <= TAP_MAX_PX) go(currentIndex(index, 1, sections.length));
+  }, { passive: true });
   return { go, count: sections.length };
 }
 
