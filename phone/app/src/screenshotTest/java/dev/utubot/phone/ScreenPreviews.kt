@@ -17,6 +17,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import dev.utubot.phone.data.AppSettings
+import dev.utubot.phone.model.SettingsHit
 import dev.utubot.phone.shell.ShellChrome
 import dev.utubot.phone.shell.ShellError
 import dev.utubot.phone.ui.MicButton
@@ -37,6 +38,8 @@ import java.time.ZoneId
 private const val PREVIEW_WIDTH_DP = 360
 private const val PREVIEW_HEIGHT_DP = 800
 private const val SETTINGS_HEIGHT_DP = 3000
+private const val SEARCH_WIDTH_DP = 412
+private const val SEARCH_HEIGHT_DP = 915
 private const val DIALOG_MIN_WIDTH_DP = 280
 private const val DIALOG_MAX_WIDTH_DP = 560
 private const val FIXED_SERVER = "utubot.example.com"
@@ -118,6 +121,67 @@ private fun SettingsScreenPreview() {
 private fun SettingsScreenSleepNeverPreview() {
     SettingsPreview(VoiceSettings(sleepAfterMin = SLEEP_NEVER))
 }
+
+/** The Settings search results at the phone's 412 x 915 dp screen, from the server's ranked answer. */
+@PreviewTest
+@Preview(widthDp = SEARCH_WIDTH_DP, heightDp = SEARCH_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = SEARCH_WIDTH_DP, heightDp = SEARCH_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsSearchPreview() {
+    PreviewSurface {
+        SettingsScreen(
+            settings = VoiceSettings(),
+            appSettings = AppSettings(),
+            server = FIXED_SERVER,
+            initialQuery = "voice",
+            indexSearch = { PREVIEW_VOICE_HITS },
+            onSave = {},
+            onSaveApp = {},
+            onForget = {},
+            onBack = {},
+            installedVersion = FIXED_INSTALLED_VERSION,
+            debuggable = true,
+        )
+    }
+}
+
+/** A tapped search result jumps to the Stand row and highlights it at 412 x 915 dp. */
+@PreviewTest
+@Preview(widthDp = SEARCH_WIDTH_DP, heightDp = SEARCH_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)
+@Preview(widthDp = SEARCH_WIDTH_DP, heightDp = SEARCH_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsSearchHitPreview() {
+    PreviewSurface {
+        SettingsScreen(
+            settings = VoiceSettings(),
+            appSettings = AppSettings(),
+            server = FIXED_SERVER,
+            initialHighlightKey = "phone.stand_on_charger",
+            onSave = {},
+            onSaveApp = {},
+            onForget = {},
+            onBack = {},
+            installedVersion = FIXED_INSTALLED_VERSION,
+            debuggable = true,
+        )
+    }
+}
+
+private val PREVIEW_VOICE_HITS = listOf(
+    SettingsHit("phone.wake_word_enabled", "Wake word", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.listen_scope", "Listen only while u·tubot is on screen", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.release_mic_for_other_apps", "Release the microphone when another app records", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.sleep_after_min", "Sleep when unused", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.sleep_awake_charging", "Stay awake while charging", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.pause_listening", "Pause listening for 10 minutes", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.sensitivity", "Sensitivity", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.input_gain", "Input gain", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.mic_source", "Microphone source (debug build)", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.max_record_s", "Longest recording", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.spoken_detail", "Spoken answers", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.send_after_s", "Send after", "Voice", "", "path", "Voice"),
+    SettingsHit("phone.prompt_timeout_s", "Prompt timeout", "Voice", "", "path", "Voice"),
+)
 
 @PreviewTest
 @Preview(widthDp = PREVIEW_WIDTH_DP, heightDp = PREVIEW_HEIGHT_DP, uiMode = Configuration.UI_MODE_NIGHT_NO)

@@ -3,6 +3,8 @@ package dev.utubot.phone.net
 import dev.utubot.phone.model.EnrollResponse
 import dev.utubot.phone.model.PairRequest
 import dev.utubot.phone.model.PairResponse
+import dev.utubot.phone.model.SettingsHit
+import dev.utubot.phone.model.SettingsIndexResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -79,6 +81,17 @@ class UtubotApi(
         call(request("v1/device/reports").post(json.toRequestBody(JSON)).build()) { }
     }
 
+    /** The server's ranked settings search: `GET /v1/settings/index?q=<text>` over the same settings schema. */
+    suspend fun settingsIndex(query: String): List<SettingsHit> = withContext(Dispatchers.IO) {
+        val url = (baseUrl.resolve("v1/settings/index") ?: throw ApiException(null, "Bad server address"))
+            .newBuilder()
+            .addQueryParameter("q", query)
+            .build()
+        val builder = Request.Builder().url(url)
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        call(builder.build()) { json.decodeFromString<SettingsIndexResponse>(it).results }
+    }
+
     override suspend fun speech(wav: ByteArray, language: String?): Spoken = withContext(Dispatchers.IO) {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("audio", "recording.wav", wav.toRequestBody("audio/wav".toMediaType()))
@@ -130,9 +143,11 @@ class UtubotApi(
 
     private fun errorText(code: Int, text: String): String {
         val message = runCatching { json.parseToJsonElement(text).jsonObject.errorField() }.getOrNull()
+        val plain = text.trim().lineSequence().firstOrNull().orEmpty().take(200)
         return when {
             code == 401 -> "Not paired any more. Pair this phone again."
             !message.isNullOrBlank() -> message.lineSequence().first().take(200)
+            plain.isNotBlank() -> plain
             else -> "Server error (HTTP $code)"
         }
     }

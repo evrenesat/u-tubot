@@ -11,8 +11,11 @@ Related: `ai/WEB_SETTINGS_PLAN.md` (the web Settings page and its search), the T
 ## What changes for you
 
 - The phone app's Settings screen has a search field under the title. Typing a phrase shows the settings whose
-  title or help text holds every word of it (a help-only phrase like "dictation" finds "Release the microphone
-  when another app records"). Clearing the field brings the whole screen back.
+  title, section path, help text or key holds every word of it (a help-only phrase like "dictation" finds
+  "Release the microphone when another app records", and a key like `mic_source` finds "Microphone source").
+  Online the server's ranked index decides the results; offline the same rule runs over the local list.
+  Tapping a result clears the field, jumps to the setting and highlights it; a setting hidden by the screen
+  state shows a short note at its place instead of its controls. Clearing the field brings the whole screen back.
 - The web Settings page search now also matches the help text of a setting, not only its title, description and
   key (PR #592 was never on main; the help text comes from the schema's new `help` field).
 - The TV search is unchanged: it already matches the help text. The cache settings are checked against its index
@@ -22,33 +25,45 @@ Related: `ai/WEB_SETTINGS_PLAN.md` (the web Settings page and its search), the T
 
 ## The one shared search index
 
-The four fields, and the rule every client applies:
+The five fields, and the rule every client applies:
 
 | Field | Web (`schema.json` via `GET /v1/settings/schema`) | Phone (`settingsRows`) | TV (`settings_index.json`) |
 |---|---|---|---|
 | title | `title` | row title | `title` |
-| description | `description` | (the row itself) | (the row itself) |
-| key | `key` | (the key is not shown) | (the key is not shown) |
-| help text | `help` (new, optional) | the text under the row | `help` |
+| path | group title | row section | path |
+| description | `description` | merged into the row's help text | (the row itself) |
+| key | `key` | row key | (the key is not shown) |
+| help text | `help` (optional) | the text under the row (description plus optional schema `help`) | `help` |
 
 The rule (the TV's `SettingsSearch.java` is the reference): case and accents do not count; a word matches inside
-a longer one ("focus" finds "focused"); every word of the query must match one of the indexed fields. The phone
-and web match over their own fields (the phone has no description or key; the web row is its own description), so
-the rule is shared and the field sets differ by what each client shows.
+a longer one ("focus" finds "focused"); every word of the query must match one of the indexed fields, ranked title
+over path over help over key. The phone and web match over their own fields, so the rule is shared and the field
+sets differ by what each client shows. Online the phone uses the server index (`GET /v1/settings/index`) and maps
+its hits onto the rows by key; offline it runs the same ranking over `settingsRows`. The phone row help text and
+the schema description/help text of every phone setting carry the same words, so an online and an offline search
+return the same rows.
 
 ## What was built
 
 - **Schema** (`ai/settings/schema.json`, `settingsschema.py`): an optional `help` field, at most
-  `MAX_HELP_CHARS` (160) characters, never a copy of the title or the description. Nine settings carry it, the
-  help text the TV shows under them (`utubot_strings.xml` descriptions): assess, mark only, answer in menu,
-  summary panel, auto captions, auto cuts, trailer for films, update checks, development mode.
+  `MAX_HELP_CHARS` (160) characters, never a copy of the title or the description. The nine TV/web settings carry
+  the help text the TV shows under them (`utubot_strings.xml` descriptions): assess, mark only, answer in menu,
+  summary panel, auto captions, auto cuts, trailer for films, update checks, development mode. The phone settings
+  also carry their row help text (wake word, input gain, microphone source), so the server index finds the same
+  phrases as the phone's local list. Adding the phone keys raised `schema_version` to 4 and gave them `since: 4`.
 - **Web** (`web/ui/js/pages/settings.js`): `SEARCHABLE` is `title, description, key, help`. The page draws the
-  schema as it comes, so a setting with help is searched without another UI edit. Showing the matched help inside
-  the row (as PR #592 did) is a later step; the search returns the row either way.
+  schema as it comes, so a setting with help is searched without another UI edit, and the server index
+  (`GET /v1/settings/index`) supplies the ranked hits; a stale failed index answer does not clear a newer query's
+  hits. Showing the matched help inside the row (as PR #592 did) is a later step; the search returns the row either way.
 - **Phone** (`phone/.../ui/SettingsSearch.kt`, `SettingsScreen.kt`): a pure matcher (`SettingsSearch`, the phone
-  half of the rule) and a search field. With a query the screen lists the matching rows (section, title, help);
-  with an empty query the whole screen is unchanged. `settingsRows` carries every row of the screen with the help
-  text under it, so a row cannot be missed by the search when its help text changes.
+  half of the rule) and a search field. It ranks title, section path, help text and key, case and accents ignored.
+  With a query the screen lists the matching rows (section, title, snippet or help); online the server's ranked
+  index decides the rows, offline the local list does. With an empty query the whole screen is unchanged.
+  `settingsRows` carries every row of the screen with the help text under it, so a row cannot be missed by the
+  search when its help text changes. Tapping a result clears the query, sets the highlight key, and the full screen
+  scrolls to and highlights that setting; settings hidden by the screen state (microphone source in a release
+  build, sensitivity and input gain with the wake word off, pause listening with the microphone off or asleep)
+  still render their setting block with a short note, so the jump and highlight work.
 - **TV**: nothing to build. The index (`common/src/main/assets/settings_index.json`) already holds "Film disk
   cache" with its help text, and `SettingsSearch.rank` scores the help text (`HELP_CONTAINS`).
 
@@ -63,8 +78,13 @@ search index and the test pins them.
   phone search field, matcher rule and rows, and the TV index: the cache settings returned by title and by help
   text. Run: `cd ai-backend && uv run pytest -q tests/test_settings_search_help.py`.
 - Phone: `SettingsSearchTest.kt` (empty query, title case, help-only phrase, partial word, every word must
-  match, accents) with the screen's screenshot references regenerated at the new height (2588 dp).
-- Web: `tests/js/settings.test.mjs` (help-only match, case, partial word).
+  match, accents, section path and key matches, title/path/help/key ranking, server hits mapped by key, and every
+  row help word present in the server index from `ai/settings/schema.json`), with the screen's screenshot
+  references regenerated at the new height (3000 dp) and the search previews added at 412 x 915 dp.
+- Backend: `tests/test_settings_index.py` checks the phone keys and phrases online (quiet voices, steady level,
+  raw sound, general source, test builds, running, on screen), and `tests/test_settings_search_help.py` compares
+  the phone rows' help words with the server index; `tests/test_settings_schema.py` pins `since: 4`.
+- Web: `tests/js/settings.test.mjs` (help-only match, case, partial word, stale failed index request).
 - TV: the existing `SettingsSearchTest`/`SettingsIndexAssetTest` (Java) keep the shipped index honest.
 
 Parity: n/a, not an AI feature; the browser extension has no settings screen (the schema search serves the TV
@@ -73,5 +93,4 @@ app and the web app).
 ## Not done (later steps)
 
 - The web row shows the matched help text under the description (PR #592's snippet).
-- The phone results list is read-only: tapping a result could scroll to and focus the row.
 - The schema `help` field for the settings that have no distinct TV help text yet.
