@@ -1,3 +1,7 @@
+## 2027-01-02 (UTB-4179: Stremio episode completion write path)
+
+- New background modules `progress-sync.js` (item builder for `PUT /v1/films/progress`, bearer only to the stored backend, retry once, log on the second failure without throwing) and `stremio-hook.js` (reads a Stremio playback completion or library item, ignores unfinished reports, calls the sync). `package.json` runs `src/background/*.test.js` in `npm test` and adds `test:progress`. `ai/CONTRACT.md` documents the write path. Tests: `node --test src/background/progress-sync.test.js` (8 pass, mock server only). No server route changed; no real service contacted.
+
 # u·tubot browser extension devlog
 
 ## Browser extension 0.1.x
