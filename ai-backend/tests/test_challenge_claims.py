@@ -8,8 +8,12 @@ from typing import Any
 
 import pytest
 
-from utubot.challenge import extract_claims
+from tests.researchmode_world import DEFAULT_RESULTS, World, make_cfg, services
+from utubot import challenge
+from utubot.challenge import Claim, ClaimEvidence, ClaimSet, extract_claims, search_evidence
 from utubot.config import Config
+from utubot.researchmode.fetch import PageFetcher
+from utubot.researchmode.search import SearchService
 
 TRANSCRIPT = "\n".join(
     [
@@ -130,3 +134,105 @@ async def test_a_bad_reply_raises():
     for bad in ([], {"claims": "none"}, {"video_silent": True}, None):
         with pytest.raises(ValueError, match="claims output is not valid"):
             await claims_for(FakeLLM(bad))
+
+
+def claim_set(*claims: Claim) -> ClaimSet:
+    return ClaimSet(claims=tuple(claims), video_silent=False, left_out=0)
+
+
+def claim(claim_id: int, neutral: str, opposite: str) -> Claim:
+    return Claim(
+        claim_id,
+        f"fact {claim_id}",
+        4.0,
+        "the lighthouse was built in 1882",
+        (neutral, opposite),
+        False,
+    )
+
+
+async def test_search_evidence_maps_each_claim_to_neutral_and_opposite_results():
+    world = World()
+    cfg, _store, _clock, search, fetcher = services(world)
+    claims = claim_set(claim(1, "who built the lighthouse", "the lighthouse was not built"))
+    evidence = await search_evidence(FakeLLM(reply()), cfg, claims, search=search, fetcher=fetcher)
+    assert isinstance(evidence, ClaimEvidence)
+    assert list(evidence) == [1] and len(evidence) == 1
+    neutral = evidence[1].neutral
+    opposite = evidence[1].opposite
+    assert neutral.query == "who built the lighthouse" and neutral.ok and not neutral.failed
+    assert neutral.url == "https://news.example/story?a=1"
+    assert neutral.snippet == "About the bridge"
+    assert neutral.results[0].query == neutral.query and neutral.results[0].ok
+    assert opposite.query == "the lighthouse was not built" and opposite.ok
+    assert opposite.url and opposite.snippet
+    assert world.queries == [neutral.query, opposite.query]
+
+
+async def test_a_failed_query_does_not_block_the_other_or_other_claims():
+    world = World()
+    world.search_replies = [b"not json", DEFAULT_RESULTS, b"not json", DEFAULT_RESULTS]
+    cfg, _store, _clock, search, fetcher = services(world)
+    claims = claim_set(
+        claim(1, "query one neutral", "query one opposite"),
+        claim(2, "query two neutral", "query two opposite"),
+    )
+    evidence = await search_evidence(FakeLLM(reply()), cfg, claims, search=search, fetcher=fetcher)
+    assert list(evidence) == [1, 2]
+    first, second = evidence[1], evidence[2]
+    assert (
+        first.neutral.ok is False
+        and first.neutral.failed
+        and first.neutral.reason == "search_failed"
+    )
+    assert (
+        first.neutral.results[0].ok is False
+        and first.neutral.results[0].query == first.neutral.query
+    )
+    assert first.opposite.ok is True and first.opposite.url and first.opposite.snippet
+    assert second.neutral.ok is False and second.neutral.failed
+    assert second.opposite.ok is True and second.opposite.url and second.opposite.snippet
+    assert world.queries == [
+        "query one neutral",
+        "query one opposite",
+        "query two neutral",
+        "query two opposite",
+    ]
+
+
+async def test_the_three_argument_call_uses_the_research_services_and_no_model(monkeypatch):
+    world = World()
+    cfg = make_cfg()
+    monkeypatch.setattr(
+        challenge,
+        "SearchService",
+        lambda cfg, store, **kw: SearchService(
+            cfg, store, transport=world.transport, resolver=world.resolver
+        ),
+    )
+    monkeypatch.setattr(
+        challenge,
+        "PageFetcher",
+        lambda cfg, store, **kw: PageFetcher(
+            cfg, store, transport=world.transport, resolver=world.resolver
+        ),
+    )
+    llm = FakeLLM(reply())
+    claims = claim_set(claim(1, "who built it", "it was not built"))
+    evidence = await search_evidence(llm, cfg, claims)
+    assert evidence[1].neutral.ok and evidence[1].opposite.ok
+    assert llm.calls == 0
+
+
+async def test_the_top_hit_page_is_read_through_the_fetch_tool():
+    world = World()
+    world.add_page(
+        "news.example/story",
+        "the lighthouse was built in 1882 by the harbour board " * 12,
+        content_type="text/plain",
+    )
+    cfg, _store, _clock, search, fetcher = services(world)
+    claims = claim_set(claim(1, "who built the lighthouse", "the lighthouse was not built"))
+    evidence = await search_evidence(FakeLLM(reply()), cfg, claims, search=search, fetcher=fetcher)
+    assert evidence[1].neutral.ok and evidence[1].neutral.page_text.startswith("the lighthouse")
+    assert evidence[1].opposite.ok and evidence[1].opposite.page_text.startswith("the lighthouse")

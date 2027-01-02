@@ -13,11 +13,20 @@ says the video never spoke about it; without one the main checkable claims of th
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
 from .config import Config
+from .db import Database
 from .llm import INTERACTIVE, LLMClient
+from .research_tools import TaskReach, read_page, search_web
+from .researchmode.fetch import PageFetcher
+from .researchmode.search import SearchService
+from .researchmode.store import ResearchStore
+
+log = logging.getLogger("utubot.challenge")
 
 CLAIMS_SYSTEM = (
     "You pick the checkable claims of a YouTube video for a fact check. "
@@ -140,3 +149,168 @@ async def extract_claims(
         video_silent=bool(said) and data.get("video_silent") is True,
         left_out=len(valid) - len(kept),
     )
+
+
+@dataclass(frozen=True)
+class EvidenceResult:
+    """One search hit (or the failure of one query): its query, status, URL and snippet."""
+
+    query: str
+    ok: bool
+    url: str = ""
+    snippet: str = ""
+    title: str = ""
+    reason: str = ""
+
+    @property
+    def failed(self) -> bool:
+        return not self.ok
+
+
+@dataclass(frozen=True)
+class QueryEvidence:
+    """The evidence of one query: its status, the top hit's URL and snippet, every hit kept and, when the
+    page of the top hit was read, its text."""
+
+    query: str
+    ok: bool
+    url: str = ""
+    snippet: str = ""
+    results: tuple[EvidenceResult, ...] = ()
+    page_text: str = ""
+    reason: str = ""
+
+    @property
+    def failed(self) -> bool:
+        return not self.ok
+
+
+@dataclass(frozen=True)
+class ClaimResults:
+    """The neutral and opposite evidence of one claim."""
+
+    claim_id: int
+    neutral: QueryEvidence
+    opposite: QueryEvidence
+
+
+class ClaimEvidence(Mapping[int, ClaimResults]):
+    """The evidence of every claim of one challenge, keyed by claim id."""
+
+    def __init__(self, by_claim: Mapping[int, ClaimResults]) -> None:
+        self.by_claim = dict(by_claim)
+
+    @property
+    def claims(self) -> dict[int, ClaimResults]:
+        return self.by_claim
+
+    def __getitem__(self, claim_id: int) -> ClaimResults:
+        return self.by_claim[claim_id]
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self.by_claim)
+
+    def __len__(self) -> int:
+        return len(self.by_claim)
+
+
+def _failed(query: str, reason: str) -> QueryEvidence:
+    failed = EvidenceResult(query=query, ok=False, reason=reason)
+    return QueryEvidence(query=query, ok=False, results=(failed,), reason=reason)
+
+
+async def _query(
+    cfg: Config,
+    search: SearchService,
+    fetcher: PageFetcher,
+    reach: TaskReach,
+    query: str,
+) -> QueryEvidence:
+    """Run one query through the research search tool, keep every hit, and read the top hit's page."""
+    try:
+        result = await search_web(cfg, search, reach, query)
+    except Exception as exc:
+        log.warning("challenge evidence search failed (%s)", type(exc).__name__)
+        return _failed(query, "search_failed")
+    if not result.get("ok"):
+        text = str(result.get("query") or query)
+        return _failed(text, str(result.get("reason") or "search_failed"))
+    hits = result.get("results")
+    rows = hits if isinstance(hits, list) else []
+    query_text = str(result.get("query") or query)
+    evidence = tuple(
+        EvidenceResult(
+            query=query_text,
+            ok=True,
+            url=str(hit.get("url") or ""),
+            snippet=str(hit.get("snippet") or ""),
+            title=str(hit.get("title") or ""),
+        )
+        for hit in rows
+        if isinstance(hit, dict)
+    )
+    top = evidence[0] if evidence else EvidenceResult(query=query_text, ok=True)
+    page_text = ""
+    if top.url:
+        try:
+            page = await read_page(cfg, fetcher, reach, top.url, user=None)
+        except Exception as exc:
+            log.warning("challenge evidence page failed (%s)", type(exc).__name__)
+            page = {"ok": False}
+        if page.get("ok"):
+            page_text = str(page.get("text") or "")[: cfg.research.tool_result_max_chars]
+    return QueryEvidence(
+        query=query_text,
+        ok=True,
+        url=top.url,
+        snippet=top.snippet,
+        results=evidence,
+        page_text=page_text,
+    )
+
+
+async def search_evidence(
+    llm: LLMClient,
+    cfg: Config,
+    claims: ClaimSet,
+    *,
+    search: SearchService | None = None,
+    fetcher: PageFetcher | None = None,
+    store: ResearchStore | None = None,
+    clock: Any | None = None,
+    transport: Any | None = None,
+    resolver: Any | None = None,
+) -> ClaimEvidence:
+    """Run each claim's neutral and opposite queries through the research search and fetch tools and keep
+    structured evidence per claim. A failed query is recorded as failed and never blocks the other query or
+    another claim. The model is not called in this step: the claims already carry their queries."""
+    if store is None:
+        if search is not None and getattr(search, "store", None) is not None:
+            store = search.store
+        elif fetcher is not None and getattr(fetcher, "store", None) is not None:
+            store = fetcher.store
+        elif search is None or fetcher is None:
+            store = ResearchStore(Database(":memory:"))
+    injected: dict[str, Any] = {}
+    if clock is not None:
+        injected["clock"] = clock
+    if transport is not None:
+        injected["transport"] = transport
+    if resolver is not None:
+        injected["resolver"] = resolver
+    if search is None:
+        search = SearchService(cfg, store, **injected)
+    if fetcher is None:
+        shared = dict(injected)
+        for key in ("clock", "transport", "resolver"):
+            value = getattr(search, key, None)
+            if key not in shared and value is not None:
+                shared[key] = value
+        fetcher = PageFetcher(cfg, store, **shared)
+    reach = TaskReach()
+    by_claim: dict[int, ClaimResults] = {}
+    for claim in claims.claims:
+        neutral = await _query(cfg, search, fetcher, reach, claim.queries[0])
+        opposite = await _query(cfg, search, fetcher, reach, claim.queries[1])
+        by_claim[claim.id] = ClaimResults(claim.id, neutral, opposite)
+    return ClaimEvidence(by_claim)

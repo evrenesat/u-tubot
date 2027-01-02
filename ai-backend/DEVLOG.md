@@ -4494,3 +4494,24 @@
 - Tests: `tests/test_research_reading_sites.py` (fresh and old-database table, recording, sign-in refusal, mark-read counts/time, admin list/mark-read/alias and non-admin refusal, pipeline records successful and refused sites, admin page link and source). `tests/test_research.py` and `tests/test_db_migrations.py` pass.
 - Docs: `ai/CONTRACT.md` ("Phone research: reading sites").
 - Assumption: a recorded site is keyed by the page URL with `site_name` its host (`site_of`); `sign_in_status` uses `ok`, `sign_in_required` and `unknown`; the `/admin/...` paths are aliases beside the `/v1/admin/...` convention.
+
+## 2027-01-02 (UTB-4124: evidence search for each challenge claim)
+
+- Second slice of UTB-1033 (row E2 of `research-agent-tools-plan.part4.review.md`): `src/utubot/challenge.py` adds
+  `EvidenceResult`, `QueryEvidence`, `ClaimResults`, `ClaimEvidence` and `search_evidence(llm, cfg, claims)`.
+- `search_evidence` runs each claim's neutral and opposite queries through `research_tools.search_web` (the research-mode
+  search tool), keeps every hit's query text, URL, snippet and ok status, and reads the top hit's page through
+  `research_tools.read_page` (the fetch tool), keeping its text when the page is read. `ClaimEvidence` is a mapping from
+  claim id to `ClaimResults(neutral, opposite)`. A failed query records a failed `QueryEvidence` with its reason and never
+  blocks the other query or another claim. No model call: the claims already carry their two queries.
+- `search_evidence` accepts optional injected `search`, `fetcher`, `store`, `clock`, `transport` and `resolver`; without
+  them it builds the research-mode services (sharing the injected search's transport/resolver/clock when it is supplied).
+- Tests: `tests/test_challenge_claims.py` keeps the six E1 tests unchanged and adds four E2 tests with the researchmode
+  `World` (a MockTransport): the mapping carries neutral and opposite query/snippet/url/ok, a failed query leaves the other
+  query and the second claim working, the three-argument call runs with fake services and calls no model, and the top hit
+  page is read through the fetch tool. No YouTube and no live model.
+- Extension side: parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — this step is backend-only, reaches no client and
+  changes no wire field or matrix row; the challenge entry lands with E10.
+- Assumption: the plan review's E2 signature keeps `llm` for the challenge pipeline while E2 itself searches
+  deterministically from the claim's two queries, so `llm` is unused here; the top hit's page is read with `read_page`
+  and its text is kept beside the search hit's snippet.

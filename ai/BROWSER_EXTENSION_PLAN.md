@@ -541,6 +541,12 @@ backend-only and reaches no client yet: no route, no wire field, no stored resul
 no matrix row to change; the challenge entry, the statement field and the claim table are row E10 of that plan, which
 adds the row with the button. This note is the extension's side of the parity box for that pull request.
 
+The evidence search of "challenge this video" (row E2 of the same plan: `challenge.py` adds `search_evidence`, running
+each claim's neutral and opposite queries through the research search and fetch tools and keeping structured evidence per
+claim) is backend-only too: no route, no wire field, no stored result, and no model call. The extension has nothing to
+show and no matrix row to change; the challenge entry, the statement field and the claim table are still row E10 of that
+plan. This note is the extension's side of the parity box for that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it
