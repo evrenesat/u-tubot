@@ -472,6 +472,38 @@
   UTB-3249 and UTB-3501. This entry gives the task branch a diff of its own, so the run delivers.
 - Assumption: the truncated title is UTB-3565 as the stuck record names it; the accept route's 900 s limit is unchanged since
   UTB-2735, as nothing in the repo records a change to it.
+## 2026-12-31 (UTB-3353: the 10-inch tablet gaps are closed, the touch-only happy path passes and both-orientation screenshots are attached)
+
+- Report on issue 201 (the owner's 26 Nov request to use the same build on a 10-inch Android tablet). Already on main: install on tablets
+  (`559ec89e2`, PR 221), the touch entry points for the Summary view and menu (`0bbe9ca18`, PR 235), the touch-friendly browse/player layout
+  and 48 dp tap targets (`399b6d137` and `92ccde1ff`, PR 236), the on-device cut/description and pairing flows (`c484e86c7`, PR 237), and fast
+  dev installs of new versions over wireless ADB (`e1305334d`, PR 238, `scripts/dev_install.py` and the tablet wireless-debugging steps in
+  `docs/development.md`). No gap remained in those four pieces.
+- Gaps found on the tablet profile and fixed on this branch:
+  - the collapsed modern nav rail's items kept the full width, so their invisible labels covered the content and top bar with touch targets;
+    `ModernNavRail.applyItemWidths` narrows them to the icon width while collapsed and restores the full width when expanded;
+  - on portrait (1200 px wide) the search field overflowed past the mic and the category chips did not scroll; `ModernSearchFragment`
+    re-applies the field width on a configuration change and `modern_search.xml` wraps the chips in a `HorizontalScrollView` (its translation
+    is animated instead of the inner chips);
+  - the top-bar clock did not fit narrow portrait widths; it is hidden below `modern_topbar_clock_min_width` (676 dp), and
+    `ModernBrowseFragment.onConfigurationChanged` updates the bar after rotation;
+  - the modern player control buttons had `focusableInTouchMode="true"`, which let the first touch focus rather than press the button;
+    `modern_control_button.xml` keeps only `focusable="true"`;
+  - the film details page had no touch Back gesture; `FilmDetailsActivity.dispatchTouchEvent` treats a left-edge swipe as Back on a touch
+    screen when system gesture navigation is off;
+  - the happy-path suite gained `--tablet`: a 10-inch tablet AVD (1920x1200, density 240, multi-touch, landscape) driven by taps, swipes and
+    edge-swipe Back only (typing/Enter stay keyboard input), recording `"profile": "tablet-touch"` (`scripts/happy_path.sh`, `droid.py`,
+    `run.py`, `docs/development.md`).
+- Tests: `scripts/happy_path.sh <x86 debug apk> --tablet` passed all eight steps on the tablet profile (touch-only, landscape) at commit
+  `83d8d4cb9` that carries every fix above: `profile: tablet-touch`, 526.2 s, 0 failures (`/tmp/utubot-3353/hp-results-final/pass-0.3.0-dev.json`);
+  the suite's touch drive also seeds the cut film's progress as queued so its card stays in the Continue watching row.
+- Screenshots: the task's acceptance shots are committed under `docs/screenshots/tablet/` — home, search, player and the assistant overlay,
+  each in landscape (1920x1200) and portrait (1200x1920), captured on the same tablet profile with touch taps and edge-swipe Back; the player
+  shot was taken with the controls shown and the Subtitles button opened its dialog by touch in landscape.
+- No remaining gap needed a separate task: portrait rotation refreshes the browse bar and search field, the touch-only happy path passes, and
+  the fast-install script with its tablet wireless-debugging steps is already on main.
+- Assumption: the tablet screenshots captured on 30 Dec (after `83d8d4cb9`) and the pass at that commit remain representative of this branch
+  head, whose later commits only merge `origin/main` and add no tablet layout or input change.
 
 ## 2026-12-30 (UTB-3501: the five stuck flow items are complete WIP pull requests; the give-up is a run-time matter on the conductor's routes, and two of them would pass the accept limit again)
 
