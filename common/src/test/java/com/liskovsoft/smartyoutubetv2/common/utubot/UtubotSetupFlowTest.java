@@ -33,6 +33,7 @@ import javax.net.ssl.SSLHandshakeException;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -439,6 +440,9 @@ public class UtubotSetupFlowTest {
         UtubotScreen.onPaused(old);
         Activity current = Robolectric.buildActivity(Activity.class).setup().get();
         UtubotScreen.onResumed(current, false);
+        Activity menu = Robolectric.buildActivity(Activity.class).setup().get();
+        UtubotScreen.onResumed(menu, true);
+        UtubotScreen.onPaused(current);
 
         try {
             categories.get(0).options.get(0).onSelect(true);
@@ -448,7 +452,9 @@ public class UtubotSetupFlowTest {
             assertTrue(dialog.isShowing());
             assertNotNull(dialog.findViewById(R.id.simple_edit_value));
             assertSame(current, activityOf(dialog.getContext()));
+            assertNotSame("The field is not hosted by the menu dialog", menu, activityOf(dialog.getContext()));
         } finally {
+            UtubotScreen.onPaused(menu);
             UtubotScreen.onPaused(current);
         }
     }
@@ -463,6 +469,9 @@ public class UtubotSetupFlowTest {
         UtubotScreen.onPaused(old);
         Activity current = Robolectric.buildActivity(Activity.class).setup().get();
         UtubotScreen.onResumed(current, false);
+        Activity menu = Robolectric.buildActivity(Activity.class).setup().get();
+        UtubotScreen.onResumed(menu, true);
+        UtubotScreen.onPaused(current);
 
         try {
             categories.get(0).options.get(0).onSelect(true);
@@ -472,7 +481,9 @@ public class UtubotSetupFlowTest {
             assertTrue(dialog.isShowing());
             assertNotNull(dialog.findViewById(R.id.simple_edit_value));
             assertSame(current, activityOf(dialog.getContext()));
+            assertNotSame("The field is not hosted by the menu dialog", menu, activityOf(dialog.getContext()));
         } finally {
+            UtubotScreen.onPaused(menu);
             UtubotScreen.onPaused(current);
         }
     }

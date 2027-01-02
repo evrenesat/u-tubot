@@ -84,7 +84,7 @@ public final class UtubotPairing {
             return context;
         }
 
-        Context screen = UtubotScreen.screenContext();
+        Context screen = UtubotScreen.nonDialogScreenContext();
 
         if (screen instanceof Activity && Utils.checkActivity((Activity) screen)) {
             return screen;

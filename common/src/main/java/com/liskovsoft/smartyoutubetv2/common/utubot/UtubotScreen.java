@@ -16,6 +16,7 @@ import java.util.WeakHashMap;
  */
 public final class UtubotScreen {
     private static final Set<Activity> sResumed = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
+    private static final Set<Activity> sDialogs = Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>());
     private static WeakReference<Activity> sScreen = new WeakReference<>(null);
 
     private UtubotScreen() {
@@ -25,7 +26,10 @@ public final class UtubotScreen {
         synchronized (sResumed) {
             sResumed.add(activity);
 
-            if (!isDialog) {
+            if (isDialog) {
+                sDialogs.add(activity);
+            } else {
+                sDialogs.remove(activity);
                 sScreen = new WeakReference<>(activity);
             }
         }
@@ -34,6 +38,7 @@ public final class UtubotScreen {
     public static void onPaused(Activity activity) {
         synchronized (sResumed) {
             sResumed.remove(activity);
+            sDialogs.remove(activity);
         }
     }
 
@@ -60,6 +65,28 @@ public final class UtubotScreen {
 
             for (Activity activity : sResumed) {
                 return activity;
+            }
+
+            return null;
+        }
+    }
+
+    /**
+     * The screen behind a dialog: the last screen that is not a dialog, alive even while a dialog over it has paused it
+     */
+    @Nullable
+    public static Context nonDialogScreenContext() {
+        synchronized (sResumed) {
+            Activity screen = sScreen.get();
+
+            if (screen != null && !sDialogs.contains(screen) && !screen.isDestroyed() && !screen.isFinishing()) {
+                return screen;
+            }
+
+            for (Activity activity : sResumed) {
+                if (!sDialogs.contains(activity)) {
+                    return activity;
+                }
             }
 
             return null;
