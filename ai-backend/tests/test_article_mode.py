@@ -54,20 +54,30 @@ async def test_an_unknown_mode_is_still_refused(env, world):  # noqa: F811
 
 async def test_an_article_is_not_counted_against_max_active(env, world, monkeypatch):  # noqa: F811
     env.cfg.research.max_active = 1
+    original = env.svc.research.run_one
 
-    async def hold(task_id):
+    async def hold_normal(task_id):
+        row = env.svc.db.one("SELECT mode FROM research_tasks WHERE id=?", [task_id])
+        if row["mode"] == "article":
+            await original(task_id)
+            return
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(env.svc.research, "run_one", hold)
-    await ask(env, QUESTION, mode="accurate")
+    monkeypatch.setattr(env.svc.research, "run_one", hold_normal)
+    article = await ask(env, QUESTION, mode="article")
+    assert article["mode"] == "article" and article["status"] == "queued"
+    accepted = await ask(env, QUESTION, mode="accurate")
+    assert accepted["mode"] == "accurate" and accepted["status"] == "queued"
     refused = await env.client.post("/v1/me/research", json={"question": "q", "mode": "accurate"})
     assert refused.status_code == 429
-    accepted = await ask(env, QUESTION, mode="article")
-    assert accepted["mode"] == "article" and accepted["status"] == "queued"
+    done = await finished(env, article["id"])
+    assert done["status"] == "done"
 
 
 async def test_an_article_runs_on_its_own_worker_lane(env, world, monkeypatch):  # noqa: F811
     env.cfg.research.workers = 1
+    await env.svc.research.stop()
+    env.svc.research.start()
     original = env.svc.research.run_one
     held = asyncio.Event()
     release = asyncio.Event()
