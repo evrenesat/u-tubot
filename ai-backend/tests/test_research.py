@@ -1852,6 +1852,16 @@ async def test_a_listed_site_is_read_through_the_research_browser_and_not_with_p
     assert driver.urls == [PAGE_URL]
     assert not [url for url in world.requests if "news.example" in url]
     assert "Read news.example through the browser" in [step["text"] for step in view["steps"]]
+    site = env.svc.db.one(
+        "SELECT site_name, visit_count, last_read_at, sign_in_status"
+        " FROM reading_sites WHERE url=?",
+        [PAGE_URL],
+    )
+    assert site is not None
+    assert site["site_name"] == "news.example"
+    assert site["visit_count"] == 1
+    assert site["last_read_at"] is not None
+    assert site["sign_in_status"] == research.READING_SITE_OK
 
 
 async def test_an_unlisted_site_is_still_read_with_plain_http(env, world):
@@ -1877,6 +1887,16 @@ async def test_a_page_behind_a_sign_in_wall_says_a_sign_in_is_needed(env, world,
     texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
     assert any("sign in" in text and "news.example" in text for text in texts)
     assert not [url for url in world.requests if "news.example" in url]
+    site = env.svc.db.one(
+        "SELECT site_name, visit_count, last_read_at, sign_in_status"
+        " FROM reading_sites WHERE url=?",
+        [PAGE_URL],
+    )
+    assert site is not None
+    assert site["site_name"] == "news.example"
+    assert site["visit_count"] == 0
+    assert site["last_read_at"] is None
+    assert site["sign_in_status"] == research.READING_SITE_SIGN_IN
 
 
 @pytest.mark.parametrize(
