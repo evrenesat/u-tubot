@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -84,12 +85,14 @@ public final class UtubotFilmsBrowse {
      * The same, with the server's Continue watching list ({@link UtubotFilmsContinue}, this TV's copy of
      * {@code GET /v1/films/continue}) as the Continue watching row while the copy is fresh
      * ({@link UtubotFilmsContinue#isFresh}): its cards in the server's order, and Stremio's own resume list left out because
-     * the server already holds those rows. The episode data the answer carries fills this TV's episode cache, so the offline
-     * fallback row and episode names use the server's copy and the per-TV catalogue fetch stays only the fallback (the
-     * details screen still parses the catalogue). A null
-     * {@code server} (this TV never fetched an answer) or a copy older than {@link UtubotFilmsContinue#FRESH_MS} leaves the
-     * row to the local rule and Stremio's resume rows, the offline fallback. Every build logs one line in tag
-     * {@code UtubotFilms}: {@code continue: source=server|local cards=N}.
+     * the server already holds those rows. The server answer carries the authoritative watched set, so while the copy is fresh
+     * this row uses that set for its queued local titles and does not merge this TV's watched-state store; the watched-state
+     * store ({@code states}) is only read by the offline fallback. The episode data the answer carries fills this TV's episode
+     * cache, so the offline fallback row and episode names use the server's copy and the per-TV catalogue fetch stays only the
+     * fallback (the details screen still parses the catalogue). A null {@code server} (this TV never fetched an answer) or a
+     * copy older than {@link UtubotFilmsContinue#FRESH_MS} leaves the row to the local rule (with this TV's watched states) and
+     * Stremio's resume rows, the offline fallback. Every build logs one line in tag {@code UtubotFilms}:
+     * {@code continue: source=server|local cards=N}.
      */
     public static List<RowData> libraryRows(UtubotFilmsProgress progress, UtubotFilmsWatchlist watchlist, @Nullable UtubotFilmStates states, long nowMs,
                                             Map<String, UtubotFilmRatings.Score> scores,
@@ -106,8 +109,9 @@ public final class UtubotFilmsBrowse {
             }
         } else {
             List<String> seen = new ArrayList<>();
+            Set<String> localWatchedIds = states == null ? Collections.emptySet() : states.watchedIds();
 
-            for (Row row : progress.continueRow(nowMs)) {
+            for (Row row : progress.continueRow(nowMs, localWatchedIds)) {
                 continueCards.add(card(row.type, row.titleId, row.name, row.poster, subtitle(conflicts, row), row.share(),
                         scores.get(row.titleId), row.season, row.episode));
                 seen.add(row.titleId);

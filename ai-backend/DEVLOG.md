@@ -1,3 +1,8 @@
+## 2027-01-02 (UTB-4136: the Continue answer carries the authoritative watched set)
+
+- `film_continue_routes.py`: `continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (`video_id` or `title_id`), covered by the ETag; the route docstring and `film_continue.py` module text name it. `ai/CONTRACT.md` and `ai/APP_INTEGRATION.md` updated.
+- Tests: `tests/test_film_continue_routes.py` checks `watched_ids` is empty before a watched state, then carries the film and episode ids after, changes the ETag, and drops the watched film from `items` to `hidden`.
+
 ## 2027-01-02 (UTB-4079: the Continue answer carries the stored episode lists)
 
 - `film_continue_routes.py`: `continue_answer` adds `episodes`, mapping each series of the user's live progress rows whose stored list exists to compact `{"season","episode","name","released_ms"}` entries; the ETag includes it, so a new list changes the ETag.

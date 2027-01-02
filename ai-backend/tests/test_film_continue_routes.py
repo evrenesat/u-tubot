@@ -320,6 +320,45 @@ async def test_a_removed_title_is_hidden_with_its_reason(env):
     assert body["hidden"] == [{"title_id": SHOW, "name": "Synthetic Show", "reason": "dismissed"}]
 
 
+async def test_the_answer_carries_the_authoritative_watched_ids(env):
+    film(env)
+    insert(env, "owner", position_ms=900_000, duration_ms=2_700_000)
+
+    first = await env.client.get("/v1/films/continue")
+    assert first.json()["watched_ids"] == []
+    etag = first.headers["etag"]
+
+    await env.client.put(
+        "/v1/films/states",
+        json={
+            "title_id": FILM,
+            "state": WATCHED,
+            "on": True,
+            "type": "movie",
+            "name": "Synthetic Film",
+        },
+    )
+    await env.client.put(
+        "/v1/films/states",
+        json={
+            "title_id": SHOW,
+            "state": WATCHED,
+            "on": True,
+            "video_id": f"{SHOW}:2:12",
+            "type": "series",
+            "name": "Synthetic Show",
+        },
+    )
+
+    changed = await env.client.get("/v1/films/continue", headers={"If-None-Match": etag})
+    assert changed.status_code == 200 and changed.headers["etag"] != etag
+    assert changed.json()["watched_ids"] == sorted([FILM, f"{SHOW}:2:12"])
+    assert FILM not in [card["title_id"] for card in changed.json()["items"]]
+    assert changed.json()["hidden"] == [
+        {"title_id": FILM, "name": "Synthetic Film", "reason": "film_finished"}
+    ]
+
+
 async def test_the_newest_100_cards_are_shown_and_more_is_set(env):
     for index in range(101):
         film(env, title=f"tt9200{index:03d}", updated=NOW - (index + 1) * 1000)

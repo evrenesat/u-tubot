@@ -140,6 +140,22 @@ public final class UtubotFilmStates {
     }
 
     /**
+     * The ids marked watched on this TV, read once: a film's title id, or the episode id ({@code tt..:S:E}) of a series.
+     * A film or episode watched through progress is not here; {@link UtubotFilmsProgress#continueRow(long, Set)} reads both.
+     */
+    public Set<String> watchedIds() {
+        Set<String> ids = new HashSet<>();
+
+        for (Entry entry : load(KEY_STATES).values()) {
+            if (entry.on && WATCHED.equals(entry.state)) {
+                ids.add(entry.videoId.isEmpty() ? entry.titleId : entry.videoId);
+            }
+        }
+
+        return ids;
+    }
+
+    /**
      * Turns a state on or off on this TV now and queues the change for the server. Turning Liked on turns Disliked off, and the other way
      * round. {@link UtubotFilmStatesSync#flushAsync} sends the queue.
      */

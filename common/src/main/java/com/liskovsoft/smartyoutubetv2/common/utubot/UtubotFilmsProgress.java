@@ -467,7 +467,7 @@ public class UtubotFilmsProgress {
         List<String> due = new ArrayList<>();
 
         for (Map.Entry<String, List<Entry>> title : byTitle.entrySet()) {
-            Entry anchor = anchorOf(title.getValue());
+            Entry anchor = anchorOf(title.getValue(), Collections.emptySet());
 
             if (anchor == null || !anchor.isWatched() || dismissedAt(title.getKey()) >= anchor.updatedAt) {
                 continue;
@@ -748,13 +748,23 @@ public class UtubotFilmsProgress {
     }
 
     /**
-     * The "Continue watching" row, newest first. Each title has one anchor: its newest started or finished entry (an entry under
-     * {@link #MIN_RESUME_MS} that is not finished never anchors). A started anchor is a resume card. A film that is finished leaves. A
-     * finished episode keeps its series with the first aired episode after it that is not finished ("Next: S01E02 ..."), or a finished
-     * card when no list is known; the series leaves when no unfinished episode is left or none of them has aired. A title removed from
-     * the row stays out until progress newer than the removal is stored. Every title considered logs one line (tag UtubotFilms).
+     * The "Continue watching" row, newest first, from this TV's progress and watched marks alone. Each title has one anchor: its
+     * newest started or finished entry (an entry under {@link #MIN_RESUME_MS} that is not finished never anchors). A started anchor
+     * is a resume card. A film that is finished leaves. A finished episode keeps its series with the first aired episode after it
+     * that is not finished ("Next: S01E02 ..."), or a finished card when no list is known; the series leaves when no unfinished
+     * episode is left or none of them has aired. A title removed from the row stays out until progress newer than the removal is
+     * stored. Every title considered logs one line (tag UtubotFilms).
      */
     public List<Row> continueRow(long now) {
+        return continueRow(now, Collections.emptySet());
+    }
+
+    /**
+     * The same row, with watched ids that are authoritative for this draw: a film's title id or an episode id ({@code tt..:S:E})
+     * counts as finished as well as this TV's own watched marks. The server's Continue answer carries the watched set, so a fresh
+     * copy draws its queued titles with it instead of this TV's local state store; the local fallback passes this TV's states.
+     */
+    public List<Row> continueRow(long now, Set<String> watchedIds) {
         Map<String, List<Entry>> byTitle = new LinkedHashMap<>();
 
         for (Entry entry : allEntries()) {
@@ -771,7 +781,7 @@ public class UtubotFilmsProgress {
         List<Row> result = new ArrayList<>();
 
         for (Map.Entry<String, List<Entry>> title : byTitle.entrySet()) {
-            Row row = rowOf(title.getKey(), title.getValue(), now);
+            Row row = rowOf(title.getKey(), title.getValue(), now, watchedIds == null ? Collections.emptySet() : watchedIds);
 
             if (row != null) {
                 result.add(row);
@@ -784,7 +794,7 @@ public class UtubotFilmsProgress {
     }
 
     @Nullable
-    private Row rowOf(String titleId, List<Entry> all, long now) {
+    private Row rowOf(String titleId, List<Entry> all, long now, Set<String> watchedIds) {
         List<Entry> live = new ArrayList<>();
         Entry dismissal = null;
 
@@ -803,11 +813,11 @@ public class UtubotFilmsProgress {
             return null;
         }
 
-        Entry anchor = anchorOf(live);
+        Entry anchor = anchorOf(live, watchedIds);
         Set<String> finished = new HashSet<>();
 
         for (Entry entry : live) {
-            if (entry.season > 0 && entry.isWatched()) {
+            if (entry.season > 0 && finishedEntry(entry, watchedIds)) {
                 finished.add(episodeKey(entry.season, entry.episode));
             }
         }
@@ -830,7 +840,7 @@ public class UtubotFilmsProgress {
 
         boolean series = anchor.season > 0;
 
-        if (!anchor.isWatched()) {
+        if (!finishedEntry(anchor, watchedIds)) {
             logLine(titleId, name, "shown kind=resume anchor=" + anchorCode + " episodes=" + episodeCount);
 
             return new Row(anchor, series ? anchor.season : 0, anchor.episode, episodeTitle(anchor, anchor.season, anchor.episode), RowKind.RESUME);
@@ -848,7 +858,8 @@ public class UtubotFilmsProgress {
         for (UtubotFilmsCatalog.Episode episode : episodesOf(titleId)) {
             boolean after = episode.season > anchor.season || (episode.season == anchor.season && episode.number > anchor.episode);
 
-            if (!after || finished.contains(episodeKey(episode.season, episode.number))) {
+            if (!after || finished.contains(episodeKey(episode.season, episode.number))
+                    || watchedIds.contains(titleId + ":" + episode.season + ":" + episode.number)) {
                 continue;
             }
 
@@ -882,15 +893,16 @@ public class UtubotFilmsProgress {
     /**
      * The newest started or finished entry of a title; an entry under {@link #MIN_RESUME_MS} that is not finished is never the anchor.
      * A started episode earlier than the furthest finished or started one takes over only when it played {@link #MIN_REWATCH_MS} or
-     * {@link #REWATCH_SHARE} of its length; its position stays for the episode itself.
+     * {@link #REWATCH_SHARE} of its length; its position stays for the episode itself. A watched id outside this TV's progress marks
+     * its entry finished (the server's authoritative watched set when it is passed).
      */
     @Nullable
-    private static Entry anchorOf(List<Entry> live) {
+    private static Entry anchorOf(List<Entry> live, Set<String> watchedIds) {
         List<Entry> anchors = new ArrayList<>();
         Entry furthest = null;
 
         for (Entry entry : live) {
-            if (entry.isWatched() || entry.positionMs >= MIN_RESUME_MS) {
+            if (finishedEntry(entry, watchedIds) || entry.positionMs >= MIN_RESUME_MS) {
                 anchors.add(entry);
 
                 if (isSeriesEpisode(entry) && (furthest == null || episodeAfter(entry, furthest))) {
@@ -916,6 +928,11 @@ public class UtubotFilmsProgress {
         }
 
         return anchor;
+    }
+
+    /** A finished row: this TV's own position or mark, or a watched id the draw treats as authoritative */
+    private static boolean finishedEntry(Entry entry, Set<String> watchedIds) {
+        return entry.isWatched() || (entry.durationMs >= 120_000 && watchedIds.contains(entry.id));
     }
 
     private static boolean isSeriesEpisode(Entry entry) {

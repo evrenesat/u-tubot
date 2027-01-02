@@ -4,7 +4,7 @@ The answer is ``derive_continue`` over the user's progress rows, watched states 
 clock. ``seq`` is the top progress seq the list was computed from; ``ETag`` is a hash of the answer without ``generated_ms``,
 so ``If-None-Match`` gets ``304`` when nothing changed. At most 100 cards are returned (newest first) and ``more`` is true when
 others are left out. ``episodes`` carries the stored episode list of every series with a live progress row whose list exists,
-as ``{"season","episode","name","released_ms"}`` entries, so every TV fills its episode cache from the same answer. A series
+as ``{"season","episode","name","released_ms"}`` entries, so every TV fills its episode cache from the same answer. ``watched_ids`` is the sorted watched set (film title ids and episode ids) from ``film_states``, so the TV reads the authoritative watched information from the answer. A series
 whose list is missing or a day old starts one background fetch (never awaited here); its card waits for the list as
 ``finished_unknown`` if its newest activity is a finished episode.
 """
@@ -81,6 +81,7 @@ def continue_answer(svc: Any, user: str, now_ms: int) -> dict[str, Any]:
         "items": shown[:MAX_CARDS],
         "hidden": hidden,
         "episodes": episodes,
+        "watched_ids": sorted(set(watched)),
     }
 
 
