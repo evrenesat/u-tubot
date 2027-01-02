@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "u·tubot",
-  "description": "u·tubot on YouTube in the browser: on-demand summaries of the video you watch, from your own u·tubot server.",
+  "name": "u\u00b7tubot",
+  "description": "u\u00b7tubot on YouTube in the browser: on-demand summaries of the video you watch, from your own u\u00b7tubot server.",
   "version": "0.1.0",
   "default_locale": "en",
   "icons": {
@@ -9,7 +9,9 @@
     "96": "assets/icons/icon-96.png",
     "128": "assets/icons/icon-128.png"
   },
-  "permissions": ["storage"],
+  "permissions": [
+    "storage"
+  ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
   },
@@ -27,7 +29,21 @@
         "https://www.youtube.com/*",
         "https://m.youtube.com/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://web.stremio.com/*",
+        "https://www.stremio.com/*",
+        "https://stremio.com/*"
+      ],
+      "js": [
+        "stremio.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     }
@@ -37,7 +53,7 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "u·tubot",
+    "default_title": "u\u00b7tubot",
     "default_popup": "pages/popup.html",
     "default_icon": {
       "48": "assets/icons/icon-48.png",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { checkMessage, CONTENT, PAGE_ONLY } from "../../src/shared/messages.js";
+import { checkMessage, CONTENT, PAGE_ONLY, STREMIO_ORIGINS } from "../../src/shared/messages.js";
 
 const BASE = "moz-extension://test/";
 const PAGE = { url: `${BASE}pages/popup.html` };
@@ -13,7 +13,7 @@ test("the two sets keep the page messages apart from the content ones", () => {
     assert.equal(PAGE_ONLY.has(type), true, type);
   }
   for (const type of ["assess", "summary", "summary.cached", "insight", "transcribe", "transcript", "prompts.list", "captions.status",
-    "captions.prepare", "captions.file", "captions.client", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "prompt.kept.read", "prompt.kept.write", "options.open", "open.take", "diagnostics.report"]) {
+    "captions.prepare", "captions.file", "captions.client", "cuts.list", "cuts.request", "cuts.follow", "settings.read", "prompt.kept.read", "prompt.kept.write", "options.open", "open.take", "diagnostics.report", "stremio.report"]) {
     assert.equal(CONTENT.has(type), true, type);
   }
 });
@@ -65,4 +65,15 @@ test("a caption upload from a content script needs a tracks array", () => {
     payload: { video_id: "abcdefghijk", tracks: [] },
   });
   assert.throws(() => checkMessage({ type: "captions.client", payload: { video_id: "abcdefghijk" } }, YOUTUBE, BASE, false), /Bad message/);
+});
+
+
+test("a Stremio page may report an episode and its episode id is not a YouTube video id", () => {
+  const stremio = { url: "https://web.stremio.com/#/player/tt1234567/tt1234567:1:1", tab: { id: 1 } };
+  assert.equal(STREMIO_ORIGINS.some((origin) => stremio.url.startsWith(origin)), true);
+  assert.deepEqual(
+    checkMessage({ type: "stremio.report", payload: { video_id: "tt1234567:1:1", title_id: "tt1234567", season: 1, episode: 1 } }, stremio, BASE, false),
+    { page: false, payload: { video_id: "tt1234567:1:1", title_id: "tt1234567", season: 1, episode: 1 } },
+  );
+  assert.throws(() => checkMessage({ type: "stremio.report", payload: {} }, { url: "https://evil.example/" }, BASE, false), /not allowed/);
 });

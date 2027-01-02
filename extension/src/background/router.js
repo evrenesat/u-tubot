@@ -8,6 +8,7 @@ import { clearSessionCaches, createCache, cutSessionId, MAX_CAPTIONS, MAX_SUMMAR
 import { readSettings, writeSettings, applySetupDefaults, NETWORK_SLACK_MS, MAX_WAIT_MS } from "./settings.js";
 import { SetupError, MAX_SETUP_BYTES, parseSetup, requireUrl, originOf } from "./setup.js";
 import { checkMessage } from "../shared/messages.js";
+import { createStremioHook } from "./stremio-hook.js";
 import { isReadySummary } from "../shared/models.js";
 
 const KEYS = {
@@ -84,7 +85,9 @@ async function defaultPromptKey(storage) {
   return typeof key === "string" && key ? key : null;
 }
 
-export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, extensionVersion = "", isTest = false, hasOrigin = null, openOptions = null }) {
+export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionBase, extensionVersion = "", isTest = false, hasOrigin = null, openOptions = null, stremioHook = null }) {
+  const hook = stremioHook ?? createStremioHook({ storage, fetchImpl, version: extensionVersion });
+
   async function connection() {
     return connectionFrom(await storage.local.get([KEYS.backend, KEYS.token, KEYS.user]));
   }
@@ -537,6 +540,9 @@ export function createRouter({ storage, fetchImpl = globalThis.fetch, extensionB
       case "diagnostics.report":
         await storage.session.set({ [KEYS.diagnostics]: payload.report ?? payload });
         return { ok: true };
+
+      case "stremio.report":
+        return await hook.report(payload);
 
       default:
         throw new Error(`Unknown content message: ${type}`);

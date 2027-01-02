@@ -1,3 +1,11 @@
+## 2027-01-02 (UTB-4179 fix r1: Stremio hook wired into the extension)
+
+- The Stremio progress path is live in the extension: `src/content/stremio.js` is bundled by `build.mjs` as `stremio.js`, the manifest injects it on the Stremio web origins, and `site.js` watches Stremio playback (`createStremioWatcher`) and sends one `stremio.report` message per finished episode. `messages.js` accepts Stremio senders for the content-set message and leaves the episode id out of the YouTube video-id check; `main.js` instantiates `createStremioHook` and the router dispatches `stremio.report` to it. `stremio-hook.js` decodes the Stremio watched bitfield (zlib bits via `DecompressionStream`) so a library item marked watched at offset 0 counts as finished, accepts season 0 specials and uses the hook's `device` option when the report names none. Tests: `node --test src/background/progress-sync.test.js` (13 pass), `tests/unit/stremio.test.js` (3 pass), full `npm test` (359 pass), lint, three release builds and `web-ext lint` (0 errors/warnings). No real service contacted.
+
+## 2027-01-02 (UTB-4179: Stremio episode completion write path)
+
+- New background modules `progress-sync.js` (item builder for `PUT /v1/films/progress`, bearer only to the stored backend, retry once, log on the second failure without throwing) and `stremio-hook.js` (reads a Stremio playback completion or library item, ignores unfinished reports, calls the sync). `package.json` runs `src/background/*.test.js` in `npm test` and adds `test:progress`. `ai/CONTRACT.md` documents the write path. Tests: `node --test src/background/progress-sync.test.js` (8 pass, mock server only). No server route changed; no real service contacted.
+
 # u·tubot browser extension devlog
 
 ## Browser extension 0.1.x

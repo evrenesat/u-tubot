@@ -5,6 +5,8 @@
 import { api, extensionBaseUrl, extensionVersion, onInstalled, onMessage, openOptionsPage, permissionsContains } from "../shared/api.js";
 import { originPattern } from "./permissions.js";
 import { createRouter } from "./router.js";
+import { createStremioHook } from "./stremio-hook.js";
+import { DEFAULT_DEVICE as DEFAULT_STREMIO_DEVICE } from "./progress-sync.js";
 
 const storage = {
   local: {
@@ -18,13 +20,22 @@ const storage = {
   },
 };
 
+const version = extensionVersion();
+const stremioHook = createStremioHook({
+  storage,
+  fetchImpl: globalThis.fetch,
+  log: console.warn,
+  version,
+  device: DEFAULT_STREMIO_DEVICE,
+});
 const router = createRouter({
   storage,
   extensionBase: extensionBaseUrl(),
-  extensionVersion: extensionVersion(),
+  extensionVersion: version,
   isTest: __UTUBOT_TEST__,
   hasOrigin: (origin) => permissionsContains([originPattern(origin)]),
   openOptions: openOptionsPage,
+  stremioHook,
 });
 
 onMessage((message, sender) => router.handleMessage(message, sender));

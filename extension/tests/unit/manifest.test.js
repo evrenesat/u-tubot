@@ -104,3 +104,12 @@ test("the Chromium test variant requires the mock origins as host permissions", 
   assert.deepEqual(manifest.host_permissions, ["http://127.0.0.1/*", "http://127.0.0.2/*", "http://127.0.0.3/*"]);
   assert.deepEqual(manifest.content_scripts[0].matches, ["http://127.0.0.1/*"]);
 });
+
+test("every variant carries the Stremio content script next to the YouTube one", () => {
+  for (const variant of [...FIREFOX, "chromium", "chromium-test"]) {
+    const manifest = variantManifest(variant);
+    assert.equal(manifest.content_scripts.length, 2, variant);
+    assert.deepEqual(manifest.content_scripts[1].js, ["stremio.js"], variant);
+    assert.equal(manifest.content_scripts[1].matches.includes("https://web.stremio.com/*"), variant === "firefox-test" || variant === "chromium-test" ? false : true, variant);
+  }
+});

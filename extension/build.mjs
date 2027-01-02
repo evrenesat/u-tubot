@@ -120,6 +120,7 @@ async function bundle(variant, outDir) {
   const entries = {
     background: join(root, "src/background/main.js"),
     content: join(root, "src/content/main.js"),
+    stremio: join(root, "src/content/stremio.js"),
   };
   const pageEntries = {};
 

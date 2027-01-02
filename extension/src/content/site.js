@@ -1190,3 +1190,154 @@ export function clearFallback() {
 export function readPageCaptions(video = null) {
   return getSite().readCaptionTrack(video);
 }
+
+
+const STREMIO_EPISODE_IN_URL = /tt\d{5,10}:\d{1,3}:\d{1,4}/;
+export const STREMIO_WATCHED_SHARE = 0.9;
+
+/** The Stremio episode a page address names (`tt...:season:episode` in its route, query or hash), or null. */
+export function stremioEpisodeFromUrl(location) {
+  const href = typeof location === "string"
+    ? location
+    : location?.href ?? `${location?.pathname ?? ""}${location?.search ?? ""}${location?.hash ?? ""}`;
+  let text = href;
+
+  try {
+    text = decodeURIComponent(href);
+  } catch {
+    // keep the plain address
+  }
+
+  const match = STREMIO_EPISODE_IN_URL.exec(text);
+
+  if (!match) {
+    return null;
+  }
+
+  const [titleId, season, episode] = match[0].split(":");
+
+  return { titleId, season: Number(season), episode: Number(episode), videoId: match[0] };
+}
+
+/**
+ * Watches the playing `<video>` elements of a Stremio web page and reports the episode when its playback reaches the
+ * watched share or ends. One report per episode; a page without an episode address sends nothing.
+ */
+export function createStremioWatcher({ document, location, send, now = () => Date.now() }) {
+  const bound = new WeakSet();
+  const sent = new Set();
+  let observer = null;
+  let started = false;
+  let stopped = false;
+
+  function emit(video, ended) {
+    if (stopped) {
+      return;
+    }
+
+    const episode = stremioEpisodeFromUrl(location);
+
+    if (!episode) {
+      return;
+    }
+
+    const durationSeconds = Number(video?.duration);
+
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+      return;
+    }
+
+    const durationMs = Math.round(durationSeconds * 1000);
+    const currentSeconds = ended ? durationSeconds : Number(video?.currentTime);
+    const positionMs = Number.isFinite(currentSeconds) ? Math.max(0, Math.round(currentSeconds * 1000)) : 0;
+    const watched = ended || positionMs >= durationMs * STREMIO_WATCHED_SHARE;
+
+    if (!watched) {
+      return;
+    }
+
+    const key = `${episode.titleId}:${episode.season}:${episode.episode}`;
+
+    if (sent.has(key)) {
+      return;
+    }
+
+    sent.add(key);
+
+    const report = {
+      title_id: episode.titleId,
+      video_id: episode.videoId,
+      season: episode.season,
+      episode: episode.episode,
+      duration_ms: durationMs,
+      position_ms: positionMs >= durationMs * STREMIO_WATCHED_SHARE ? positionMs : durationMs,
+      finished: true,
+      updated_ms: now(),
+    };
+
+    Promise.resolve(send({ type: "stremio.report", payload: report })).catch(() => {});
+  }
+
+  function bind(video) {
+    if (!video || bound.has(video) || typeof video.addEventListener !== "function") {
+      return;
+    }
+
+    bound.add(video);
+    video.addEventListener("ended", () => emit(video, true));
+    video.addEventListener("timeupdate", () => emit(video, false));
+  }
+
+  function scan() {
+    if (stopped || typeof document?.querySelectorAll !== "function") {
+      return;
+    }
+
+    for (const video of document.querySelectorAll("video")) {
+      bind(video);
+    }
+  }
+
+  function observe() {
+    if (stopped || typeof MutationObserver !== "function") {
+      return;
+    }
+
+    const root = document.documentElement ?? document.body;
+
+    if (!root) {
+      return;
+    }
+
+    observer = new MutationObserver(() => scan());
+    observer.observe(root, { childList: true, subtree: true });
+  }
+
+  function start() {
+    if (started || stopped) {
+      return;
+    }
+
+    started = true;
+    scan();
+
+    if (document?.documentElement || document?.body) {
+      observe();
+    } else if (typeof document?.addEventListener === "function") {
+      document.addEventListener("DOMContentLoaded", () => {
+        scan();
+        observe();
+      }, { once: true });
+    }
+  }
+
+  function stop() {
+    stopped = true;
+
+    if (observer) {
+      observer.disconnect();
+    }
+  }
+
+  return { start, stop, scan };
+}

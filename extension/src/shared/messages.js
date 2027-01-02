@@ -3,6 +3,7 @@
  */
 
 export const YOUTUBE_ORIGINS = ["https://www.youtube.com/", "https://m.youtube.com/"];
+export const STREMIO_ORIGINS = ["https://web.stremio.com/", "https://www.stremio.com/", "https://stremio.com/"];
 
 export const PAGE_ONLY = new Set([
   "setup.fetch",
@@ -47,6 +48,7 @@ export const CONTENT = new Set([
   "options.open",
   "open.take",
   "diagnostics.report",
+  "stremio.report",
 ]);
 
 export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -61,6 +63,10 @@ export function isContentSender(sender, isTest) {
   }
 
   if (YOUTUBE_ORIGINS.some((origin) => sender.url.startsWith(origin))) {
+    return true;
+  }
+
+  if (STREMIO_ORIGINS.some((origin) => sender.url.startsWith(origin))) {
     return true;
   }
 
@@ -97,7 +103,7 @@ export function checkMessage(message, sender, extensionBase, isTest) {
 
   const payload = message.payload ?? {};
 
-  if (payload.video_id !== undefined && !VIDEO_ID.test(payload.video_id)) {
+  if (message.type !== "stremio.report" && payload.video_id !== undefined && !VIDEO_ID.test(payload.video_id)) {
     throw new Error("Bad video id");
   }
 
