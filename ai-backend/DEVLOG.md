@@ -4641,7 +4641,7 @@
   `detail`; a per-user per-video cooldown (`challenge_cooldown_s`, default 60 s) answers `429` for a duplicate inside
   the window and lets the same video through again once it expires.
 - `[research] challenge_transcript_max_chars` (50000), `challenge_statement_max_chars` (2000) and `challenge_cooldown_s`
-  (60.0) added in `src/utubot/config.py` and `config.example.toml`.
+  (60.0) added in `src/utubot/config.py`, `config.example.toml` and `ai/settings/server_schema.json`.
 - Tests: `tests/test_challenge_claims.py` keeps the E1–E5 tests unchanged and adds E6 tests for the validation limits
   and configurable maxima, tag stripping in `sanitize_article` and `render_article`, `422` with no task started,
   the `429` cooldown and its expiry, and sanitised stored articles. No model, no YouTube and no network.
