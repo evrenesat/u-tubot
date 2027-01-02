@@ -13,8 +13,11 @@
   up the replacement, resume the menu's dialog activity and pause the replacement before selecting, and assert the
   AlertDialog is hosted by the replacement, not the dialog activity, with `simple_edit_value`.
 - Happy path: step 1 of `scripts/happy_path/run.py` now installs from a cleared app (`pm clear`), waits for the first-run
-  menu, picks Import setup and waits for the `simple_edit_value` field; then the suite's settings (without the prompt-done
-  presets) are seeded and the app restarts to the main screen. `docs/development.md` step 1 follows.
+  setup menu (Import setup and Not now; the cleared app has no Pair with code row), picks Import setup and waits for the
+  `simple_edit_value` field; then the suite's settings (without the prompt-done presets) are seeded and the app restarts
+  to the main screen. `docs/development.md` step 1 follows.
+- Tests: `scripts/tests/test_happy_path_first_run.py` pins the setup-menu wait (Import setup + Not now accepted, pairing-only
+  menu rejected, no Pair with code row needed).
 - Verification: targeted Gradle `UtubotSetupFlowTest` passes; `sh scripts/check.sh --base origin/main --heavy` passes. The
   emulator happy path was not run here (no root/emulator lease); the suite step is updated for the gate host.
 

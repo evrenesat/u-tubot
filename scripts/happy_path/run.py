@@ -93,7 +93,7 @@ def install_and_start():
 
 
 def start_from_cleared_app():
-    """Install the app with no stored settings and start it: the first-run menu offers Import setup and Pair with code."""
+    """Install the app with no stored settings and start it: the first-run menu offers Import setup (and Not now)."""
     droid.adb("install", "-r", APK, check=True, timeout=180)
     shell("pm clear %s" % PKG)
     shell("pm grant %s android.permission.POST_NOTIFICATIONS" % PKG)
@@ -159,11 +159,16 @@ def go_to_films():
 
 # ---------------------------------------------------------------- steps
 
+def first_run_setup_menu(nodes):
+    """A cleared install opens the setup menu: Import setup, Not now and Don't ask again, with no Pair with code row."""
+    return has_text(nodes, "Import setup", exact=True) and has_text(nodes, "Not now", exact=True) or None
+
+
 def step_1_start():
     """A cleared install starts to the first-run menu; Import setup opens its address field. Then the suite's settings are seeded
     and the app starts to the main screen: top bar, clock and the rail with the Films entry."""
     start_from_cleared_app()
-    nodes, took = wait_for("the first-run menu", lambda n: has_text(n, "Import setup", exact=True) and has_text(n, "Pair with code", exact=True) or None, timeout=35)
+    nodes, took = wait_for("the first-run menu", first_run_setup_menu, timeout=35)
     log("first-run menu after %.1f s" % took)
     focus_node(lambda ns: [n for n in ns if n.rid.endswith("/title") and n.text == "Import setup"][:1], "Import setup", in_menu=True)
     key("DPAD_CENTER", pause=0)
