@@ -2633,6 +2633,9 @@ def create_app(
         svc.screen_frames,
         svc.transcripts,
         episodes=svc.film_episodes,
+        content=svc.content,
+        asr=asr_backend,
+        gate=gate,
     )
     svc.research.ledger = svc.ledger
     svc.taste = TasteService(

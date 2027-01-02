@@ -2412,11 +2412,15 @@ class ResearchService:
         resolver=system_resolver,
         browser: BrowserDriver | None = None,
         episodes=None,
+        content=None,
+        asr=None,
+        gate=None,
     ):
         self.cfg, self.db, self.auth = cfg, db, auth
         self.user_providers, self.llm = user_providers, llm
         self.screens, self.frames, self.transcripts = screens, frames, transcripts
         self.episodes = episodes
+        self.content, self.asr, self.gate = content, asr, gate
         self.clock, self.transport, self.resolver = clock, transport, resolver
         self.browser = browser if browser is not None else _reader_of(cfg)
         self.speech_transport: httpx.AsyncBaseTransport | None = None
@@ -3256,6 +3260,31 @@ class ResearchService:
         looks = _has_picture(state) and about_screen and (not quick or is_visual(resolved_question))
         sign_in: list[str] = []
         refused_reads: list[str] = []
+        if rc.agent:
+            agent_context = "\n\n".join(part for part in (screen_text, earlier) if part)
+            if asks_future:
+                agent_context = "\n\n".join(
+                    part for part in (agent_context, ASKS_FUTURE_NOTE) if part
+                )
+            if changed and confidence < rc.interpret_min_confidence:
+                agent_context = "\n\n".join(
+                    part
+                    for part in (
+                        agent_context,
+                        LOW_CONFIDENCE_NOTE.format(heard=raw, meant=resolved_question),
+                    )
+                    if part
+                )
+            return await self._agent_pipeline(
+                task_id,
+                user,
+                state,
+                resolved_question,
+                agent_context,
+                row,
+                quick,
+                pick_titles,
+            )
         if quick:
             description, (scene, found) = await asyncio.gather(
                 self._within_budget(
@@ -4562,6 +4591,211 @@ class ResearchService:
         if language_problems(fallback, lang, languages):
             return conform_language(fallback, lang, languages, rc, found, question)
         return fallback
+
+    async def _agent_pipeline(
+        self,
+        task_id: int,
+        user: UserConfig,
+        state: dict[str, Any],
+        question: str,
+        context: str,
+        row,
+        quick: bool,
+        pick_titles: list[str],
+    ) -> dict[str, Any]:
+        """The research agent path when `[research] agent` is on: build one `ToolSession` for the question, run the
+        bounded conversation in `research_agent.py`, and turn its partial answer into the answer contract."""
+        from . import research_agent
+        from .research_tools import ToolSession
+        from .research_transcribe import TranscribeDeps
+        from .researchmode.fetch import PageFetcher
+        from .researchmode.search import SearchService
+        from .researchmode.store import ResearchStore
+        from .youtube import Clock
+
+        rc = self.cfg.research
+        lang = row["answer_lang"] or rc.answer_default_lang
+        store = ResearchStore(self.db)
+        clock = Clock()
+        search = SearchService(
+            self.cfg, store, clock, transport=self.transport, resolver=self.resolver
+        )
+        fetcher = PageFetcher(
+            self.cfg, store, clock, transport=self.transport, resolver=self.resolver
+        )
+        session = ToolSession(
+            cfg=self.cfg,
+            state=state,
+            user=user.name,
+            user_cfg=user,
+            transcripts=self.transcripts,
+            content=self.content,
+            search=search,
+            fetcher=fetcher,
+            store=self.screens,
+            transcribe_deps=TranscribeDeps(self.cfg, self.asr, gate=self.gate),
+            frames_service=self.frames,
+            vision=self._agent_vision,
+            driver=self.browser,
+            question=question,
+            no_future=bool(row["no_future"]),
+        )
+        task = (self.cfg.llm.summary if quick else self.cfg.llm.answer).model_copy(
+            update={"max_tokens": rc.write_max_tokens}
+        )
+        if quick:
+            task = self.cfg.llm.route_task(ROUTE_QUICK_WRITE, task)
+        else:
+            task = self.cfg.llm.route_task(ROUTE_ACCURATE_WRITE, task)
+        model = (rc.quick_model if quick else rc.accurate_model) or None
+        messages = [
+            {"role": "system", "content": research_agent.AGENT_SYSTEM},
+            {
+                "role": "user",
+                "content": "\n\n".join(
+                    part
+                    for part in (
+                        f"Question: {question}",
+                        f"Context:\n{context}" if context else "",
+                        f"Answer in {language_name(lang)}.",
+                    )
+                    if part
+                ),
+            },
+        ]
+        self.step(task_id, STEP_SEARCH, "Researching with the agent")
+        run = await research_agent.run_agent(
+            session,
+            self.llm,
+            task,
+            messages,
+            max_iterations=rc.agent_iterations,
+            model=model,
+            max_tokens=rc.write_max_tokens,
+            priority=CALL_PRIORITY.get(),
+            feature=task.feature,
+        )
+        found = self._agent_found(run.get("results") or [], rc)
+        answer = self._agent_answer(run, found, question, context, lang, rc)
+        if pick_titles and refused(answer):
+            answer = best_effort_answer(question, pick_titles, found, rc, state, lang)
+        if is_giveup(answer):
+            answer[GIVEUP_KEY] = True
+        fill_card_images(answer, found)
+        self._remember_urls(user.name, task_id, found, answer)
+        return answer
+
+    async def _agent_vision(self, content: list[dict[str, Any]]) -> str:
+        """The vision callback of `ToolSession.frames`: one model call describing the pictures, "" when it fails."""
+        from .research_tools import FRAMES_SYSTEM
+
+        rc = self.cfg.research
+        task = self.cfg.llm.route_task(
+            ROUTE_VISION, self.cfg.llm.cuts_vision or self.cfg.llm.summary
+        )
+        messages = [
+            {"role": "system", "content": FRAMES_SYSTEM},
+            {"role": "user", "content": content},
+        ]
+        try:
+            return await self.llm.chat(
+                task,
+                messages,
+                model=rc.vision_model or None,
+                max_tokens=rc.vision_max_tokens,
+                priority=CALL_PRIORITY.get(),
+                feature=task.feature,
+            )
+        except LLMError:
+            return ""
+
+    def _agent_found(self, results: list[dict[str, Any]], rc: ResearchConfig) -> Found:
+        """The sources the agent's search and page tools found, for the answer's links and citations."""
+        found = Found()
+        seen: set[str] = set()
+        for entry in results:
+            name, out = entry.get("name"), entry.get("result")
+            if not isinstance(out, dict) or not out.get("ok"):
+                continue
+            if name == "search_web":
+                hits = out.get("results") if isinstance(out.get("results"), list) else []
+                for item in hits:
+                    if not isinstance(item, dict):
+                        continue
+                    url = item.get("url")
+                    if not is_web_url(url):
+                        continue
+                    key = norm_url(url)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    found.sources.append(
+                        Source(
+                            _text(item.get("title"), TITLE_MAX_CHARS) or site_of(url),
+                            url,
+                            _text(item.get("snippet"), SNIPPET_MAX_CHARS) or "",
+                        )
+                    )
+            elif name == "read_page":
+                url = out.get("url")
+                if not is_web_url(url):
+                    continue
+                key = norm_url(url)
+                text = out.get("text") if isinstance(out.get("text"), str) else ""
+                if key in seen:
+                    for source in found.sources:
+                        if norm_url(source.url) == key:
+                            source.text = text[: rc.page_max_chars] if text else source.text
+                            break
+                    continue
+                seen.add(key)
+                found.sources.append(
+                    Source(
+                        site_of(url),
+                        url,
+                        text[:SNIPPET_MAX_CHARS],
+                        text[: rc.page_max_chars],
+                    )
+                )
+        found.sources = found.sources[: rc.search_results * 3]
+        return found
+
+    def _agent_answer(
+        self,
+        run: dict[str, Any],
+        found: Found,
+        question: str,
+        context: str,
+        lang: str,
+        rc: ResearchConfig,
+    ) -> dict[str, Any]:
+        """The answer dict for an agent run: a valid JSON reply is validated; a supplied answer shape is kept;
+        otherwise the assembled text becomes the fallback answer with the sources the tools found."""
+        text = run.get("text") if isinstance(run.get("text"), str) else ""
+        parsed = parse_reply(text)
+        if isinstance(parsed.doc, dict):
+            answer, _problems = validate_answer(
+                parsed.doc, rc, found, question, strict_document=False, lang=lang
+            )
+            if answer is not None:
+                return answer
+        blocks = run.get("blocks")
+        spoken = run.get("spoken")
+        if (
+            isinstance(blocks, list)
+            and blocks
+            and isinstance(spoken, str)
+            and not run.get("results")
+        ):
+            kept = [b for b in blocks if isinstance(b, dict) and b.get("type") in BLOCK_TYPES]
+            if kept:
+                answer = {
+                    "spoken": cut_short(" ".join(spoken.split()), rc.spoken_max_chars),
+                    "blocks": kept,
+                }
+                answer[DOCUMENT_KEY] = document_from_blocks(answer, found, question)
+                return answer
+        return fallback_answer(text, found, rc, question, screen=context, lang=lang)
 
     async def _ask(self, task, model, messages, shorter: bool) -> tuple[str, bool]:
         """One model call; after a reply cut short the call has the answer limit doubled. `(text, truncated)`:
