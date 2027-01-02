@@ -16,23 +16,33 @@ opposite search with the claim's words and returns confirmed, refuted, mixed or 
 
 Row E4 renders the TV-first verdict article from the metadata and the verdicts: `render_article` is pure and
 deterministic, with a title heading, an overall summary, one section per claim carrying its text, label, confidence
-percentage and both sides' evidence snippets, and a closing list of the claims that could not be checked."""
+percentage and both sides' evidence snippets, and a closing list of the claims that could not be checked.
+
+Row E5 exposes the whole pipeline over HTTP: `POST /challenge` accepts the video metadata, transcript and optional
+statement, starts the pipeline in a background task and returns its task id; `GET /challenge/{task_id}` reports its
+pending/running/done/error state and, once done, the article and verdicts. Results live in memory only."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .config import Config
+from fastapi import Depends, FastAPI, HTTPException, Request
+
+from .config import Config, UserConfig
 from .db import Database
+from .errors import public_error
 from .llm import INTERACTIVE, LLMClient
 from .research_tools import TaskReach, read_page, search_web
 from .researchmode.fetch import PageFetcher
 from .researchmode.search import SearchService
 from .researchmode.store import ResearchStore
+from .videoref import VIDEO_ID_RE
 
 log = logging.getLogger("utubot.challenge")
 
@@ -520,3 +530,194 @@ def render_article(
     else:
         lines.append("All claims were checked.")
     return "\n".join(lines)
+
+
+PENDING = "pending"
+RUNNING = "running"
+DONE = "done"
+ERROR = "error"
+
+
+def _verdict_view(verdict: Verdict) -> dict[str, Any]:
+    """One verdict as JSON: the label, confidence and summary plus the claim text and both sides' snippets."""
+    return {
+        "claim_id": verdict.claim_id,
+        "verdict": verdict.verdict,
+        "confidence": verdict.confidence,
+        "summary": verdict.summary,
+        "claim_text": verdict.claim_text,
+        "neutral_snippets": list(verdict.neutral_snippets),
+        "opposite_snippets": list(verdict.opposite_snippets),
+    }
+
+
+async def run_challenge(
+    llm: LLMClient,
+    cfg: Config,
+    *,
+    transcript: str,
+    title: str,
+    channel: str,
+    statement: str | None = None,
+    search: SearchService | None = None,
+    fetcher: PageFetcher | None = None,
+) -> tuple[str, list[Verdict]]:
+    """Run the whole challenge pipeline in order: extract claims, search evidence, weigh each verdict, render."""
+    claims = await extract_claims(
+        llm, cfg, transcript=transcript, title=title, channel=channel, statement=statement
+    )
+    evidence = await search_evidence(llm, cfg, claims, search=search, fetcher=fetcher)
+    verdicts = [rule_verdict(claim, evidence[claim.id]) for claim in claims.claims]
+    article = render_article(title, channel, statement, verdicts)
+    return article, verdicts
+
+
+class ChallengeTasks:
+    """In-memory challenge tasks keyed by task id, with their status and finished article and verdicts."""
+
+    def __init__(self) -> None:
+        self.tasks: dict[str, dict[str, Any]] = {}
+        self._runners: set[asyncio.Task[Any]] = set()
+
+    def create(self, user: str) -> str:
+        task_id = uuid.uuid4().hex
+        self.tasks[task_id] = {"task_id": task_id, "status": PENDING, "user": user}
+        return task_id
+
+    def view(self, user: str, task_id: str) -> dict[str, Any] | None:
+        record = self.tasks.get(task_id)
+        if record is None or record.get("user") != user:
+            return None
+        return {key: value for key, value in record.items() if key != "user"}
+
+    def start(self, coro: Any) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro)
+        self._runners.add(task)
+        task.add_done_callback(self._runners.discard)
+        return task
+
+    async def _run(
+        self,
+        task_id: str,
+        llm: LLMClient,
+        cfg: Config,
+        *,
+        transcript: str,
+        title: str,
+        channel: str,
+        statement: str | None,
+        search: SearchService | None,
+        fetcher: PageFetcher | None,
+    ) -> None:
+        record = self.tasks[task_id]
+        record["status"] = RUNNING
+        try:
+            article, verdicts = await run_challenge(
+                llm,
+                cfg,
+                transcript=transcript,
+                title=title,
+                channel=channel,
+                statement=statement,
+                search=search,
+                fetcher=fetcher,
+            )
+        except Exception as exc:
+            record["status"] = ERROR
+            record["message"] = public_error(exc, "challenge task")
+            return
+        record["status"] = DONE
+        record["article"] = article
+        record["verdicts"] = [_verdict_view(verdict) for verdict in verdicts]
+
+    def schedule(
+        self,
+        task_id: str,
+        llm: LLMClient,
+        cfg: Config,
+        *,
+        transcript: str,
+        title: str,
+        channel: str,
+        statement: str | None,
+        search: SearchService | None,
+        fetcher: PageFetcher | None,
+    ) -> asyncio.Task[Any]:
+        return self.start(
+            self._run(
+                task_id,
+                llm,
+                cfg,
+                transcript=transcript,
+                title=title,
+                channel=channel,
+                statement=statement,
+                search=search,
+                fetcher=fetcher,
+            )
+        )
+
+
+def _fields(body: dict[str, Any]) -> tuple[str, str, str, str, str | None]:
+    """The required video metadata and transcript plus the optional statement, checked as strings."""
+    values = []
+    for name in ("video_id", "title", "channel", "transcript"):
+        value = body.get(name)
+        if not isinstance(value, str):
+            raise HTTPException(400, f"{name} must be a string")
+        values.append(value)
+    statement = body.get("statement")
+    if statement is not None and not isinstance(statement, str):
+        raise HTTPException(400, "statement must be a string")
+    video_id, title, channel, transcript = values
+    if not VIDEO_ID_RE.match(video_id):
+        raise HTTPException(400, "invalid video id")
+    return video_id, title, channel, transcript, statement
+
+
+def install_challenge_routes(
+    app: FastAPI,
+    d: Any,
+    *,
+    tasks: ChallengeTasks | None = None,
+    search: SearchService | None = None,
+    fetcher: PageFetcher | None = None,
+) -> None:
+    svc = d.svc
+    cfg = svc.cfg
+    current_user = d.current_user
+    tasks = tasks if tasks is not None else ChallengeTasks()
+    if search is None:
+        search = SearchService(cfg, ResearchStore(svc.db))
+    if fetcher is None:
+        fetcher = PageFetcher(cfg, ResearchStore(svc.db))
+
+    @app.post("/challenge", status_code=202)
+    async def challenge_post(request: Request, user: UserConfig = Depends(current_user)):
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "body must be JSON") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "body must be JSON")
+        _video_id, title, channel, transcript, statement = _fields(body)
+        task_id = tasks.create(user.name)
+        tasks.schedule(
+            task_id,
+            svc.llm,
+            cfg,
+            transcript=transcript,
+            title=title,
+            channel=channel,
+            statement=statement,
+            search=search,
+            fetcher=fetcher,
+        )
+        return {"task_id": task_id}
+
+    @app.get("/challenge/{task_id}")
+    async def challenge_get(task_id: str, user: UserConfig = Depends(current_user)):
+        record = tasks.view(user.name, task_id)
+        if record is None:
+            raise HTTPException(404, "no such challenge")
+        return record

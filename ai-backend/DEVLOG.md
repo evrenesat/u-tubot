@@ -4609,3 +4609,23 @@
   closing list of unchecked claims, and determinism including empty verdicts. No model, no YouTube and no network.
 - Extension side: parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — this step is backend-only, reaches no client and
   changes no wire field or matrix row; the challenge entry lands with E10.
+
+## 2027-01-02 (UTB-4205: challenge route and in-memory task storage)
+
+- Fifth slice of UTB-1033: `src/utubot/challenge.py` adds `ChallengeTasks` (an in-memory `tasks` dict keyed by task id),
+  `run_challenge` (extract claims -> search evidence -> rule verdict per claim -> render article) and
+  `install_challenge_routes(app, d)`.
+- `POST /challenge` (authenticated, `202`) takes JSON with `video_id`, `title`, `channel`, `transcript` and optional
+  `statement`, checks the fields and video id, creates a `pending` task, schedules the pipeline in a background task
+  and returns `{"task_id": ...}` at once. `GET /challenge/{task_id}` returns the task's status
+  (`pending`/`running`/`done`/`error`); when done it carries `article` and the serialized `verdicts`, when a stage
+  raises it carries a safe `message` and `error`. Tasks belong to the requesting user: another user's or unknown task
+  is `404`. No database table or migration is added.
+- `src/utubot/app.py`: imports and calls `install_challenge_routes(app, deps)` beside the research routes; the default
+  search and fetch services share the server's `ResearchStore` database.
+- Tests: `tests/test_challenge_claims.py` keeps the E1-E4 tests unchanged and adds E5 tests with fake stages and
+  injected services (no model, no YouTube, no network): POST returns a task id and GET reports running then done with
+  the ordered pipeline and article/verdicts; each of the four stages failing sets `error` with a message; GET reports
+  `pending`, refuses unknown and another user's tasks; bad POST bodies are refused with `400`.
+- Docs: `ai/CONTRACT.md` ("Challenge route"), parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a): this step is
+  backend-only and reaches no client yet; the challenge entry, statement field and claim table remain row E10.
