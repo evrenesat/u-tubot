@@ -4515,3 +4515,21 @@
 - Assumption: the plan review's E2 signature keeps `llm` for the challenge pipeline while E2 itself searches
   deterministically from the claim's two queries, so `llm` is unused here; the top hit's page is read with `read_page`
   and its text is kept beside the search hit's snippet.
+
+## 2027-01-02 (UTB-4156: verdict rules for challenge claims)
+
+- Third slice of UTB-1033 (row E3 of `research-agent-tools-plan.part4.review.md`): `src/utubot/challenge.py` adds
+  `Verdict(claim_id, verdict, confidence, summary)` and the pure `rule_verdict(claim, evidence) -> Verdict`.
+- `rule_verdict` takes the claim's words (lower-cased, stopwords removed) and the usable snippets of the neutral and
+  opposite evidence; a snippet is strong when at least half the claim's words appear in it. Both sides strong is
+  `mixed`, only opposite strong is `refuted`, only neutral strong is `confirmed`, both searches failed or returned no
+  usable snippet is `insufficient` with confidence 0, and usable snippets that do not bear on the claim are
+  `insufficient` with confidence 0.1. Confidence rises with the number of strong agreeing snippets (0.55 for one,
+  0.65 for two, capped 0.95), drops slightly when the other side returned usable snippets, and is lower for mixed
+  (0.4 to 0.6) than for confirmed or refuted.
+- Tests: `tests/test_challenge_claims.py` keeps the E1 and E2 tests unchanged and adds six E3 tests for confirmed with
+  an opposite search that fails to refute, refuted from opposite results, mixed from both sides, insufficient for
+  failed or empty snippets, and confidence rising with more agreeing results and falling for mixed/sparse evidence.
+  No model, no YouTube and no network: `rule_verdict` reads only the supplied dataclasses.
+- Extension side: parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — this step is backend-only, reaches no client and
+  changes no wire field or matrix row; the challenge entry lands with E10.

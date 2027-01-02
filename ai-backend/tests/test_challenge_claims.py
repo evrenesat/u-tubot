@@ -10,7 +10,17 @@ import pytest
 
 from tests.researchmode_world import DEFAULT_RESULTS, World, make_cfg, services
 from utubot import challenge
-from utubot.challenge import Claim, ClaimEvidence, ClaimSet, extract_claims, search_evidence
+from utubot.challenge import (
+    Claim,
+    ClaimEvidence,
+    ClaimResults,
+    ClaimSet,
+    EvidenceResult,
+    QueryEvidence,
+    extract_claims,
+    rule_verdict,
+    search_evidence,
+)
 from utubot.config import Config
 from utubot.researchmode.fetch import PageFetcher
 from utubot.researchmode.search import SearchService
@@ -236,3 +246,138 @@ async def test_the_top_hit_page_is_read_through_the_fetch_tool():
     evidence = await search_evidence(FakeLLM(reply()), cfg, claims, search=search, fetcher=fetcher)
     assert evidence[1].neutral.ok and evidence[1].neutral.page_text.startswith("the lighthouse")
     assert evidence[1].opposite.ok and evidence[1].opposite.page_text.startswith("the lighthouse")
+
+
+def verdict_claim(claim_id: int = 1) -> Claim:
+    return Claim(
+        claim_id,
+        "the lighthouse was built in 1882",
+        4.0,
+        None,
+        ("who built the lighthouse", "the lighthouse was not built"),
+        False,
+    )
+
+
+def hit(query: str, snippet: str) -> EvidenceResult:
+    return EvidenceResult(query=query, ok=True, url="https://example.test/hit", snippet=snippet)
+
+
+def query_evidence(query: str, snippets: tuple[str, ...] = (), *, ok: bool = True) -> QueryEvidence:
+    if not ok:
+        failed = EvidenceResult(query=query, ok=False, reason="search_failed")
+        return QueryEvidence(query=query, ok=False, results=(failed,), reason="search_failed")
+    results = tuple(hit(query, snippet) for snippet in snippets)
+    top = results[0] if results else EvidenceResult(query=query, ok=True)
+    return QueryEvidence(query=query, ok=True, url=top.url, snippet=top.snippet, results=results)
+
+
+def evidence_for(claim_id: int, neutral: QueryEvidence, opposite: QueryEvidence) -> ClaimResults:
+    return ClaimResults(claim_id, neutral, opposite)
+
+
+def test_confirmed_when_neutral_supports_and_opposite_fails_to_refute():
+    claim = verdict_claim()
+    evidence = evidence_for(
+        1,
+        query_evidence(
+            claim.queries[0],
+            (
+                "The lighthouse was built in 1882 by the harbour board.",
+                "Harbour records say the lighthouse was built in 1882.",
+            ),
+        ),
+        query_evidence(claim.queries[1], ("A bridge spans the river nearby.",)),
+    )
+    verdict = rule_verdict(claim, evidence)
+    assert verdict.claim_id == 1
+    assert verdict.verdict == "confirmed"
+    assert 0.0 <= verdict.confidence <= 1.0 and verdict.confidence > 0.5
+    assert verdict.summary
+
+
+def test_refuted_when_opposite_results_clearly_contradict():
+    claim = verdict_claim()
+    evidence = evidence_for(
+        1,
+        query_evidence(claim.queries[0], (), ok=False),
+        query_evidence(
+            claim.queries[1],
+            (
+                "No lighthouse was built in 1882; the harbour board built a pier.",
+                "Records show the lighthouse was built in 1882 was false.",
+            ),
+        ),
+    )
+    verdict = rule_verdict(claim, evidence)
+    assert verdict.verdict == "refuted"
+    assert verdict.confidence > 0.5 and verdict.confidence <= 1.0
+    assert verdict.summary
+
+
+def test_mixed_when_both_sides_have_strong_supporting_results():
+    claim = verdict_claim()
+    evidence = evidence_for(
+        1,
+        query_evidence(
+            claim.queries[0], ("The lighthouse was built in 1882 by the harbour board.",)
+        ),
+        query_evidence(
+            claim.queries[1], ("The lighthouse was built in 1882 is disputed by records.",)
+        ),
+    )
+    verdict = rule_verdict(claim, evidence)
+    assert verdict.verdict == "mixed"
+    assert 0.0 <= verdict.confidence < 0.6
+    assert verdict.summary
+
+
+def test_insufficient_when_all_searches_fail_or_return_no_snippets():
+    claim = verdict_claim()
+    failed = evidence_for(
+        1,
+        query_evidence(claim.queries[0], ok=False),
+        query_evidence(claim.queries[1], ok=False),
+    )
+    assert rule_verdict(claim, failed).verdict == "insufficient"
+    assert rule_verdict(claim, failed).confidence == 0.0
+
+    empty = evidence_for(
+        1,
+        query_evidence(claim.queries[0], ("",)),
+        query_evidence(claim.queries[1]),
+    )
+    verdict = rule_verdict(claim, empty)
+    assert verdict.verdict == "insufficient"
+    assert 0.0 <= verdict.confidence <= 1.0
+
+
+def test_confidence_is_higher_when_more_results_agree_and_lower_when_sparse_or_contradictory():
+    claim = verdict_claim()
+    one = evidence_for(
+        1,
+        query_evidence(claim.queries[0], ("The lighthouse was built in 1882.",)),
+        query_evidence(claim.queries[1], ("A bridge spans the river.",)),
+    )
+    three = evidence_for(
+        1,
+        query_evidence(
+            claim.queries[0],
+            (
+                "The lighthouse was built in 1882.",
+                "Harbour records say the lighthouse was built in 1882.",
+                "The lighthouse was built in 1882 by the board.",
+            ),
+        ),
+        query_evidence(claim.queries[1], ("A bridge spans the river.",)),
+    )
+    sparse = rule_verdict(claim, one)
+    rich = rule_verdict(claim, three)
+    assert rich.confidence > sparse.confidence
+
+    mixed = evidence_for(
+        1,
+        query_evidence(claim.queries[0], ("The lighthouse was built in 1882.",)),
+        query_evidence(claim.queries[1], ("The lighthouse was built in 1882 is disputed.",)),
+    )
+    assert rule_verdict(claim, mixed).confidence < sparse.confidence

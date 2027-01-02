@@ -547,6 +547,12 @@ claim) is backend-only too: no route, no wire field, no stored result, and no mo
 show and no matrix row to change; the challenge entry, the statement field and the claim table are still row E10 of that
 plan. This note is the extension's side of the parity box for that pull request.
 
+The verdict rules of "challenge this video" (row E3 of the same plan: `challenge.py` adds `Verdict` and the pure
+`rule_verdict` weighing each claim's neutral and opposite snippets without a model) are backend-only too: no route, no
+wire field and no stored result. The extension has nothing to show and no matrix row to change; the challenge entry,
+the statement field and the claim table are still row E10 of that plan. This note is the extension's side of the parity
+box for that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it
