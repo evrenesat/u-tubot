@@ -436,7 +436,6 @@ public class UtubotSetupFlowTest {
         UtubotScreen.onResumed(old, false);
         List<OptionCategory> categories = UtubotPairing.buildPromptCategories(old, true);
 
-        old.finish();
         UtubotScreen.onPaused(old);
         Activity current = Robolectric.buildActivity(Activity.class).setup().get();
         UtubotScreen.onResumed(current, false);
@@ -465,7 +464,6 @@ public class UtubotSetupFlowTest {
         UtubotScreen.onResumed(old, false);
         List<OptionCategory> categories = UtubotPairing.buildPromptCategories(old, false);
 
-        old.finish();
         UtubotScreen.onPaused(old);
         Activity current = Robolectric.buildActivity(Activity.class).setup().get();
         UtubotScreen.onResumed(current, false);

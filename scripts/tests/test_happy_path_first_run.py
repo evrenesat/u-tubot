@@ -38,9 +38,13 @@ class FirstRunMenuTests(unittest.TestCase):
         nodes = [TextNode("Pair with code"), TextNode("Not now"), TextNode("Don't ask again")]
         self.assertIsNone(run.first_run_setup_menu(nodes))
 
-    def test_the_setup_menu_does_not_need_a_pair_row(self):
+    def test_the_setup_menu_rejects_a_pair_row(self):
+        nodes = [TextNode("Import setup"), TextNode("Not now"), TextNode("Don't ask again"), TextNode("Pair with code")]
+        self.assertIsNone(run.first_run_setup_menu(nodes))
+
+    def test_the_setup_menu_requires_dont_ask_again(self):
         nodes = [TextNode("Import setup"), TextNode("Not now")]
-        self.assertTrue(run.first_run_setup_menu(nodes))
+        self.assertIsNone(run.first_run_setup_menu(nodes))
 
 
 if __name__ == "__main__":

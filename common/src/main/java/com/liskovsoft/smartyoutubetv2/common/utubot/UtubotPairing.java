@@ -77,20 +77,21 @@ public final class UtubotPairing {
     }
 
     /**
-     * The activity that can own a dialog now: the one the prompt was built on while it is still alive, else the screen that is up
+     * The activity that can own a dialog now: the screen that is up (not a dialog) while it is alive, else the prompt's own
+     * context while it is still alive
      */
     static Context liveContext(Context context) {
-        if (context instanceof Activity && Utils.checkActivity((Activity) context)) {
-            return context;
-        }
-
         Context screen = UtubotScreen.nonDialogScreenContext();
 
         if (screen instanceof Activity && Utils.checkActivity((Activity) screen)) {
             return screen;
         }
 
-        return context;
+        if (context instanceof Activity && Utils.checkActivity((Activity) context)) {
+            return context;
+        }
+
+        return screen != null ? screen : context;
     }
 
     static List<OptionCategory> buildPromptCategories(Context context, boolean setup) {

@@ -161,7 +161,8 @@ def go_to_films():
 
 def first_run_setup_menu(nodes):
     """A cleared install opens the setup menu: Import setup, Not now and Don't ask again, with no Pair with code row."""
-    return has_text(nodes, "Import setup", exact=True) and has_text(nodes, "Not now", exact=True) or None
+    return (has_text(nodes, "Import setup", exact=True) and has_text(nodes, "Not now", exact=True)
+            and has_text(nodes, "Don't ask again", exact=True) and not has_text(nodes, "Pair with code", exact=True)) or None
 
 
 def step_1_start():

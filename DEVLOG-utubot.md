@@ -4,20 +4,20 @@
   prompt received: once SplashActivity was gone that was the application context, so Import setup and Pair with code closed
   the menu and then built their field on a context that cannot own a window (`BadTokenException`, swallowed by
   SimpleEditDialog). Settings → Backend works because its context is the live screen under the dialog.
-- Fix: `UtubotPairing.liveContext` keeps an activity context while it is alive, else takes
-  `UtubotScreen.nonDialogScreenContext()` (the last non-dialog screen behind the menu, even while the menu's dialog activity
-  has paused it); the prompt and both choices resolve their target through it. Import setup and Pair with code open their
-  field on the replacement screen, not on the menu's own dialog activity.
+- Fix: `UtubotPairing.liveContext` prefers `UtubotScreen.nonDialogScreenContext()` (the last non-dialog screen behind the menu,
+  even while the menu's dialog activity has paused it) while it is alive, else the prompt's own activity context while alive;
+  the prompt and both choices resolve their target through it. Import setup and Pair with code open their field on the
+  current screen, not on a paused/replaced activity or the menu's own dialog activity.
 - Tests: `UtubotSetupFlowTest.firstLaunchPrompt_importOpensTheFieldOnTheScreenThatReplacedTheActivity` and
-  `firstLaunchPrompt_pairOpensTheFieldOnTheScreenThatReplacedTheActivity` build the menu on an activity, finish it, bring
-  up the replacement, resume the menu's dialog activity and pause the replacement before selecting, and assert the
-  AlertDialog is hosted by the replacement, not the dialog activity, with `simple_edit_value`.
+  `firstLaunchPrompt_pairOpensTheFieldOnTheScreenThatReplacedTheActivity` build the menu on an activity, pause it without
+  finishing it, bring up the replacement, resume the menu's dialog activity and pause the replacement before selecting, and
+  assert the AlertDialog is hosted by the replacement, not the dialog activity, with `simple_edit_value`.
 - Happy path: step 1 of `scripts/happy_path/run.py` now installs from a cleared app (`pm clear`), waits for the first-run
-  setup menu (Import setup and Not now; the cleared app has no Pair with code row), picks Import setup and waits for the
+  setup menu (Import setup, Not now and Don't ask again, with no Pair with code row), picks Import setup and waits for the
   `simple_edit_value` field; then the suite's settings (without the prompt-done presets) are seeded and the app restarts
   to the main screen. `docs/development.md` step 1 follows.
-- Tests: `scripts/tests/test_happy_path_first_run.py` pins the setup-menu wait (Import setup + Not now accepted, pairing-only
-  menu rejected, no Pair with code row needed).
+- Tests: `scripts/tests/test_happy_path_first_run.py` pins the setup-menu wait (all three setup rows accepted, pairing-only
+  menu rejected, a Pair with code row or a missing Don't ask again row rejected).
 - Verification: targeted Gradle `UtubotSetupFlowTest` passes; `sh scripts/check.sh --base origin/main --heavy` passes. The
   emulator happy path was not run here (no root/emulator lease); the suite step is updated for the gate host.
 
