@@ -3296,6 +3296,30 @@ and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home an
   steps unchanged; two refused sites are both listed; every page read successfully gives null; a browser sign-in wall
   also lists its site).
 
+### Phone research: browser fallback for refused pages (addendum, UTB-1027-2)
+
+- The read step of the research pipeline (`research.py::_read`) falls back to the research browser when a plain page
+  read is refused with 401, 403 or 429 (`SIGN_IN_STATUSES`): it calls `web_reader.read_page` for that URL through
+  `_browser_page` instead of leaving the step as a refusal. The fallback runs only when the server has a browser, the
+  viewer has `research_browser = true` in `users.toml`, and the accurate writer's whole routed chain (`[llm.answer]`
+  through `[llm.tasks.accurate_write]`, `accurate_model` and fallbacks included) is local engines in the gateway's
+  cached model classes; otherwise the old path runs unchanged. A host in `[research] browser_read_hosts` already goes
+  to the browser before the plain read, so the fallback is for every other refused host.
+- On success the browser snapshot text becomes the source text (folded, cut at `page_max_chars`), the site is recorded
+  as read (`ok`, one visit) and the step says `Read <site> via your browser`. A browser sign-in wall (the browser
+  stayed on another site or the snapshot is a login form) records `sign_in_required`, adds the site to the answer's
+  sign-in text block and the `notice`, and leaves the step `Could not read <site>`. Every other browser failure
+  (`busy`, `timeout`, `unavailable`, `not_allowed`, `unsafe`, `failed`, a captcha page) leaves `Could not read <site>`,
+  records nothing and never says a sign-in is needed.
+- With no local writer model, no `research_browser` setting, no server browser or a plain failure other than 401/403/429,
+  no browser call is made and the old step, sign-in notice and reading-site record are unchanged.
+- Clients: backend-only; the phone page sees the step and the answer text it already shows, no wire change. The TV has
+  no research UI; the browser extension is not applicable (`phone-research` row of the parity matrix).
+- Tests: `tests/test_research_browse.py` (401, 403 and 429 each read through the browser fallback with the snapshot
+  text in the writer prompt and the site recorded as read; a cloud-only or unknown writer model skips the fallback and
+  keeps the old sign-in warning; no `research_browser` setting skips it; a 500 never calls the browser; a fallback
+  sign-in wall names the sign-in in the answer and the notice).
+
 ## Gateway tool calls (addendum, UTB-1029, research agent checkpoint A2)
 
 - Backend only (`src/utubot/llm.py`); no client wire changes. `LLMClient.complete()` and `chat_result()` take optional `tools` (OpenAI function schemas) and `tool_choice`. Without `tools` the request body is unchanged (`model`, `messages`, `max_tokens`, `temperature`, plus `reasoning_effort` when the task sets it); `tool_choice` alone is not sent.

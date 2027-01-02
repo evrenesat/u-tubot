@@ -1,13 +1,17 @@
 """Browse context for the answer writer: section, rows and cards become text; the cache key follows the rows.
 A pick question on a browse screen gets one search on the titles on screen (UTB-1085-8). A pick question is never
-answered with a refusal while titles are on screen (UTB-1085-9)."""
+answered with a refusal while titles are on screen (UTB-1085-9). The browser fallback for a refused page (UTB-1027-2)
+reads it through the research browser only when a local writer model is available."""
 
 from __future__ import annotations
 
 import json
 from urllib.parse import parse_qs, urlsplit
 
-from tests.test_research import ask, finished, with_tv
+import httpx
+import pytest
+
+from tests.test_research import LOGIN_SNAPSHOT, PAGE_URL, FakeBrowser, ask, finished, with_tv
 from tests.test_research import world as world  # noqa: F401  (the fixture)
 from utubot import research
 from utubot.config import ResearchConfig
@@ -489,3 +493,120 @@ async def test_the_replacement_adds_no_extra_writer_call(env, world):
     view = await finished(env, (await ask(env, PICK_QUESTION, mode="quick"))["id"])
     assert view["status"] == "done"
     assert world.kinds().count("write") == 1
+
+
+# ---- browser fallback for refused pages (UTB-1027-2) ------------------------------------------------
+
+
+def refused_handle(base, host: str, path: str, status: int):
+    def handle(request: httpx.Request) -> httpx.Response:
+        got_host = request.headers.get("host", request.url.host)
+        if got_host == host and request.url.path == path:
+            return httpx.Response(status)
+        return base(request)
+
+    return handle
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+async def test_a_refused_page_is_read_through_the_browser_fallback(env, world, status):
+    driver = FakeBrowser()
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    env.svc.taste._classes = {"default": {"worker": "local"}}
+    env.svc.research.transport = httpx.MockTransport(
+        refused_handle(world.handle, "members.example", "/a", status)
+    )
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert driver.urls == ["https://members.example/a"]
+    assert "Read members.example via your browser" in [s["text"] for s in view["steps"]]
+    assert (
+        "Sentence 0 of the page the browser read for the viewer."
+        in world.last_messages[1]["content"]
+    )
+    site = env.svc.db.one(
+        "SELECT visit_count, sign_in_status FROM reading_sites WHERE url=?",
+        ["https://members.example/a"],
+    )
+    assert site["visit_count"] == 1 and site["sign_in_status"] == research.READING_SITE_OK
+
+
+@pytest.mark.parametrize(
+    "classes", [{"default": {"worker": "cloud"}}, {}], ids=["cloud_only", "unknown"]
+)
+async def test_without_a_local_model_the_browser_fallback_is_skipped(env, world, classes):
+    driver = FakeBrowser()
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    env.svc.taste._classes = classes
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert driver.urls == []
+    steps = [s["text"] for s in view["steps"]]
+    assert "members.example did not let me read it (it may need you signed in)" in steps
+    assert not any("via your browser" in text for text in steps)
+    assert view["answer"]["notice"]["sites"] == ["members.example"]
+    site = env.svc.db.one(
+        "SELECT visit_count, sign_in_status FROM reading_sites WHERE url=?",
+        ["https://members.example/a"],
+    )
+    assert site["visit_count"] == 0 and site["sign_in_status"] == research.READING_SITE_SIGN_IN
+
+
+async def test_without_research_browser_the_refused_page_keeps_the_old_path(env, world):
+    driver = FakeBrowser()
+    env.svc.research.browser = driver
+    env.svc.taste._classes = {"default": {"worker": "local"}}
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert driver.urls == []
+    steps = [s["text"] for s in view["steps"]]
+    assert "members.example did not let me read it (it may need you signed in)" in steps
+    assert view["answer"]["notice"]["sites"] == ["members.example"]
+
+
+async def test_a_page_that_answered_500_never_goes_to_the_browser_fallback(env, world):
+    driver = FakeBrowser()
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    env.svc.taste._classes = {"default": {"worker": "local"}}
+    world.search_results = [
+        {"url": "https://broken.example/a", "title": "Broken", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert driver.urls == []
+    assert "Could not read broken.example" in [s["text"] for s in view["steps"]]
+    assert view["answer"]["notice"] is None
+
+
+async def test_a_browser_fallback_sign_in_wall_says_a_sign_in_is_needed(env, world):
+    driver = FakeBrowser(text=LOGIN_SNAPSHOT)
+    env.svc.cfg.users[0].research_browser = True
+    env.svc.research.browser = driver
+    env.svc.taste._classes = {"default": {"worker": "local"}}
+    world.search_results = [
+        {"url": "https://members.example/a", "title": "Members", "content": "x"},
+        {"url": PAGE_URL, "title": "Story", "content": "y"},
+    ]
+    view = await finished(env, (await ask(env, "accurate: q"))["id"])
+    assert view["status"] == "done"
+    assert driver.urls == ["https://members.example/a"]
+    texts = [block["markdown"] for block in view["answer"]["blocks"] if block["type"] == "text"]
+    assert any("sign in" in text and "members.example" in text for text in texts)
+    assert "Could not read members.example" in [s["text"] for s in view["steps"]]
+    assert view["answer"]["notice"]["sites"] == ["members.example"]

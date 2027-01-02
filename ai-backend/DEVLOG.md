@@ -4538,3 +4538,25 @@
   No model, no YouTube and no network: `rule_verdict` reads only the supplied dataclasses.
 - Extension side: parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — this step is backend-only, reaches no client and
   changes no wire field or matrix row; the challenge entry lands with E10.
+
+## 2027-01-02 (UTB-1027-2: browser fallback for refused pages in the research pipeline)
+
+- `src/utubot/research.py`: `_read` now calls the research browser for a plain page read refused with 401, 403 or 429
+  when the server has a browser, the viewer has `research_browser = true` and the accurate writer's whole routed chain
+  is local (`_local_answer_model`: `[llm.answer]` through `[llm.tasks.accurate_write]`, `accurate_model` and fallbacks,
+  checked against the gateway's cached engine classes through the taste service). `_browser_fallback` gates it and
+  `_browser_page` takes `fallback=True` for the success step `Read <site> via your browser`. A fallback success sets
+  the source text and records the site as read (`ok`, one visit); a fallback sign-in wall records `sign_in_required`,
+  adds the sign-in text block and the notice, and keeps `Could not read <site>`; other browser failures keep
+  `Could not read <site>` and record nothing. Without a local model, the setting or a server browser, and for plain
+  failures other than 401/403/429, the old sign-in warning path is unchanged.
+- `tests/test_research_browse.py`: the browser fallback tests appended beside the browse-context tests (401/403/429
+  fallback success with snapshot text in the writer prompt and reading site ok; cloud-only/unknown writer skips and
+  keeps the old warning and `sign_in_required`; no `research_browser` setting skips; a 500 never calls the browser;
+  a fallback sign-in wall names the sign-in block and notice).
+- Docs: `ai/CONTRACT.md` ("Phone research: browser fallback for refused pages", addendum UTB-1027-2).
+- Tests: `cd ai-backend && uv run pytest -q tests/test_research_browse.py` and `tests/test_research.py` (168 passed).
+- Assumption: the "local model" gate is the gateway's cached engine-class list the taste service already uses (all
+  writer-chain targets `local`, fallbacks included), not the provider's network address; a fallback sign-in wall uses
+  the same sign-in block and notice as a direct browser read, and a fallback failure for another reason never asks for
+  a sign-in.
