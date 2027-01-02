@@ -111,7 +111,7 @@ def install_film_continue_routes(app: FastAPI, d: Any) -> None:
 
     @app.get("/v1/films/continue")
     async def films_continue(request: Request, user=Depends(current_user)) -> Any:
-        """Continue watching: `{"seq","generated_ms","more","items","hidden","episodes"}` (see the module text); 304 when the ETag matches."""
+        """Continue watching: `{"seq","generated_ms","more","items","hidden","episodes","watched_ids"}` (see the module text); 304 when the ETag matches."""
         start_list_fetches(user.name)
         now = now_ms()
         answer = continue_answer(svc, user.name, now)
