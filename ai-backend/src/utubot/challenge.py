@@ -12,13 +12,17 @@ With a statement the claims are the parts of that statement plus the video's lin
 says the video never spoke about it; without one the main checkable claims of the video are chosen.
 
 Row E3 weighs the evidence of each claim without a model: `rule_verdict` compares the snippets of the neutral and the
-opposite search with the claim's words and returns confirmed, refuted, mixed or insufficient with a confidence."""
+opposite search with the claim's words and returns confirmed, refuted, mixed or insufficient with a confidence.
+
+Row E4 renders the TV-first verdict article from the metadata and the verdicts: `render_article` is pure and
+deterministic, with a title heading, an overall summary, one section per claim carrying its text, label, confidence
+percentage and both sides' evidence snippets, and a closing list of the claims that could not be checked."""
 
 from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -360,12 +364,16 @@ _STOPWORDS = frozenset(
 
 @dataclass(frozen=True)
 class Verdict:
-    """What code decided about one claim from its evidence, with a confidence and a short summary."""
+    """What code decided about one claim from its evidence, with a confidence and a short summary, plus the claim's
+    text and the usable snippets of both searches for the article."""
 
     claim_id: int
     verdict: str
     confidence: float
     summary: str
+    claim_text: str = ""
+    neutral_snippets: tuple[str, ...] = ()
+    opposite_snippets: tuple[str, ...] = ()
 
 
 def _claim_terms(text: str) -> tuple[str, ...]:
@@ -406,13 +414,19 @@ def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
     neutral_strong = _strong_snippets(terms, neutral_snippets)
     opposite_strong = _strong_snippets(terms, opposite_snippets)
 
-    if not neutral_snippets and not opposite_snippets:
+    def verdict(kind: str, confidence: float, summary: str) -> Verdict:
         return Verdict(
             claim.id,
-            INSUFFICIENT,
-            0.0,
-            "Both searches failed or returned no usable snippets.",
+            kind,
+            confidence,
+            summary,
+            claim.text,
+            neutral_snippets,
+            opposite_snippets,
         )
+
+    if not neutral_snippets and not opposite_snippets:
+        return verdict(INSUFFICIENT, 0.0, "Both searches failed or returned no usable snippets.")
 
     if neutral_strong and opposite_strong:
         confidence = min(0.6, 0.4 + 0.05 * (neutral_strong + opposite_strong - 2))
@@ -420,7 +434,7 @@ def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
             f"{neutral_strong} neutral and {opposite_strong} opposite results both bear on the claim; "
             "the evidence is mixed."
         )
-        return Verdict(claim.id, MIXED, round(confidence, 2), summary)
+        return verdict(MIXED, round(confidence, 2), summary)
 
     if opposite_strong:
         confidence = min(0.95, 0.55 + 0.1 * (opposite_strong - 1))
@@ -429,7 +443,7 @@ def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
             f"{opposite_strong} opposite results contradict the claim; "
             f"{neutral_strong} neutral results support it."
         )
-        return Verdict(claim.id, REFUTED, round(confidence, 2), summary)
+        return verdict(REFUTED, round(confidence, 2), summary)
 
     if neutral_strong:
         confidence = min(0.95, 0.55 + 0.1 * (neutral_strong - 1))
@@ -438,11 +452,66 @@ def rule_verdict(claim: Claim, evidence: ClaimResults) -> Verdict:
             f"{neutral_strong} neutral results support the claim; "
             f"{opposite_strong} opposite results contradict it."
         )
-        return Verdict(claim.id, CONFIRMED, round(confidence, 2), summary)
+        return verdict(CONFIRMED, round(confidence, 2), summary)
 
-    return Verdict(
-        claim.id,
-        INSUFFICIENT,
-        0.1,
-        "Usable snippets exist but none bears on the claim.",
+    return verdict(INSUFFICIENT, 0.1, "Usable snippets exist but none bears on the claim.")
+
+
+def render_article(
+    title: str,
+    channel: str,
+    statement: str | None,
+    verdicts: Sequence[Verdict],
+) -> str:
+    """Render the TV-first verdict article from the video metadata and the verdicts. Pure and deterministic: it reads
+    only its arguments and never calls a model or the network. Every claim gets a section with its text, label,
+    confidence percentage and the usable snippets of both searches; the claims that could not be checked are listed
+    again in a closing section."""
+    items = list(verdicts)
+    total = len(items)
+    counts = {kind: 0 for kind in (CONFIRMED, REFUTED, MIXED, INSUFFICIENT)}
+    for item in items:
+        counts[item.verdict] = counts.get(item.verdict, 0) + 1
+
+    lines = [f"# {title}", f"Channel: {channel}"]
+    said = (statement or "").strip()
+    if said:
+        lines.append(f"Statement: {said}")
+    lines.append("")
+    lines.append(f"{counts[CONFIRMED]} of {total} claims confirmed")
+    lines.append(
+        f"Refuted: {counts[REFUTED]}, mixed: {counts[MIXED]}, not checked: {counts[INSUFFICIENT]}"
     )
+
+    for item in items:
+        lines.append("")
+        lines.append(f"## Claim {item.claim_id}")
+        if item.claim_text:
+            lines.append(f"**Claim:** {item.claim_text}")
+        lines.append(f"**Verdict:** {item.verdict}")
+        lines.append(f"**Confidence:** {round(item.confidence * 100)}%")
+        if item.summary:
+            lines.append(f"**Summary:** {item.summary}")
+        lines.append("")
+        lines.append("**Neutral evidence:**")
+        if item.neutral_snippets:
+            lines.extend(f"- {snippet}" for snippet in item.neutral_snippets)
+        else:
+            lines.append("- No usable snippets.")
+        lines.append("")
+        lines.append("**Opposite evidence:**")
+        if item.opposite_snippets:
+            lines.extend(f"- {snippet}" for snippet in item.opposite_snippets)
+        else:
+            lines.append("- No usable snippets.")
+
+    lines.append("")
+    lines.append("## Claims that could not be checked")
+    unchecked = [item for item in items if item.verdict == INSUFFICIENT]
+    if unchecked:
+        for item in unchecked:
+            text = item.claim_text or f"Claim {item.claim_id}"
+            lines.append(f"- {text}")
+    else:
+        lines.append("All claims were checked.")
+    return "\n".join(lines)

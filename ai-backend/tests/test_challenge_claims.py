@@ -17,7 +17,9 @@ from utubot.challenge import (
     ClaimSet,
     EvidenceResult,
     QueryEvidence,
+    Verdict,
     extract_claims,
+    render_article,
     rule_verdict,
     search_evidence,
 )
@@ -381,3 +383,97 @@ def test_confidence_is_higher_when_more_results_agree_and_lower_when_sparse_or_c
         query_evidence(claim.queries[1], ("The lighthouse was built in 1882 is disputed.",)),
     )
     assert rule_verdict(claim, mixed).confidence < sparse.confidence
+
+
+def test_rule_verdict_carries_the_claim_text_and_both_sides_snippets():
+    claim = verdict_claim()
+    evidence = evidence_for(
+        1,
+        query_evidence(
+            claim.queries[0], ("The lighthouse was built in 1882 by the harbour board.",)
+        ),
+        query_evidence(claim.queries[1], ("A bridge spans the river nearby.",)),
+    )
+    verdict = rule_verdict(claim, evidence)
+    assert verdict.claim_text == claim.text
+    assert verdict.neutral_snippets == ("The lighthouse was built in 1882 by the harbour board.",)
+    assert verdict.opposite_snippets == ("A bridge spans the river nearby.",)
+
+
+def test_the_article_has_a_title_heading_and_an_overall_summary():
+    verdicts = [
+        Verdict(1, "confirmed", 0.65, "supported", "the lighthouse was built in 1882"),
+        Verdict(2, "confirmed", 0.55, "supported", "the tower stands 62 metres"),
+        Verdict(3, "confirmed", 0.55, "supported", "the harbour board built it"),
+        Verdict(4, "refuted", 0.55, "contradicted", "the lighthouse is older than 1882"),
+        Verdict(5, "insufficient", 0.1, "no matching snippets", "the paint lasts a decade"),
+    ]
+    article = render_article(TITLE, CHANNEL, None, verdicts)
+    assert article.startswith(f"# {TITLE}")
+    assert f"Channel: {CHANNEL}" in article
+    assert "3 of 5 claims confirmed" in article
+
+
+def test_each_claim_section_shows_text_label_confidence_and_both_sides_snippets():
+    verdicts = [
+        Verdict(
+            1,
+            "confirmed",
+            0.55,
+            "one neutral result supports it",
+            "the lighthouse was built in 1882",
+            ("The lighthouse was built in 1882 by the harbour board.",),
+            ("A bridge spans the river nearby.",),
+        ),
+        Verdict(
+            2,
+            "refuted",
+            0.55,
+            "one opposite result contradicts it",
+            "the tower is 40 metres tall",
+            ("A page about lighthouses.",),
+            ("The tower is 40 metres tall is false.",),
+        ),
+    ]
+    article = render_article(TITLE, CHANNEL, "the lighthouse was built in 1882", verdicts)
+    assert "Statement: the lighthouse was built in 1882" in article
+    for verdict in verdicts:
+        assert verdict.claim_text in article
+        assert f"**Verdict:** {verdict.verdict}" in article
+        assert f"**Confidence:** {round(verdict.confidence * 100)}%" in article
+        for snippet in verdict.neutral_snippets + verdict.opposite_snippets:
+            assert snippet in article
+
+
+def test_unchecked_claims_are_listed_in_a_closing_section():
+    verdicts = [
+        Verdict(1, "confirmed", 0.55, "supported", "the lighthouse was built in 1882"),
+        Verdict(2, "insufficient", 0.0, "both searches failed", "the tower stands 62 metres"),
+        Verdict(3, "mixed", 0.4, "both sides bear on it", "the paint lasts a decade"),
+    ]
+    article = render_article(TITLE, CHANNEL, None, verdicts)
+    closing = article.split("## Claims that could not be checked", 1)[1]
+    assert "the tower stands 62 metres" in closing
+    assert "the lighthouse was built in 1882" not in closing
+    assert "the paint lasts a decade" not in closing
+
+
+def test_the_article_is_deterministic_and_calls_no_model_or_network():
+    verdicts = [
+        Verdict(
+            1,
+            "confirmed",
+            0.65,
+            "supported",
+            "the lighthouse was built in 1882",
+            ("The lighthouse was built in 1882.",),
+            ("A bridge spans the river.",),
+        ),
+    ]
+    first = render_article(TITLE, CHANNEL, None, verdicts)
+    second = render_article(TITLE, CHANNEL, None, verdicts)
+    assert first == second
+    assert (
+        render_article(TITLE, CHANNEL, None, [])
+        == "# The old lighthouse\nChannel: Harbour Stories\n\n0 of 0 claims confirmed\nRefuted: 0, mixed: 0, not checked: 0\n\n## Claims that could not be checked\nAll claims were checked."
+    )

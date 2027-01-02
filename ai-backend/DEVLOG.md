@@ -4584,3 +4584,21 @@
   writer-chain targets `local`, fallbacks included), not the provider's network address; a fallback sign-in wall uses
   the same sign-in block and notice as a direct browser read, and a fallback failure for another reason never asks for
   a sign-in.
+
+## 2027-01-02 (UTB-4195: TV-first verdict article for challenge claims)
+
+- Fourth slice of UTB-1033 (row E4 of the challenge plan): `src/utubot/challenge.py` adds the pure, deterministic
+  `render_article(title, channel, statement, verdicts)` that returns the markdown verdict article from the video
+  metadata and the list of `Verdict` objects, with no model call and no network.
+- `Verdict` carries `claim_text`, `neutral_snippets` and `opposite_snippets` (populated by `rule_verdict` from the
+  claim and its usable evidence), so the article needs only the verdicts.
+- The article opens with a heading naming the title and a metadata line for the channel (and the viewer's statement
+  when given), then an overall summary line like `3 of 5 claims confirmed` plus refuted, mixed and not-checked counts.
+  Each claim gets a section with its text, verdict label, confidence percentage, summary, and the neutral and opposite
+  evidence snippets (or `No usable snippets.` for a side with none). A closing section lists the insufficient claims
+  rather than omitting them; with none it says all claims were checked.
+- Tests: `tests/test_challenge_claims.py` keeps the E1–E3 tests unchanged and adds five E4 tests: `rule_verdict` carries
+  text and snippets, title heading and summary, per-claim text/label/percentage/both sides' snippets and statement,
+  closing list of unchecked claims, and determinism including empty verdicts. No model, no YouTube and no network.
+- Extension side: parity note in `ai/BROWSER_EXTENSION_PLAN.md` (3a) — this step is backend-only, reaches no client and
+  changes no wire field or matrix row; the challenge entry lands with E10.

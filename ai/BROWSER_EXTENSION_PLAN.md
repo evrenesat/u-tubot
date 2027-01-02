@@ -553,6 +553,12 @@ wire field and no stored result. The extension has nothing to show and no matrix
 the statement field and the claim table are still row E10 of that plan. This note is the extension's side of the parity
 box for that pull request.
 
+The verdict article of "challenge this video" (row E4 of the same plan: `challenge.py` adds the pure `render_article`
+turning the video metadata and the verdicts into a markdown article, and carries the claim text and both sides' usable
+snippets on `Verdict`) is backend-only too: no route, no wire field and no stored result. The extension has nothing to
+show and no matrix row to change; the challenge entry, the statement field and the claim table are still row E10 of
+that plan. This note is the extension's side of the parity box for that pull request.
+
 ## 3b. Parity note for the multi-user round (UTB-299)
 
 This round is a backend-only refinement of the `user-provider` matrix row (per-user AI provider key, daily cost budget and request cap): it
