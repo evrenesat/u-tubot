@@ -748,6 +748,7 @@ def continue_answer():
         for s in (1, 2, 3) for e, name in enumerate(EPISODE_NAMES, 1)]}
 
     return {"seq": 2, "generated_ms": now, "more": False, "hidden": [], "episodes": episodes,
+            "watched_ids": [],
             "items": [card(FILM_TITLES[0], "resume", 0, 0, "", 1_500_000, 8_900_000, 60_000),
                       card(FILM_TITLES[4], "next", 1, 4, "The Sealed Door", 0, 0, 3_600_000)]}
 

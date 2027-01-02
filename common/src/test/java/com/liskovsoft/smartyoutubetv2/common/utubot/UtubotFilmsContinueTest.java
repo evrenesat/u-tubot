@@ -183,6 +183,17 @@ public class UtubotFilmsContinueTest {
     }
 
     @Test
+    public void parseReadsTheServersWatchedIds() throws Exception {
+        String body = "{\"seq\":1,\"items\":[],\"hidden\":[],\"watched_ids\":[\"tt2:1:2\",\"tt1\",\"tt2:1:2\"]}";
+
+        UtubotFilmsContinue.Parsed parsed = UtubotFilmsContinue.parse(body);
+
+        assertEquals(2, parsed.watchedIds.size());
+        assertTrue(parsed.watchedIds.contains("tt1"));
+        assertTrue(parsed.watchedIds.contains("tt2:1:2"));
+    }
+
+    @Test
     public void anUnknownKindAndKeyKeepTheCard() throws Exception {
         String body = "{\"seq\":1,\"items\":[{\"title_id\":\"tt1\",\"type\":\"movie\",\"name\":\"One\",\"kind\":\"later\",\"id\":\"tt1\",\"season\":0,\"episode\":0,\"episode_title\":\"\",\"position_ms\":0,\"duration_ms\":0,\"updated_ms\":0,\"device\":\"\",\"reason\":null,\"future_key\":\"x\"}],\"hidden\":[]}";
 
