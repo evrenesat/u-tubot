@@ -1,9 +1,14 @@
 # u·tubot profiles: inventory and design (checkpoint B0, UTB-1107)
 
-Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the branch merge-base `358a32e02` against
+Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the branch merge-base `1d7b3114e` against
 `origin/main` of the u-tubot repo (`origin/main` was `6145151b6` at the B0 review, `7a30ef22a` at fix round 2, `54da31226` at the round 2
-review, `cfc3d9a2f` at fix round 3, `7dc50b8e4` at round 4, `8dc8ad31d` at round 5, `358a32e02` at fix round 6 and is `670f15fbf` at fix round 7; the branch merge-base is `358a32e02`,
-the parent of the branch's first commit `04390efef`, and `358a32e02` carries PR #1196 on top of `33a28ca80`, which carries UTB-3550, UTB-3976, UTB-3873, UTB-1161, UTB-3989, UTB-3994 and UTB-3996; `origin/main` `670f15fbf` adds UTB-4014 and UTB-4024; every line anchor below is from the branch merge-base `358a32e02`, and the route counts give both the merge-base and the current post-merge `origin/main`), the sibling `MediaServiceCore`
+review, `cfc3d9a2f` at fix round 3, `7dc50b8e4` at round 4, `8dc8ad31d` at round 5, `358a32e02` at fix round 6, `670f15fbf` at fix round 7
+and is `9050f7819` at fix round 8 (`cb5243078` at the round 7 review); the branch merge-base is `1d7b3114e`, the parent of the branch's
+first commit `3438ca771`, and `1d7b3114e` carries UTB-4049 on top of `670f15fbf` (UTB-4024), which carries `661b4e68f` (UTB-4014), which
+carries `358a32e02` (PR #1196 on top of `33a28ca80`, which carries UTB-3550, UTB-3976, UTB-3873, UTB-1161, UTB-3989, UTB-3994 and UTB-3996);
+`origin/main` `9050f7819` adds UTB-4088 after `cb5243078` (UTB-4063) and `e5da39d2e` (UTB-1071), none of which changes backend routes or tables;
+every line anchor below is from the branch merge-base `1d7b3114e`, and the route counts give both the merge-base and the current post-merge
+`origin/main`), the sibling `MediaServiceCore`
 checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
 (`ai/VOICE_CONTROL_PLAN.md`) with `realtime/internal/intent/tools.go`. Source of the plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md`
 (r2) and its review (section 7 is the build list). Paths below are relative to `ai-backend/src/utubot/` unless they start with a repo folder.
@@ -13,8 +18,8 @@ account fields is recorded in section 3.6. The open TV checks are listed there t
 
 ## 0. Summary
 
-- The server keys every per-user row by a text column `user` (the bare user name from `users.toml`). 63 tables carry it: 58 in `db.SCHEMA`
-  and 5 in the watchalong schema (`watchalong/schema.py`) that the same database loads (`db.py` l.593). Section 1 classifies all 63.
+- The server keys every per-user row by a text column `user` (the bare user name from `users.toml`). 64 tables carry it: 59 in `db.SCHEMA`
+  and 5 in the watchalong schema (`watchalong/schema.py`) that the same database loads (`db.py` l.598). Section 1 classifies all 64.
 - Profiles are a sub-key inside the paired user: a profile-scoped row is keyed `data_key = <user>` (default profile, no row moves) or
   `<user>#<profile id>`. Shared TV settings, stream keys, cuts, budgets and consent stay on the user.
 - The YouTube account the TV reports is a link key, never an authentication decision. Its stable form is an HMAC of the lower-cased email
@@ -30,32 +35,33 @@ account fields is recorded in section 3.6. The open TV checks are listed there t
 Classification: **P** = profile-scoped (a profile's own watching and choices), **U** = user-scoped (the household's or the server's),
 **A** = auth, tokens and infrastructure (not per profile, not per TV choice). The "where" column names the code that reads or writes it.
 
-### 1.1 Profile-scoped (P): 19 tables
+### 1.1 Profile-scoped (P): 20 tables
 
 | table (`db.py` line) | what it holds | where | notes |
 |---|---|---|---|
 | `film_progress` (l.345) | continue/resume rows per title | `film_progress.py`, `film_progress_routes.py`, `film_continue_routes.py`, `stremio_sync.py`, `film_episodes.py` (l.441 global scan), `film_ratings.py` (l.312 global scan), `taste_profile.py` (l.496, l.657 global scan) | the core of "continue/resume"; PK (user,id); the global scans read P rows of all keys and must account for profile keys |
 | `film_progress_conflicts` (l.353) | progress conflicts to resolve | `film_progress.py` | follows progress |
 | `film_progress_stremio_base` (l.358) | Stremio last-watched bases | `film_progress.py` | **P, but Stremio-bound**: see B4 |
+| `film_continue_seen` (l.362) | the Continue watching `seq` and fetch time per paired device (`record`, `film_continue_seen.py` l.24) | `film_continue_seen.py` (`record` l.24, `behind` l.33-75 joining `device_tokens` l.57), `film_continue_routes.py` l.104 (`GET /v1/films/continue` records the fetch), `app.py` l.1480 (`GET /v1/admin/services` calls `continue_behind` l.1487) | **P**: the cursor belongs to one profile's `film_progress.seq`; `behind` is an all-key scan over `film_progress` (l.41-45) and joins `device_tokens` via the bare user (l.57), so a profile key maps through `base_user` for that join; never copied on take-over (device fetch cursor, section 6.2) |
 | `film_states` (l.333) | want_to_watch, watched, liked, disliked (`film_states.py` l.22-28) | `film_states.py`, `film_state_routes.py`, `film_continue_routes.py`, `stremio_sync.py`, `film_episodes.py` (l.442 global scan), `film_ratings.py` (l.314 global scan), `taste_profile.py` (l.504, l.657 global scan) | the likes, dislikes and Want list of the plan; there is no separate likes or Want table; the global scans read all keys |
 | `film_titles` (l.301) | titles the profile has seen (name, poster) | `film_states.py`, `stremio_sync.py`, `film_ratings.py` (l.313 global scan), `taste_meta.py` (l.113, one passed key), `taste_profile.py` (l.511, l.657 global scan) | P; the global scans read all keys |
-| `film_prefs` (l.338) | `stremio_sync` flag, `synced_at`, `last_json`, `subtitle_json`, `progress_conflict` (added by `_add_missing_columns`, `db.py` l.486) | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | **P with one U column**: `subtitle_json` and the Stremio fields are P (Stremio-bound); `progress_conflict` is U (the per-user conflict rule, `film_progress.py` l.425-446), stays on the bare user key and is never copied into a profile |
+| `film_prefs` (l.338) | `stremio_sync` flag, `synced_at`, `last_json`, `subtitle_json`, `progress_conflict` (added by `_add_missing_columns`, `db.py` l.489) | `film_subtitle_prefs.py`, `film_progress.py`, `stremio_sync.py` | **P with one U column**: `subtitle_json` and the Stremio fields are P (Stremio-bound); `progress_conflict` is U (the per-user conflict rule, `film_progress.py` l.425-446), stays on the bare user key and is never copied into a profile |
 | `film_stream_prefs` (l.342) | the stream chosen per series | `film_stream_prefs.py`, `film_state_routes.py` | P (a viewing choice) |
 | `films_library` (l.299) | the Stremio library snapshot, one JSON per user | `stremio_library.py`, `stremio_routes.py`, `taste_profile.py` (l.514, l.657 global scan) | **P, Stremio-bound**: never copied (section 6); the global scan in `taste_profile.users` reads all keys |
-| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py` (`_finish` l.3858, `inbox.add` l.3867 ready cut), `app.py` (producers l.1678/1780/1927; inbox routes l.2029-2064) | P (plan says inbox is per profile) |
-| `research_tasks` (l.378) | research questions and answers | `research.py`, `research_sessions.py`, `watchalong/session.py` | P; `id` is AUTOINCREMENT |
-| `research_sessions` (l.385) | the session per subject | `research_routes.py`, `research_sessions.py`, `research.py` | P; `id` is AUTOINCREMENT |
-| `research_urls` (l.393) | URL dedupe per user | `research.py` | P (per task); `task_id` follows `research_tasks.id` |
+| `inbox` (l.269) | AI results for the viewer, read and dismiss state | `inbox.py`, `cuts.py` (`_finish` l.3858, `inbox.add` l.3867 ready cut), `app.py` (producers l.1771/1873/2020; inbox routes l.2122-2157) | P (plan says inbox is per profile) |
+| `research_tasks` (l.381) | research questions and answers | `research.py`, `research_sessions.py`, `watchalong/session.py` | P; `id` is AUTOINCREMENT |
+| `research_sessions` (l.388) | the session per subject | `research_routes.py`, `research_sessions.py`, `research.py` | P; `id` is AUTOINCREMENT |
+| `research_urls` (l.396) | URL dedupe per user | `research.py` | P (per task); `task_id` follows `research_tasks.id` |
 | `voice_commands` (l.282) | command history (text, outcome) | `voice.py`, `playback/routes.py` | P for the history page; retention is user-level |
-| `screen_asks` (l.373) | questions asked about a TV screen | `screens.py`, `app.py` | P (follows the viewer) |
+| `screen_asks` (l.376) | questions asked about a TV screen | `screens.py`, `app.py` | P (follows the viewer) |
 | `cut_choices` (l.243) | a viewer's cut choice per video | `cuts.py` | P |
-| `briefings` (l.408) | stored briefing documents per viewer | `briefing.py` l.320-352 (`BriefingStore`), `briefing_writer.py`, `device_commands.py` l.337 (`POST /v1/me/command`) | P; `id` is server-made and kept under the profile key; the briefing view tokens (`BriefingViews` l.354) are bound to the profile key |
-| `taste_profiles` (l.414) | computed taste profile document and brief | `taste_profile.py` l.531 (`stored`), l.600 (`recompute`), l.688 (`recompute_due`) | P (derived from this profile's watching); UTB-1093 is now in the schema |
-| `taste_exclusions` (l.417) | excluded titles and channels | `taste_profile.py`, `taste_routes.py` | P |
-| `taste_prefs` (l.419) | taste switch | `taste_profile.py`, `taste_routes.py` | P |
+| `briefings` (l.411) | stored briefing documents per viewer | `briefing.py` l.320-352 (`BriefingStore`), `briefing_writer.py`, `device_commands.py` l.337 (`POST /v1/me/command`) | P; `id` is server-made and kept under the profile key; the briefing view tokens (`BriefingViews` l.354) are bound to the profile key |
+| `taste_profiles` (l.417) | computed taste profile document and brief | `taste_profile.py` l.531 (`stored`), l.600 (`recompute`), l.688 (`recompute_due`) | P (derived from this profile's watching); UTB-1093 is now in the schema |
+| `taste_exclusions` (l.420) | excluded titles and channels | `taste_profile.py`, `taste_routes.py` | P |
+| `taste_prefs` (l.422) | taste switch | `taste_profile.py`, `taste_routes.py` | P |
 
-All 58 `db.SCHEMA` tables with a `user` column are classified here. The plan's taste profile (UTB-1093) is no longer missing: its three
-tables are in the schema and P. The phone's chosen profile is not a user-column table; it lives in `profile_devices` (section 5).
+All 59 `db.SCHEMA` tables with a `user` column are classified here. The plan's taste profile (UTB-1093) is no longer missing: its three
+tables are in the schema and P, and `film_continue_seen` (UTB-4049) is P. The phone's chosen profile is not a user-column table; it lives in `profile_devices` (section 5).
 
 ### 1.2 User-scoped (U): 30 tables in `db.SCHEMA` (the 5 watchalong U tables are in 1.3a)
 
