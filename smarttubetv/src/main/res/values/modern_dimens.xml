@@ -7,6 +7,7 @@
     <dimen name="modern_search_box_gap">9dp</dimen>
     <dimen name="modern_search_box_width">315dp</dimen>
     <dimen name="modern_search_box_height">36dp</dimen>
+    <dimen name="modern_topbar_clock_min_width">676dp</dimen>
     <dimen name="modern_logo_width">121.5dp</dimen>
     <dimen name="modern_logo_height">43dp</dimen>
     <dimen name="modern_logo_margin_end">42dp</dimen>
