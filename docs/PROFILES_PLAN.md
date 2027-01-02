@@ -1,14 +1,11 @@
 # u·tubot profiles: inventory and design (checkpoint B0, UTB-1107)
 
-Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the branch merge-base `1d7b3114e` against
-`origin/main` of the u-tubot repo (`origin/main` was `6145151b6` at the B0 review, `7a30ef22a` at fix round 2, `54da31226` at the round 2
-review, `cfc3d9a2f` at fix round 3, `7dc50b8e4` at round 4, `8dc8ad31d` at round 5, `358a32e02` at fix round 6, `670f15fbf` at fix round 7
-and is `24d07ef2e` at fix round 8 (after `9050f7819`; `cb5243078` at the round 7 review); the branch merge-base is `1d7b3114e`, the parent of the branch's
-first commit `3438ca771`, and `1d7b3114e` carries UTB-4049 on top of `670f15fbf` (UTB-4024), which carries `661b4e68f` (UTB-4014), which
-carries `358a32e02` (PR #1196 on top of `33a28ca80`, which carries UTB-3550, UTB-3976, UTB-3873, UTB-1161, UTB-3989, UTB-3994 and UTB-3996);
-`origin/main` `24d07ef2e` adds a happy-path script fix after `9050f7819` (UTB-4088), which follows `cb5243078` (UTB-4063) and `e5da39d2e` (UTB-1071); none of those commits changes backend routes or tables;
-every line anchor below is from the branch merge-base `1d7b3114e`, and the route counts give both the merge-base and the current post-merge
-`origin/main`), the sibling `MediaServiceCore`
+Status: design, for review before B1. No code changed by this note.
+
+This is a snapshot of main at commit `1d7b3114e`. Every line number and every count below belongs to that commit and is not kept up to date:
+main moves on, so find the code by the names given here. B1 makes its own list from the main it is built on and checks itself against that.
+
+Read-only inventory of the u-tubot repo at that commit, the sibling `MediaServiceCore`
 checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
 (`ai/VOICE_CONTROL_PLAN.md`) with `realtime/internal/intent/tools.go`. Source of the plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md`
 (r2) and its review (section 7 is the build list). Paths below are relative to `ai-backend/src/utubot/` unless they start with a repo folder.
@@ -112,10 +109,10 @@ The plan said "about 55"; the taste tables, `film_continue_seen` and the 5 watch
 ### 1.4 Routes that read the user (the resolver's call sites)
 
 `ai-backend/src/utubot/app.py` `current_user` (l.813) and `authenticated` (l.790) resolve the `UserConfig`. Counted in the top-level
-`src/utubot/*.py` modules at the branch merge-base `1d7b3114e`: 241 route decorators (`@app.get/post/put/delete`) across 19
+`src/utubot/*.py` modules at the snapshot commit: 241 route decorators (`@app.get/post/put/delete`) across 19
 modules; the three `mcp_server.py` routes are themselves `@app.post/get/delete` decorators (`mcp_server.py` l.119, l.141, l.149) and are already included in that 241 count, and `mcp_server.py` has no `@router` decorators; 176 exact `Depends(current_user)` dependencies plus one `Depends(current_user_or_query)` (`app.py` l.2163), i.e. 177 dependencies across 18 modules; and `user.name` in 273 occurrences
 across 20 top-level modules (265 of them in the 19 decorator modules; `auth.py`, `research.py` and `webauth.py` add the other 8; `film_continue_routes.py` l.104 adds the 273rd with `record(svc.db, user.name, device_id, answer["seq"], now)`).
-`watchalong/routes.py` and `playback/routes.py` add more. At current `origin/main` `24d07ef2e` (after `9050f7819`; `cb5243078` at the round 7 review) the counts are the same: 241 decorators (UTB-4014's two admin routes `GET /v1/admin/users/{name}/secrets` and `POST /v1/admin/tv-accounts` in `app.py` are already in the merge-base `1d7b3114e`), 177 dependencies and 273 `user.name` occurrences; the main commits after `1d7b3114e` (UTB-1071, UTB-4063, UTB-4088 and the happy-path script fix `24d07ef2e`) touch no backend route module. B1 is built from post-merge main and checks its matrix against 241/177/273 (also 241/177/273 at the merge-base `1d7b3114e`). The web UI (`web/`) reaches the same routes through a cookie session.
+`watchalong/routes.py` and `playback/routes.py` add more. The two admin routes of UTB-4014 (`GET /v1/admin/users/{name}/secrets` and `POST /v1/admin/tv-accounts` in `app.py`) are counted. B1 counts again on the main it is built on: these numbers are for orientation, not a check. The web UI (`web/`) reaches the same routes through a cookie session.
 
 Route groups that read a P table (B0 grouping; every module is named so B1 can check the list against `app.routes`):
 
@@ -170,7 +167,7 @@ data key; where it needs a U row or the base user (auth, `user_voice` retention,
 - `research_sessions.py` `backfill` (l.81-106) scans all `research_tasks` with `session_id IS NULL` and joins/creates sessions under
   the same P key `row["user"]`; it needs no base-user lookup and stays global.
 
-The per-route list (241 decorators on post-merge main `24d07ef2e` and at the merge-base `1d7b3114e`) is generated from `app.routes` in B1 and checked by the isolation
+The per-route list (241 decorators at the snapshot commit) is generated from `app.routes` in B1 and checked by the isolation
 test (section 7, item 2). `watchalong/routes.py` touches only the watchalong U tables of section 1.3a. `shelf.py` reads the U `jobs` and
 `cut_requests` tables and only imports the `THUMBNAIL_URL` constant from `inbox.py`; it touches no P table.
 
