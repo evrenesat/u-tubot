@@ -134,6 +134,26 @@ def test_every_key_brought_by_a_version_says_so(schema):
         "screen.share",
         "analysis.analysis_speed",
     }
+    assert {s["key"] for s in schema.doc["settings"] if s["since"] == 4} == {
+        "phone.server",
+        "phone.unpair",
+        "phone.app_updates",
+        "phone.stand_on_charger",
+        "phone.wake_word_enabled",
+        "phone.listen_scope",
+        "phone.release_mic_for_other_apps",
+        "phone.sleep_after_min",
+        "phone.sleep_awake_charging",
+        "phone.pause_listening",
+        "phone.sensitivity",
+        "phone.input_gain",
+        "phone.mic_source",
+        "phone.max_record_s",
+        "phone.spoken_detail",
+        "phone.send_after_s",
+        "phone.prompt_timeout_s",
+        "phone.theme_mode",
+    }
     assert {s["key"] for s in schema.doc["settings"] if s["since"] == 2} == {
         "cuts.auto_trailer",
         "cuts.cuts_model",
