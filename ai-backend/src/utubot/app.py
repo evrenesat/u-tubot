@@ -577,9 +577,12 @@ def create_app(
             changelog.rebuild(svc.db, svc.build.root)
             if changelog.record_deploy(svc.db, svc.build) and cfg.llm.changelog:
                 await changelog.polish_latest_deploy(svc.db, svc.llm, cfg.llm.changelog)
-            record_phone_feed()
         except Exception:  # a history that cannot be written must not stop the server
             logging.getLogger(__name__).exception("recording the deploy failed")
+        try:
+            record_phone_feed()
+        except Exception:  # a history that cannot be written must not stop the server
+            logging.getLogger(__name__).exception("recording the phone feed failed")
         svc.jobs.start()
         svc.cuts.start()
         svc.screen_asks.start()

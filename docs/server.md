@@ -427,8 +427,8 @@ version yet; a TV and the phone are not in it, and `utubot user devices` prints 
 that reported one.
 
 `GET /v1/admin/apps` (admin only) serves the admin's Apps and devices view: the latest published version of
-the phone, TV and extension channels (name, code, published time, notes) and every paired device that reported
-(TV, phone, extension) with its name, kind, installed app version, last seen and a badge `up to date` or
+the phone, TV and extension channels (name, code, published time, notes) and every paired device, whether it
+reported or not, with its name, kind, installed app version, last seen and a badge `up to date` or
 `update available` compared with its channel (no badge when the channel has no published version; `unknown`
 when the channel is published but the device never reported a version). Devices with an update come first. A
 paired phone that never reported is listed as kind phone with `unknown` (and the page says its installed version
@@ -448,7 +448,7 @@ no external requests). Everything it shows comes from authenticated JSON endpoin
 | Filters | hide and mark topics as chips, thresholds as sliders, mark-only |
 | Captions | the automatic-transcription policy, "transcribe this video" from a link, the job list with cancel and retry; every job links to its [detail report](#job-details) |
 | TVs | *Link a TV* (one-time link and QR, the steps), linked devices with revoke, the TV settings kept on the server |
-| Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, *Apps and devices* (latest published phone, TV and extension versions with notes, and every paired TV, phone and extension with its installed version, last seen and update badge), and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
+| Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, *Apps and devices* (admin only: latest published phone, TV and extension versions with notes, and every paired TV, phone and extension with its installed version, last seen and update badge), and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
 | Admin | users (add, set a password, admin flag, pairing code), *Add a TV for someone else* (new account, chosen film keys shared, one setup link, optional old pairing revoke), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call), and the LLM routing page (`#/admin/llm-routes`, `GET /v1/admin/llm-routes`): each `[llm.tasks.<name>]` route, the alias and fallback that serve it, its flags, and the last 24 hours' calls, p50/p90/first-token time, tokens, answering aliases and fallbacks/errors |
 
 Screenshots (390 x 844 at 2x): [home](screenshots/webui/02-home.png), [models](screenshots/webui/04-models.png),
