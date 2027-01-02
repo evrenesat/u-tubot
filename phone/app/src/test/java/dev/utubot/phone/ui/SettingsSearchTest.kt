@@ -129,6 +129,31 @@ class SettingsSearchTest {
     }
 
     @Test
+    fun theMicrophoneSourceOptionHelpPhrasesAreSearchable() {
+        val screen = settingsRows(null, ListenScope.Always)
+        val row = screen.single { it.title == "Microphone source (debug build)" }
+        val phrases = listOf(
+            "The default and the best choice.",
+            "Many phones add automatic gain here, so the level changes.",
+            "Raw sound with no gain or noise handling: quiet and noisy. Not on every phone.",
+            "Test builds only: plays a file instead of the microphone.",
+        )
+        for (phrase in phrases) {
+            assertTrue("the microphone source row misses \"$phrase\"", row.help.contains(phrase))
+            assertEquals(
+                listOf("Microphone source (debug build)"),
+                SettingsSearch.search(screen, phrase).map { it.title },
+            )
+        }
+        for (query in listOf("best choice", "many phones", "level changes", "not on every phone", "plays a file")) {
+            assertEquals(
+                listOf("Microphone source (debug build)"),
+                SettingsSearch.search(screen, query).map { it.title },
+            )
+        }
+    }
+
+    @Test
     fun theSleepRowsOfTheScreenAreInTheIndex() {
         val screen = settingsRows(null, ListenScope.Always)
         assertTrue(screen.any { it.title == "Sleep when unused" && it.help.contains("without use") })
@@ -211,6 +236,7 @@ class SettingsSearchTest {
         val queries = listOf(
             "a", "e", "phone", "running", "on screen", "runs", "only", "hey jarvis", "wake word",
             "quiet voices", "copes", "1.0x", "diagnostics line", "restart", "theme", "sleep",
+            "best choice", "many phones", "level changes", "not on every phone", "plays a file",
         )
         for (scope in ListenScope.entries) {
             for (phrase in listOf(null, "hey jarvis")) {

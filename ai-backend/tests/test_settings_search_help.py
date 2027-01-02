@@ -168,6 +168,49 @@ def test_the_phone_rows_carry_the_help_text_of_the_screen():
     )
 
 
+def test_the_microphone_source_option_help_phrases_are_in_the_row_and_the_schema():
+    screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
+    rows = screen[screen.index("fun settingsRows") :]
+    mic_source = (
+        ROOT
+        / "phone"
+        / "app"
+        / "src"
+        / "main"
+        / "java"
+        / "dev"
+        / "utubot"
+        / "phone"
+        / "voice"
+        / "MicSource.kt"
+    ).read_text(encoding="utf-8")
+    schema = ss.default_schema()
+    setting = schema.by_key["phone.mic_source"]
+    server = fold(setting["description"] + " " + setting.get("help", ""))
+    phrases = (
+        "The default and the best choice.",
+        "Many phones add automatic gain here, so the level changes.",
+        "Raw sound with no gain or noise handling: quiet and noisy. Not on every phone.",
+        "Test builds only: plays a file instead of the microphone.",
+    )
+    for phrase in phrases:
+        assert fold(phrase) in server, f"the schema misses the microphone source help {phrase!r}"
+        assert phrase in mic_source, f"the microphone source option misses the help {phrase!r}"
+    assert "MIC_SOURCE_HELP" in rows, (
+        "the phone microphone source row does not carry the option help"
+    )
+    assert 'MicSource.entries.joinToString(" ") { "${it.label}: ${it.help}" }' in screen
+    for query in (
+        "best choice",
+        "many phones",
+        "level changes",
+        "not on every phone",
+        "plays a file",
+    ):
+        hits = si.search(si.build(schema.doc), query, limit=len(schema.doc["settings"]))
+        assert any(hit["key"] == "phone.mic_source" for hit in hits), query
+
+
 def test_the_phone_row_keys_are_the_server_index_keys():
     screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
     phone_keys = set(re.findall(r'"(phone\.[a-z0-9_]+)"', screen))

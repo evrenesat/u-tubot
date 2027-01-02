@@ -49,11 +49,16 @@ scope's line through `wakeWordHelp(scope)`.
 ## What was built
 
 - **Schema** (`ai/settings/schema.json`, `settingsschema.py`): an optional `help` field, at most
-  `MAX_HELP_CHARS` (160) characters, never a copy of the title or the description. The nine TV/web settings carry
+  `MAX_HELP_CHARS` (320) characters, never a copy of the title or the description. The nine TV/web settings carry
   the help text the TV shows under them (`utubot_strings.xml` descriptions): assess, mark only, answer in menu,
   summary panel, auto captions, auto cuts, trailer for films, update checks, development mode. The phone settings
   also carry their row help text (wake word, input gain, microphone source), so the server index finds the same
-  phrases as the phone's local list. Adding the phone keys raised `schema_version` to 4 and gave them `since: 4`.
+  phrases as the phone's local list. The microphone source schema description and help carry the full option help
+  lines the screen shows under each option ("The default and the best choice.", "Many phones add automatic gain
+  here, so the level changes.", "Raw sound with no gain or noise handling: quiet and noisy. Not on every phone.",
+  "Test builds only: plays a file instead of the microphone."); the phone row builds the same text from
+  `MicSource.entries`, so online and offline searches agree sentence for sentence. Adding the phone keys raised
+  `schema_version` to 4 and gave them `since: 4`.
 - **Web** (`web/ui/js/pages/settings.js`): `SEARCHABLE` is `title, description, help`. The page draws the
   schema as it comes, so a setting with help is searched without another UI edit, and the server index
   (`GET /v1/settings/index`) supplies the ranked hits; the page orders pages, groups and rows by that rank, and

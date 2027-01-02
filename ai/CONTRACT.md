@@ -1671,7 +1671,7 @@ Real-Debrid proxy: a TV with such a token then plays no film until it is paired.
 
 - `GET /v1/settings/schema` -> the file `ai/settings/schema.json` (`schema_version`, `groups`, `settings`); `ETag` is the
   `schema_version`. A setting is named only there. Per setting: `key` (`ai.summary_panel`), `group`, `title` (at most 60 characters),
-  `description` (at most 160), `type` (`bool`, `int`, `float`, `enum`, `string`, `list`, `model`, `prompt`, `secret`), `default`, the range
+  `description` (at most 160), optional `help` (at most 320), `type` (`bool`, `int`, `float`, `enum`, `string`, `list`, `model`, `prompt`, `secret`), `default`, the range
   (`min`, `max`, `step`, `presets`, `choices`, `max_items`, `max_len`), `scope` (`user` or `device`), `device_override` (one TV may hold
   its own value), `remote` (`rw`, `ro`, `none`), `confirm`, `clients` (`tv`, `extension`, `web`, `phone`), `since`, `phase`, `store`, `tv_pref`.
   A client sends its schema version and ignores keys it does not know; the server never sends a key with a higher `since`.

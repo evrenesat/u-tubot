@@ -113,9 +113,9 @@ private fun wakeWordHelp(scope: ListenScope): String =
     if (scope == ListenScope.ForegroundOnly) WAKE_LISTENS_ON_SCREEN else WAKE_LISTENS_WHEN_RUNNING
 
 /** The microphone source row's help line: the schema description plus its schema help, the same words the server index reads. */
-private const val MIC_SOURCE_HELP =
-    "A microphone source change applies the next time listening starts. Voice recognition: tuned for speech with a steady level. " +
-        "Microphone: general source with automatic gain. Unprocessed: raw sound, quiet and noisy. Injected file: test builds only."
+private val MIC_SOURCE_HELP =
+    "A microphone source change applies the next time listening starts. " +
+        MicSource.entries.joinToString(" ") { "${it.label}: ${it.help}" }
 
 /** The short note a setting block shows when its controls are hidden by the screen state, or null when they are shown. */
 internal fun hiddenSettingNote(key: String, wakeWordEnabled: Boolean, mic: MicStatus, debuggable: Boolean): String? = when (key) {
