@@ -1,7 +1,7 @@
-"""The settings search (UTB-1659): one index of title, description, key and help text serves the phone,
+"""The settings search (UTB-1659): one index of title, description and help text serves the phone,
 the web and the TV. Each client keeps its own copy of the rule, so this test reads the three sources and
-applies the rule they share: every word of the query matches inside the title, the description or key
-(web), the title or the help text (phone), or the title, dialog title, path or help text (TV), case and
+applies the rule they share: every word of the query matches inside the title, the description or help text
+(web), the title, section path or help text (phone), or the title, dialog title, path or help text (TV), case and
 accents ignored. The cache settings are checked against the TV index (ai/PHONE_SETTINGS_SEARCH_PLAN.md).
 """
 
@@ -12,6 +12,7 @@ import re
 import unicodedata
 from pathlib import Path
 
+from utubot import settingsindex as si
 from utubot import settingsschema as ss
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,8 +98,8 @@ def web_matches(setting: dict, query: str) -> bool:
     )
 
 
-def test_the_web_search_reads_the_four_fields_of_the_shared_index():
-    assert web_searchable_fields() == ["title", "description", "key", "help"]
+def test_the_web_search_reads_the_three_fields_of_the_shared_index():
+    assert web_searchable_fields() == ["title", "description", "help"]
 
 
 def test_the_web_finds_a_setting_by_its_help_text_alone():
@@ -130,13 +131,20 @@ def test_the_phone_screen_has_a_search_field_over_the_shared_rule():
     screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
     matcher = PHONE_MATCHER_KT.read_text(encoding="utf-8")
     assert 'label = { Text("Search settings") }' in screen
-    assert "SettingsSearch.search(settingsRows(phrase, settings.listenScope), query)" in screen
-    # the phone half of the rule: every word in the title or the help text, case and accents ignored
+    assert "settingsRows(phrase, settings.listenScope)" in screen
+    assert "SettingsSearch.results(" in screen
+    assert "UtubotApi(address, token).settingsIndex(query)" in screen
+    # the phone half of the rule: title, path and help, case and accents ignored (the key only maps server hits)
     assert (
         "Normalizer.Form.NFD" in matcher
         and "lowercase()" in matcher
         and "it.contains(word)" in matcher
+        and "title" in matcher
+        and "path" in matcher
+        and "help" in matcher
     )
+    rank_source = matcher[matcher.index("fun rank") : matcher.index("fun fromServer")]
+    assert "row.key" not in rank_source
 
 
 def test_the_phone_rows_carry_the_help_text_of_the_screen():
@@ -149,11 +157,25 @@ def test_the_phone_rows_carry_the_help_text_of_the_screen():
         "nothing is read aloud",
     ):
         assert phrase in rows, f"the settings rows lost the help phrase {phrase!r}"
-    # the wake word's help line follows the listening scope: the row reads it, and both of its lines carry the phrase
-    assert "wakeWordHelp(scope)" in rows, "the wake word row does not read the scope-aware help"
-    assert screen.count("Open the app once after a restart") == 2, (
-        "both wake word help lines must carry the phrase"
+    # the wake word search row carries the schema description and both scope help lines, so an online
+    # and an offline search return the same rows whatever ListenScope is (the screen still shows one line)
+    assert "WAKE_WORD_SEARCH_HELP" in rows, "the wake word row does not carry both scope help lines"
+    assert "WAKE_LISTENS_WHEN_RUNNING" in screen and "WAKE_LISTENS_ON_SCREEN" in screen
+    assert "The wake word listens while the app is running." in screen
+    assert "The wake word listens while the app is on screen." in screen
+    assert "wakeWordHelp(settings.listenScope)" in screen, (
+        "the screen no longer shows the active scope line"
     )
+
+
+def test_the_phone_row_keys_are_the_server_index_keys():
+    screen = PHONE_SCREEN_KT.read_text(encoding="utf-8")
+    phone_keys = set(re.findall(r'"(phone\.[a-z0-9_]+)"', screen))
+    assert len(phone_keys) == 18, sorted(phone_keys)
+    schema = ss.default_schema()
+    index_keys = {e["key"] for e in si.build(schema.doc)}
+    assert phone_keys <= index_keys
+    assert {s["key"] for s in schema.doc["settings"] if s.get("clients") == ["phone"]} == phone_keys
 
 
 # ---- the TV (settings_index.json + SettingsSearch.java) ------------------------------------------
