@@ -103,6 +103,8 @@ class FakeHost:
         self.leases = []
         self.on_gate = lambda: None
         self.on_install = lambda address: None
+        self.serials = {address: serial for _name, _kind, address, serial in driver.DEVICES if serial}
+        self.listed = []
 
     def per_device(self, value, address):
         return value.get(address, 0) if isinstance(value, dict) else value
@@ -140,8 +142,12 @@ class FakeHost:
             code = 0
         elif program == "adb" and "mdns" in argv:
             out = self.mdns
+        elif program == "adb" and argv[1:] == ["devices"]:
+            out = "List of devices attached\n" + "".join(f"{name}\tdevice\n" for name in self.listed)
         elif program == "adb" and "get-state" in argv:
             code, out = (1, "error") if address in self.off else (0, "device")
+        elif program == "adb" and "getprop" in argv:
+            code, out = (1, "error") if address in self.off else (0, self.serials.get(address, "") + "\n")
         elif program == "adb" and "package" in argv:
             version = self.per_device(self.tv_installed, address) or ""
             out = f"    versionName={version}\n"
@@ -641,7 +647,7 @@ class DriverTests(unittest.TestCase):
 
     def test_this_mornings_sequence(self):
         """0.3.189 passed and was promoted, the TCL is behind and the onn box is off; 0.3.190 appears and the host is busy."""
-        tcl, onn = "192.168.1.195:5555", "192.168.1.182:5555"
+        tcl, onn = "192.168.1.195:5555", "192.168.1.130:5555"
         published = [{"tag_name": "utubot-v0.3.190", "draft": False, "prerelease": True}, {"tag_name": "utubot-v0.3.189", "draft": False, "prerelease": False}]
         self.write_pass("0.3.189")
         self.hold_lease()
@@ -666,6 +672,70 @@ class DriverTests(unittest.TestCase):
         self.assertNotIn("tv-onn", record["did"])  # off: nothing was tried
         self.assertIn((train.DEVICE_OFF, "tv-onn"), [(r["code"], r.get("subject")) for r in record["reasons"]])
         self.assertTrue(driver.status_line(record["state"], record["line"], driver.reasons_of(record)).endswith("| device_off: tv-onn"))
+
+    def test_the_onn_box_is_found_at_its_first_guess_when_its_serial_matches(self):
+        self.write_pass("0.3.171")
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed="0.3.170")
+        installed = []
+        host.on_install = installed.append
+        record = driver.tick(run=host)
+        self.assertIn("install 0.3.171 on tv-onn: done", record["did"])
+        self.assertIn("192.168.1.130:5555", installed)
+        self.assertNotIn("192.168.1.182:5555", installed)
+
+    def test_the_onn_box_is_found_at_another_address_when_it_moved(self):
+        self.write_pass("0.3.171")
+        old, moved = "192.168.1.130:5555", "192.168.1.160:5555"
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed="0.3.170", off=[old])
+        host.listed = [moved]
+        host.serials = {moved: "GUSA2431032935"}
+        installed = []
+        host.on_install = installed.append
+        record = driver.tick(run=host)
+        self.assertIn("install 0.3.171 on tv-onn: done", record["did"])
+        self.assertIn(moved, installed)
+        self.assertNotIn(old, installed)
+
+    def test_the_onn_box_is_found_by_mdns_when_it_moved(self):
+        self.write_pass("0.3.171")
+        old, moved = "192.168.1.130:5555", "192.168.1.161:5555"
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed="0.3.170", off=[old])
+        host.mdns = f"adb-GUSA2431032935 _adb-tls-connect._tcp {moved}\n"
+        host.serials = {moved: "GUSA2431032935"}
+        installed = []
+        host.on_install = installed.append
+        record = driver.tick(run=host)
+        self.assertIn("install 0.3.171 on tv-onn: done", record["did"])
+        self.assertIn(moved, installed)
+        self.assertNotIn(old, installed)
+
+    def test_the_onn_box_is_not_installed_on_a_device_at_its_old_address(self):
+        self.write_pass("0.3.171")
+        old, moved = "192.168.1.130:5555", "192.168.1.162:5555"
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed="0.3.170")
+        host.listed = [old, moved]
+        host.serials = {old: "OTHER1234567890", moved: "GUSA2431032935"}
+        installed = []
+        host.on_install = installed.append
+        record = driver.tick(run=host)
+        self.assertIn("install 0.3.171 on tv-onn: done", record["did"])
+        self.assertIn(moved, installed)
+        self.assertNotIn(old, installed)
+
+    def test_the_onn_box_is_off_when_no_device_has_its_serial(self):
+        self.write_pass("0.3.171")
+        old, other = "192.168.1.130:5555", "192.168.1.163:5555"
+        host = FakeHost(releases=[{"tag_name": "utubot-v0.3.171", "draft": False, "prerelease": False}], tv_installed="0.3.170", off=[old])
+        host.listed = [other]
+        host.serials = {other: "OTHER1234567890"}
+        self.seen_today("tv-onn")
+        installed = []
+        host.on_install = installed.append
+        record = driver.tick(run=host)
+        self.assertNotIn("tv-onn", record["did"])
+        self.assertIn((train.DEVICE_OFF, "tv-onn"), [(r["code"], r.get("subject")) for r in record["reasons"]])
+        self.assertNotIn(old, installed)
+        self.assertNotIn(other, installed)
 
     def test_a_device_that_comes_on_is_installed_in_the_very_next_tick(self):
         tcl = "192.168.1.195:5555"

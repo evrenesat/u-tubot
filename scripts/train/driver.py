@@ -108,12 +108,13 @@ AWAIT_TIMEOUT_S = 6 * 3600
 AWAIT_POLL_S = 30
 RUN_LOG_KEEP = 2000
 
-# name, kind, adb address (TV) or serial (phone). The TCL is updated but the app is never launched on it (tv-install enforces it).
+# name, kind, adb address (TV) or serial (phone), and the TV's serial number (empty for phones and the TCL).
+# A TV with a serial is found by that serial: its address is the first guess. The TCL is updated but the app is never launched on it (tv-install enforces it).
 DEVICES = (
-    ("tv-tcl", train.TV, "192.168.1.195:5555"),
-    ("tv-onn", train.TV, "192.168.1.182:5555"),
-    ("phone-xcover7", train.PHONE, "R5GL10H7K8N"),
-    ("phone-s24", train.PHONE, "R3CXB0G2CMP"),
+    ("tv-tcl", train.TV, "192.168.1.195:5555", ""),
+    ("tv-onn", train.TV, "192.168.1.130:5555", "GUSA2431032935"),
+    ("phone-xcover7", train.PHONE, "R5GL10H7K8N", ""),
+    ("phone-s24", train.PHONE, "R3CXB0G2CMP", ""),
 )
 
 
@@ -350,6 +351,60 @@ def tv_in_use(address: str, run=subprocess.run) -> bool:
     return bool(re.search(rf"{re.escape(TV_PACKAGE)}/.*Playback", front))
 
 
+def adb_address_serial(address: str, run=subprocess.run) -> str:
+    """The serial number of the device at `address`, or empty when it does not answer."""
+    sh(["adb", "connect", address], run)
+    code, _ = sh(["adb", "-s", address, "get-state"], run)
+    if code != 0:
+        return ""
+    code, out = sh(["adb", "-s", address, "shell", "getprop", "ro.serialno"], run)
+    return out.strip() if code == 0 else ""
+
+
+def adb_devices(run=subprocess.run) -> list[str]:
+    """The identifiers `adb devices` lists as connected devices."""
+    _, out = sh(["adb", "devices"], run)
+    found = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            found.append(parts[0])
+    return found
+
+
+def mdns_addresses(text: str) -> list[str]:
+    """The host:port addresses in the output of `adb mdns services`, once each."""
+    seen = []
+    for address in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b", text):
+        if address not in seen:
+            seen.append(address)
+    return seen
+
+
+def resolve_tv(address: str, serial: str, run=subprocess.run) -> str | None:
+    """The address to install on: without a serial the address itself; with one, the address when its serial matches, otherwise
+    a connected device (`adb devices`) or an mDNS one (`adb mdns services`) whose serial matches; None when none matches."""
+    if not serial:
+        return address
+    if adb_address_serial(address, run) == serial:
+        return address
+    seen = {address}
+    for candidate in adb_devices(run):
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if adb_address_serial(candidate, run) == serial:
+            return candidate
+    _, mdns = sh(["adb", "mdns", "services"], run)
+    for candidate in mdns_addresses(mdns):
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if adb_address_serial(candidate, run) == serial:
+            return candidate
+    return None
+
+
 def probe_tv(address: str, run=subprocess.run, waker_busy: bool | None = None) -> tuple[bool, str, bool]:
     """(reachable, installed version, in use). The waker's answer about playback wins when there is one."""
     sh(["adb", "connect", address], run)
@@ -394,11 +449,15 @@ def collect(state: dict, run=subprocess.run, waker=waker_busy) -> train.Facts:
     phone_wanted = train.newest_phone(releases)
     mdns = phones_in_mdns(run)
     devices = []
-    for name, kind, address in DEVICES:
+    for name, kind, address, serial in DEVICES:
         record = records.setdefault(name, {})
         failures, error = int(record.get("failures", 0)), str(record.get("last_error", ""))
         if kind == train.TV:
-            reachable, installed, busy = probe_tv(address, run, waker_busy=waker(name))
+            resolved = resolve_tv(address, serial, run)
+            if resolved is None:
+                reachable, installed, busy = False, "", False
+            else:
+                reachable, installed, busy = probe_tv(resolved, run, waker_busy=waker(name))
             if not reachable:
                 error = error or "not reachable over adb"
             stale = seen_state(record, reachable)
@@ -565,7 +624,12 @@ def install_device(device: train.Device, address: str, version: str, state: dict
 
 def install_one(action: train.Action, facts: train.Facts, state: dict, run=subprocess.run) -> str:
     device = next(d for d in facts.devices if d.name == action.device)
-    address = next(address for name, _, address in DEVICES if name == device.name)
+    guess, serial = next((address, serial) for name, _, address, serial in DEVICES if name == device.name)
+    address = resolve_tv(guess, serial, run)
+    if address is None:
+        detail = f"no device with serial {serial} answers"
+        state["devices"][device.name]["last_error"] = detail
+        return f"install {action.version} on {device.name}: off: {detail}"
     result, detail = install_device(device, address, action.version, state, run)
     record = state["devices"][device.name]
     if result == "done":

@@ -458,7 +458,8 @@ scripts/utubot-preview --plan conduktor/UTB-1145             # what it would get
 ### Sprint recipe (build `devel` and put it on one TV)
 
 `scripts/utubot-sprint` is the split, never-as-root form of the preview cycle above, for one target at a time
-(the names and addresses are `scripts/sprint-targets`: `tv-onn`, `tv-tcl`):
+(`scripts/sprint-targets` holds one `name address [serial]` per line: `tv-onn`, `tv-tcl`; a TV's serial finds it at its
+current address through `adb devices` or `adb mdns services` when its first-guess address does not answer with it):
 
 ```sh
 scripts/utubot-sprint await COMMIT NUMBER TARGET   # start the detached job if needed; report stage or result

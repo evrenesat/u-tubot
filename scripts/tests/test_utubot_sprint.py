@@ -42,20 +42,38 @@ def sha256(data: bytes) -> str:
 
 
 class TargetsTests(unittest.TestCase):
-    def test_parse_targets_reads_name_and_address(self):
-        text = "# comment\n\ntv-tcl 192.168.1.195:5555\ntv-onn\t192.168.1.182:5555\n"
-        self.assertEqual(sprint.parse_targets(text), {"tv-tcl": "192.168.1.195:5555", "tv-onn": "192.168.1.182:5555"})
+    def test_parse_targets_reads_name_address_and_optional_serial(self):
+        text = "# comment\n\ntv-tcl 192.168.1.195:5555\ntv-onn\t192.168.1.130:5555 GUSA2431032935\n"
+        self.assertEqual(sprint.parse_targets(text), {
+            "tv-tcl": sprint.Target("192.168.1.195:5555"),
+            "tv-onn": sprint.Target("192.168.1.130:5555", "GUSA2431032935"),
+        })
+
+    def test_an_old_targets_file_without_a_serial_still_works(self):
+        text = "tv-tcl 192.168.1.195:5555\ntv-onn 192.168.1.130:5555\n"
+        self.assertEqual(sprint.parse_targets(text), {
+            "tv-tcl": sprint.Target("192.168.1.195:5555"),
+            "tv-onn": sprint.Target("192.168.1.130:5555"),
+        })
+
+    def test_shipped_targets_name_the_onn_box_serial(self):
+        targets = sprint.parse_targets((ROOT / "scripts" / "sprint-targets").read_text())
+        self.assertEqual(targets["tv-onn"], sprint.Target("192.168.1.130:5555", "GUSA2431032935"))
+        self.assertEqual(targets["tv-tcl"], sprint.Target("192.168.1.195:5555"))
 
     def test_parse_targets_refuses_a_bad_line(self):
         with self.assertRaises(ValueError):
             sprint.parse_targets("tv-onn\n")
+        with self.assertRaises(ValueError):
+            sprint.parse_targets("tv-onn 192.168.1.130:5555 GUSA2431032935 extra\n")
 
 
 class SprintBase(unittest.TestCase):
     COMMIT = "a" * 40
     NUMBER = "42"
     TARGET = "tv-onn"
-    ADDRESS = "192.168.1.182:5555"
+    ADDRESS = "192.168.1.130:5555"
+    SERIAL = "GUSA2431032935"
     VERSION = "0.3.13-sha" + "a" * 8
 
     def setUp(self):
@@ -83,8 +101,25 @@ class SprintBase(unittest.TestCase):
         self.preview_sha = self.COMMIT
         self.preview_results_override = None
         self.preview_final_override = None
+        self.adb_off: set[str] = set()
+        self.adb_serials: dict[str, str] = {}
+        self.adb_listed: list[str] = []
+        self.adb_mdns = ""
 
     # -- fakes ---------------------------------------------------------
+    def fake_adb(self, argv):
+        address = argv[2] if len(argv) > 2 and argv[1] == "-s" else ""
+        if argv[1:] == ["devices"]:
+            return 0, "List of devices attached\n" + "".join(f"{name}\tdevice\n" for name in self.adb_listed)
+        if argv[1:] == ["mdns", "services"]:
+            return 0, self.adb_mdns
+        if argv[1:] == ["connect"] or (argv[1] == "connect" and len(argv) > 2):
+            return 0, "connected\n"
+        if argv[1] == "-s" and "get-state" in argv:
+            return (1, "error\n") if address in self.adb_off else (0, "device\n")
+        if argv[1] == "-s" and "getprop" in argv:
+            return 0, self.adb_serials.get(address, "") + "\n"
+        raise AssertionError(f"adb command not faked: {argv}")
     def fake_git(self, *args):
         self.git_calls.append(list(args))
         if args[0] == "fetch":
@@ -137,6 +172,8 @@ class SprintBase(unittest.TestCase):
             return self.start_rc, "Running as unit: utubot-sprint-b42.service\n"
         if "utubot-preview" in argv[0] or Path(argv[0]).name == "utubot-preview":
             return self.fake_preview(argv, env, self.home)
+        if argv[0] == "adb":
+            return self.fake_adb(argv)
         if argv[0] in ("fake-build", "fake-install", "fake-installer"):
             return self.installer_rc if argv[0] == "fake-installer" else 0, "fake ok\n"
         raise AssertionError(f"command not faked: {argv}")
@@ -347,6 +384,75 @@ class SprintBase(unittest.TestCase):
                 self.assertEqual(code, 75)
                 if suffix:
                     self.assertTrue(out.strip().splitlines()[-1].endswith(suffix), out)
+
+    def use_serial_target(self):
+        self.targets_file.write_text(f"tv-tcl 192.168.1.195:5555\n{self.TARGET} {self.ADDRESS} {self.SERIAL}\n")
+
+    def install_with_serial(self):
+        return self.run_main("install", self.NUMBER, self.TARGET,
+                             "--home", str(self.home), "--targets", str(self.targets_file),
+                             "--installer", "fake-installer --preview")
+
+    def installer_tv(self):
+        calls = [c for c in self.commands if c[0][0] == "fake-installer"]
+        self.assertEqual(len(calls), 1, self.commands)
+        return calls[0][1]["TV"]
+
+    def test_install_uses_the_first_guess_when_its_serial_matches(self):
+        self.use_serial_target()
+        self.adb_serials = {self.ADDRESS: self.SERIAL}
+        self.make_build_json()
+        code, _out, _err = self.install_with_serial()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.installer_tv(), self.ADDRESS)
+
+    def test_install_finds_the_box_at_another_address_listed_by_adb_devices(self):
+        self.use_serial_target()
+        moved = "192.168.1.140:5555"
+        self.adb_off = {self.ADDRESS}
+        self.adb_listed = [moved]
+        self.adb_serials = {moved: self.SERIAL}
+        self.make_build_json()
+        code, _out, _err = self.install_with_serial()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.installer_tv(), moved)
+
+    def test_install_does_not_use_the_old_address_when_another_device_answers_there(self):
+        self.use_serial_target()
+        moved = "192.168.1.141:5555"
+        self.adb_serials = {self.ADDRESS: "OTHER1234567890", moved: self.SERIAL}
+        self.adb_listed = [self.ADDRESS, moved]
+        self.make_build_json()
+        code, _out, _err = self.install_with_serial()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.installer_tv(), moved)
+
+    def test_install_finds_the_box_at_an_mdns_address(self):
+        self.use_serial_target()
+        moved = "192.168.1.142:5555"
+        self.adb_off = {self.ADDRESS}
+        self.adb_mdns = f"adb-GUSA2431032935 _adb-tls-connect._tcp {moved}\n"
+        self.adb_serials = {moved: self.SERIAL}
+        self.make_build_json()
+        code, _out, _err = self.install_with_serial()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.installer_tv(), moved)
+
+    def test_install_is_off_when_no_device_has_the_serial(self):
+        self.use_serial_target()
+        self.adb_off = {self.ADDRESS}
+        self.make_build_json()
+        code, out, _err = self.install_with_serial()
+        self.assertEqual(code, 75)
+        self.assertIn(f"sprint: waiting | device_off: {self.TARGET}", out)
+        self.assertFalse([c for c in self.commands if c[0][0] == "fake-installer"])
+
+    def test_an_old_targets_file_without_a_serial_still_installs_at_the_address(self):
+        self.make_build_json()
+        code, _out, _err = self.install_with_serial()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.installer_tv(), self.ADDRESS)
+        self.assertFalse([c for c in self.commands if c[0][0] == "adb"])
 
     # -- run -----------------------------------------------------------
     def test_run_installs_only_after_a_successful_build(self):

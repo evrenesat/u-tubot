@@ -154,7 +154,7 @@ class PreviewInstallFirstTests(unittest.TestCase):
     SHA = "a1b2c3d4" + "e" * 32
     SERIES = "0.3"
     RELEASE_PATCH = 12
-    TV = "192.168.1.182:5555"
+    TV = "192.168.1.130:5555"
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -267,7 +267,8 @@ class SprintWalkAfterTests(unittest.TestCase):
     COMMIT = "a" * 40
     NUMBER = "42"
     TARGET = "tv-onn"
-    ADDRESS = "192.168.1.182:5555"
+    ADDRESS = "192.168.1.130:5555"
+    SERIAL = "GUSA2431032935"
     VERSION = "0.3.13-sha" + "a" * 8
 
     def setUp(self):
@@ -286,6 +287,24 @@ class SprintWalkAfterTests(unittest.TestCase):
         self.preview_rc = 0
         self.happy_fail = False
         self.package = sprint.PREVIEW_APP_ID
+        self.adb_off: set[str] = set()
+        self.adb_serials: dict[str, str] = {}
+        self.adb_listed: list[str] = []
+        self.adb_mdns = ""
+
+    def fake_adb(self, argv):
+        address = argv[2] if len(argv) > 2 and argv[1] == "-s" else ""
+        if argv[1:] == ["devices"]:
+            return 0, "List of devices attached\n" + "".join(f"{name}\tdevice\n" for name in self.adb_listed)
+        if argv[1:] == ["mdns", "services"]:
+            return 0, self.adb_mdns
+        if argv[1] == "connect":
+            return 0, "connected\n"
+        if argv[1] == "-s" and "get-state" in argv:
+            return (1, "error\n") if address in self.adb_off else (0, "device\n")
+        if argv[1] == "-s" and "getprop" in argv:
+            return 0, self.adb_serials.get(address, "") + "\n"
+        raise AssertionError(f"adb command not faked: {argv}")
 
     def fake_git(self, *args):
         if args[0] == "fetch":
@@ -328,6 +347,8 @@ class SprintWalkAfterTests(unittest.TestCase):
             return self.fake_preview(argv, env)
         if argv[0] == "fake-installer":
             return 0, "fake ok\n"
+        if argv[0] == "adb":
+            return self.fake_adb(argv)
         raise AssertionError(f"command not faked: {argv}")
 
     def run_main(self, *argv):
@@ -385,6 +406,26 @@ class SprintWalkAfterTests(unittest.TestCase):
         code, _out, _err = self.build(self.before_config)
         self.assertEqual(code, 1)
         self.assertFalse((sprint.job_dir(self.home, self.NUMBER) / "build.json").exists())
+
+    def test_walk_after_build_uses_the_serial_to_write_the_found_address(self):
+        self.targets.write_text(f"{self.TARGET} {self.ADDRESS} {self.SERIAL}\n")
+        moved = "192.168.1.150:5555"
+        self.adb_off = {self.ADDRESS}
+        self.adb_listed = [moved]
+        self.adb_serials = {moved: self.SERIAL}
+        code, out, err = self.build(self.after_config)
+        self.assertEqual(code, 0, (out, err))
+        preview_calls = [c for c in self.commands if "utubot-preview" in c[0][0]]
+        devices = Path(preview_calls[0][0][preview_calls[0][0].index("--devices") + 1])
+        self.assertEqual(devices.read_text().strip(), moved)
+
+    def test_walk_after_build_is_off_when_no_device_has_the_serial(self):
+        self.targets.write_text(f"{self.TARGET} {self.ADDRESS} {self.SERIAL}\n")
+        self.adb_off = {self.ADDRESS}
+        code, out, _err = self.build(self.after_config)
+        self.assertEqual(code, 75)
+        self.assertIn(f"sprint: waiting | device_off: {self.TARGET}", out)
+        self.assertFalse([c for c in self.commands if "utubot-preview" in c[0][0]])
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ keeps the old order: the walk gates the build and the install.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -83,8 +84,9 @@ DEFAULT_PREVIEW = SCRIPTS / "utubot-preview"
 DEFAULT_INSTALLER = "tv-install --preview"
 DEFAULT_AAPT2 = "aapt2"
 AAPT2_TIMEOUT_S = 60
+ADB_TIMEOUT_S = 20
 RUNNING_STATES = ("active", "activating", "reloading", "deactivating")
-TARGET_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s+(\S+)$")
+TARGET_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]*)\s+(\S+)(?:\s+(\S+))?$")
 STEP_FAIL_LINE = re.compile(r"^step (\S+) FAIL: (.*)$")
 STEP_SKIPPED_LINE = re.compile(r"^step (\S+) SKIPPED")
 NO_CHANGE_LINE = "sprint: nothing to install on "
@@ -106,17 +108,24 @@ def unit_name(number: str) -> str:
     return f"utubot-sprint-b{number}"
 
 
-def parse_targets(text: str) -> dict[str, str]:
-    """The target list, one `name address` per line; blank lines and `#` comments are skipped."""
-    targets: dict[str, str] = {}
+@dataclasses.dataclass(frozen=True)
+class Target:
+    """One sprint target: its first-guess address and, for a TV, its serial number (empty when the file gives none)."""
+    address: str
+    serial: str = ""
+
+
+def parse_targets(text: str) -> dict[str, Target]:
+    """The target list, one `name address [serial]` per line; blank lines and `#` comments are skipped."""
+    targets: dict[str, Target] = {}
     for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         match = TARGET_LINE.match(line)
         if not match:
-            raise ValueError(f"line {number}: expected <name> <address>, got {line!r}")
-        targets[match.group(1)] = match.group(2)
+            raise ValueError(f"line {number}: expected <name> <address> [serial], got {line!r}")
+        targets[match.group(1)] = Target(match.group(2), match.group(3) or "")
     return targets
 
 
@@ -152,7 +161,7 @@ def config_path() -> Path:
     return Path(os.environ.get("UTUBOT_SPRINT_CONFIG", str(DEFAULT_CONFIG_FILE)))
 
 
-def read_targets(path: Path) -> dict[str, str]:
+def read_targets(path: Path) -> dict[str, Target]:
     try:
         return parse_targets(path.read_text())
     except (OSError, ValueError) as exc:
@@ -186,6 +195,62 @@ def run_command(argv: list[str], env: dict[str, str] | None = None, timeout: int
     except OSError as exc:
         return 127, f"cannot start {argv[0]}: {exc}"
     return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
+def adb_address_serial(address: str) -> str:
+    """The serial number of the device at `address`, or empty when it does not answer."""
+    run_command(["adb", "connect", address], timeout=ADB_TIMEOUT_S)
+    rc, _ = run_command(["adb", "-s", address, "get-state"], timeout=ADB_TIMEOUT_S)
+    if rc != 0:
+        return ""
+    rc, out = run_command(["adb", "-s", address, "shell", "getprop", "ro.serialno"], timeout=ADB_TIMEOUT_S)
+    return out.strip() if rc == 0 else ""
+
+
+def adb_devices() -> list[str]:
+    """The identifiers `adb devices` lists as connected devices."""
+    rc, out = run_command(["adb", "devices"], timeout=ADB_TIMEOUT_S)
+    if rc != 0:
+        return []
+    found = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            found.append(parts[0])
+    return found
+
+
+def mdns_addresses(text: str) -> list[str]:
+    """The host:port addresses in the output of `adb mdns services`, once each."""
+    seen = []
+    for address in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b", text):
+        if address not in seen:
+            seen.append(address)
+    return seen
+
+
+def resolve_tv(address: str, serial: str) -> str | None:
+    """The address to install on: without a serial the address itself; with one, the address when its serial matches, otherwise
+    a connected device (`adb devices`) or an mDNS one (`adb mdns services`) whose serial matches; None when none matches."""
+    if not serial:
+        return address
+    if adb_address_serial(address) == serial:
+        return address
+    seen = {address}
+    for candidate in adb_devices():
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if adb_address_serial(candidate) == serial:
+            return candidate
+    rc, mdns = run_command(["adb", "mdns", "services"], timeout=ADB_TIMEOUT_S)
+    for candidate in mdns_addresses(mdns if rc == 0 else ""):
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if adb_address_serial(candidate) == serial:
+            return candidate
+    return None
 
 
 def sha256_of(path: Path) -> str:
@@ -321,7 +386,7 @@ def refused(message: str) -> int:
 def add_common(parser: argparse.ArgumentParser, *, preview: bool = False, installer: bool = False,
                prefixes: bool = False) -> None:
     parser.add_argument("--home", default=str(sprint_home()), help="sprint output home")
-    parser.add_argument("--targets", default=str(DEFAULT_TARGETS_FILE), help="the target list (one <name> <address> per line)")
+    parser.add_argument("--targets", default=str(DEFAULT_TARGETS_FILE), help="the target list (one <name> <address> [serial] per line)")
     parser.add_argument("--config", default=str(config_path()), help="the sprint config (walk = after|before)")
     if preview:
         parser.add_argument("--preview", default=str(DEFAULT_PREVIEW), help="the utubot-preview script")
@@ -396,7 +461,15 @@ def build_command(argv: list[str]) -> int:
     devices_dir.mkdir(parents=True, exist_ok=True)
     device_list = devices_dir / f"b{args.number}"
     # Install-first installs to this one target; the old order keeps an empty list so nothing installs here.
-    device_list.write_text(f"{targets[args.target]}\n" if after else "")
+    if after:
+        target = targets[args.target]
+        address = resolve_tv(target.address, target.serial)
+        if address is None:
+            print(f"sprint: waiting | device_off: {args.target}")
+            return EXIT_WAIT
+        device_list.write_text(f"{address}\n")
+    else:
+        device_list.write_text("")
     phome = Path(args.preview_home) if args.preview_home else preview_home()
     env = dict(os.environ, UTUBOT_PREVIEW_HOME=str(phome))
     rc, output = run_command([args.preview, BRANCH, "--install-first" if after else "--build-only",
@@ -506,8 +579,8 @@ def install_command(argv: list[str]) -> int:
     except SystemExit as exc:
         print(exc, file=sys.stderr)
         return EXIT_REFUSED
-    address = targets.get(args.target)
-    if address is None:
+    target = targets.get(args.target)
+    if target is None:
         return refused(f"unknown target {args.target}")
     record_path = job_dir(Path(args.home), args.number) / "build.json"
     try:
@@ -546,6 +619,10 @@ def install_command(argv: list[str]) -> int:
     package = apk_package(args.aapt2, apk)
     if package != PREVIEW_APP_ID:
         return refused(f"{apk.name} is {package or 'an unreadable APK'}, not {PREVIEW_APP_ID}")
+    address = resolve_tv(target.address, target.serial)
+    if address is None:
+        print(f"sprint: waiting | device_off: {args.target}")
+        return EXIT_WAIT
     if after:
         installer_argv = [part if part != "--preview" else "--sprint" for part in shlex.split(args.installer)] + [str(apk)]
     else:
