@@ -1,9 +1,9 @@
 # u·tubot profiles: inventory and design (checkpoint B0, UTB-1107)
 
-Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the PR merge-base `33a28ca80` against
+Status: design, for Fable review before B1. No code changed by this note. Read-only inventory of the branch merge-base `358a32e02` against
 `origin/main` of the u-tubot repo (`origin/main` was `6145151b6` at the B0 review, `7a30ef22a` at fix round 2, `54da31226` at the round 2
-review, `cfc3d9a2f` at fix round 3, `7dc50b8e4` at round 4, `8dc8ad31d` at round 5 and is `358a32e02` at fix round 6; the branch merge-base is `33a28ca80`,
-which carries UTB-3550, UTB-3976, UTB-3873, UTB-1161, UTB-3989, UTB-3994 and UTB-3996; every line anchor below is from that merge-base, and the route counts give both the merge-base and the post-merge `origin/main`), the sibling `MediaServiceCore`
+review, `cfc3d9a2f` at fix round 3, `7dc50b8e4` at round 4, `8dc8ad31d` at round 5, `358a32e02` at fix round 6 and is `670f15fbf` at fix round 7; the branch merge-base is `358a32e02`,
+the parent of the branch's first commit `04390efef`, and `358a32e02` carries PR #1196 on top of `33a28ca80`, which carries UTB-3550, UTB-3976, UTB-3873, UTB-1161, UTB-3989, UTB-3994 and UTB-3996; `origin/main` `670f15fbf` adds UTB-4014 and UTB-4024; every line anchor below is from the branch merge-base `358a32e02`, and the route counts give both the merge-base and the current post-merge `origin/main`), the sibling `MediaServiceCore`
 checkout (`/root/code/u-tubot/MediaServiceCore`), and the voice plan
 (`ai/VOICE_CONTROL_PLAN.md`) with `realtime/internal/intent/tools.go`. Source of the plan: `/var/tmp/utubot-plans/voice-remote-and-profiles-plan.md`
 (r2) and its review (section 7 is the build list). Paths below are relative to `ai-backend/src/utubot/` unless they start with a repo folder.
@@ -106,10 +106,10 @@ The plan said "about 55"; the taste tables and the 5 watchalong tables make the 
 ### 1.4 Routes that read the user (the resolver's call sites)
 
 `ai-backend/src/utubot/app.py` `current_user` (l.800) and `authenticated` (l.777) resolve the `UserConfig`. Counted in the top-level
-`src/utubot/*.py` modules at the branch merge-base `33a28ca80`: 239 route decorators (`@app.get/post/put/delete`, plus the three `mcp_server.py` router decorators) across 19
-modules; 176 exact `Depends(current_user)` dependencies plus one `Depends(current_user_or_query)` (`app.py` l.2070), i.e. 177 dependencies across 18 modules; and `user.name` in 275 occurrences
+`src/utubot/*.py` modules at the branch merge-base `358a32e02`: 239 route decorators (`@app.get/post/put/delete`) across 19
+modules; the three `mcp_server.py` routes are themselves `@app.post/get/delete` decorators (`mcp_server.py` l.119, l.141, l.149) and are already included in that 239 count, and `mcp_server.py` has no `@router` decorators; 176 exact `Depends(current_user)` dependencies plus one `Depends(current_user_or_query)` (`app.py` l.2070), i.e. 177 dependencies across 18 modules; and `user.name` in 275 occurrences
 across 20 top-level modules (267 of them in the 19 decorator modules; `auth.py`, `research.py` and `webauth.py` add the other 8).
-`watchalong/routes.py` and `playback/routes.py` add more. At current `origin/main` `358a32e02`, PR #1196 changed `stremio_routes.py` from 27 to 24 `user.name` occurrences, so post-merge main has 272 `user.name` occurrences (264 in the 19 decorator modules, 8 in the other three); decorators (239) and dependencies (177) are unchanged. B1 is built from post-merge main and checks its matrix against 239/177/272. The web UI (`web/`) reaches the same routes through a cookie session.
+`watchalong/routes.py` and `playback/routes.py` add more. At current `origin/main` `670f15fbf` (PR #1196 on top of `33a28ca80`, plus UTB-4014 and UTB-4024), PR #1196 changed `stremio_routes.py` from 27 to 24 `user.name` occurrences, so post-merge main has 272 `user.name` occurrences (264 in the 19 decorator modules, 8 in the other three); UTB-4014 added two admin routes (`GET /v1/admin/users/{name}/secrets` and `POST /v1/admin/tv-accounts` in `app.py`), so post-merge main has 241 decorators while dependencies (177) are unchanged. B1 is built from post-merge main and checks its matrix against 241/177/272 (239 decorators at the merge-base `358a32e02`). The web UI (`web/`) reaches the same routes through a cookie session.
 
 Route groups that read a P table (B0 grouping; every module is named so B1 can check the list against `app.routes`):
 
@@ -159,7 +159,7 @@ data key; where it needs a U row or the base user (auth, `user_voice` retention,
 - `research_sessions.py` `backfill` (l.81-106) scans all `research_tasks` with `session_id IS NULL` and joins/creates sessions under
   the same P key `row["user"]`; it needs no base-user lookup and stays global.
 
-The per-route list (239 decorators) is generated from `app.routes` in B1 and checked by the isolation
+The per-route list (241 decorators on post-merge main `670f15fbf`, 239 at the merge-base `358a32e02`) is generated from `app.routes` in B1 and checked by the isolation
 test (section 7, item 2). `watchalong/routes.py` touches only the watchalong U tables of section 1.3a. `shelf.py` reads the U `jobs` and
 `cut_requests` tables and only imports the `THUMBNAIL_URL` constant from `inbox.py`; it touches no P table.
 
@@ -186,14 +186,17 @@ test (section 7, item 2). `watchalong/routes.py` touches only the watchalong U t
 `cut_requests` stays a U job keyed by the bare user name (`cut_requests.user`): queue caps, ownership checks, studio, shelf, `processed.py`,
 `watch/service.py` and U `cut_last_presets` all use it. The requesting profile is carried in one nullable additive column
 `cut_requests.profile_key TEXT`, added with the profile switch in B2a/B3a, not in B1 (B1's migration adds only the three named tables,
-task text, section 5). NULL means a background/server-created job, never a viewer request, so existing rows need no rewrite.
-`cuts.create` stores the requesting profile key (`current_profile_key`) in `profile_key` for a viewer request: the bare user name for
-the default profile (section 2.2), `<user>#<profile id>` for a named or anonymous profile; background/server-created jobs store NULL.
+task text, section 5). NULL means "no profile key recorded": a background/server-created job, or a viewer request written before the
+column existed (adding the nullable column leaves existing rows NULL); such a row routes to the bare user key, the default profile, so
+existing rows need no rewrite. `cuts.create` stores the requesting profile key (`current_profile_key`) in `profile_key` for a new
+viewer request: the bare user name for the default profile (section 2.2), `<user>#<profile id>` for a named or anonymous profile;
+background/server-created jobs store NULL. A backfill or acceptance check treats NULL as the bare user key (default profile) for inbox
+routing, not as proof that the job is background, and a default-profile viewer request must store the bare user name explicitly, never NULL.
 
 - `cuts.choose(user, profile_key, video_id, ...)` writes P `cut_choices` under `profile_key` and U `cut_last_presets` under the bare
   `user` (preset lookup stays on the bare user's prompt sets). `_remember_request(row, profile_key)` passes `row["user"]` and the
   requesting `profile_key` (the row's `profile_key` when set, else bare user) to `choose`; `_finish` adds the ready-cut `inbox` row under
-  `row["profile_key"]` (bare user when NULL), never under `row["user"]` when a profile key is set. `dismiss` checks ownership with bare
+  `row["profile_key"]` (bare user when NULL, the default profile for a legacy request or a background job), never under `row["user"]` when a profile key is set. `dismiss` checks ownership with bare
   `user` and deletes the profile's `cut_choices` row (`profile_key`); fill uses the request row's `profile_key`.
 - The routes `/v1/videos/{video_id}/cut-choice` (`app.py` l.2223) and `/v1/videos/{video_id}/cuts` (`app.py` l.2089, reading
   `cut_choices` via `cuts.py` l.1633/2744), cuts creation and fill pass `current_profile_key` beside `current_user`; `cut_requests`
@@ -257,8 +260,10 @@ route dependency check in B1 must assert that each P route takes the profile key
   - `getEmail()` (l.98) is copied from `AccountInt`. `AccountSettingsPresenter` l.223 and `AccountSelectionPresenter` l.141 both guard
     `getEmail() != null`; so it is nullable in practice.
   - `isEmpty()` (l.113) is true when name and email are both null: that is the "signed out / no account" state.
-- `ANONYMOUS_PROFILE_NAME = "anonymous"` (l.14) names the signed-out profile of the YouTube side. `getProfileName()` returns the name
-  with spaces replaced by `_`, or `anonymous` for an account with no name (l.134).
+- `ANONYMOUS_PROFILE_NAME = "anonymous"` (l.14) names the signed-out profile of the YouTube side. `getProfileName()` (l.121-122)
+  returns the stored local profile label `mProfileName` when it is set; otherwise it falls back to `getNameProfileName()` (l.133-134),
+  which returns the account name with spaces replaced by `_`, or `anonymous` for an account with no name. A profile that renamed its
+  local label therefore keeps that stored label, independent of the account name.
 - No u-tubot code reads the account today (confirmed with a grep for `getSelectedAccount` and `AccountChangeListener` in
   `common/src/main/java`, all SmartTube features, none u·tubot profile code).
 
@@ -327,7 +332,8 @@ route out and no YouTube contact. A temporary debug-only harness (removed after 
 - `from(spec)` with no name and no email, and `fromToken`: `id=0`, `email=null`, `name=null`, `isEmpty=true`, `profile=anonymous`.
 
 So on the emulator: `getId()` is 0 for a live API account and reads the stored index from the persisted spec; `getEmail()` is non-null
-when present and null when absent; `isEmpty()` is true for a signed-out account and `getProfileName()` falls back to `anonymous`.
+when present and null when absent; `isEmpty()` is true for a signed-out account; with no stored `mProfileName` the emulator showed
+`getProfileName()` falling back to `getNameProfileName()` (`Ada`, or `anonymous` when there is no name).
 The real-TV checks remain open for B2a (the facts on the TCL and the onn, not done here):
 1. Does `Account.getEmail()` return a non-null email for a signed-in account (Settings > Accounts shows it in `AccountSettingsPresenter`
    l.223 when present)?
@@ -404,9 +410,10 @@ Procedure (B1 runbook, in `docs/server.md`):
 2. `PRAGMA integrity_check` on the backup: must print `ok`.
 3. Row counts before: for each of the 19 P tables and the 35 U tables (30 in `db.SCHEMA`, 5 watchalong), `SELECT COUNT(*)` and
    `SELECT COUNT(DISTINCT user)`; saved to a file with the backup's name.
-4. Deploy the code. The three tables are created by `_migrate` on the first start (`CREATE ... IF NOT EXISTS`, no data written). B1 adds
-   no other table or column.
-5. After deploy: the same counts for the 54 tables above; must match exactly. Immediately after `_migrate` the three new tables must have
+4. Deploy the code. The three tables are declared in `db.SCHEMA` with `CREATE TABLE IF NOT EXISTS` and are created by
+   `executescript(SCHEMA)` in `Database.__init__` (`db.py` l.592) on the first start, before `_migrate` runs; `_migrate` (`db.py` l.603)
+   only calls `_add_missing_columns` (`db.py` l.597-601) and adds no tables (no data written). B1 adds no other table or column.
+5. After deploy: the same counts for the 54 tables above; must match exactly. Immediately after schema load (`executescript(SCHEMA)`) the three new tables must have
    zero rows. The check asserts exactly that: `SELECT COUNT(*) FROM profiles|profile_links|profile_devices` = 0 each. B1 writes none of
    them: the default profile is implicit (no `profiles` row, sections 6.1 and 8); `profile_devices` is written only when a device is assigned
    a profile (B2a or B3a), `profile_links` only when an account is linked (B2a).
@@ -526,7 +533,7 @@ Named tests for B1 (to add): `ai-backend/tests/test_profiles.py` (items 1, 3, 4,
 ## 8. Assumptions and open points
 
 - Assumption: the 5 watchalong user-column tables stay U in B1 (watch rooms are the household's); the owner has not said.
-- Assumption: `cut_choices` is P and `cut_requests` is U (section 1.2), with the nullable `cut_requests.profile_key` column carrying the requesting profile into the job once it is added in B2a/B3a (section 2.1a); `film_prefs.progress_conflict` is U and stays on the bare user key;
+- Assumption: `cut_choices` is P and `cut_requests` is U (section 1.2), with the nullable `cut_requests.profile_key` column carrying the requesting profile into the job once it is added in B2a/B3a (section 2.1a); NULL there means no recorded key (legacy row or background job) and routes to the bare user key, while a new default-profile viewer request stores the bare user name; `film_prefs.progress_conflict` is U and stays on the bare user key;
   B1 confirms in its test matrix. B1's migration is exactly the task's three additive tables (`profiles`, `profile_links`, `profile_devices`) and adds no extra column (section 5).
 - Assumption: a take-over merges `film_prefs.subtitle_json` by the deterministic rule of section 6.2 (last non-empty `default`, union of
   `titles`, last source wins per title id, `validate()`d) rather than picking one source document, because the column has no timestamp to
