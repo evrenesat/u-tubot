@@ -2432,6 +2432,7 @@ class ResearchService:
         self._running: dict[int, asyncio.Task] = {}
         self._speaking: dict[int, asyncio.Task] = {}
         self._queue: asyncio.Queue[int] | None = None
+        self._article_queue: asyncio.Queue[int] | None = None
         self._changed = asyncio.Event()
         self.ledger = None
 
@@ -2478,10 +2479,10 @@ class ResearchService:
         if len(question) > rc.question_max_chars:
             raise ResearchRefused(400, "the question is too long")
         active = self.db.one(
-            "SELECT COUNT(*) AS n FROM research_tasks WHERE user=? AND status IN (?,?)",
-            [user, QUEUED, WORKING],
+            "SELECT COUNT(*) AS n FROM research_tasks WHERE user=? AND status IN (?,?) AND mode<>?",
+            [user, QUEUED, WORKING, ARTICLE],
         )
-        if active and int(active["n"]) >= rc.max_active:
+        if mode != ARTICLE and active and int(active["n"]) >= rc.max_active:
             raise ResearchRefused(429, MAX_ACTIVE_ERROR)
         cleaned = clean_question(question)
         looped = is_asr_loop(question)
@@ -2558,7 +2559,8 @@ class ResearchService:
         )
         self.sessions.touch(session, now)
         if self._queue is not None:
-            self._queue.put_nowait(task_id)
+            queue = self._article_queue if resolved == ARTICLE else self._queue
+            queue.put_nowait(task_id)
         self._notify()
         return {
             "id": str(task_id),
@@ -2742,13 +2744,17 @@ class ResearchService:
         self.sessions.backfill()
         self.requeue_stale()
         self._queue = asyncio.Queue()
+        self._article_queue = asyncio.Queue()
         for row in self.db.all(
-            "SELECT id FROM research_tasks WHERE status=? ORDER BY id", [QUEUED]
+            "SELECT id, mode FROM research_tasks WHERE status=? ORDER BY id", [QUEUED]
         ):
-            self._queue.put_nowait(int(row["id"]))
+            task_id = int(row["id"])
+            queue = self._article_queue if row["mode"] == ARTICLE else self._queue
+            queue.put_nowait(task_id)
         self._tasks = [
             asyncio.create_task(self._worker()) for _ in range(self.cfg.research.workers)
         ]
+        self._tasks.append(asyncio.create_task(self._worker(self._article_queue)))
         self.resume_speech()
 
     def resume_speech(self) -> None:
@@ -2782,11 +2788,13 @@ class ResearchService:
         await asyncio.gather(*self._tasks, *jobs, return_exceptions=True)
         self._tasks.clear()
         self._queue = None
+        self._article_queue = None
 
-    async def _worker(self) -> None:
-        assert self._queue is not None
+    async def _worker(self, queue: asyncio.Queue[int] | None = None) -> None:
+        queue = self._queue if queue is None else queue
+        assert queue is not None
         while True:
-            task_id = await self._queue.get()
+            task_id = await queue.get()
             try:
                 await self.run_one(task_id)
             except asyncio.CancelledError:
@@ -2814,10 +2822,12 @@ class ResearchService:
             self._set(task_id, FAILED, error=FAILED_TEXT, finished_at=self.clock())
             return
         tokens = self._bind(user)
+        rc = self.cfg.research
+        timeout_s = rc.article_timeout_s if row["mode"] == ARTICLE else rc.timeout_s
         pipe = asyncio.create_task(self._pipeline(user, task_id, row))
         self._running[task_id] = pipe
         try:
-            await asyncio.wait({pipe}, timeout=self.cfg.research.timeout_s)
+            await asyncio.wait({pipe}, timeout=timeout_s)
             if not pipe.done():
                 pipe.cancel()
                 await asyncio.gather(pipe, return_exceptions=True)
@@ -2840,7 +2850,6 @@ class ResearchService:
         finally:
             self._running.pop(task_id, None)
             unbind_call(tokens)
-        rc = self.cfg.research
         try:
             attach_levels(answer, rc, rc.tts_max_chars)
         except Exception as exc:
@@ -3182,7 +3191,9 @@ class ResearchService:
         # the titles a spoken opening may not name, from the viewer's own words: the resolver's question may carry
         # the title the viewer never said (UTB-669-2)
         opening_names = _names_for(state, row["raw_question"] or question)
-        CALL_PRIORITY.set(BACKGROUND if row["background"] else INTERACTIVE)
+        CALL_PRIORITY.set(
+            BACKGROUND if row["background"] or row["mode"] == ARTICLE else INTERACTIVE
+        )
         if is_chatter(question, rc.chatter_phrases):
             self.step(
                 task_id,

@@ -1123,6 +1123,8 @@ class ResearchConfig(BaseModel):
     # the TV's screen counts for a question only when it reported within this many seconds (and the app is in front)
     screen_max_age_s: float = Field(600.0, gt=0)
     timeout_s: float = Field(240.0, gt=0)
+    # an article task runs on its own worker lane and waits this long; quick and accurate use `timeout_s`
+    article_timeout_s: float = Field(600.0, gt=0)
     workers: int = Field(2, ge=1)
     # queued and working questions one user may have at once
     max_active: int = Field(4, ge=1)
