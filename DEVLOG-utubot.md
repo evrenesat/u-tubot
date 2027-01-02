@@ -3355,6 +3355,15 @@
 - Tests: `BrowsePresenterSidebarTest` (rail focus resting counts nothing, entering the content counts, OK counts, More and Less count nothing, the start section counts nothing until entered, the periods), `UtubotSidebarUsageTest.choicesAreTheSettingValues`, `MainUIDataTest.sidebarHideAfterDaysIsPersisted` (1 day round trip), `ModernBrowseFragmentSidebarTest` (the hooks in their methods).
 - Not a flake fix: `UtubotAssessFlowTest` fails about one run in two on main and on this branch, with the same "resolver did not finish" (5 s wall-clock poll); it is not caused by this change.
 - Not done: before/after screenshots (emulator), see the pull request.
+## 2026-12-06 (UTB-1038: search every setting, including help text, server index)
+
+- Server: `GET /v1/settings/index?q=` ranks every schema setting by title, then group path, then help text, then key, accent- and case-insensitive, every word must match. The pure rule is `ai-backend/src/utubot/settingsindex.py`; the route is in `devicesettings.py` beside the schema route. Contract: `ai/CONTRACT.md`, "GET /v1/settings/index".
+- Web: the Settings search asks the index and shows the path and the matched help text under each hit. The local match stays as the fallback when the index is unreachable, and keeps main's group-title and description match.
+- Phone: SettingsScreen.kt has a search field that filters by title, section path, help text and key with the same ranking and accent-insensitive rule; online it asks `GET /v1/settings/index` and offline ranks the local rows, and a tapped result jumps to and highlights the row. `UtubotApi.settingsIndex` reads ranked hits and falls back to the local list on error.
+- Rebase: the branch landed on main's grouped Settings pages and shared search rule; the server-hit lookup stays beside the local match.
+- Review fixes: restored the SettingsScreen search prelude and save helpers after the merge, fixed the ranked sort and the plain server-error message, kept the phone search tests passing, and added the 412 x 915 reference screenshots.
+- Fix round 4: regenerated the 360 x 3000 dp references of `SettingsScreenPreview` and `SettingsScreenSleepNeverPreview` after the search field landed in the full screen; `screenshotCheck` and the phone unit tests pass, and the full backend suite passes (5746 tests).
+- Tests: `ai-backend/tests/test_settings_index.py` (16), `ai-backend/tests/js/settings.test.mjs` (37 with the server-hit case), `SettingsSearchTest` (13), `UtubotApiTest.settingsIndex` cases, and screenshot previews `SettingsSearchPreview` and `SettingsSearchHitPreview`.
 
 ## 2026-12-06 (UTB-1005: watch progress checkpoint 1, server episode list cache)
 

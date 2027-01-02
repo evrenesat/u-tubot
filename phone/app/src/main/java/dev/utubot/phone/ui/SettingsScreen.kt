@@ -1,5 +1,7 @@
 package dev.utubot.phone.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -70,6 +74,8 @@ import dev.utubot.phone.voice.bundledWakePhrase
 import dev.utubot.phone.voice.clampInputGain
 import dev.utubot.phone.voice.wakeLevelsText
 import dev.utubot.phone.BuildConfig
+import dev.utubot.phone.model.SettingsHit
+import dev.utubot.phone.net.UtubotApi
 import dev.utubot.phone.voice.isDebuggable
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -102,11 +108,33 @@ private fun standChargerHelp() =
 private fun wakeWordHelp(scope: ListenScope): String =
     if (scope == ListenScope.ForegroundOnly) WAKE_LISTENS_ON_SCREEN else WAKE_LISTENS_WHEN_RUNNING
 
+/** The microphone source row's help line: the schema description plus its schema help, the same words the server index reads. */
+private const val MIC_SOURCE_HELP =
+    "A microphone source change applies the next time listening starts. Voice recognition: tuned for speech with a steady level. " +
+        "Microphone: general source with automatic gain. Unprocessed: raw sound, quiet and noisy. Injected file: test builds only."
+
+/** The short note a setting block shows when its controls are hidden by the screen state, or null when they are shown. */
+internal fun hiddenSettingNote(key: String, wakeWordEnabled: Boolean, mic: MicStatus, debuggable: Boolean): String? = when (key) {
+    "phone.mic_source" -> if (!debuggable) "Microphone source is shown only in debug builds." else null
+    "phone.sensitivity" -> if (!wakeWordEnabled) "Turn on the wake word to change sensitivity." else null
+    "phone.input_gain" -> if (!wakeWordEnabled) "Turn on the wake word to change input gain." else null
+    "phone.pause_listening" -> when (mic) {
+        MicStatus.Asleep -> "Wake up the microphone to pause listening."
+        MicStatus.Off -> "Turn on listening to pause it for ten minutes."
+        else -> null
+    }
+    else -> null
+}
+
 @Composable
 fun SettingsScreen(
     settings: VoiceSettings,
     appSettings: AppSettings,
     server: String,
+    token: String? = null,
+    initialQuery: String = "",
+    initialHighlightKey: String? = null,
+    indexSearch: (suspend (String) -> List<SettingsHit>?)? = null,
     onSave: (VoiceSettings) -> Unit,
     onSaveApp: (AppSettings) -> Unit,
     onForget: () -> Unit,
@@ -126,12 +154,39 @@ fun SettingsScreen(
     var sleepAfter by remember(settings.sleepAfterMin) { mutableStateOf(settings.sleepAfterMin) }
     var awakeCharging by remember(settings.sleepAwakeWhileCharging) { mutableStateOf(settings.sleepAwakeWhileCharging) }
     var diagnostics by remember { mutableStateOf(WAKE_OFF) }
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
+    var serverHits by remember { mutableStateOf<List<SettingsHit>?>(null) }
+    var serverQuery by remember { mutableStateOf<String?>(null) }
+    var highlightKey by remember { mutableStateOf(initialHighlightKey) }
     val sensitivity = sensitivityDrag ?: settings.sensitivity
     val gain = gainDrag ?: settings.inputGain
     val timeout = timeoutDrag ?: settings.promptTimeoutS
     val sendAfter = sendAfterDrag ?: settings.sendAfterS
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scrollState = rememberScrollState()
+    val requesters = remember { mutableMapOf<String, BringIntoViewRequester>() }
+    LaunchedEffect(query, server, token) {
+        if (query.isBlank()) {
+            serverHits = null
+            serverQuery = null
+            return@LaunchedEffect
+        }
+        val answer = if (indexSearch != null) {
+            indexSearch(query)
+        } else {
+            val address = UtubotApi.parseBaseUrl(server)
+            if (address == null || token.isNullOrBlank()) null else runCatching { UtubotApi(address, token).settingsIndex(query) }.getOrNull()
+        }
+        serverHits = answer
+        serverQuery = query
+    }
+    LaunchedEffect(highlightKey, query) {
+        val key = highlightKey
+        if (key != null && query.isBlank()) {
+            delay(50)
+            requesters[key]?.bringIntoView()
+        }
+    }
     LaunchedEffect(settings.wakeWordEnabled, lifecycle) {
         if (!settings.wakeWordEnabled) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -160,7 +215,7 @@ fun SettingsScreen(
         onSave(edited)
     }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -172,53 +227,71 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         if (query.isBlank()) {
-            Text("Server", style = MaterialTheme.typography.titleMedium)
-            Text(server, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onForget) { Text("Unpair this phone") }
-            Spacer(Modifier.height(8.dp))
-            UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
-            Spacer(Modifier.height(8.dp))
-            Text(STAND_TITLE, style = MaterialTheme.typography.titleMedium)
-            ToggleRow(STAND_CHARGER_ROW, appSettings.standOnCharger) { standOn ->
-                onSaveApp(currentAppSettings.copy(standOnCharger = standOn))
+            SettingGroup("phone.server", highlightKey, requesters) {
+                Text("Server", style = MaterialTheme.typography.titleMedium)
+                Text(server, style = MaterialTheme.typography.bodyMedium)
             }
-            Text(standChargerHelp(), style = MaterialTheme.typography.bodySmall)
+            SettingGroup("phone.unpair", highlightKey, requesters) {
+                TextButton(onClick = onForget) { Text("Unpair this phone") }
+            }
+            Spacer(Modifier.height(8.dp))
+            SettingGroup("phone.app_updates", highlightKey, requesters) {
+                UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
+            }
+            Spacer(Modifier.height(8.dp))
+            SettingGroup("phone.stand_on_charger", highlightKey, requesters) {
+                Text(STAND_TITLE, style = MaterialTheme.typography.titleMedium)
+                ToggleRow(STAND_CHARGER_ROW, appSettings.standOnCharger) { standOn ->
+                    onSaveApp(currentAppSettings.copy(standOnCharger = standOn))
+                }
+                Text(standChargerHelp(), style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(8.dp))
             Text("Voice", style = MaterialTheme.typography.titleMedium)
-            ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", settings.wakeWordEnabled) {
-                onSave(currentSettings.copy(wakeWordEnabled = it))
-            }
-            ToggleRow(LISTEN_ON_SCREEN, settings.listenScope == ListenScope.ForegroundOnly) { onScreenOnly ->
-                onSave(
-                    currentSettings.copy(
-                        listenScope = if (onScreenOnly) ListenScope.ForegroundOnly else ListenScope.Always,
-                    ),
-                )
-            }
-            Text(LISTEN_ON_SCREEN_HELP, style = MaterialTheme.typography.bodySmall)
-            ToggleRow("Release the microphone when another app records", settings.releaseMicForOtherApps) {
-                onSave(currentSettings.copy(releaseMicForOtherApps = it))
-            }
-            Text(
-                "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(SLEEP_TITLE, style = MaterialTheme.typography.titleMedium)
-            (SLEEP_CHOICES_MIN + SLEEP_NEVER).forEach { choice ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = sleepAfter == choice,
-                        onClick = {
-                            sleepAfter = choice
-                            onSave(currentSettings.copy(sleepAfterMin = choice))
-                        },
-                    )
-                    Text(sleepChoiceLabel(choice), style = MaterialTheme.typography.bodyLarge)
+            SettingGroup("phone.wake_word_enabled", highlightKey, requesters) {
+                ToggleRow(phrase?.let { "Wake word \"$it\"" } ?: "Wake word", settings.wakeWordEnabled) {
+                    onSave(currentSettings.copy(wakeWordEnabled = it))
                 }
             }
-            ToggleRow(SLEEP_CHARGER_ROW, awakeCharging) { onCharging ->
-                awakeCharging = onCharging
-                onSave(currentSettings.copy(sleepAwakeWhileCharging = onCharging))
+            SettingGroup("phone.listen_scope", highlightKey, requesters) {
+                ToggleRow(LISTEN_ON_SCREEN, settings.listenScope == ListenScope.ForegroundOnly) { onScreenOnly ->
+                    onSave(
+                        currentSettings.copy(
+                            listenScope = if (onScreenOnly) ListenScope.ForegroundOnly else ListenScope.Always,
+                        ),
+                    )
+                }
+                Text(LISTEN_ON_SCREEN_HELP, style = MaterialTheme.typography.bodySmall)
+            }
+            SettingGroup("phone.release_mic_for_other_apps", highlightKey, requesters) {
+                ToggleRow("Release the microphone when another app records", settings.releaseMicForOtherApps) {
+                    onSave(currentSettings.copy(releaseMicForOtherApps = it))
+                }
+                Text(
+                    "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            SettingGroup("phone.sleep_after_min", highlightKey, requesters) {
+                Text(SLEEP_TITLE, style = MaterialTheme.typography.titleMedium)
+                (SLEEP_CHOICES_MIN + SLEEP_NEVER).forEach { choice ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = sleepAfter == choice,
+                            onClick = {
+                                sleepAfter = choice
+                                onSave(currentSettings.copy(sleepAfterMin = choice))
+                            },
+                        )
+                        Text(sleepChoiceLabel(choice), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+            SettingGroup("phone.sleep_awake_charging", highlightKey, requesters) {
+                ToggleRow(SLEEP_CHARGER_ROW, awakeCharging) { onCharging ->
+                    awakeCharging = onCharging
+                    onSave(currentSettings.copy(sleepAwakeWhileCharging = onCharging))
+                }
             }
             Text(SLEEP_HELP, style = MaterialTheme.typography.bodySmall)
             val mic by VoiceHub.mic.collectAsState()
@@ -228,108 +301,144 @@ fun SettingsScreen(
                     onClick = { VoiceService.wake(context) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Wake up") }
-            } else if (mic != MicStatus.Off) {
-                OutlinedButton(
-                    onClick = { VoiceService.pauseForTenMinutes(context) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Pause listening for 10 minutes") }
+            }
+            SettingGroup("phone.pause_listening", highlightKey, requesters) {
+                val note = hiddenSettingNote("phone.pause_listening", settings.wakeWordEnabled, mic, debuggable)
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    OutlinedButton(
+                        onClick = { VoiceService.pauseForTenMinutes(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Pause listening for 10 minutes") }
+                }
             }
             Text(wakeWordHelp(settings.listenScope), style = MaterialTheme.typography.bodySmall)
+            SettingGroup("phone.sensitivity", highlightKey, requesters) {
+                val note = hiddenSettingNote("phone.sensitivity", settings.wakeWordEnabled, mic, debuggable)
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
+                    Slider(
+                        value = sensitivity.ordinal.toFloat(),
+                        onValueChange = {
+                            val value = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)]
+                            sensitivityDrag = value
+                            applySliders(VoiceHub.detector, value, gain)
+                        },
+                        onValueChangeFinished = { saveSensitivity() },
+                        valueRange = 0f..Sensitivity.entries.lastIndex.toFloat(),
+                        steps = Sensitivity.entries.size - 2,
+                    )
+                    Text(
+                        "Higher wakes more easily, and wakes by mistake more often.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            SettingGroup("phone.input_gain", highlightKey, requesters) {
+                val note = hiddenSettingNote("phone.input_gain", settings.wakeWordEnabled, mic, debuggable)
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Input gain: ${"%.1f".format(gain)}x", style = MaterialTheme.typography.bodyLarge)
+                    Slider(
+                        value = gain,
+                        onValueChange = {
+                            val value = clampInputGain(it)
+                            gainDrag = value
+                            applySliders(VoiceHub.detector, sensitivity, value)
+                        },
+                        onValueChangeFinished = { saveGain() },
+                        valueRange = MIN_INPUT_GAIN..MAX_INPUT_GAIN,
+                        steps = GAIN_STEPS,
+                    )
+                    Text(INPUT_GAIN_HINT, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             if (settings.wakeWordEnabled) {
-                Text("Sensitivity: ${sensitivity.label}", style = MaterialTheme.typography.bodyLarge)
-                Slider(
-                    value = sensitivity.ordinal.toFloat(),
-                    onValueChange = {
-                        val value = Sensitivity.entries[it.roundToInt().coerceIn(0, Sensitivity.entries.lastIndex)]
-                        sensitivityDrag = value
-                        applySliders(VoiceHub.detector, value, gain)
-                    },
-                    onValueChangeFinished = { saveSensitivity() },
-                    valueRange = 0f..Sensitivity.entries.lastIndex.toFloat(),
-                    steps = Sensitivity.entries.size - 2,
-                )
-                Text(
-                    "Higher wakes more easily, and wakes by mistake more often.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text("Input gain: ${"%.1f".format(gain)}x", style = MaterialTheme.typography.bodyLarge)
-                Slider(
-                    value = gain,
-                    onValueChange = {
-                        val value = clampInputGain(it)
-                        gainDrag = value
-                        applySliders(VoiceHub.detector, sensitivity, value)
-                    },
-                    onValueChangeFinished = { saveGain() },
-                    valueRange = MIN_INPUT_GAIN..MAX_INPUT_GAIN,
-                    steps = GAIN_STEPS,
-                )
-                Text(INPUT_GAIN_HINT, style = MaterialTheme.typography.bodySmall)
                 Text(diagnostics, style = MaterialTheme.typography.bodySmall)
             }
-            if (debuggable) {
-                Text("Microphone source (debug build)", style = MaterialTheme.typography.titleMedium)
-                MicSource.entries.filter { it != MicSource.Injected || debuggable }.forEach { option ->
+            SettingGroup("phone.mic_source", highlightKey, requesters) {
+                val note = hiddenSettingNote("phone.mic_source", settings.wakeWordEnabled, mic, debuggable)
+                if (note != null) {
+                    Text("Microphone source (debug build)", style = MaterialTheme.typography.titleMedium)
+                    Text(note, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Microphone source (debug build)", style = MaterialTheme.typography.titleMedium)
+                    MicSource.entries.filter { it != MicSource.Injected || debuggable }.forEach { option ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(
+                                selected = settings.micSource == option,
+                                onClick = { onSave(currentSettings.copy(micSource = option)) },
+                            )
+                            Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                        Text(option.help, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            SettingGroup("phone.max_record_s", highlightKey, requesters) {
+                OutlinedTextField(
+                    value = maxRecordText ?: settings.maxRecordS.toString(),
+                    onValueChange = { maxRecordText = it.filter(Char::isDigit).take(MAX_RECORD_DIGITS) },
+                    label = { Text("Longest recording (seconds, $MIN_MAX_RECORD_S to $MAX_MAX_RECORD_S)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { saveMaxRecord() }),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) saveMaxRecord() },
+                )
+            }
+            SettingGroup("phone.spoken_detail", highlightKey, requesters) {
+                Text("Spoken answers: ${settings.spokenDetail.label}", style = MaterialTheme.typography.titleMedium)
+                SpokenDetail.entries.forEach { option ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
-                            selected = settings.micSource == option,
-                            onClick = { onSave(currentSettings.copy(micSource = option)) },
+                            selected = settings.spokenDetail == option,
+                            onClick = { onSave(currentSettings.copy(spokenDetail = option)) },
                         )
                         Text(option.label, style = MaterialTheme.typography.bodyLarge)
                     }
-                    Text(option.help, style = MaterialTheme.typography.bodySmall)
                 }
+                Text(
+                    "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
-            OutlinedTextField(
-                value = maxRecordText ?: settings.maxRecordS.toString(),
-                onValueChange = { maxRecordText = it.filter(Char::isDigit).take(MAX_RECORD_DIGITS) },
-                label = { Text("Longest recording (seconds, $MIN_MAX_RECORD_S to $MAX_MAX_RECORD_S)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { saveMaxRecord() }),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) saveMaxRecord() },
-            )
-            Text("Spoken answers: ${settings.spokenDetail.label}", style = MaterialTheme.typography.titleMedium)
-            SpokenDetail.entries.forEach { option ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = settings.spokenDetail == option,
-                        onClick = { onSave(currentSettings.copy(spokenDetail = option)) },
-                    )
-                    Text(option.label, style = MaterialTheme.typography.bodyLarge)
-                }
+            SettingGroup("phone.send_after_s", highlightKey, requesters) {
+                Text("Send after: ${sendAfterLabel(sendAfter)}", style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = sendAfter.toFloat(),
+                    onValueChange = { sendAfterDrag = it.roundToInt().coerceIn(MIN_SEND_AFTER_S, MAX_SEND_AFTER_S) },
+                    onValueChangeFinished = { saveSendAfter() },
+                    valueRange = MIN_SEND_AFTER_S.toFloat()..MAX_SEND_AFTER_S.toFloat(),
+                )
+                Text(SEND_AFTER_HELP, style = MaterialTheme.typography.bodySmall)
             }
-            Text(
-                "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text("Send after: ${sendAfterLabel(sendAfter)}", style = MaterialTheme.typography.bodyLarge)
-            Slider(
-                value = sendAfter.toFloat(),
-                onValueChange = { sendAfterDrag = it.roundToInt().coerceIn(MIN_SEND_AFTER_S, MAX_SEND_AFTER_S) },
-                onValueChangeFinished = { saveSendAfter() },
-                valueRange = MIN_SEND_AFTER_S.toFloat()..MAX_SEND_AFTER_S.toFloat(),
-            )
-            Text(SEND_AFTER_HELP, style = MaterialTheme.typography.bodySmall)
-            Text("Prompt timeout: ${promptTimeoutLabel(timeout)}", style = MaterialTheme.typography.bodyLarge)
-            Slider(
-                value = timeout.toFloat(),
-                onValueChange = { timeoutDrag = it.roundToInt().coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S) },
-                onValueChangeFinished = { saveTimeout() },
-                valueRange = MIN_PROMPT_TIMEOUT_S.toFloat()..MAX_PROMPT_TIMEOUT_S.toFloat(),
-            )
-            Text(
-                "Stop and send after this many seconds of recording. Off means you stop it yourself.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text("Theme", style = MaterialTheme.typography.titleMedium)
-            ThemeMode.entries.forEach { option ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = appSettings.themeMode == option,
-                        onClick = { onSaveApp(currentAppSettings.copy(themeMode = option)) },
-                    )
-                    Text(option.label, style = MaterialTheme.typography.bodyLarge)
+            SettingGroup("phone.prompt_timeout_s", highlightKey, requesters) {
+                Text("Prompt timeout: ${promptTimeoutLabel(timeout)}", style = MaterialTheme.typography.bodyLarge)
+                Slider(
+                    value = timeout.toFloat(),
+                    onValueChange = { timeoutDrag = it.roundToInt().coerceIn(MIN_PROMPT_TIMEOUT_S, MAX_PROMPT_TIMEOUT_S) },
+                    onValueChangeFinished = { saveTimeout() },
+                    valueRange = MIN_PROMPT_TIMEOUT_S.toFloat()..MAX_PROMPT_TIMEOUT_S.toFloat(),
+                )
+                Text(
+                    "Stop and send after this many seconds of recording. Off means you stop it yourself.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            SettingGroup("phone.theme_mode", highlightKey, requesters) {
+                Text("Theme", style = MaterialTheme.typography.titleMedium)
+                ThemeMode.entries.forEach { option ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(
+                            selected = appSettings.themeMode == option,
+                            onClick = { onSaveApp(currentAppSettings.copy(themeMode = option)) },
+                        )
+                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
             Text(
@@ -337,15 +446,24 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         } else {
-            val results = SettingsSearch.search(settingsRows(phrase, settings.listenScope), query)
-            if (results.isEmpty()) {
+            val rows = settingsRows(phrase, settings.listenScope)
+            val matches = SettingsSearch.results(rows, query, serverHits, serverQuery)
+            if (matches.isEmpty()) {
                 Text("No setting matches \"$query\"", style = MaterialTheme.typography.bodyMedium)
             }
-            results.forEach { row ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            matches.forEach { match ->
+                val row = match.row
+                Column(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        query = ""
+                        highlightKey = row.key
+                    },
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text("${row.section} · ${row.title}", style = MaterialTheme.typography.bodyLarge)
-                    if (row.help.isNotEmpty()) {
-                        Text(row.help, style = MaterialTheme.typography.bodySmall)
+                    val detail = match.snippet.ifEmpty { row.help }
+                    if (detail.isNotEmpty()) {
+                        Text(detail, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -354,29 +472,48 @@ fun SettingsScreen(
     }
 }
 
+/** One setting block that can be scrolled into view and highlighted after its search result is tapped. */
+@Composable
+private fun SettingGroup(
+    key: String,
+    highlightedKey: String?,
+    requesters: MutableMap<String, BringIntoViewRequester>,
+    content: @Composable () -> Unit,
+) {
+    val requester = remember(key) { BringIntoViewRequester() }
+    requesters[key] = requester
+    val modifier = Modifier
+        .fillMaxWidth()
+        .bringIntoViewRequester(requester)
+        .then(
+            if (highlightedKey == key) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier,
+        )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+}
+
 /** Every row the Settings screen shows, with the help text under it: what the search field reads. */
 internal fun settingsRows(phrase: String?, scope: ListenScope): List<SettingsRow> = listOf(
-    SettingsRow("Server", "Server", ""),
-    SettingsRow("Server", "Unpair this phone", ""),
-    SettingsRow("App updates", "App updates", ""),
-    SettingsRow(STAND_TITLE, STAND_CHARGER_ROW, standChargerHelp()),
-    SettingsRow("Voice", phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wakeWordHelp(scope)),
-    SettingsRow("Voice", LISTEN_ON_SCREEN, LISTEN_ON_SCREEN_HELP),
+    SettingsRow("Server", "Server", "The address of the server this phone is paired to.", "phone.server"),
+    SettingsRow("Server", "Unpair this phone", "Remove the pairing and stop listening to this server.", "phone.unpair"),
+    SettingsRow("App updates", "App updates", "Automatic updates, Wi-Fi only downloads, and checking for a new version.", "phone.app_updates"),
+    SettingsRow(STAND_TITLE, STAND_CHARGER_ROW, standChargerHelp(), "phone.stand_on_charger"),
+    SettingsRow("Voice", phrase?.let { "Wake word \"$it\"" } ?: "Wake word", wakeWordHelp(scope), "phone.wake_word_enabled"),
+    SettingsRow("Voice", LISTEN_ON_SCREEN, LISTEN_ON_SCREEN_HELP, "phone.listen_scope"),
     SettingsRow("Voice", "Release the microphone when another app records",
-        "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself."),
-    SettingsRow("Voice", SLEEP_TITLE, SLEEP_HELP),
-    SettingsRow("Voice", SLEEP_CHARGER_ROW, ""),
-    SettingsRow("Voice", "Pause listening for 10 minutes", ""),
-    SettingsRow("Voice", "Sensitivity", "Higher wakes more easily, and wakes by mistake more often."),
-    SettingsRow("Voice", "Input gain", INPUT_GAIN_HINT),
-    SettingsRow("Voice", "Microphone source (debug build)",
-        "A microphone source change applies the next time listening starts. " +
-            MicSource.entries.joinToString(" ") { "${it.label}: ${it.help}" }),
-    SettingsRow("Voice", "Longest recording", ""),
+        "Lets keyboard dictation, calls and other recorders use the microphone; listening resumes by itself.", "phone.release_mic_for_other_apps"),
+    SettingsRow("Voice", SLEEP_TITLE, SLEEP_HELP, "phone.sleep_after_min"),
+    SettingsRow("Voice", SLEEP_CHARGER_ROW,
+        "Keep listening and updating while the phone charges, instead of sleeping when unused.", "phone.sleep_awake_charging"),
+    SettingsRow("Voice", "Pause listening for 10 minutes",
+        "Pause the microphone and the wake word for ten minutes, then listen again.", "phone.pause_listening"),
+    SettingsRow("Voice", "Sensitivity", "Higher wakes more easily, and wakes by mistake more often.", "phone.sensitivity"),
+    SettingsRow("Voice", "Input gain", INPUT_GAIN_HINT, "phone.input_gain"),
+    SettingsRow("Voice", "Microphone source (debug build)", MIC_SOURCE_HELP, "phone.mic_source"),
+    SettingsRow("Voice", "Longest recording", "The longest one recording may run, in seconds.", "phone.max_record_s"),
     SettingsRow("Voice", "Spoken answers",
-        "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer."),
-    SettingsRow("Voice", "Send after", SEND_AFTER_HELP),
+        "Off: nothing is read aloud. Short: the direct answer. Medium: the answer and the key facts. Full: reads the whole answer.", "phone.spoken_detail"),
+    SettingsRow("Voice", "Send after", SEND_AFTER_HELP, "phone.send_after_s"),
     SettingsRow("Voice", "Prompt timeout",
-        "Stop and send after this many seconds of recording. Off means you stop it yourself."),
-    SettingsRow("Theme", "Theme", ""),
+        "Stop and send after this many seconds of recording. Off means you stop it yourself.", "phone.prompt_timeout_s"),
+    SettingsRow("Theme", "Theme", "Light, dark or follow the phone's theme.", "phone.theme_mode"),
 )
