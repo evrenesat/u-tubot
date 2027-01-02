@@ -4648,6 +4648,7 @@
   agent delegation with the flag on); `tests/test_research.py`, `tests/test_server_settings.py`, `tests/test_config.py`
   pass; `uv run ruff check`, `uv run ruff format --check`.
 - Docs: `ai/CONTRACT.md` ("Phone research: bounded agent loop", addendum UTB-1027-5).
+- Round 2: `src/utubot/research_tools.py` imports `is_web_url` from `research.py`, so `_page` keeps an image only for a web URL; fixes `backend-lint` F821.
 - Assumption: "research.agent" is the `[research] agent` boolean field (`research.agent` server-settings key), and
   the pipeline delegates the whole research step (search/read/write) to the agent loop, leaving resolution and the
   common answer contract in place.
