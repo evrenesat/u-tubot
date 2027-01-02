@@ -1,3 +1,10 @@
+## 2027-01-02 (UTB-4225: the phone settings search carries the displayed microphone source help)
+
+- Why: acceptance of fix round 1 failed `test_phone_settings_displayed_help.py`: the phone `settingsRows` and the `phone.mic_source` schema text carried shortened microphone help while the screen shows each `MicSource` option's full help under it.
+- What: `SettingsScreen.kt` builds `MIC_SOURCE_HELP` from `MicSource.entries.joinToString(" ") { "${it.label}: ${it.help}" }`; `ai/settings/schema.json` `phone.mic_source` description/help carry every displayed phrase verbatim; `settingsschema.py` raises `MAX_HELP_CHARS` from 160 to 320; `ai/PHONE_SETTINGS_SEARCH_PLAN.md` and `ai/CONTRACT.md` record the larger help field and the microphone source text.
+- Tests: backend `test_phone_settings_displayed_help.py`, `test_settings_index.py` (adds the displayed phrases as queries), `test_settings_search_help.py` (pins row/schema phrases and index hits), `test_settings_schema.py` green (45 passed); phone `SettingsSearchTest` adds the displayed-phrase searches and online/offline equality queries, green; `node --test tests/js/*.mjs` 445 passed; ruff check and format clean.
+- Parity: n/a, not an AI feature; the browser extension has no settings screen.
+
 ## 2027-01-02 (UTB-4201: flow-866 stuck at the fix cap on the phone microphone-source search row help)
 
 - Why: UTB-4201 is a find-and-fix on the stuck flow card `flow-866` ("Review fixes on PR 592 (settings search): search keys too; phone app..."), which carries task UTB-1048, PR #607 and branch `conduktor/UTB-1048`; the stuck record is the fix cap on a converging review (one extra fix round used, the last round on the strongest local tier).
