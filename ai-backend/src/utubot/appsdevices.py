@@ -39,6 +39,13 @@ def compare(installed: str, latest: str) -> int:
     return (a > b) - (a < b)
 
 
+def _channel_notes(value: object) -> str:
+    """The channel's changelog lines joined with newlines; a malformed manifest leaves the notes out."""
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        return ""
+    return "\n".join(value)
+
+
 def channel_summary(cfg: Config, db: Database) -> dict[str, Any]:
     """The latest published version of the phone, TV and extension channel, with its time and notes."""
     phone_feed = appchannel.load_phone_feed(cfg)
@@ -64,7 +71,7 @@ def channel_summary(cfg: Config, db: Database) -> dict[str, Any]:
         "version_code": tv_info.get("version_code"),
         "published_at": tv_info.get("published_at"),
         "notes_title": "",
-        "notes": "\n".join(tv_info.get("changelog", []) or []),
+        "notes": _channel_notes(tv_info.get("changelog")),
     }
     ext_info = appchannel.extension_info(cfg)
     extension = {

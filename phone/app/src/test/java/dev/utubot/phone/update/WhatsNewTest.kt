@@ -58,6 +58,26 @@ class WhatsNewTest {
     }
 
     @Test
+    fun installedReleaseFallsBackToStoredLatestWhenTheHistoryIsUnavailable() {
+        val latest = feed(12, "New: films row", "0.3.9 changes")
+        val installed = installedRelease(emptyList(), 12, latest)
+        assertEquals("0.3.9", installed?.versionName)
+        assertEquals("0.3.9 changes", installed?.notesTitle)
+        assertEquals("New: films row", installed?.notes)
+        val text = whatIsNewText(installed, "0.3.9", latest, 12, UpdateStringsXml.whatsNew())
+        assertEquals("Installed: 0.3.9\n\n0.3.9 changes\nNew: films row", text)
+        assertFalse(text.contains("Update available"))
+        assertNull(installedRelease(emptyList(), 11, latest))
+    }
+
+    @Test
+    fun installedReleaseFallsBackToStoredLatestLegacyChangelogWhenTheHistoryIsUnavailable() {
+        val latest = feed().copy(changelog = listOf("New: films row", "Fixed: cut picker"))
+        val installed = installedRelease(emptyList(), 12, latest)
+        assertEquals("New: films row\nFixed: cut picker", installed?.notes)
+    }
+
+    @Test
     fun whatIsNewShowsInstalledNotesAndTheNewerOne() {
         val releases = parsePhoneHistory(history)
         val text = whatIsNewText(installedRelease(releases, 11), "0.3.8", feed(12, "New: films row", "0.3.9 changes"), 11, UpdateStringsXml.whatsNew())

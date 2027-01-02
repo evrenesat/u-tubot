@@ -482,10 +482,35 @@ def test_each_claim_section_shows_text_label_confidence_and_both_sides_snippets(
     assert "Statement: the lighthouse was built in 1882" in article
     for verdict in verdicts:
         assert verdict.claim_text in article
-        assert f"**Verdict:** {verdict.verdict}" in article
+        assert f"**Verdict:** {verdict.verdict.title()}" in article
         assert f"**Confidence:** {round(verdict.confidence * 100)}%" in article
         for snippet in verdict.neutral_snippets + verdict.opposite_snippets:
             assert snippet in article
+
+
+def test_a_claim_section_carries_its_text_even_when_the_verdict_has_none():
+    article = render_article(
+        TITLE,
+        CHANNEL,
+        None,
+        [Verdict(1, "insufficient", 0.0, "no matching snippets")],
+    )
+    section = article.split("## Claims that could not be checked", 1)[0]
+    assert "**Claim:** Claim 1" in section
+    assert "**Claim:** " not in section.replace("**Claim:** Claim 1", "")
+
+
+def test_the_verdict_label_is_title_cased():
+    verdicts = [
+        Verdict(1, "confirmed", 0.55, "supported"),
+        Verdict(2, "refuted", 0.55, "contradicted"),
+        Verdict(3, "mixed", 0.4, "both sides bear on it"),
+        Verdict(4, "insufficient", 0.1, "no matching snippets"),
+    ]
+    article = render_article(TITLE, CHANNEL, None, verdicts)
+    for kind in ("confirmed", "refuted", "mixed", "insufficient"):
+        assert f"**Verdict:** {kind.title()}" in article
+        assert f"**Verdict:** {kind}\n" not in article
 
 
 def test_unchecked_claims_are_listed_in_a_closing_section():
