@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import "./dom-stub.mjs";
-import { PAGES, SIGN_IN_LINK_REFUSED_TEXT, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
+import { PAGES, SIGN_IN_LINK_REFUSED_TEXT, chipFor, clearStaged, copyChanges, backendOptions, groupSettings, hitFor, matches, pageOf, pageSettings, pagesFor, parseRest, render, secretSettings, secretState, setServerHits, splitMatches, stage, stagedFor, syncNote, tooNewFor, whoWhere } from "../../src/utubot/web/ui/js/pages/settings.js";
 
 const S = (key, title, description, extra = {}) => ({
   key, title, description, group: "ai", type: "bool", default: false, phase: 1, remote: "rw", device_override: true, store: "values", ...extra,
@@ -57,22 +57,36 @@ function install({ conflict = false, values = {} } = {}) {
   return calls;
 }
 
-test("search finds a setting by title, a word of its description and its key", () => {
+test("search finds a setting by title and description, not its key", () => {
+  setServerHits("", []);
   const s = SCHEMA.settings[0];
   assert.ok(matches(s, "panel"));
   assert.ok(matches(s, "browse"));
-  assert.ok(matches(s, "ai.summary"));
   assert.ok(matches(s, "side PANEL"));
+  assert.ok(!matches(s, "ai.summary"));
   assert.ok(!matches(s, "captions"));
   assert.ok(matches(s, ""));
 });
 
 test("search finds a setting by its help text alone, case and partial words included", () => {
+  setServerHits("", []);
   const s = SCHEMA.settings[0];
   assert.ok(matches(s, "focused"));
   assert.ok(matches(s, "FOCUSED video"));
   assert.ok(matches(s, "focus"));
   assert.ok(!matches(s, "focused captions"));
+});
+
+test("the local fallback folds accents and ignores case", () => {
+  setServerHits("", []);
+  const s = S("cuts.cafe", "Café mode", "Naïve text", { group: "cuts" });
+  assert.ok(matches(s, "CAFE"));
+  assert.ok(matches(s, "naive"));
+  assert.ok(matches(s, "café"));
+  assert.deepEqual(splitMatches("Café mode", "cafe"), [
+    { text: "Café", hit: true },
+    { text: " mode", hit: false },
+  ]);
 });
 
 test("search finds a setting by a word of the group it sits in", () => {
@@ -84,6 +98,48 @@ test("search finds a setting by a word of the group it sits in", () => {
   const schema = { groups: [{ id: "voice", title: "Voice", order: 10 }], settings: rows };
   const byId = Object.fromEntries(pagesFor(schema, rows, "Voice").map((r) => [r.page.id, r.count]));
   assert.equal(byId.advanced, 2);
+});
+
+test("the server's ranked hits decide the match and carry the path and snippet", () => {
+  const s = SCHEMA.settings[0];
+  setServerHits("browse", [{ key: "ai.summary_panel", rank: "help", path: "AI features", snippet: "while you browse." }]);
+  assert.ok(matches(s, "browse"));
+  assert.equal(hitFor(s, "browse").path, "AI features");
+  assert.ok(!matches(SCHEMA.settings[2], "browse"));
+  assert.equal(hitFor(s, "other"), null);
+  setServerHits("", []);
+  assert.equal(hitFor(s, "browse"), null);
+});
+
+test("a stale failed index request does not clear the newer query's server hits", async () => {
+  clearStaged("my");
+  install();
+  const baseFetch = globalThis.fetch;
+  let failFirst;
+  globalThis.fetch = (url, init) => {
+    if (url === "/v1/settings/index?q=summary") {
+      return new Promise((_, reject) => { failFirst = reject; });
+    }
+    if (url.startsWith("/v1/settings/index")) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ schema_version: 1, query: "summary panel", results: [{ key: "ai.summary_panel", title: "Summary panel", path: "AI features", help: "Show the side panel with a summary while you browse.", rank: "title", snippet: "Summary panel" }] }) });
+    }
+    return baseFetch(url, init);
+  };
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  const input = find(view, (n) => n.tagName === "INPUT" && n.type === "search")[0];
+  input.value = "summary";
+  input.dispatch("input");
+  input.value = "summary panel";
+  input.dispatch("input");
+  await settle();
+  assert.equal(hitFor(SCHEMA.settings[0], "summary panel").snippet, "Summary panel");
+  failFirst(new Error("network"));
+  await settle();
+  assert.equal(hitFor(SCHEMA.settings[0], "summary panel").snippet, "Summary panel");
+  setServerHits("", []);
+  stop();
 });
 
 test("groups with no match fold away and later-phase keys are not shown", () => {
@@ -676,5 +732,74 @@ test("the settings page still draws for a normal session", async () => {
   await settle();
   assert.ok(rows(view).length > 0);
   assert.ok(!view.textContent.includes(SIGN_IN_LINK_REFUSED_TEXT));
+  stop();
+});
+
+// ---- web search ranking, highlight, scroll and snippet (UTB-4196) -----------------------------
+
+const SEARCH_SCHEMA = {
+  schema_version: 1,
+  groups: [
+    { id: "ai", title: "AI features", order: 10 },
+    { id: "filters", title: "Filters", order: 30 },
+  ],
+  settings: [
+    S("ai.assess", "Assess videos", "Mark videos as unwanted.", { help: "Uses clickbait and unwanted videos in the rows." }),
+    S("filtering.hide_clickbait_above", "Hide clickbait above", "Hide videos flagged as clickbait.", { group: "filters" }),
+    S("filtering.mark_clickbait_above", "Mark clickbait above", "Mark videos flagged as clickbait.", { group: "filters" }),
+  ],
+};
+
+const SEARCH_HITS = [
+  { key: "filtering.hide_clickbait_above", title: "Hide clickbait above", path: "Filters", help: "Hide videos flagged as clickbait.", rank: "title", snippet: "Hide clickbait above" },
+  { key: "filtering.mark_clickbait_above", title: "Mark clickbait above", path: "Filters", help: "Mark videos flagged as clickbait.", rank: "title", snippet: "Mark clickbait above" },
+  { key: "ai.assess", title: "Assess videos", path: "AI features", help: "Uses clickbait and unwanted videos in the rows.", rank: "help", snippet: "Uses clickbait and unwanted videos in the rows." },
+];
+
+test("pagesFor orders pages, groups and rows by the server's ranked hits and locally by title over help", () => {
+  const settings = SEARCH_SCHEMA.settings;
+  setServerHits("clickbait", SEARCH_HITS);
+  const pages = pagesFor(SEARCH_SCHEMA, settings, "clickbait");
+  assert.deepEqual(pages.filter((p) => p.count).map((p) => p.page.id), ["filters", "general"]);
+  assert.deepEqual(
+    pages.find((p) => p.page.id === "filters").groups[0].rows.map((r) => r.key),
+    ["filtering.hide_clickbait_above", "filtering.mark_clickbait_above"],
+  );
+  setServerHits("", []);
+  const local = pagesFor(SEARCH_SCHEMA, settings, "clickbait");
+  assert.deepEqual(local.filter((p) => p.count).map((p) => p.page.id), ["filters", "general"]);
+});
+
+test("web search follows the server rank, highlights and scrolls to the top match, and shows the help snippet", async () => {
+  clearStaged("my");
+  setServerHits("", []);
+  const values = Object.fromEntries(SEARCH_SCHEMA.settings.map((s) => [s.key, { v: false, rev: 0, from: "default" }]));
+  const scrolls = [];
+  const getElementById = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) =>
+    id === "set-filtering.hide_clickbait_above" ? { scrollIntoView: (opts) => scrolls.push({ id, opts }) } : null;
+  globalThis.fetch = async (url, init = {}) => {
+    const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
+    if (url === "/v1/settings/schema") return reply(200, SEARCH_SCHEMA);
+    if (url.startsWith("/v1/me/settings/status")) return reply(200, { version: 7, devices: [] });
+    if (url === "/v1/me/settings") return reply(200, { version: 7, values });
+    if (url.startsWith("/v1/settings/index")) return reply(200, { schema_version: 1, query: "clickbait", results: SEARCH_HITS });
+    return reply(404, { error: "unexpected " + url });
+  };
+  const view = document.createElement("div");
+  const stop = await render(view, { rest: [] });
+  await settle();
+  const input = find(view, (n) => n.tagName === "INPUT" && n.type === "search")[0];
+  input.value = "clickbait";
+  input.dispatch("input");
+  await settle();
+  const names = find(view, (n) => n.tagName === "STRONG").map((n) => n.textContent);
+  assert.ok(names.indexOf("Hide clickbait above") < names.indexOf("Assess videos"));
+  assert.ok(names.indexOf("Mark clickbait above") < names.indexOf("Assess videos"));
+  assert.ok(row(view, "set-filtering.hide_clickbait_above").classList.contains("focus"));
+  assert.ok(view.textContent.includes("AI features - Uses clickbait and unwanted videos in the rows."));
+  assert.ok(scrolls.some((s) => s.id === "set-filtering.hide_clickbait_above"));
+  globalThis.document.getElementById = getElementById;
+  setServerHits("", []);
   stop();
 });

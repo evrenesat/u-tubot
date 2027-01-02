@@ -23,7 +23,7 @@ import java.util.List;
  * restart; a server that does not answer leaves every value as it was.
  */
 public final class UtubotSettingsSync {
-    public static final int SCHEMA_VERSION = 3;
+    public static final int SCHEMA_VERSION = 4;
     /** The schema the first synced keys came with: a TV that synced before the schema had a number is at this one */
     static final int FIRST_SCHEMA = 1;
     public static final int REQUEST_TIMEOUT_MS = 5000;

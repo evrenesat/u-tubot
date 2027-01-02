@@ -11,7 +11,7 @@ const MAX_PHASE = 2;
 const FORBIDDEN_STATUS = 403;
 export const SIGN_IN_LINK_REFUSED_TEXT = "This page is closed for a browser that was signed in from a TV or phone link. Sign in with your user name and password to open it.";
 const HISTORY_LIMIT = 100;
-const SEARCHABLE = ["title", "description", "key", "help"];
+const SEARCHABLE = ["title", "description", "help"];
 const LINKED_PAGES = { model: ["#/models", "Models"], prompt: ["#/prompts", "Prompts"] };
 const HOST_HINT_SUFFIXES = ["addon_url", "proxy_url"];
 const RD_DIRECT_TEXT = "Real-Debrid is used directly from this device's connection.";
@@ -31,11 +31,80 @@ export function clearStaged(scope) {
 
 // ---- pure helpers (tested without a browser) -----------------------------------------------
 
+// The server's ranked answer for the last query (GET /v1/settings/index): the keys it found and, per key,
+// the rank and snippet. Until it arrives, or when the server is unreachable, the page matches locally.
+let serverHits = null;
+
+export function setServerHits(query, results) {
+  const q = normalizeQuery(query);
+  serverHits = q ? { query: q, byKey: new Map(results.map((r) => [r.key, r])) } : null;
+}
+
+export function hitFor(setting, query) {
+  if (!serverHits || serverHits.query !== normalizeQuery(query)) return null;
+  return serverHits.byKey.get(setting.key) || null;
+}
+
+export function fold(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function normalizeQuery(query) {
+  return fold(query).trim().split(/\s+/).filter(Boolean).join(" ");
+}
+
 export function matches(setting, query, groupTitle = "") {
-  const q = String(query || "").trim().toLowerCase();
+  const q = normalizeQuery(query);
   if (!q) return true;
-  const group = String(groupTitle || "").toLowerCase();
-  return q.split(/\s+/).every((word) => group.includes(word) || SEARCHABLE.some((field) => String(setting[field] || "").toLowerCase().includes(word)));
+  if (serverHits && serverHits.query === q) return serverHits.byKey.has(setting.key);
+  const group = fold(groupTitle);
+  return q.split(" ").every((word) => group.includes(word) || SEARCHABLE.some((field) => fold(setting[field]).includes(word)));
+}
+
+// The server's ranked key order for the query, or null when no answer for it has arrived.
+function hitOrder(query) {
+  const q = normalizeQuery(query);
+  if (!serverHits || serverHits.query !== q) return null;
+  const order = new Map();
+  for (const key of serverHits.byKey.keys()) order.set(key, order.size);
+  return order;
+}
+
+// The best local rank of a setting (title 0, path 1, help 2), or null when no field holds every word.
+function localRank(setting, query, groupTitle) {
+  const words = normalizeQuery(query).split(" ").filter(Boolean);
+  if (!words.length) return null;
+  const fields = [fold(setting.title), fold(groupTitle), fold((setting.description || "") + " " + (setting.help || ""))];
+  let best = null;
+  for (const word of words) {
+    const rank = fields.findIndex((field) => field.includes(word));
+    if (rank === -1) return null;
+    if (best === null || rank < best) best = rank;
+  }
+  return best;
+}
+
+// Rows for a query in the server's ranked order, or the local title/path/help rank when the server did not answer.
+function rankedRows(rows, query, groupTitle = "") {
+  if (!normalizeQuery(query)) return rows;
+  const order = hitOrder(query);
+  if (order) return rows.slice().sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity));
+  return rows
+    .map((s, position) => ({ s, position, rank: localRank(s, query, groupTitle) }))
+    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.position - b.position)
+    .map((x) => x.s);
+}
+
+function groupRank(group, query) {
+  if (!normalizeQuery(query)) return Infinity;
+  const order = hitOrder(query);
+  if (order) return Math.min(...group.rows.map((s) => order.get(s.key) ?? Infinity));
+  return Math.min(...group.rows.map((s) => localRank(s, query, group.group.title) ?? Infinity));
+}
+
+function pageRank(page, query) {
+  if (!normalizeQuery(query)) return Infinity;
+  return Math.min(...page.groups.map((g) => groupRank(g, query)));
 }
 
 export function fmtValue(setting, value) {
@@ -86,25 +155,32 @@ export function pageOf(setting) {
 }
 
 // Settings per page, each page split by schema group, for a search query (empty = everything).
+// A query orders rows, groups and pages by the server's ranked hits (or the local rank when the server did not answer).
 export function pagesFor(schema, settings, query) {
   const out = [];
   for (const page of PAGES) {
     const groups = [];
     for (const g of [...schema.groups].sort((a, b) => a.order - b.order)) {
-      const rows = settings.filter((s) => s.group === g.id && pageOf(s) === page.id && matches(s, query, g.title));
+      const rows = rankedRows(
+        settings.filter((s) => s.group === g.id && pageOf(s) === page.id && matches(s, query, g.title)),
+        query,
+        g.title,
+      );
       if (rows.length) groups.push({ group: g, rows });
     }
+    if (normalizeQuery(query)) groups.sort((a, b) => groupRank(a, query) - groupRank(b, query));
     out.push({ page, groups, count: groups.reduce((n, g) => n + g.rows.length, 0) });
   }
+  if (normalizeQuery(query)) out.sort((a, b) => pageRank(a, query) - pageRank(b, query));
   return out;
 }
 
 // Cut text into pieces so the words of a query can be shown marked.
 export function splitMatches(text, query) {
   const value = String(text || "");
-  const words = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = normalizeQuery(query).split(" ").filter(Boolean);
   if (!words.length) return [{ text: value, hit: false }];
-  const lower = value.toLowerCase();
+  const lower = fold(value);
   const hit = new Array(value.length).fill(false);
   for (const word of words) {
     for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + word.length)) hit.fill(true, at, at + word.length);
@@ -121,9 +197,14 @@ export function splitMatches(text, query) {
 export function groupSettings(schema, settings, query) {
   const groups = [];
   for (const g of [...schema.groups].sort((a, b) => a.order - b.order)) {
-    const rows = settings.filter((s) => s.group === g.id && matches(s, query, g.title));
+    const rows = rankedRows(
+      settings.filter((s) => s.group === g.id && matches(s, query, g.title)),
+      query,
+      g.title,
+    );
     if (rows.length) groups.push({ group: g, rows });
   }
+  if (normalizeQuery(query)) groups.sort((a, b) => groupRank(a, query) - groupRank(b, query));
   return groups;
 }
 
@@ -298,6 +379,13 @@ function control(setting, value, onChange, disabled) {
   }
 }
 
+// While searching: where the setting lives and the help text the server matched.
+function searchHit(s, query) {
+  const hit = hitFor(s, query);
+  if (!hit) return null;
+  return h("small", { class: "set-path muted", text: hit.path + (hit.rank === "help" ? " - " + hit.snippet : "") });
+}
+
 // Text with the words of the search shown marked.
 function marked(text, query) {
   return splitMatches(text, query).map((piece) => (piece.hit ? h("mark", { text: piece.text }) : piece.text));
@@ -312,6 +400,7 @@ export async function render(view, { rest = [] } = {}) {
   const bar = h("div", { class: "stage-host" });
   let stopPoll = null;
   let reviewOpen = false;
+  let searchFocus = null;
 
   const deviceName = (id) => (S.status.devices.find((d) => d.id === id) || {}).device || "this TV";
   const scopeKey = () => (where.tab === "tv" ? where.id : "my");
@@ -401,13 +490,13 @@ export async function render(view, { rest = [] } = {}) {
     const c = control(s, shown, onChange, disabled || (isStaged && map.get(s.key) === null));
     drawMeta();
     if (isStaged) el.classList.add("dirty");
-    if (where.focus === s.key) el.classList.add("focus");
+    if (where.focus === s.key || searchFocus === s.key) el.classList.add("focus");
     mount(
       el,
       h(
         "div",
         { class: "set-line" },
-        h("div", { class: "set-head" }, h("strong", {}, marked(s.title, S.query)), h("small", { class: "muted" }, marked(s.description, S.query)), stateHost),
+        h("div", { class: "set-head" }, h("strong", {}, marked(s.title, S.query)), h("small", { class: "muted" }, marked(s.description, S.query)), searchHit(s, S.query), stateHost),
         c.wide ? null : h("div", { class: "set-ctl" }, c.el, resetHost),
       ),
       c.wide ? h("div", { class: "set-wide" }, c.el, resetHost) : null,
@@ -574,6 +663,7 @@ export async function render(view, { rest = [] } = {}) {
       S.query = input.value;
       drawNav();
       drawBody();
+      askServer(S.query);
     });
     return input;
   }
@@ -587,6 +677,29 @@ export async function render(view, { rest = [] } = {}) {
       for (const r of pagesFor(S.schema, pageSettings(S.schema, S.doc.values), S.query)) counts[r.page.id] = r.count + (r.page.id === "films" ? extraMatches().length : 0);
     }
     mount(navHost, pageNav(counts));
+  }
+
+  // Ask the server's index for the query; the answer replaces the local match once it arrives.
+  async function askServer(query) {
+    const q = normalizeQuery(query);
+    if (!q) {
+      setServerHits("", []);
+      return;
+    }
+    try {
+      const reply = await api("/v1/settings/index", { query: { q } });
+      if (S.query === query) {
+        setServerHits(query, reply.results);
+        drawNav();
+        drawBody();
+      }
+    } catch {
+      if (S.query === query) {
+        setServerHits("", []);
+        drawNav();
+        drawBody();
+      }
+    }
   }
 
   // The cards that are not schema rows: the secrets (Films and Stremio) and the Stremio sign-in.
@@ -696,7 +809,7 @@ export async function render(view, { rest = [] } = {}) {
     };
     return h(
       "div",
-      { class: "set-row", id: "set-" + s.key, dataset: { key: s.key } },
+      { class: "set-row" + (where.focus === s.key || searchFocus === s.key ? " focus" : ""), id: "set-" + s.key, dataset: { key: s.key } },
       h("div", { class: "set-head" }, h("strong", { text: s.title }), h("small", { class: "muted", text: s.description })),
       h("div", { class: "row" }, pill(secretState(state, name), state.set ? "ok" : ""), state.set ? h("button", { type: "button", class: "linklike", text: "Remove", onClick: remove }) : null),
       state.set && state.delivered_to && state.delivered_to.length ? h("small", { class: "muted", text: "Given to " + state.delivered_to.map((d) => d.device + " (" + fmtAgo(d.at) + ")").join(", ") }) : null,
@@ -891,7 +1004,7 @@ export async function render(view, { rest = [] } = {}) {
     const dev = S.status.devices.find((d) => d.id === where.id);
     const doc = S.devDocs[where.id];
     if (!dev || !doc) return [empty("This TV is not linked any more.")];
-    const synced = S.schema.settings.filter((s) => doc.settings[s.key] && matches(s, S.query));
+    const synced = S.schema.settings.filter((s) => doc.settings[s.key]);
     const hidden = tooNewFor(S.schema, dev);
     const facts = card(
       dev.device,
@@ -909,15 +1022,11 @@ export async function render(view, { rest = [] } = {}) {
         dev.report && dev.report.caption_store_bytes !== undefined ? fact("Caption storage", Math.round(dev.report.caption_store_bytes / 1024) + " KiB") : null,
       ),
     );
-    const groups = S.schema.groups
-      .slice()
-      .sort((a, b) => a.order - b.order)
-      .map((g) => ({ g, rows: synced.filter((s) => s.group === g.id) }))
-      .filter((x) => x.rows.length);
+    const groups = groupSettings(S.schema, synced, S.query);
     if (!groups.length) return [facts, empty("No setting matches \"" + S.query + "\".")];
     return [
       facts,
-      ...groups.map(({ g, rows }) =>
+      ...groups.map(({ group: g, rows }) =>
         card(
           g.title,
           rows.map((s) => row(s, { base: doc.settings[s.key].v, from: doc.settings[s.key].from, scope: where.id })),
@@ -981,11 +1090,33 @@ export async function render(view, { rest = [] } = {}) {
     return s ? fmtValue(s, value) : String(value);
   }
 
+  // The top-ranked setting of the current query: the one the page scrolls to and highlights.
+  function topSearchKey() {
+    if (!S.query || !S.schema || !S.doc) return null;
+    if (where.tab === "tv") {
+      const doc = S.devDocs[where.id];
+      if (!doc) return null;
+      const groups = groupSettings(S.schema, S.schema.settings.filter((s) => doc.settings[s.key]), S.query);
+      return groups.length ? groups[0].rows[0].key : null;
+    }
+    if (where.tab === "my") {
+      const results = pagesFor(S.schema, pageSettings(S.schema, S.doc.values), S.query);
+      for (const r of results) {
+        if (r.groups.length) return r.groups[0].rows[0].key;
+      }
+      const secrets = S.secrets ? secretSettings(S.schema).filter((s) => matches(s, S.query)) : [];
+      return secrets.length ? secrets[0].key : null;
+    }
+    return null;
+  }
+
   async function drawBody() {
+    searchFocus = S.query ? topSearchKey() : null;
     const kids = where.tab === "history" ? await historyBody() : where.tab === "tv" ? tvBody() : where.tab === "tvs" ? tvsBody() : myBody();
     mount(body, kids);
-    if (where.focus && typeof document.getElementById === "function") {
-      const el = document.getElementById("set-" + where.focus);
+    const target = where.focus || searchFocus;
+    if (target && typeof document.getElementById === "function") {
+      const el = document.getElementById("set-" + target);
       if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" });
     }
   }
