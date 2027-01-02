@@ -78,6 +78,7 @@ class PageOutcome:
     via: str = VIA_PLAIN
     title: str | None = None
     date: str | None = None
+    image: str | None = None
     text: str = ""
     text_sha256: str | None = None
     bytes: int = 0
@@ -104,6 +105,7 @@ class PageOutcome:
             "via": self.via,
             "title": self.title,
             "date": self.date,
+            "image": self.image,
             "text": self.text,
             "text_sha256": self.text_sha256,
             "bytes": self.bytes,
@@ -120,6 +122,7 @@ class PageOutcome:
             via=str(row.get("via") or VIA_PLAIN),
             title=row.get("title"),
             date=row.get("date"),
+            image=row.get("image"),
             text=str(row.get("text") or ""),
             text_sha256=row.get("text_sha256"),
             bytes=int(row.get("bytes") or 0),
@@ -269,6 +272,7 @@ class PageFetcher:
             state=READ,
             title=page.title,
             date=page.date,
+            image=page.image,
             text=text,
             text_sha256=hashlib.sha256(text.encode()).hexdigest(),
             bytes=len(body),

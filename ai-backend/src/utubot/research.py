@@ -92,7 +92,8 @@ from .research_spoken import (
     spoken_cue,
     spoken_for,
 )
-from .researchmode.urls import host_matches
+from .researchmode.fetch import REFUSED
+from .researchmode.urls import canonical_url, host_matches
 from .screens import (
     AWAY,
     FILM_SOURCE_KEY,
@@ -3275,6 +3276,13 @@ class ResearchService:
                     )
                     if part
                 )
+            stable = (
+                await self._stable_captions(
+                    state, quick, self._write_alias(quick), no_future=bool(row["no_future"])
+                )
+                if about_screen
+                else StableCaptions()
+            )
             return await self._agent_pipeline(
                 task_id,
                 user,
@@ -3284,6 +3292,8 @@ class ResearchService:
                 row,
                 quick,
                 pick_titles,
+                known=known,
+                stable=stable,
             )
         if quick:
             description, (scene, found) = await asyncio.gather(
@@ -4602,6 +4612,9 @@ class ResearchService:
         row,
         quick: bool,
         pick_titles: list[str],
+        *,
+        known: str = "",
+        stable: StableCaptions = StableCaptions(),
     ) -> dict[str, Any]:
         """The research agent path when `[research] agent` is on: build one `ToolSession` for the question, run the
         bounded conversation in `research_agent.py`, and turn its partial answer into the answer contract."""
@@ -4615,6 +4628,7 @@ class ResearchService:
 
         rc = self.cfg.research
         lang = row["answer_lang"] or rc.answer_default_lang
+        hidden = hidden_runs(stable.after, f"{stable.seen}\n{context}\n{question}", HIDDEN_NGRAM)
         store = ResearchStore(self.db)
         clock = Clock()
         search = SearchService(
@@ -4636,7 +4650,7 @@ class ResearchService:
             transcribe_deps=TranscribeDeps(self.cfg, self.asr, gate=self.gate),
             frames_service=self.frames,
             vision=self._agent_vision,
-            driver=self.browser,
+            driver=self.browser if self._local_answer_model() else None,
             question=question,
             no_future=bool(row["no_future"]),
         )
@@ -4664,26 +4678,85 @@ class ResearchService:
             },
         ]
         self.step(task_id, STEP_SEARCH, "Researching with the agent")
-        run = await research_agent.run_agent(
-            session,
-            self.llm,
-            task,
-            messages,
-            max_iterations=rc.agent_iterations,
-            model=model,
-            max_tokens=rc.write_max_tokens,
-            priority=CALL_PRIORITY.get(),
-            feature=task.feature,
+        try:
+            run = await research_agent.run_agent(
+                session,
+                self.llm,
+                task,
+                messages,
+                max_iterations=rc.agent_iterations,
+                model=model,
+                max_tokens=rc.write_max_tokens,
+                priority=CALL_PRIORITY.get(),
+                feature=task.feature,
+            )
+        except LLMError:
+            raise ResearchFailed(MODEL_DOWN_TEXT) from None
+        results = run.get("results") or []
+        found = await self._agent_found(results, rc)
+        signed, refused_reads = self._agent_read_sites(results)
+        answer = self._agent_answer(
+            run, found, question, context, lang, rc, known=known, hidden=hidden
         )
-        found = self._agent_found(run.get("results") or [], rc)
-        answer = self._agent_answer(run, found, question, context, lang, rc)
         if pick_titles and refused(answer):
             answer = best_effort_answer(question, pick_titles, found, rc, state, lang)
+        if signed:
+            answer["blocks"].extend(sign_in_blocks(signed, lang))
+        notice = sign_in_notice(refused_reads)
+        if notice is not None:
+            answer[NOTICE_KEY] = notice
         if is_giveup(answer):
             answer[GIVEUP_KEY] = True
         fill_card_images(answer, found)
         self._remember_urls(user.name, task_id, found, answer)
         return answer
+
+    def _agent_read_sites(self, results: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+        """Record the agent's page reads in `reading_sites` and return `(signed, refused)`: the sites the browser
+        met a sign-in wall on (the answer's sign-in text blocks) and every site whose read was refused for a sign-in
+        status (the structured notice), as the old pipeline collects them."""
+        signed: list[str] = []
+        refused_sites: list[str] = []
+        recorded_ok: set[str] = set()
+        recorded_refused: set[str] = set()
+        clock = self.clock()
+        for entry in results:
+            if entry.get("name") != "read_page":
+                continue
+            out = entry.get("result")
+            if not isinstance(out, dict):
+                continue
+            args = entry.get("arguments")
+            asked = (
+                args.get("url")
+                if isinstance(args, dict) and isinstance(args.get("url"), str)
+                else ""
+            )
+            url = out.get("url") if out.get("ok") and isinstance(out.get("url"), str) else ""
+            canonical = canonical_url(asked or url) or (asked or url)
+            site = site_of(canonical)
+            if out.get("ok"):
+                if canonical and canonical not in recorded_ok:
+                    recorded_ok.add(canonical)
+                    record_reading_site(self.db, canonical, site, clock=clock, read=True)
+                continue
+            reason = out.get("reason")
+            sign_in = reason == "login_required" or (
+                out.get("state") == REFUSED and out.get("status") in SIGN_IN_STATUSES
+            )
+            if sign_in and canonical and canonical not in recorded_refused:
+                recorded_refused.add(canonical)
+                record_reading_site(
+                    self.db,
+                    canonical,
+                    site,
+                    clock=clock,
+                    read=False,
+                    sign_in_status=READING_SITE_SIGN_IN,
+                )
+                signed.append(site)
+                refused_sites.append(site)
+        return signed, refused_sites
 
     async def _agent_vision(self, content: list[dict[str, Any]]) -> str:
         """The vision callback of `ToolSession.frames`: one model call describing the pictures, "" when it fails."""
@@ -4709,10 +4782,11 @@ class ResearchService:
         except LLMError:
             return ""
 
-    def _agent_found(self, results: list[dict[str, Any]], rc: ResearchConfig) -> Found:
-        """The sources the agent's search and page tools found, for the answer's links and citations."""
+    async def _agent_found(self, results: list[dict[str, Any]], rc: ResearchConfig) -> Found:
+        """The sources and pictures the agent's search and page tools found, for the answer's links and cards."""
         found = Found()
         seen: set[str] = set()
+        read_urls: list[str] = []
         for entry in results:
             name, out = entry.get("name"), entry.get("result")
             if not isinstance(out, dict) or not out.get("ok"):
@@ -4742,6 +4816,11 @@ class ResearchService:
                     continue
                 key = norm_url(url)
                 text = out.get("text") if isinstance(out.get("text"), str) else ""
+                image = out.get("image")
+                if is_web_url(image):
+                    found.images.setdefault(image, (site_of(url), url))
+                if url not in read_urls:
+                    read_urls.append(url)
                 if key in seen:
                     for source in found.sources:
                         if norm_url(source.url) == key:
@@ -4758,6 +4837,12 @@ class ResearchService:
                     )
                 )
         found.sources = found.sources[: rc.search_results * 3]
+        leads: dict[str, tuple[str, tuple[str, str]]] = {}
+        for url in read_urls:
+            lead = await self._wikipedia_lead(url)
+            if lead:
+                leads[url] = (lead, (site_of(url), url))
+        found.images = {**leads, **{u: m for u, m in found.images.items() if u not in leads}}
         return found
 
     def _agent_answer(
@@ -4768,33 +4853,54 @@ class ResearchService:
         context: str,
         lang: str,
         rc: ResearchConfig,
+        *,
+        known: str = "",
+        hidden: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
-        """The answer dict for an agent run: a valid JSON reply is validated; a supplied answer shape is kept;
-        otherwise the assembled text becomes the fallback answer with the sources the tools found."""
+        """The answer dict for an agent run: a valid JSON reply is validated (a spoiler leak is repaired); a supplied
+        answer shape is validated; otherwise the assembled text becomes the fallback answer with the sources the
+        tools found."""
         text = run.get("text") if isinstance(run.get("text"), str) else ""
         parsed = parse_reply(text)
         if isinstance(parsed.doc, dict):
-            answer, _problems = validate_answer(
-                parsed.doc, rc, found, question, strict_document=False, lang=lang
-            )
+            try:
+                answer, _problems = validate_answer(
+                    parsed.doc,
+                    rc,
+                    found,
+                    question,
+                    strict_document=False,
+                    repair_leaks=True,
+                    known=known,
+                    lang=lang,
+                    hidden=hidden,
+                )
+            except (TypeError, AttributeError, KeyError):
+                answer = None
             if answer is not None:
                 return answer
         blocks = run.get("blocks")
         spoken = run.get("spoken")
-        if (
-            isinstance(blocks, list)
-            and blocks
-            and isinstance(spoken, str)
-            and not run.get("results")
-        ):
-            kept = [b for b in blocks if isinstance(b, dict) and b.get("type") in BLOCK_TYPES]
-            if kept:
-                answer = {
-                    "spoken": cut_short(" ".join(spoken.split()), rc.spoken_max_chars),
-                    "blocks": kept,
-                }
-                answer[DOCUMENT_KEY] = document_from_blocks(answer, found, question)
-                return answer
+        if isinstance(blocks, list) and blocks and isinstance(spoken, str):
+            default_blocks = [{"type": "text", "markdown": text}]
+            default_spoken = cut_short(" ".join(text.split()), rc.spoken_max_chars)
+            if blocks != default_blocks or spoken != default_spoken:
+                try:
+                    answer, _problems = validate_answer(
+                        {"spoken": spoken, "blocks": blocks},
+                        rc,
+                        found,
+                        question,
+                        strict_document=False,
+                        repair_leaks=True,
+                        known=known,
+                        lang=lang,
+                        hidden=hidden,
+                    )
+                except (TypeError, AttributeError, KeyError):
+                    answer = None
+                if answer is not None:
+                    return answer
         return fallback_answer(text, found, rc, question, screen=context, lang=lang)
 
     async def _ask(self, task, model, messages, shorter: bool) -> tuple[str, bool]:

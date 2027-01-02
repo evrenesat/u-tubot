@@ -52,11 +52,10 @@ def _tool_content(result: Any, cap: int) -> str:
     if len(raw) <= cap:
         return raw
     if isinstance(result, dict) and isinstance(result.get("text"), str):
-        head = {**result, "text": ""}
+        head = {**result, "text": "", "truncated": True}
         overhead = len(json.dumps(head, ensure_ascii=False)) + 1
         keep = max(0, cap - overhead)
         head["text"] = result["text"][:keep]
-        head["truncated"] = True
         return json.dumps(head, ensure_ascii=False)
     return raw[:cap]
 

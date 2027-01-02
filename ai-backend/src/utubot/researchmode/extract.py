@@ -26,11 +26,15 @@ class NotInstalled(RuntimeError):
     """The `research` extra is missing: `uv sync --extra research` on the server."""
 
 
+IMAGE_MAX_CHARS = 2048
+
+
 @dataclass(frozen=True)
 class PageText:
     title: str | None
     date: str | None
     text: str
+    image: str | None = None
 
 
 def fold(text: str) -> str:
@@ -54,4 +58,5 @@ def extract(html: str, url: str) -> PageText:
         _clean(document.title, TITLE_MAX_CHARS),
         _clean(document.date, DATE_MAX_CHARS),
         fold(document.text or ""),
+        _clean(getattr(document, "image", None), IMAGE_MAX_CHARS),
     )

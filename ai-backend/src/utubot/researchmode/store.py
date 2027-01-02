@@ -72,7 +72,8 @@ class ResearchStore:
     def put_page(self, key: str, page: dict[str, Any], now: float) -> None:
         self.db.execute(
             "INSERT OR REPLACE INTO research_pages(cache_key, url, final_url, status, state, reason,"
-            " via, title, date, text, text_sha256, bytes, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " via, title, date, image, text, text_sha256, bytes, created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 key,
                 page.get("url", ""),
@@ -83,6 +84,7 @@ class ResearchStore:
                 page.get("via", "plain"),
                 page.get("title"),
                 page.get("date"),
+                page.get("image"),
                 page.get("text"),
                 page.get("text_sha256"),
                 page.get("bytes", 0),

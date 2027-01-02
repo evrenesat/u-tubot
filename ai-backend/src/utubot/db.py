@@ -408,7 +408,7 @@ CREATE TABLE IF NOT EXISTS research_searches(
 CREATE TABLE IF NOT EXISTS research_pages(
   cache_key TEXT PRIMARY KEY, url TEXT NOT NULL, final_url TEXT, status INTEGER,
   state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'plain',
-  title TEXT, date TEXT, text TEXT, text_sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
+  title TEXT, date TEXT, image TEXT, text TEXT, text_sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS research_pages_created ON research_pages(created_at);
 CREATE TABLE IF NOT EXISTS briefings(
@@ -514,6 +514,7 @@ PERSONA_COLUMNS = {"no_gap_mode": "TEXT NOT NULL DEFAULT 'speak'"}
 SCREEN_HISTORY_COLUMNS = {"changed_at": "REAL", "sampled_at": "REAL"}
 SCREEN_STATE_COLUMNS = {"changed_at": "REAL"}
 SCREEN_ASK_COLUMNS = {"frame": "BLOB"}
+RESEARCH_PAGES_COLUMNS = {"image": "TEXT"}
 RESEARCH_COLUMNS = {
     "asr_loop": "INTEGER NOT NULL DEFAULT 0",
     "onset_at": "REAL",
@@ -626,6 +627,7 @@ class Database:
         self._add_missing_columns("taste_title_meta", TASTE_META_COLUMNS)
         self._add_missing_columns("film_episodes", FILM_EPISODE_COLUMNS)
         self._add_missing_columns("film_episode_lists", FILM_EPISODE_LIST_COLUMNS)
+        self._add_missing_columns("research_pages", RESEARCH_PAGES_COLUMNS)
         self._add_missing_columns("research_tasks", RESEARCH_COLUMNS)
         self._add_missing_columns("personas", PERSONA_COLUMNS)
         self._add_missing_columns("screen_history", SCREEN_HISTORY_COLUMNS)

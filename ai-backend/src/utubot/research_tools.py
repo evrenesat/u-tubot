@@ -292,7 +292,9 @@ async def read_page(
     outcome = await fetcher.fetch(canonical)
     if outcome.read:
         reach.learn_page(outcome.text)
-        return _page("plain", outcome.final_url or canonical, outcome.text, cap)
+        return _page(
+            "plain", outcome.final_url or canonical, outcome.text, cap, image=outcome.image
+        )
     if outcome.state != REFUSED or driver is None or not browser_allowed(user):
         return _refuse(outcome.reason or outcome.state, state=outcome.state, status=outcome.status)
     if len(_query_of(canonical)) > cfg.research.tool_url_query_max_chars:
@@ -309,10 +311,20 @@ def _query_of(url: str) -> str:
     return url.split("?", 1)[1] if "?" in url else ""
 
 
-def _page(via: str, url: str, text: str, cap: int, *, local_only: bool = False) -> dict[str, Any]:
+def _page(
+    via: str,
+    url: str,
+    text: str,
+    cap: int,
+    *,
+    local_only: bool = False,
+    image: str | None = None,
+) -> dict[str, Any]:
     out: dict[str, Any] = {"ok": True, "via": via, "url": url, "text": text[:cap]}
     if local_only:
         out["local_only"] = True
+    if isinstance(image, str) and is_web_url(image):
+        out["image"] = image
     return out
 
 
@@ -634,6 +646,7 @@ class ToolSession:
     no_future: bool = True
     reach: TaskReach = field(default_factory=TaskReach)
     budget: TranscribeBudget | None = None
+    read_urls: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         if self.budget is None:
@@ -679,11 +692,18 @@ class ToolSession:
         return await search_web(self.cfg, self.search, self.reach, args["query"])
 
     async def _read_page(self, args: dict[str, Any]) -> dict[str, Any]:
+        url = args["url"]
+        canonical = canonical_url(url or "")
+        if canonical is not None and canonical in self.reach.allowed:
+            if canonical not in self.read_urls:
+                if len(self.read_urls) >= self.cfg.research.read_pages:
+                    return _refuse("read_pages_limit")
+                self.read_urls.add(canonical)
         return await read_page(
             self.cfg,
             self.fetcher,
             self.reach,
-            args["url"],
+            url,
             user=self.user_cfg,
             driver=self.driver,
         )
