@@ -25,6 +25,9 @@ PHONE_PACKAGE = "dev.utubot.phone"
 PHONE_CHANGELOG_MAX_ITEMS = 8
 PHONE_CHANGELOG_MAX_CHARS = 200
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+PHONE_NOTES_MAX_CHARS = 2000
+PHONE_NOTES_TITLE_MAX_CHARS = 120
+PHONE_VERSION_NAME_MAX_CHARS = 64
 
 
 class PublishError(Exception):
@@ -188,6 +191,13 @@ def load_phone_feed(cfg: Config) -> dict | None:
     code, size, name = feed.get("versionCode"), feed.get("size"), feed.get("file")
     if type(code) is not int or code <= 0 or type(size) is not int or size <= 0:
         return None
+    version_name = feed.get("versionName")
+    if (
+        not isinstance(version_name, str)
+        or not version_name.strip()
+        or len(version_name) > PHONE_VERSION_NAME_MAX_CHARS
+    ):
+        return None
     if not isinstance(name, str) or not APK_RE.fullmatch(name):
         return None
     if not isinstance(feed.get("sha256"), str) or not SHA256_RE.fullmatch(feed["sha256"]):
@@ -197,7 +207,31 @@ def load_phone_feed(cfg: Config) -> dict | None:
         feed["changelog"] = notes
     else:
         feed.pop("changelog", None)
-    return feed
+    return _with_notes(feed)
+
+
+def _plain(value: object, limit: int) -> str | None:
+    return value if isinstance(value, str) and len(value) <= limit else None
+
+
+def _with_notes(feed: dict) -> dict:
+    """The optional release notes: a note that is not plain text within its limit is left out; the update still works."""
+    out = {key: value for key, value in feed.items() if key not in ("notes", "notes_title")}
+    notes = _plain(feed.get("notes"), PHONE_NOTES_MAX_CHARS)
+    title = _plain(feed.get("notes_title"), PHONE_NOTES_TITLE_MAX_CHARS)
+    if notes is not None:
+        out["notes"] = notes
+    if title is not None:
+        out["notes_title"] = title
+    return out
+
+
+def phone_feed_time(cfg: Config) -> float | None:
+    """When the phone feed file was written (its mtime), or None when there is none."""
+    try:
+        return (cfg.app_dir / PHONE_FEED_FILE).stat().st_mtime
+    except OSError:
+        return None
 
 
 def phone_apk_name(version_name: str) -> str:
@@ -288,6 +322,40 @@ def load_sync(cfg: Config) -> dict | None:
     except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
+
+
+EXT_DIR = "ext"
+EXT_MANIFEST_FILE = "updates.json"
+
+
+def extension_info(cfg: Config) -> dict:
+    """The published extension channel from `ext/updates.json`: the newest version and when the manifest was written."""
+    path = cfg.app_dir / EXT_DIR / EXT_MANIFEST_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {"published": False}
+    addons = data.get("addons") if isinstance(data, dict) else None
+    versions: list[str] = []
+    if isinstance(addons, dict):
+        for addon in addons.values():
+            updates = addon.get("updates") if isinstance(addon, dict) else None
+            if isinstance(updates, list):
+                for entry in updates:
+                    version = entry.get("version") if isinstance(entry, dict) else None
+                    if isinstance(version, str) and version.strip():
+                        versions.append(version.strip())
+    if not versions:
+        return {"published": False}
+
+    def key(version: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in re.findall(r"\d+", version.split("+")[0].split("-")[0]))
+
+    return {
+        "published": True,
+        "version_name": max(versions, key=key),
+        "published_at": path.stat().st_mtime,
+    }
 
 
 def channel_info(cfg: Config) -> dict:

@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import buildinfo, releasenotes
@@ -198,6 +199,59 @@ def _sourced_lines(notes: list[str]) -> list[str]:
             text = f"{releasenotes.CHANGED}: {text}"
         out.append(releasenotes.clip(text, releasenotes.TITLE_LINE_MAX))
     return out
+
+
+PHONE_HISTORY_LIMIT = 20
+
+
+def record_phone_release(db: Database, feed: dict, published_at: float | None) -> bool:
+    """Keep the phone feed's release (name, code, notes) the first time it is seen; a note edited later is updated in place.
+
+    A feed that carries only the legacy `changelog` list keeps those lines as its notes, so the changelog and the phone's
+    "What is new" still have them. The date is when the feed file was written, else now. True when a row was added or changed."""
+    code = int(feed["versionCode"])
+    name = feed.get("versionName")
+    if not isinstance(name, str) or not name.strip():
+        return False
+    title = str(feed.get("notes_title", ""))
+    notes = str(feed.get("notes", ""))
+    if not notes:
+        legacy = feed.get("changelog")
+        if isinstance(legacy, list):
+            notes = "\n".join(line for line in legacy if isinstance(line, str) and line.strip())
+    row = db.one(
+        "SELECT version_name, notes_title, notes FROM phone_changelog WHERE version_code=?", [code]
+    )
+    if row is not None and (row["version_name"], row["notes_title"], row["notes"]) == (
+        name,
+        title,
+        notes,
+    ):
+        return False
+    db.execute(
+        "INSERT INTO phone_changelog(version_code, version_name, at, notes_title, notes) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(version_code) DO UPDATE SET version_name=excluded.version_name, notes_title=excluded.notes_title, notes=excluded.notes",
+        [code, name, published_at or time.time(), title, notes],
+    )
+    return True
+
+
+def phone_history(db: Database, limit: int = PHONE_HISTORY_LIMIT) -> list[dict]:
+    """The phone releases, newest first, at most 20: version name and code, the date (UTC, ISO 8601), the title and the notes."""
+    rows = db.all(
+        "SELECT version_code, version_name, at, notes_title, notes FROM phone_changelog ORDER BY at DESC, version_code DESC LIMIT ?",
+        [max(1, min(limit, PHONE_HISTORY_LIMIT))],
+    )
+    return [
+        {
+            "versionName": row["version_name"],
+            "versionCode": row["version_code"],
+            "date": datetime.fromtimestamp(row["at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "notes_title": row["notes_title"],
+            "notes": row["notes"],
+        }
+        for row in rows
+    ]
 
 
 def record_app_release(

@@ -11,6 +11,8 @@ const val PHONE_PACKAGE = "dev.utubot.phone"
 /** The limits of the optional "what is new" notes; the server serves at most this many, each cut to this many characters. */
 const val FEED_NOTES_MAX = 8
 const val FEED_NOTE_MAX_CHARS = 200
+const val NOTES_MAX_CHARS = 2000
+const val NOTES_TITLE_MAX_CHARS = 120
 
 private val APK_NAME = Regex("^[A-Za-z0-9._-]{1,128}\\.apk$")
 private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
@@ -22,8 +24,16 @@ data class UpdateFeed(
     val file: String,
     val sha256: String,
     val size: Long,
+    val notes: String = "",
+    val notesTitle: String = "",
     val changelog: List<String> = emptyList(),
 )
+
+/** The first line of the notes, or of the legacy changelog list when the notes are empty: the title the banner and Settings show with the version. */
+fun UpdateFeed.firstNoteLine(): String =
+    notes.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+        ?: changelog.firstOrNull { it.isNotBlank() }?.trim()
+        ?: ""
 
 /** Why a feed was refused; the reason is for the Settings row only. */
 class BadFeedException(message: String) : IllegalArgumentException(message)
@@ -44,7 +54,9 @@ fun parseUpdateFeed(text: String): UpdateFeed {
         ?: throw BadFeedException("feed sha256 is malformed")
     val size = obj.number("size")
     if (size == null || size <= 0L) throw BadFeedException("feed size is invalid")
-    return UpdateFeed(code.toInt(), name, file, sha, size, obj.changelog())
+    val notes = obj.text("notes")?.takeIf { it.length <= NOTES_MAX_CHARS }.orEmpty()
+    val notesTitle = obj.text("notes_title")?.takeIf { it.length <= NOTES_TITLE_MAX_CHARS }.orEmpty()
+    return UpdateFeed(code.toInt(), name, file, sha, size, notes, notesTitle, obj.changelog())
 }
 
 /**

@@ -120,31 +120,31 @@ class UpdatePolicyTest {
 
     @Test
     fun bannerShowsForAWaitingUpdateAndHidesDuringEveryVoiceTurn() {
-        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 11))
-        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening, installed = 11))
-        assertEquals("Update 0.3.9 ready (tap Install)", bannerText(UpdateState.Ready, feed, VoiceState.Idle, installed = 11))
+        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 11, UpdateStringsXml.ready()))
+        assertEquals("Update 0.3.9 available", bannerText(UpdateState.Available, feed, VoiceState.Listening, installed = 11, UpdateStringsXml.ready()))
+        assertEquals("Update 0.3.9 ready (tap Install)", bannerText(UpdateState.Ready, feed, VoiceState.Idle, installed = 11, UpdateStringsXml.ready()))
         for (voice in listOf(VoiceState.Recording, VoiceState.Transcribing, VoiceState.Speaking)) {
-            assertEquals(null, bannerText(UpdateState.Available, feed, voice, installed = 11))
-            assertEquals(null, bannerText(UpdateState.Ready, feed, voice, installed = 11))
+            assertEquals(null, bannerText(UpdateState.Available, feed, voice, installed = 11, UpdateStringsXml.ready()))
+            assertEquals(null, bannerText(UpdateState.Ready, feed, voice, installed = 11, UpdateStringsXml.ready()))
         }
     }
 
     @Test
     fun bannerIsHiddenWithoutANewerVersion() {
-        assertEquals(null, bannerText(UpdateState.Available, null, VoiceState.Idle, installed = 11))
-        assertEquals(null, bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 12))
-        assertEquals(null, bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 13))
-        assertEquals(null, bannerText(UpdateState.UpToDate, feed, VoiceState.Idle, installed = 12))
+        assertEquals(null, bannerText(UpdateState.Available, null, VoiceState.Idle, installed = 11, UpdateStringsXml.ready()))
+        assertEquals(null, bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 12, UpdateStringsXml.ready()))
+        assertEquals(null, bannerText(UpdateState.Available, feed, VoiceState.Idle, installed = 13, UpdateStringsXml.ready()))
+        assertEquals(null, bannerText(UpdateState.UpToDate, feed, VoiceState.Idle, installed = 12, UpdateStringsXml.ready()))
     }
 
     @Test
     fun bannerStaysWithAFailedInstallOrDownloadWhileANewerVersionIsKnown() {
         assertEquals(
             "Update 0.3.9: allow installs from this app to install updates",
-            bannerText(UpdateState.Failed("allow installs from this app to install updates"), feed, VoiceState.Idle, installed = 11),
+            bannerText(UpdateState.Failed("allow installs from this app to install updates"), feed, VoiceState.Idle, installed = 11, UpdateStringsXml.ready()),
         )
-        assertEquals("Update 0.3.9: No connection", bannerText(UpdateState.Failed("No connection"), feed, VoiceState.Idle, installed = 11))
-        assertEquals("Downloading update 0.3.9, 40%", bannerText(UpdateState.Downloading(40), feed, VoiceState.Idle, installed = 11))
+        assertEquals("Update 0.3.9: No connection", bannerText(UpdateState.Failed("No connection"), feed, VoiceState.Idle, installed = 11, UpdateStringsXml.ready()))
+        assertEquals("Downloading update 0.3.9, 40%", bannerText(UpdateState.Downloading(40), feed, VoiceState.Idle, installed = 11, UpdateStringsXml.ready()))
     }
 
     @Test

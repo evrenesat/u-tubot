@@ -66,6 +66,11 @@ async def test_invalid_fields_are_404(env, tmp_path):
         {**VALID, "file": "/etc/passwd.apk"},
         {**VALID, "file": "x.apk\n"},
         {k: v for k, v in VALID.items() if k != "sha256"},
+        {k: v for k, v in VALID.items() if k != "versionName"},
+        {**VALID, "versionName": ""},
+        {**VALID, "versionName": "   "},
+        {**VALID, "versionName": 11},
+        {**VALID, "versionName": "x" * 65},
         ["not", "an", "object"],
     ]
     for doc in bad:
@@ -119,3 +124,101 @@ async def test_changelog_that_is_not_a_list_is_dropped(env, tmp_path):
         r = await anon(env).get("/app/phone.json")
         assert r.status_code == 200, changelog
         assert "changelog" not in r.json(), changelog
+
+
+async def test_notes_and_title_are_served_when_plain_and_within_limits(env, tmp_path):
+    notes = "New: films row\nFixed: cut picker"
+    publish(env, tmp_path, {**VALID, "notes": notes, "notes_title": "0.3.8 changes"})
+    r = await anon(env).get("/app/phone.json")
+    assert r.status_code == 200
+    assert r.json() == {**VALID, "notes": notes, "notes_title": "0.3.8 changes"}
+
+
+async def test_notes_are_optional(env, tmp_path):
+    publish(env, tmp_path, VALID)
+    assert (await anon(env).get("/app/phone.json")).json() == VALID
+
+
+async def test_oversized_or_non_text_notes_are_left_out_and_the_feed_still_serves(env, tmp_path):
+    publish(
+        env,
+        tmp_path,
+        {**VALID, "notes": "x" * 2001, "notes_title": ["not", "text"]},
+    )
+    r = await anon(env).get("/app/phone.json")
+    assert r.status_code == 200
+    assert r.json() == VALID
+    publish(env, tmp_path, {**VALID, "notes": "x" * 2000, "notes_title": "t" * 121})
+    r = await anon(env).get("/app/phone.json")
+    assert r.json() == {**VALID, "notes": "x" * 2000}
+
+
+async def test_phone_changelog_lists_newest_first_and_keeps_the_notes(env, tmp_path):
+    publish(env, tmp_path, {**VALID, "notes": "New: a", "notes_title": "Older"})
+    assert (await anon(env).get("/app/phone.json")).status_code == 200
+    publish(
+        env,
+        tmp_path,
+        {
+            **VALID,
+            "versionCode": 12,
+            "versionName": "0.3.9",
+            "file": "utubot-phone-0.3.9.apk",
+            "notes": "Fixed: b",
+        },
+    )
+    assert (await anon(env).get("/app/phone.json")).status_code == 200
+    r = await anon(env).get("/app/phone-changelog.json")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-cache"
+    entries = r.json()["entries"]
+    assert [e["versionCode"] for e in entries] == [12, 11]
+    assert entries[0] == {
+        "versionName": "0.3.9",
+        "versionCode": 12,
+        "date": entries[0]["date"],
+        "notes_title": "",
+        "notes": "Fixed: b",
+    }
+    assert entries[1]["notes"] == "New: a" and entries[1]["notes_title"] == "Older"
+    assert entries[0]["date"].endswith("Z") and len(entries[0]["date"]) == 20
+
+
+async def test_phone_changelog_is_empty_without_a_feed_and_caps_at_twenty(env, tmp_path):
+    env.cfg.server.app_dir = str(tmp_path / "none")
+    assert (await anon(env).get("/app/phone-changelog.json")).json() == {"entries": []}
+    for code in range(1, 26):
+        publish(
+            env,
+            tmp_path,
+            {
+                **VALID,
+                "versionCode": code,
+                "versionName": f"0.3.{code}",
+                "file": f"utubot-phone-0.3.{code}.apk",
+            },
+        )
+        assert (await anon(env).get("/app/phone.json")).status_code == 200
+    entries = (await anon(env).get("/app/phone-changelog.json")).json()["entries"]
+    assert len(entries) == 20
+    assert entries[0]["versionCode"] == 25
+
+
+async def test_a_refused_feed_is_not_recorded(env, tmp_path):
+    publish(env, tmp_path, {**VALID, "package": "dev.example.other"})
+    assert (await anon(env).get("/app/phone.json")).status_code == 404
+    assert (await anon(env).get("/app/phone-changelog.json")).json() == {"entries": []}
+
+
+async def test_a_feed_without_a_plain_version_name_is_refused_and_not_recorded(env, tmp_path):
+    publish(env, tmp_path, {k: v for k, v in VALID.items() if k != "versionName"})
+    assert (await anon(env).get("/app/phone.json")).status_code == 404
+    assert (await anon(env).get("/app/phone-changelog.json")).json() == {"entries": []}
+
+
+async def test_a_recorded_phone_changelog_stays_after_the_feed_is_removed(env, tmp_path):
+    publish(env, tmp_path, {**VALID, "notes": "New: a"})
+    assert (await anon(env).get("/app/phone.json")).status_code == 200
+    (tmp_path / "app" / "phone.json").unlink()
+    entries = (await anon(env).get("/app/phone-changelog.json")).json()["entries"]
+    assert len(entries) == 1 and entries[0]["notes"] == "New: a"

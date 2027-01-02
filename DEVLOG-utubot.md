@@ -10,6 +10,32 @@
 - What: `film_continue_routes.continue_answer` adds `watched_ids`, the sorted watched ids from `film_states` (a film's title id or an episode id), covered by the ETag (`ai/CONTRACT.md` updated). `UtubotFilmsContinue.Parsed` parses it into `watchedIds`; while a fresh server copy is drawn, queued local titles in `UtubotFilmsContinue.rows` call `UtubotFilmsProgress.continueRow(now, parsed.watchedIds)` and do not merge this TV's `UtubotFilmStates`. `UtubotFilmsProgress.continueRow(long, Set<String>)` treats a passed watched id as finished and skips watched episodes for the next card; the local fallback in `UtubotFilmsBrowse.libraryRows` passes `UtubotFilmStates.watchedIds()` as before, so a TV with no fresh server copy keeps its local watched states. `UtubotFilmStates.watchedIds()` reads the on watched film/episode ids. The emulator mock Continue answer carries an empty `watched_ids`.
 - Tests: backend `test_film_continue_routes.py` adds the authoritative `watched_ids` and ETag-follows-watched case; TV `UtubotFilmsContinueTest` parses watched ids; `UtubotFilmsBrowseTest` adds the fresh copy ignoring local states, drawing a queued title with server watched ids, two TVs agreeing after one sync round, and the local fallback using this TV's watched states; `UtubotFilmsProgressTest` checks server watched ids finish a film and skip a watched episode. Named backend tests and `:common:testStutubotDebugUnitTest` for the three classes green.
 - Parity: TV only; the browser extension has no Films section or Continue watching (Not applicable).
+## 2027-01-02 (UTB-987: the phone shows its version and what is new, and the admin sees app versions, notes and update badges)
+
+- Why: the owner asked for the phone app and the u·tubot admin to show the app version, what is new and whether an update
+  exists. The phone feed already had the release fields and the TV had release notes; the phone and admin did not show them.
+- What: `appchannel.py` accepts optional `notes`/`notes_title` in `/app/phone.json` (plain text, 2000/120 characters; bad
+  values left out, feed still serves) and refuses a feed without a plain `versionName`; `changelog.py` stores each release
+  in `phone_changelog` and `GET /app/phone-changelog.json` serves the newest 20 with notes (a legacy `changelog` list becomes
+  its notes). `GET /v1/admin/apps` returns the phone/TV/extension channels' latest version, time and notes and every paired
+  device's kind, installed version, last seen and badge, updates first; `updates.js` renders "Apps and devices" and, with no
+  phone row, the plain sentence that the phone has not reported its installed version yet. The phone `WhatsNew.kt` parses
+  the changelog, Settings has "What is new" under the version (installed notes and the newer one), and `readyText`/the banner
+  say "Update X ready: <first line>" using the notes or the first legacy changelog line (`UpdateFeed.firstNoteLine`).
+  `admin.js`/`devices.js`/`updates.js`/`changelog.js` keep everything they showed before (pinned by `tests/js/admin-pages.test.mjs`).
+- Round 3: Settings puts the "What is new" row directly under the installed version, and its dialog scrolls its text so long notes
+  and the Close button stay reachable; the admin Apps and devices channel card keeps every note line beyond six behind a "Show all
+  N lines" details control; CONTRACT lists the card as admin only and keeps the "today" page list to what existed before.
+- Round 4: the Settings screenshot references were regenerated with `screenshotUpdate` after round 3 moved the "What is new" row
+  under the installed version (the old references predated that row position); `screenshotCheck` passes for all 44 previews.
+- Docs: `ai/CONTRACT.md`, `docs/server.md`, `ai-backend/deploy/README.md` ("Phone release notes"), `ai-backend/DEVLOG.md`.
+- Tests: backend `tests/test_app_phone_feed.py`, `tests/test_apps_devices.py`, `tests/test_changelog.py` green (66 targeted;
+  full suite 5777 passed, with one transient failure in `tests/test_status_version.py` when a checkpoint commit changed HEAD
+  during the run; the rerun passed); JS `node --test tests/js/*.mjs` 437 passed; phone `testDebugUnitTest --tests
+  dev.utubot.phone.update.*` 85 passed and the full phone suite 599 passed. `ruff check` and `ruff format --check` green;
+  `sh scripts/check.sh --base origin/main` ended `check: pass` (phone heavy step skipped; run separately here).
+- Parity: phone and backend/admin only; the browser extension has no phone app, microphone or TV screen, and shows only the
+  admin page (which carries the Apps and devices section). `ai/BROWSER_EXTENSION_PLAN.md` parity matrix unchanged.
 
 ## 2027-01-02 (the cut step of the happy path looks for its film from the top)
 

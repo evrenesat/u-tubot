@@ -77,6 +77,17 @@ with `apksigner` or the built-in v2/v3 verifier). Run it from a timer; see `../.
 conditional requests (an unchanged list answers `304`), and a rate-limited run is remembered from `X-RateLimit-Reset` so later
 timer runs skip GitHub until the window resets.
 
+### Phone release notes (`notes`)
+
+The phone feed `app_dir/phone.json` may carry the release notes the phone shows under "What is new": `notes` (plain text,
+at most 2000 characters) and `notes_title` (optional, at most 120 characters; its first line is the title of the release).
+The host script that writes the feed (outside this repository) reads them from a file next to the APK:
+`<apk name>.notes.txt`, for example `utubot-phone-0.3.16.apk.notes.txt` beside `utubot-phone-0.3.16.apk`. Its first line
+is `notes_title`, the rest is `notes`. A missing file means no notes; a file over the limits is cut by the script (the server
+leaves an oversized field out and still serves the feed). The server keeps each release it sees in the phone changelog, served
+at `GET /app/phone-changelog.json` (newest first, at most 20 entries: `versionName`, `versionCode`, `date`, `notes_title`, `notes`).
+The coordinator edits the host script to read the file; this repository holds the server side only.
+
 ### Forge switch (GitHub or Forgejo)
 
 The release sync and the CI-state check run against one of two forges, chosen by `[app] forge` (default `github`) or the

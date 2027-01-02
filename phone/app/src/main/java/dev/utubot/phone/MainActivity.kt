@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -51,6 +52,7 @@ import dev.utubot.phone.ui.SettingsScreen
 import dev.utubot.phone.ui.chromeVisible
 import dev.utubot.phone.ui.routeOf
 import dev.utubot.phone.update.MobileDataDialog
+import dev.utubot.phone.update.ReadyStrings
 import dev.utubot.phone.update.NotificationAction
 import dev.utubot.phone.update.UPDATE_INSTALL_CONSUMED_EXTRA
 import dev.utubot.phone.update.UPDATE_INSTALL_EXTRA
@@ -189,7 +191,11 @@ private fun PhoneApp(vm: PhoneViewModel = viewModel()) {
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val updatePrompt by vm.updatePrompt.collectAsState()
     val updateStatus by UpdateHub.status.collectAsState()
-    val banner = bannerText(updateStatus.state, updateStatus.latest, voice.state, BuildConfig.VERSION_CODE)
+    val readyStrings = ReadyStrings(
+        stringResource(R.string.update_ready_with_notes),
+        stringResource(R.string.update_ready_no_notes),
+    )
+    val banner = bannerText(updateStatus.state, updateStatus.latest, voice.state, BuildConfig.VERSION_CODE, readyStrings)
     val route = routeOf(loaded = loaded, paired = pairing != null, settingsOpen = settingsOpen, standOn = standOn)
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle

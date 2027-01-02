@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">u·tubot</string>
+    <string name="update_whats_new">What is new</string>
+    <string name="update_loading">Loading...</string>
+    <string name="update_close">Close</string>
+    <string name="update_installed">Installed: %1$s</string>
+    <string name="update_available">Update available: %1$s</string>
+    <string name="update_no_notes">No notes for this version.</string>
+    <string name="update_ready_with_notes">Update %1$s ready: %2$s</string>
+    <string name="update_ready_no_notes">Update %1$s ready (tap Install)</string>
 </resources>

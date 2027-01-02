@@ -95,11 +95,17 @@ const val NO_CONNECTION_TEXT = "No connection"
  * The main-screen banner text, or null while the banner stays hidden (no newer version known, or a voice turn is running).
  * The banner stays for every state of a known newer version, a failure included, so the user keeps the Install button and sees why.
  */
-fun bannerText(state: UpdateState, latest: UpdateFeed?, voice: VoiceState, installed: Int): String? {
+fun bannerText(
+    state: UpdateState,
+    latest: UpdateFeed?,
+    voice: VoiceState,
+    installed: Int,
+    ready: ReadyStrings,
+): String? {
     if (loopBusy(voice) || !newerKnown(latest, installed)) return null
     val name = latest?.versionName ?: return null
     return when (state) {
-        UpdateState.Ready -> "Update $name ready (tap Install)"
+        UpdateState.Ready -> readyText(latest, ready)
         is UpdateState.Downloading -> "Downloading update $name, ${state.percent}%"
         UpdateState.Installing -> "Installing update $name"
         UpdateState.AwaitingConfirm -> "Confirm update $name to install it"

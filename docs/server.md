@@ -426,6 +426,15 @@ lists those browsers, newest report first, so a release can say whether the owne
 version yet; a TV and the phone are not in it, and `utubot user devices` prints `ext <version>` for a device
 that reported one.
 
+`GET /v1/admin/apps` (admin only) serves the admin's Apps and devices view: the latest published version of
+the phone, TV and extension channels (name, code, published time, notes) and every paired device that reported
+(TV, phone, extension) with its name, kind, installed app version, last seen and a badge `up to date` or
+`update available` compared with its channel (no badge when the channel has no published version; `unknown`
+when the channel is published but the device never reported a version). Devices with an update come first. A
+paired phone that never reported is listed as kind phone with `unknown` (and the page says its installed version
+is not known yet); with no phone row the page still shows the plain sentence that the phone has not reported
+its installed version yet. See "Apps and devices" in `ai/CONTRACT.md` for the response shape.
+
 ## Web UI
 
 `GET /` serves a static, phone-first control page (plain HTML, CSS and ES modules under `ai-backend/src/utubot/web/`, no build step,
@@ -439,7 +448,7 @@ no external requests). Everything it shows comes from authenticated JSON endpoin
 | Filters | hide and mark topics as chips, thresholds as sliders, mark-only |
 | Captions | the automatic-transcription policy, "transcribe this video" from a link, the job list with cancel and retry; every job links to its [detail report](#job-details) |
 | TVs | *Link a TV* (one-time link and QR, the steps), linked devices with revoke, the TV settings kept on the server |
-| Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
+| Updates | the app version this server publishes, the newest GitHub release, the last `sync-github` run, *Apps and devices* (latest published phone, TV and extension versions with notes, and every paired TV, phone and extension with its installed version, last seen and update badge), and two histories: app versions (release time, notes) and backend deploys (time, real version, changes since the previous deploy) |
 | Admin | users (add, set a password, admin flag, pairing code), *Add a TV for someone else* (new account, chosen film keys shared, one setup link, optional old pairing revoke), each user's settings and TVs, the [media archive](#media-archive) (usage, per-video entries, manual cleanup), the alias each feature runs on (last 7 days calls, tokens, estimated cost and median/p90 time, switched from the live model list; the choice overrides the config default for everyone and applies on the next call), and the LLM routing page (`#/admin/llm-routes`, `GET /v1/admin/llm-routes`): each `[llm.tasks.<name>]` route, the alias and fallback that serve it, its flags, and the last 24 hours' calls, p50/p90/first-token time, tokens, answering aliases and fallbacks/errors |
 
 Screenshots (390 x 844 at 2x): [home](screenshots/webui/02-home.png), [models](screenshots/webui/04-models.png),
@@ -1351,9 +1360,16 @@ The ABI comes from the file name. The command copies the files into `app_dir`, r
 - `/app/info.json` and the Download section of `/`: version, links, checksums and your `[app] downloader_codes`
 - `/app/phone.json`: the phone's update feed (see "Phone updates" in `ai/CONTRACT.md`). `utubot app publish-phone
   utubot-phone-0.2.0.apk --version-name 0.2.0 --version-code 3002` writes it next to the copied APK; it is served with
-  `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `file`
+  `Cache-Control: no-cache`, and a file that fails validation (package, `versionCode`, `versionName`, `file`
   name, `sha256`, `size`) answers 404 like a missing one. An optional `changelog` of "what is new" notes is served cleaned:
-  at most 8 non-empty strings of at most 200 characters, and left out when none is left.
+  at most 8 non-empty strings of at most 200 characters, and left out when none is left. The feed may also carry optional
+  plain-text release notes `notes` (at most 2000 characters) and `notes_title` (at most 120 characters); an oversized or
+  non-text value is left out and the feed still serves. The host script reads them from `<apk name>.notes.txt` next to the APK
+  (`ai-backend/deploy/README.md`, "Phone release notes").
+- `/app/phone-changelog.json`: the phone releases, newest first, at most 20 entries (`versionName`, `versionCode`, UTC ISO 8601
+  `date`, `notes_title`, `notes`), `Cache-Control: no-cache`. Each feed read and each server start records the release in
+  `phone_changelog`; a legacy feed's `changelog` list becomes its notes. A missing or refused feed leaves previously recorded
+  releases in the list.
 
 Publish APKs signed with the same key as the installed app. TVs compare the manifest's `versionCode` with their own (the
 `versionName` decides only when the manifest has no code).

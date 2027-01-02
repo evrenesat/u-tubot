@@ -176,7 +176,7 @@ fun SettingsScreen(
             Text(server, style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onForget) { Text("Unpair this phone") }
             Spacer(Modifier.height(8.dp))
-            UpdateSettingsBlock(appSettings, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
+            UpdateSettingsBlock(appSettings, server, onSaveApp, onCheckUpdates, onInstallUpdate, installedVersion)
             Spacer(Modifier.height(8.dp))
             Text(STAND_TITLE, style = MaterialTheme.typography.titleMedium)
             ToggleRow(STAND_CHARGER_ROW, appSettings.standOnCharger) { standOn ->

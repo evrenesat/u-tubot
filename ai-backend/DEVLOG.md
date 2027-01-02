@@ -8,6 +8,30 @@
 - `film_continue_routes.py`: `continue_answer` adds `episodes`, mapping each series of the user's live progress rows whose stored list exists to compact `{"season","episode","name","released_ms"}` entries; the ETag includes it, so a new list changes the ETag.
 - `ai/CONTRACT.md`: the Continue answer shape and `episodes` rule updated; the TV fills its episode cache from the answer and keeps the per-TV catalogue fetch as the offline fallback.
 - Tests: `tests/test_film_continue_routes.py` gains the episodes map with a stored list, the empty map without one, and the ETag changing when a list arrives.
+## 2027-01-02 (UTB-987: the phone feed carries release notes and the admin sees versions, notes and update badges)
+
+- `appchannel.py`: `load_phone_feed` accepts optional plain-text `notes` (at most 2000 characters) and `notes_title`
+  (at most 120), leaving out a non-text or oversized field so the feed still serves; it refuses a feed without a
+  plain non-blank `versionName` of at most 64 characters (404 like the other invalid fields).
+- `changelog.py`/`db.py`: additive `phone_changelog` table; `record_phone_release` keeps one row per versionCode
+  (an edited note updates it, a legacy `changelog` list becomes the notes, a missing versionName records nothing)
+  and `phone_history` returns newest first, at most 20 (versionName, versionCode, UTC ISO 8601 date, notes_title, notes).
+- `app.py`: `GET /app/phone.json` records the feed's release on each read and every server start; `GET /app/phone-changelog.json`
+  serves the list with `Cache-Control: no-cache`; `GET /v1/admin/apps` (admin only) returns the latest phone/TV/extension
+  channel version, time and notes and every paired device's kind, installed version, last seen and badge against its
+  channel, updates first; a paired phone that never reported is kind phone with status unknown.
+- `appsdevices.py`/`updates.js`: the Apps and devices card shows the channels' latest versions and notes and the device
+  rows; with no phone row it renders the plain sentence that the phone has not reported its installed version yet even
+  while TV or extension rows are listed.
+- Round 3: `updates.js` `channelCard` shows every note line (a "Show all N lines" details control past six lines), and
+  `ai/CONTRACT.md` moves the Apps and devices card out of the any-user "today" list into an admin-only addendum line;
+  `tests/js/admin-pages.test.mjs` covers the long-notes card.
+- Docs: `ai/CONTRACT.md` (feed validation, phone changelog route, admin apps shape, today's admin page texts),
+  `docs/server.md`, `ai-backend/deploy/README.md` ("Phone release notes").
+- Tests: `tests/test_app_phone_feed.py` (notes/title limits, versionName refusal, changelog order/cap/legacy fallback,
+  refused feeds not recorded), `tests/test_apps_devices.py` (channels, devices, badges, order, settings sync, extension,
+  phone never reported, invalid feed), `tests/test_changelog.py` (record/update/history/versionName guard),
+  `tests/js/admin-pages.test.mjs` (pinned page texts, admin cards, Apps and devices card phone empty state).
 
 ## 2027-01-01 (UTB-4014: add a TV for someone else with its own account and shared film keys)
 

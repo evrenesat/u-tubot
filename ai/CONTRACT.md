@@ -3117,8 +3117,9 @@ and PageDown go forward; Left, Up, Escape, Backspace and PageUp go back; Home an
 
 - Feed: `GET /app/phone.json`, public, no auth, `Cache-Control: no-cache`. Shape:
   `{"package":"dev.utubot.phone","versionCode":11,"versionName":"0.3.8","file":"utubot-phone-0.3.8.apk","sha256":"<64 lower hex>","size":31316901}`.
-  The server validates it on every read: package equals `dev.utubot.phone`, `versionCode` an int > 0, `file` matches the APK name
-  pattern (no path), `sha256` 64 lower hex, `size` an int > 0. Anything else, or a missing file, answers `404 {"error":"not found"}`.
+  The server validates it on every read: package equals `dev.utubot.phone`, `versionCode` an int > 0, `versionName` a non-blank string
+  of at most 64 characters, `file` matches the APK name pattern (no path), `sha256` 64 lower hex, `size` an int > 0. Anything else, or a
+  missing file, answers `404 {"error":"not found"}`.
 - `changelog` is optional: `["short note", ...]`, the "what is new" notes of the newest build. The server serves only the first 8
   non-empty strings, each trimmed and at most 200 characters; anything else is dropped and the key is left out when no note is left,
   so a bad `changelog` never makes the feed 404.
@@ -3843,3 +3844,53 @@ Stremio-bound data, `film_continue_seen` (the device fetch cursor; the new profi
 `film_prefs.progress_conflict`; it merges `film_prefs.subtitle_json` deterministically — the last
 non-empty `default`, the union of `titles`, the lexicographically last source winning per title id — because that column has no timestamp
 to break a tie between two anonymous sources.
+
+## Apps and devices (addendum, 2026-12-06, UTB-987)
+
+What the admin-side pages show today (kept; pinned by `ai-backend/tests/js/admin-pages.test.mjs`, one test per page):
+
+- Admin (`#/admin`, admin only): Users (each row: admin, prime, password, token, TVs, today's cost and calls, upstream; set password,
+  pairing code, admin, prime, own upstream, remove devices), "Add a user", "Add a TV for someone else" (source film keys, new account
+  name, TV name, route, optional old pairing revoke, create button), "Media archive" link, "Feature models" link, "LLM routing" link,
+  "Error ledger" link.
+- TV devices (`#/tvs`, any user): "Link a TV" (code or QR link), "Linked TVs" (name, linked and last used, Revoke, Settings of this TV),
+  voice control when on, "TV settings" (or a link to Settings), "Cut mode".
+- App updates (`#/updates`, any user): "On this server" (published version, time, builds, changelog), "Latest GitHub release" with Check
+  now, "Last sync", "App versions" (release list), "Backend deploys" (running version and list), "TV update address".
+- Changelog (`#/changelog`, any user): Server tab (running deploy and its list); TV app tab ("Your TVs" with each TV's version and
+  behind-count, "TV app releases").
+
+Added later (UTB-987, admin only): the "Apps and devices" card on `#/updates` is fetched from `GET /v1/admin/apps`; an ordinary user
+sees no card (the request is refused and the card is omitted). It shows the latest published phone, TV and extension versions with time
+and notes, and every paired device with its kind, installed version, last seen and badge (see below).
+
+### Phone feed notes and phone changelog (UTB-987)
+
+- The feed `GET /app/phone.json` may carry two more optional fields: `notes` (plain text, at most 2000 characters) and `notes_title`
+  (plain text, at most 120 characters, the release title). A field that is not a string or is over its limit is left out of the
+  answer; the feed still serves (the other fields keep their validation, which is unchanged).
+- The host script that writes the feed reads the notes from `<apk name>.notes.txt` next to the APK (first line = `notes_title`);
+  see `ai-backend/deploy/README.md`, "Phone release notes". The script is outside this repository.
+- `GET /app/phone-changelog.json` (public, no auth, `Cache-Control: no-cache`) -> `{"entries":[{"versionName","versionCode","date","notes_title","notes"}]}`,
+  newest first, at most 20. `date` is UTC ISO 8601 (`2026-12-06T10:00:00Z`) of the feed file's write time. Each feed read, and every server start,
+  records the feed's release in table `phone_changelog` (keyed by versionCode; an edited note updates its row; no secrets stored).
+  A feed with only the legacy `changelog` list stores those lines as its notes. A missing or refused feed leaves the list as it is:
+  empty before any valid feed was recorded, and previously recorded releases stay after the feed is removed or becomes invalid.
+
+### Admin Apps and devices (`GET /v1/admin/apps`, admin only)
+
+- `GET /v1/admin/apps` -> `{"channels":{"phone":{...},"tv":{...},"extension":{...}},"devices":[{...}]}`; `403` for an ordinary user.
+  Each channel has `published`, `version_name`, `version_code` (`null` for the extension), `published_at`, `notes_title` and `notes`
+  (the phone/TV release notes; the extension manifest carries none). The extension channel is the newest `version` in `ext/updates.json`;
+  `published_at` is the feed/latest/manifest file time (the phone's is the UTC ISO 8601 date of its recorded release).
+- Each device row has `id`, `name`, `user`, `kind` (`phone` from a phone-flavored report or a paired device whose name says phone
+  when it has no report, `TV` from a report or settings sync, `extension` from `device_tokens.ext_version`, `device` when nothing was
+  reported), `installed`, `last_seen`, `channel_version`
+  and `status` (`up to date`, `update available`, `unknown` when a channel is published but no version was reported, `""` when the
+  channel has no published version, so no badge is shown).
+- `installed` is the newest version among the device's settings-sync version, its newest report that carries `app_version` (a later
+  report without one never clears it) and its extension version (`ext_version`/`ext_seen_at`). `last_seen` is the newest of the
+  report time, settings sync time, extension report time and the device token's `last_used`. Devices with `update available` come
+  first, then `unknown`, then `up to date`, then no badge, by name inside each group. The Apps and devices card shows the plain
+  sentence "The phone has not reported its installed version yet." when no phone row is present, even while TV or extension rows are
+  listed; a phone row with no reported version says it has not told its version (badge `version unknown` when the phone channel is published).

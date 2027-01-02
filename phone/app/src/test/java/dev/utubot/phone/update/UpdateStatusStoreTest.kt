@@ -73,10 +73,10 @@ class UpdateStatusStoreTest {
 
     @Test
     fun theWaitingLinesAreNamedInTheSettingsText() {
-        assertEquals("Update 0.3.9 available (tap Install to install it)", stateText(UpdateState.Available, feed))
-        assertEquals("Update 0.3.9 ready (tap Install)", stateText(UpdateState.Ready, feed))
-        assertEquals("waiting for your confirmation", stateText(UpdateState.AwaitingConfirm, feed))
-        assertEquals("No connection", stateText(UpdateState.Failed("No connection"), feed).removePrefix("failed: "))
+        assertEquals("Update 0.3.9 available (tap Install to install it)", stateText(UpdateState.Available, feed, UpdateStringsXml.ready()))
+        assertEquals("Update 0.3.9 ready (tap Install)", stateText(UpdateState.Ready, feed, UpdateStringsXml.ready()))
+        assertEquals("waiting for your confirmation", stateText(UpdateState.AwaitingConfirm, feed, UpdateStringsXml.ready()))
+        assertEquals("No connection", stateText(UpdateState.Failed("No connection"), feed, UpdateStringsXml.ready()).removePrefix("failed: "))
     }
 
     @Test

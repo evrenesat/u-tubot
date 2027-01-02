@@ -678,3 +678,53 @@ def test_the_corrections_of_the_0_3_239_pop_up_leave_it_empty():
         }
     ]
     assert changelog.apply_corrections("0.3.239", stored, corrections) == []
+
+
+def test_phone_releases_are_recorded_once_and_an_edited_note_updates_the_row(tmp_path):
+    db = Database(tmp_path / "t.sqlite")
+    feed = {"versionCode": 11, "versionName": "0.3.8", "notes": "New: a", "notes_title": "0.3.8"}
+    assert changelog.record_phone_release(db, feed, 1700000000.0) is True
+    assert changelog.record_phone_release(db, feed, 1700000500.0) is False
+    assert changelog.phone_history(db) == [
+        {
+            "versionName": "0.3.8",
+            "versionCode": 11,
+            "date": "2023-11-14T22:13:20Z",
+            "notes_title": "0.3.8",
+            "notes": "New: a",
+        }
+    ]
+    assert (
+        changelog.record_phone_release(db, {**feed, "notes": "New: a, fixed"}, 1700000500.0) is True
+    )
+    assert changelog.phone_history(db)[0]["notes"] == "New: a, fixed"
+    assert changelog.phone_history(db)[0]["date"] == "2023-11-14T22:13:20Z"
+
+
+def test_phone_history_is_newest_first_and_at_most_twenty(tmp_path):
+    db = Database(tmp_path / "t.sqlite")
+    for code in range(1, 27):
+        changelog.record_phone_release(
+            db, {"versionCode": code, "versionName": f"0.3.{code}"}, 1700000000.0 + code
+        )
+    entries = changelog.phone_history(db)
+    assert len(entries) == 20
+    assert [e["versionCode"] for e in entries][:3] == [26, 25, 24]
+    assert changelog.phone_history(db, limit=2) == entries[:2]
+
+
+def test_a_phone_release_with_only_the_legacy_changelog_keeps_those_lines_as_notes(tmp_path):
+    db = Database(tmp_path / "t.sqlite")
+    feed = {"versionCode": 11, "versionName": "0.3.8", "changelog": ["New: a", "Fixed: b"]}
+    assert changelog.record_phone_release(db, feed, 1700000000.0) is True
+    assert changelog.phone_history(db)[0]["notes"] == "New: a\nFixed: b"
+
+
+def test_a_phone_release_without_a_plain_version_name_is_not_recorded(tmp_path):
+    db = Database(tmp_path / "t.sqlite")
+    assert changelog.record_phone_release(db, {"versionCode": 11}, 1700000000.0) is False
+    assert (
+        changelog.record_phone_release(db, {"versionCode": 11, "versionName": ""}, 1700000000.0)
+        is False
+    )
+    assert changelog.phone_history(db) == []
